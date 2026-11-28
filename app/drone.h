@@ -7,10 +7,13 @@
  *         and a second one is a second oscillator
  *   VCF   one of the four filters
  *   VCA   a level
- *   FX    the reverb, with its own decay and tone, and a mix of the sound as it came and the reverb's
- * There is one reverb. While a patch has an FX block, the reverb is that block's: the first FX block of the first
- * such patch. The voices' sends then go nowhere, and the reverb is in the chain, one sound and not left and right.
- * A second FX block lets the sound through as it is.
+ *   FX    a small reverb of the voice's own, with its own decay and tone, and a mix of the sound as it came and the
+ *         reverb's (127 is all reverb)
+ * The FX block's reverb is in the chain, one sound and not left and right: four delay lines of the voice (4504 frames, 9 KB),
+ * mixed into each other, a low-pass in each and a gain that stays below one, so a tail dies away and can not grow, also
+ * in the patch's feedback loop. A voice has one: the chain's first FX block's; a second one lets the sound through as it
+ * is. It starts from rest when its block is new in its place or the voice rests. It has nothing to do with the reverb at
+ * the end of the chain, which is always the shared one and always hears the voices' sends.
  * The STRING wave is a bowed string that sounds by itself: a loop of two delay lines (the voice's own, 4096 frames in all)
  * with a bow that never lets go, a friction that falls as the string slips, and a low-pass at the bridge. What comes
  * in also pushes the string. A voice has one string, the chain's first STRING oscillator's: a second one lets the sound
@@ -64,7 +67,7 @@
  *
  * After the voices comes the end of the chain. Each voice sends to it from after its fade and before its level, so
  * a voice with its level down can sound in the effects alone. The sends go into the delay (one line, up to a second,
- * with repeats and a tone), and the sends with the delay's echoes go into the one reverb. The echoes and the
+ * with repeats and a tone), and the sends with the delay's echoes go into the shared reverb. The echoes and the
  * reverb's sound (through RETURN, not the same left and right) come on top of the voices' own sum, and all of it
  * goes through the DJ filter (a low cut and a high cut of four poles, each with its own resonance; the panel has
  * one knob for the two), then the compressor, then the master's level.
@@ -118,6 +121,8 @@ enum { DRONE_FB_FROM, DRONE_FB_TO, DRONE_FB_LEVEL, DRONE_FB_TIME, DRONE_FB_NPARA
 #define DRONE_STRING_MAX ((DRONE_STRING_BRIDGE * 8u - 16u) << 8)    /* the longest, q8: a lower pitch sounds an octave or more up */
 #define DRONE_REVERB_LINES 8u
 #define DRONE_REVERB_FRAMES 23012u      /* all the lines together: 45 KiB */
+#define DRONE_FX_LINES 4u
+#define DRONE_FX_FRAMES 4504u           /* the FX block's reverb of a voice: all four lines together, 9 KB */
 /* the end of the chain, after the voices: the sends go into the delay, the delay into the reverb, and the voices with
  * the two into the compressor */
 enum { DRONE_DELAY_TIME, DRONE_DELAY_REPEATS, DRONE_DELAY_TONE, DRONE_DELAY_LEVEL, DRONE_DELAY_NPARAM };
@@ -404,9 +409,17 @@ typedef struct {                        /* a bowed string, as a waveguide: what 
     uint8_t slot;                       /* the place of the block that has the string; DRONE_SLOTS: none */
 } drone_string_t;
 
+typedef struct {                        /* a voice's own small reverb: what its first FX block keeps */
+    int16_t line[DRONE_FX_FRAMES];      /* the four delay lines, one after the other */
+    uint16_t at[DRONE_FX_LINES];        /* where each line is read, then written: its oldest sample */
+    int32_t dark[DRONE_FX_LINES];       /* each line's tone filter, 16 times a sample */
+    uint8_t slot;                       /* the place of the block that has it; DRONE_SLOTS: none */
+} drone_fx_t;
+
 typedef struct {
     drone_block_t block[DRONE_SLOTS];   /* a patch's blocks */
     drone_string_t string;
+    drone_fx_t fx;
     uint32_t lfo_phase[DRONE_LFOS];
     int32_t lfo_was[DRONE_LFOS];        /* a patch's LFOs in the block before: what their cables to each other carry */
     int16_t fb[DRONE_FB_RING];          /* a patch's feedback: the last frames from after the cable's block, in a ring */
@@ -533,7 +546,7 @@ typedef struct {
     int32_t mix[2u * DRONE_BLOCK_FRAMES];       /* the voices together, each where its pan puts it: left, right */
     int32_t send[DRONE_BLOCK_FRAMES];           /* the voices' sends to the delay together */
     int32_t send_reverb[DRONE_BLOCK_FRAMES];    /* and to the reverb; the delay's echoes join them */
-    int32_t wet[2u * DRONE_BLOCK_FRAMES];       /* out of the reverb: left, right */
+    int32_t wet[2u * DRONE_BLOCK_FRAMES];       /* out of the reverb: left, right; before it, a scratch for the FX blocks' */
 } drone_t;
 
 #define DRONE_LEVEL_TOP 0x7FFF0000u
@@ -965,6 +978,66 @@ static void drone_reverb(drone_reverb_t *r, const uint8_t *param, const int32_t 
     }
 }
 
+/* The FX block's reverb: four delay lines (prime numbers of frames, 20 ms .. 31 ms), mixed as the big reverb's are (each
+ * into all: sums and differences, here of four), with a low-pass in each line. It is mono, and goes a frame at a time:
+ * a piece of any length, from one frame, gives what the same frames in one piece do. Everything in the loop rounds
+ * toward zero and every write is saturated, so a tail ends in true silence and can not grow. */
+static const uint16_t drone_fx_length[DRONE_FX_LINES] = { 887, 1049, 1201, 1367 };
+static const uint16_t drone_fx_start[DRONE_FX_LINES] = { 0, 887, 1936, 3137 };
+_Static_assert(3137 + 1367 == DRONE_FX_FRAMES, "the lines fill the memory");
+/* For each decay value: what goes back, of 4096, and what goes in, of 32768. The decay is the big reverb's law with
+ * these lines' mean length, 25.5 ms: what goes back is 10^(-3 d / t) (t = 0.3 s * 100^(value / 127) the time down to a
+ * thousandth), always below 1 (4072 at the top). What goes in is sqrt(1 - back^2) / 2, so that a steady sound comes out
+ * about as loud as it went in, whatever the decay */
+static const uint16_t drone_fx_back_q12[128] = {
+    2276, 2324, 2371, 2418, 2464, 2509, 2553, 2596, 2639, 2680, 2721, 2761, 2800, 2838, 2876, 2912,
+    2948, 2982, 3016, 3049, 3082, 3113, 3144, 3173, 3202, 3230, 3258, 3285, 3311, 3336, 3360, 3384,
+    3407, 3429, 3451, 3472, 3493, 3513, 3532, 3551, 3569, 3586, 3603, 3620, 3636, 3651, 3666, 3681,
+    3695, 3708, 3722, 3734, 3747, 3758, 3770, 3781, 3792, 3802, 3812, 3822, 3832, 3841, 3850, 3858,
+    3866, 3874, 3882, 3889, 3897, 3903, 3910, 3917, 3923, 3929, 3935, 3940, 3946, 3951, 3956, 3961,
+    3966, 3970, 3975, 3979, 3983, 3987, 3991, 3995, 3998, 4002, 4005, 4008, 4011, 4014, 4017, 4020,
+    4023, 4025, 4028, 4030, 4032, 4035, 4037, 4039, 4041, 4043, 4045, 4047, 4048, 4050, 4052, 4053,
+    4055, 4056, 4058, 4059, 4060, 4062, 4063, 4064, 4065, 4066, 4067, 4068, 4069, 4070, 4071, 4072,
+};
+static const uint16_t drone_fx_feed_q15[128] = {
+    13622, 13492, 13359, 13225, 13089, 12951, 12812, 12672, 12531, 12389, 12246, 12102, 11957, 11813, 11667, 11522,
+    11376, 11230, 11084, 10939, 10793, 10648, 10504, 10359, 10216, 10073, 9930, 9789, 9648, 9508, 9369, 9231,
+    9094, 8959, 8824, 8690, 8558, 8427, 8297, 8168, 8041, 7915, 7790, 7667, 7545, 7425, 7306, 7188,
+    7072, 6957, 6844, 6732, 6622, 6513, 6405, 6299, 6195, 6092, 5990, 5890, 5791, 5693, 5597, 5503,
+    5409, 5318, 5227, 5138, 5050, 4964, 4879, 4795, 4713, 4631, 4552, 4473, 4396, 4319, 4245, 4171,
+    4098, 4027, 3957, 3888, 3820, 3753, 3687, 3623, 3559, 3497, 3435, 3375, 3316, 3257, 3200, 3143,
+    3088, 3034, 2980, 2927, 2876, 2825, 2775, 2725, 2677, 2630, 2583, 2537, 2492, 2448, 2404, 2362,
+    2320, 2278, 2238, 2198, 2159, 2120, 2083, 2045, 2009, 1973, 1938, 1903, 1869, 1836, 1803, 1771,
+};
+
+/* in: the sound; wet: the reverb's, in the same places (not the same array) */
+static void drone_fx_reverb(drone_fx_t *r, uint32_t decay, uint32_t tone_value, const int32_t *in, int32_t *wet, uint32_t frames)
+{
+    int32_t back = drone_fx_back_q12[decay & 127u], feed_q15 = drone_fx_feed_q15[decay & 127u];
+    int32_t tone = 32 + (int32_t)(tone_value & 127u) * 224 / 127;      /* of 256: the filter open at the top */
+    uint32_t i, k;
+    for (i = 0; i < frames; i++) {
+        int32_t x[DRONE_FX_LINES], feed = drone_toward_zero(drone_soft(in[i]) * feed_q15, 15);
+        for (k = 0; k < DRONE_FX_LINES; k++) {
+            int32_t sample = r->line[drone_fx_start[k] + r->at[k]];
+            x[k] = sample;
+            r->dark[k] += drone_toward_zero((sample * 16 - r->dark[k]) * tone, 8);
+        }
+        wet[i] = x[0] + x[1] - x[2] - x[3];     /* the mixing's sums and differences with the input's all-plus: not the input's own */
+        for (k = 0; k < DRONE_FX_LINES; k++)
+            x[k] = drone_toward_zero(r->dark[k], 4);
+        DRONE_SUM_AND_DIFFERENCE(x[0], x[1]);
+        DRONE_SUM_AND_DIFFERENCE(x[2], x[3]);
+        DRONE_SUM_AND_DIFFERENCE(x[0], x[2]);
+        DRONE_SUM_AND_DIFFERENCE(x[1], x[3]);
+        for (k = 0; k < DRONE_FX_LINES; k++) {  /* 4 samples' sum times 4072: below 2^31 */
+            r->line[drone_fx_start[k] + r->at[k]] = (int16_t)drone_limited(feed + drone_toward_zero(x[k] * back, 13), 32767);
+            if (++r->at[k] == drone_fx_length[k])
+                r->at[k] = 0;
+        }
+    }
+}
+
 /* ---- the delay: one line, a second long. What comes out of it goes through the tone filter, is heard at the delay's
  * level, and goes back in by the repeats. A new time is not a jump: the place it reads from moves there, a frame
  * every two frames, so the echoes bend down or up for a moment, as a tape's ---- */
@@ -1196,9 +1269,20 @@ static void drone_string_rest(drone_string_t *string, uint32_t slot)     /* the 
     string->slot = (uint8_t)slot;
 }
 
+static void drone_fx_rest(drone_fx_t *r, uint32_t slot)     /* no tail left in it, and the block `slot` has it */
+{
+    uint32_t n;
+    for (n = 0; n < DRONE_FX_FRAMES; n++)
+        r->line[n] = 0;
+    for (n = 0; n < DRONE_FX_LINES; n++)
+        r->at[n] = 0, r->dark[n] = 0;
+    r->slot = (uint8_t)slot;
+}
+
 static void drone_voice_rest(drone_voice_t *v)
 {
     uint32_t s;
+    v->fx.slot = DRONE_SLOTS;                   /* as the string's: cleared when a block takes it again */
     v->string.slot = DRONE_SLOTS;               /* its lines are cleared when a block takes them again: this runs every call of a silent voice */
     for (s = 0; s < DRONE_SLOTS; s++)
         drone_block_rest(&v->block[s]);
@@ -1222,24 +1306,14 @@ static void drone_reverb_clear(drone_reverb_t *r)    /* no tail left in it */
         r->at[n] = 0, r->dark[n] = 0;
 }
 
-/* the place of a chain's first FX block, or -1 */
-static int32_t drone_fx_place(const drone_block_controls_t *blocks)
+/* the place of the chain's first FX block, which has the voice's reverb, or DRONE_SLOTS */
+static uint32_t drone_fx_slot(const drone_block_controls_t *blocks)
 {
-    int32_t s;
-    for (s = 0; s < (int32_t)DRONE_SLOTS; s++)
+    uint32_t s;
+    for (s = 0; s < DRONE_SLOTS; s++)
         if (blocks[s].type == DRONE_BLOCK_FX)
             return s;
-    return -1;
-}
-
-/* the voice whose chain has the reverb: the first patch with an FX block, or -1 when the reverb is the shared one */
-static int32_t drone_reverb_holder(const drone_controls_t *c)
-{
-    int32_t n;
-    for (n = 0; n < (int32_t)DRONE_VOICES; n++)
-        if (drone_fx_place(c->voice[n].block) >= 0)
-            return n;
-    return -1;
+    return DRONE_SLOTS;
 }
 
 static void drone_init(drone_t *d)
@@ -1253,6 +1327,7 @@ static void drone_init(drone_t *d)
             d->voice[n].lfo_phase[l] = 0, d->voice[n].lfo_was[l] = 0;
         drone_voice_rest(&d->voice[n]);
         drone_string_rest(&d->voice[n].string, DRONE_SLOTS);
+        drone_fx_rest(&d->voice[n].fx, DRONE_SLOTS);
     }
     d->scope.wanted = d->scope.running = 0;
     d->scope.waited = 0;
@@ -1912,14 +1987,14 @@ static int drone_fb_on(const drone_voice_controls_t *c)     /* the feedback cabl
 /* a patch: each block in its turn over a piece of sound, which starts silent. A block that is new in its place
  * starts from rest. With the feedback on, the piece is not longer than the cable's time: before the cable's second
  * block it gets what was after the first one that time ago. `scope`: 0, or it gets the two sounds that meet there.
- * `reverb`: 0, or the reverb for the chain's first FX block, with `wet` for its sound, left and right.
+ * `wet`: room for the FX block's reverb's sound, one frame each (a scratch).
  * `link_q8`: what the voice before this one adds to every filter's cutoff, in 1/256 of a step.
  * `bend`: 0, or the sound of the voice before for this piece, which bends the oscillators' pitch by `bend_depth`.
  * `own`: how much of its oscillators is heard, of 128.
  * `banked_q8`: what the bank adds to each block's values and to the feedback's level (drone_bank_voice).
  * With six oscillators and the feedback the sum is 8 full samples: every product here has room for that */
 static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls, const int32_t *lfo_now, int32_t *wave, uint32_t frames,
-                        drone_scope_t *scope, drone_reverb_t *reverb, int32_t *wet, int32_t link_q8,
+                        drone_scope_t *scope, int32_t *wet, int32_t link_q8,
                         const int16_t *bend, int32_t bend_depth, int32_t own, int32_t (*banked_q8)[DRONE_BLOCK_NPARAM])
 {
     const drone_block_controls_t *blocks = controls->block;
@@ -1927,9 +2002,11 @@ static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls
     uint32_t fb_from = controls->fb[DRONE_FB_FROM] < DRONE_SLOTS ? controls->fb[DRONE_FB_FROM] : DRONE_SLOTS - 1u;
     uint32_t fb_to = controls->fb[DRONE_FB_TO] < DRONE_SLOTS ? controls->fb[DRONE_FB_TO] : DRONE_SLOTS - 1u;
     uint32_t fb_from_at = v->fb_at + DRONE_FB_RING - DRONE_FB_FRAMES(controls->fb[DRONE_FB_TIME]);
-    uint32_t string_slot = drone_string_slot(blocks);
+    uint32_t string_slot = drone_string_slot(blocks), fx_slot = drone_fx_slot(blocks);
     if (v->string.slot != string_slot)                  /* a string that is new, or moved along the chain: from rest */
         drone_string_rest(&v->string, string_slot);
+    if (v->fx.slot != fx_slot)                          /* and so is a reverb */
+        drone_fx_rest(&v->fx, fx_slot);
     if (fb_on)
         drone_glide_to(&v->fb_level, drone_moved_q8(&drone_fb_spec[DRONE_FB_LEVEL], controls->fb[DRONE_FB_LEVEL],
                                                     drone_cabled_q8(lfo_now, controls->fb_amount, 127)
@@ -1979,16 +2056,13 @@ static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls
             drone_glide_to(&b->level, value_q8[DRONE_VCA_LEVEL], frames, at_once);
             for (i = 0; i < frames; i++)        /* 127 * 256 is nearly all; 12 bits of it, so that 6 full samples fit */
                 wave[i] = (wave[i] * (DRONE_GLIDE(b->level) >> 3)) >> 12;
-        } else if (type == DRONE_BLOCK_FX && reverb) {
-            const uint8_t of_reverb[DRONE_REVERB_NPARAM] = { [DRONE_REVERB_DECAY] = param[DRONE_FX_DECAY] & 127u,
-                                                             [DRONE_REVERB_TONE] = param[DRONE_FX_TONE] & 127u };
-            drone_reverb(reverb, of_reverb, wave, wet, frames);
-            reverb = 0;                         /* a second FX block has none */
+        } else if (type == DRONE_BLOCK_FX && s == fx_slot) {    /* a second one lets the sound through */
+            drone_fx_reverb(&v->fx, param[DRONE_FX_DECAY], param[DRONE_FX_TONE], wave, wet, frames);
             drone_glide_to(&b->level, value_q8[DRONE_FX_MIX], frames, at_once);
-            for (i = 0; i < frames; i++) {      /* the mix in 128 parts: 127 is all of the reverb, its left and right together */
+            for (i = 0; i < frames; i++) {      /* the mix in 128 parts: 127 is all of the reverb */
                 int32_t mix = DRONE_GLIDE(b->level) >> 8;
                 mix += mix >> 6;
-                wave[i] = (wave[i] * (128 - mix) + ((wet[2u * i] + wet[2u * i + 1u]) >> 1) * mix) >> 7;
+                wave[i] = (wave[i] * (128 - mix) + wet[i] * mix) >> 7;
             }
         }
         b->moving = type != DRONE_BLOCK_NONE;
@@ -2060,7 +2134,6 @@ static void drone_voice_out(drone_t *d, drone_voice_t *v, const drone_voice_cont
 static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, uint32_t frames)
 {
     uint32_t i, n, l;
-    int32_t holder = drone_reverb_holder(c);
     int32_t master = c->master > DRONE_MASTER_MAX ? (int32_t)DRONE_MASTER_MAX : (int32_t)c->master;
     int32_t loud_before[DRONE_VOICES];          /* each voice at the last call: every link is that much late, in both ways round the ring */
     int32_t bank_now[DRONE_BANK_LFOS];          /* the bank's outputs in this call */
@@ -2159,7 +2232,7 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
             v->lfo_was[l] = lfo_now[l];
         for (at = 0; at < frames; at += piece)
             drone_chain(v, controls, lfo_now, wave + at, frames - at < piece ? frames - at : piece, scope && !scope->out ? scope : 0,
-                        (int32_t)n == holder ? &d->reverb : 0, d->wet, link_q8, bend ? bend + at : 0, bend_depth, own, banked_q8);
+                        d->wet, link_q8, bend ? bend + at : 0, bend_depth, own, banked_q8);
         for (k = DRONE_DIS_CHOP; k < DRONE_DISRUPTORS; k++) {   /* into its sound, after its chain: the pulse cuts it, the sine multiplies it */
             int32_t amount = controls->dis[k] & 127;
             const int16_t *source = d->dis_out[k];
@@ -2182,18 +2255,12 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
                                        drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
                         drone_moved_q8(&drone_send_spec, controls->send_reverb,     /* an LFO's cable to the send moves the two */
                                        drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)), frames);
-        if ((int32_t)n == holder && !v->level_q16)      /* the voice with the reverb is silent now: its next start has no old tail */
-            drone_reverb_clear(&d->reverb);
     }
 
     drone_delay(&d->delay, c->delay, d->send, d->echo, frames);
     for (i = 0; i < frames; i++)                /* the delay first, the reverb second: the sends and their echoes go in */
         d->send_reverb[i] += d->echo[i];
-    if (holder < 0)
-        drone_reverb(&d->reverb, c->reverb, d->send_reverb, d->wet, frames);
-    else                                        /* the reverb is in a patch's chain: the sends go into the delay only */
-        for (i = 0; i < 2u * frames; i++)
-            d->wet[i] = 0;
+    drone_reverb(&d->reverb, c->reverb, d->send_reverb, d->wet, frames);
     drone_glide_to(&d->reverb.back, (int32_t)c->reverb[DRONE_REVERB_RETURN] * 256, frames, !d->reverb.moving);
     d->reverb.moving = 1;
     for (i = 0; i < frames; i++) {

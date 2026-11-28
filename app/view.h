@@ -67,7 +67,6 @@ typedef struct {                        /* all that the screen shows */
     int8_t lfo_amount[DRONE_LFOS][DRONE_LFO_NCABLED][DRONE_LFOS];
     uint8_t fb[DRONE_FB_NPARAM];
     int8_t fb_amount[DRONE_LFOS];
-    uint8_t reverb_holder;              /* the voice whose chain has the reverb, or DRONE_VOICES: the shared one */
     uint8_t fx_place;                   /* the place of the selected patch's FX block that has the reverb, or DRONE_SLOTS: none */
     int8_t scope[2][DRONE_SCOPE_POINTS];        /* the feedback's page: the sound down the chain, the sound from the cable; -28 .. 28.
                                                  * The play page: the first one is the voice's sound */
@@ -351,7 +350,7 @@ typedef struct {                        /* all that one picture shows: bytes onl
     int8_t out_amount[DRONE_OUT_NCABLED][DRONE_LFOS];
     uint8_t cabled;                     /* bit l: LFO l has a cable to it */
     uint8_t lfo_current;
-    uint8_t idle;                       /* an FX block that does not have the reverb */
+    uint8_t idle;                       /* an FX block that does not have the voice's reverb */
 } view_cell_t;
 
 static int view_same(const void *a, const void *b, uint32_t bytes)
@@ -538,7 +537,7 @@ static const char *view_kind_name(const view_cell_t *c)
         return view_wave_name[c->block.kind < DRONE_NWAVE ? c->block.kind : DRONE_SAW];
     if (c->block.type == DRONE_BLOCK_VCF)
         return panel_filter_name[c->block.kind < DRONE_NFILTER ? c->block.kind : DRONE_LADDER];
-    if (c->block.type == DRONE_BLOCK_FX)        /* there is one reverb: another FX block has it */
+    if (c->block.type == DRONE_BLOCK_FX)        /* the first FX block has the voice's reverb: another one lets the sound through */
         return c->idle ? "NO REVERB" : "REVERB";
     return "";
 }
@@ -1056,7 +1055,7 @@ static void view_eoc_texts(char (*text)[16], const view_model_t *m, uint32_t at)
 }
 static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, int page_new)
 {
-    uint32_t cell, at = m->page == PANEL_MIXER ? VIEW_EOC_MIX : VIEW_EOC_DELAY + m->page - PANEL_DELAY, row, in_patch = m->reverb_holder < DRONE_VOICES;
+    uint32_t cell, at = m->page == PANEL_MIXER ? VIEW_EOC_MIX : VIEW_EOC_DELAY + m->page - PANEL_DELAY, row;
     uint32_t up = VIEW_EOC_X(VIEW_EOC_MIX) + VIEW_CELL_W / 2u, dry = VIEW_EOC_X(VIEW_EOC_DELAY) + 3u, down = VIEW_EOC_X(VIEW_EOC_FILTER) - 7u;
     char text[4][16];
     if (all) {                                  /* the mixer's dry sound: up from it, over the row with its name in the line, down before FILT */
@@ -1067,13 +1066,13 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
         FONT_RECT(down, VIEW_CELL_Y - 8u, 2, 20, VIEW_GREY);
         FONT_RECT(8, VIEW_PLACE_Y, 224, 1, VIEW_DIM);
     }
-    if (page_new || m->reverb_holder != shown->reverb_holder)
+    if (page_new)
         for (cell = 0; cell < VIEW_EOC_CELLS; cell++) {
             uint32_t x = VIEW_EOC_X(cell);
             if (cell)
                 FONT_RECT(x - VIEW_EOC_GAP, VIEW_CELL_Y + 12u, VIEW_EOC_GAP, 2, VIEW_GREY);
             view_canvas_start(VIEW_CELL_W, VIEW_CELL_H, cell == at ? 2 : 1, cell == at ? VIEW_INK_AMBER : VIEW_INK_DIM);
-            view_eoc_picture(m, cell, 5, 5, VIEW_CELL_W - 10, VIEW_CELL_H - 10, cell == VIEW_EOC_REVERB && in_patch ? VIEW_INK_DIM : VIEW_INK_WHITE, 0);
+            view_eoc_picture(m, cell, 5, 5, VIEW_CELL_W - 10, VIEW_CELL_H - 10, VIEW_INK_WHITE, 0);
             view_canvas_send(x, VIEW_CELL_Y);
             view_eoc_name_draw(m, cell, at);
         }
@@ -1090,25 +1089,20 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
         return;
     }
     if (!page_new && view_same(m->delay, shown->delay, sizeof m->delay) && view_same(m->comp, shown->comp, sizeof m->comp)
-        && view_same(m->dj, shown->dj, sizeof m->dj) && view_same(m->reverb, shown->reverb, sizeof m->reverb) && m->send == shown->send && m->reverb_holder == shown->reverb_holder
+        && view_same(m->dj, shown->dj, sizeof m->dj) && view_same(m->reverb, shown->reverb, sizeof m->reverb) && m->send == shown->send
         && m->touched == shown->touched)
         return;
     if (page_new) {
         FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, VIEW_VOICES_Y - VIEW_PLACE_Y - 2u, VIEW_BLACK);
         font_draw_text(8, VIEW_PLACE_Y + 8u, 2, panel_page_name[m->page], VIEW_AMBER);
     }
-    if (at == VIEW_EOC_REVERB) {                /* a patch's chain has the reverb: this one is silent, the send goes into the delay only */
-        char name[8] = "IN OP1";
-        name[5] = (char)('1' + m->reverb_holder);
-        view_text(128, VIEW_PLACE_Y + 8u, 104, 2, in_patch ? name : "", VIEW_AMBER, 1);
-    }
     view_canvas_start(112, 62, 1, VIEW_INK_DIM);
-    view_eoc_picture(m, at, 8, 8, 96, 46, at == VIEW_EOC_REVERB && in_patch ? VIEW_INK_DIM : VIEW_INK_WHITE, 1);
+    view_eoc_picture(m, at, 8, 8, 96, 46, VIEW_INK_WHITE, 1);
     view_canvas_send(8, VIEW_PLACE_Y + 30u);
     view_eoc_texts(text, m, at);
     for (row = 0; row < 4u; row++)
         view_text(128, VIEW_PLACE_Y + 32u + row * 18u, 104, 2, text[row],
-                  at == VIEW_EOC_REVERB && in_patch && row ? VIEW_DIM : row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_GREY, 0);
+                  row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_GREY, 0);
 }
 
 /* ---- the play page ----

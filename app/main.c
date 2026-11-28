@@ -33,9 +33,9 @@
  *   - the LFO key held: an encoder is the amount of a cable from the LFO (the open page's, or the last one open).
  *     On the chain's page: to the encoder's value. On an LFO's page: to the speed and the depth of the two other
  *     LFOs. On the feedback's page: to its level
- *   - an FX block is the reverb in the chain: its mix, decay and tone on the first three right encoders. There is
- *     one reverb: while a patch has an FX block, the voices' sends go into the delay only, and the reverb's page
- *     says which voice
+ *   - an FX block is a small reverb of the voice's own in the chain: its mix, decay and tone on the first three right
+ *     encoders. The first FX block of a patch has it; a second one lets the sound through. The reverb at the end
+ *     of the chain is the shared one, whatever the patches have
  *   - SEL held shows the version and how much of its time the processor spends on the sound
  * The screen (view.h) shows the selected voice as its chain, each block a picture, and below it what the open page
  * is for. The load is also a thin line at the bottom, red above 80 %.
@@ -730,16 +730,10 @@ static void controls_show(uint32_t now_ms)
         for (i = 0; i < 2u * DRONE_SCOPE_POINTS; i++)
             model.scope[i / DRONE_SCOPE_POINTS][i % DRONE_SCOPE_POINTS] = scope_picture[i / DRONE_SCOPE_POINTS][i % DRONE_SCOPE_POINTS];
     }
-    model.reverb_holder = DRONE_VOICES;         /* the reverb: the first FX block of the first patch that has one, as drone_reverb_holder */
-    model.fx_place = DRONE_SLOTS;
-    for (v = DRONE_VOICES; v-- > 0;)
-        for (i = DRONE_SLOTS; i-- > 0;)
-            if (drone_controls.voice[v].block[i].type == DRONE_BLOCK_FX) {
-                model.reverb_holder = (uint8_t)v;
-                model.fx_place = (uint8_t)i;
-            }
-    if (model.reverb_holder != selected_voice)
-        model.fx_place = DRONE_SLOTS;
+    model.fx_place = DRONE_SLOTS;               /* the voice's reverb is its first FX block's, as drone_fx_slot */
+    for (i = DRONE_SLOTS; i-- > 0;)
+        if (drone_controls.voice[selected_voice].block[i].type == DRONE_BLOCK_FX)
+            model.fx_place = (uint8_t)i;
     model.place = patch_place[selected_voice];
     model.lfo_held = (uint8_t)lfo_down;
     model.lfo_current = patch_lfo;

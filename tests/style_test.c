@@ -92,7 +92,7 @@ int main(void)
         check("with the knobs at their start, every value is in its range", in_range(&patch));
         for (s = 0; s < DRONE_SLOTS; s++)
             fx |= patch.block[s].type == DRONE_BLOCK_FX;
-        check("BOW only takes the one reverb from the end of the chain", fx == (style == STYLE_BOW));
+        check("BOW alone has an FX block (a small reverb of its own): no style takes the end of the chain's reverb, which nothing can take", fx == (style == STYLE_BOW));
         check("the engine plays it: there is sound", loudest(&patch) > 1000u);
         if (style == STYLE_BOW) {               /* a bowed string; TONE is its reverb, GRIT its feedback, each from none to all */
             check("BOW starts with the string", patch.block[0].kind == DRONE_STRING);

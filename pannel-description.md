@@ -348,10 +348,11 @@ KNOB4 the TIME, 0.36 to 6.14 ms: 4 frames a click (0.09 ms), 1 frame with OCT- (
 the cable from the LFO to the level. The scope at the left shows 9.4 ms of the sound that comes down the chain (white) and
 of the sound the cable brings back (green), ten times a second.
 
-The FX block (V0.16) is the reverb in the chain. There is one reverb: the first FX block of the first patch that has
-one gets it, another FX block lets the sound through (its name shows NO REVERB). While a patch has an FX block, the SEND of
-every voice goes into the delay only and the REVERB page shows IN OP1 (or 2, 3), with its own three values dim. An LFO's
-cable can move the MIX.
+The FX block (V0.16) is a small reverb of the voice's own, in the chain: four short delay lines, one sound and not left
+and right. The first FX block of a patch has it, another FX block lets the sound through (its name shows NO REVERB).
+It does not touch the reverb at the end of the chain: that one is always the shared one, and the voices' sends always
+go into it. The voice's reverb starts from rest when its block is new or the voice stops. An LFO's cable can move the
+MIX.
 
 The LFO whose cables the knobs turn is the one of the open LFO page, or of the LFO page that was open last (LFO 1 at
 power-on).

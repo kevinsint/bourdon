@@ -1135,20 +1135,27 @@ int main(void)
     c.voice[0].on = 1;
     render(&c, SECOND / 4);
     check("the voice off and on again: nothing of the old tail", silent(SECOND / 4));
-    c = plain();                              /* another voice's send while a patch has the reverb */
+    /* ---- the FX block's reverb is the voice's own: the end of the chain's is always the shared one ---- */
+    c = plain();                              /* another voice's send while a patch has an FX block */
     c.voice[0].block[3] = (drone_block_controls_t){ .type = DRONE_BLOCK_FX, .param = { 64, 64, 64 } };
     c.voice[2] = plain().voice[0];
-    c.voice[2].on = 1;
     c.voice[2].send = c.voice[2].send_reverb = 127;
     c.voice[2].param[DRONE_LEVEL] = 0;
     c.reverb[DRONE_REVERB_RETURN] = 127;
     c.reverb[DRONE_REVERB_DECAY] = 64;
-    drone_init(&engine);
-    render(&c, SECOND);
-    check("a patch has an FX block: the other voices' sends go nowhere", silent(SECOND));
-    c.voice[0].block[3].type = DRONE_BLOCK_NONE;
-    render(&c, SECOND);
-    check("the block taken away: the reverb is the shared one again", peak(SECOND) > 100000);
+    c.voice[0].on = 1;
+    for (p = 0; p < 2; p++) {                   /* a voice with an FX block, then the same with the block away: a burst in the other's send */
+        c.voice[0].block[3].type = p ? DRONE_BLOCK_NONE : DRONE_BLOCK_FX;
+        drone_init(&engine);
+        c.voice[2].on = 1;
+        render_from(&c, 0, BURST);
+        c.voice[2].on = 0;
+        render_from(&c, BURST, SECOND - BURST);
+        if (!p)
+            memcpy(kept, side, sizeof kept);
+    }
+    check("a patch has an FX block: the other voice's send sounds in the end reverb, after it stops", peak_in(kept, 2 * BURST, SECOND / 4) > 100000);
+    check("and the end reverb's stereo is as without the FX voice, to the bit", !memcmp(kept, side, sizeof kept));
     c.voice[0].block[3].type = DRONE_BLOCK_FX;
     c.voice[0].block[4] = c.voice[0].block[3];              /* two FX blocks, and a second patch with one */
     c.voice[1] = c.voice[0];
@@ -1157,6 +1164,150 @@ int main(void)
     drone_init(&engine);
     render(&c, SECOND);
     check("more FX blocks than the one reverb: the first one has it, the sound goes through the others", range_ok && peak(SECOND) > 1000000);
+
+    /* the small reverb in a chain: oscillator, filter, level, FX; VCA at 0 closes the input and leaves the tail */
+    c = plain();
+    c.voice[0].on = 1;
+    c.voice[0].block[3] = block_of(DRONE_BLOCK_FX, 0, 127, 0, 127);
+    drone_init(&engine);
+    render(&c, SECOND);
+    x = peak_in(mono, SECOND / 2, SECOND / 2);                      /* the steady level */
+    c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
+    for (p = 0; p < 2; p++) {                   /* DECAY 0, then 100: the tail 1 s after the input stopped */
+        c.voice[0].block[3].param[DRONE_FX_DECAY] = p ? 100 : 0;
+        c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 127;
+        drone_init(&engine);
+        render(&c, SECOND);
+        c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
+        render(&c, SECOND);
+        render(&c, SECOND / 4);
+        tail[p] = peak(SECOND / 4);
+    }
+    check("the FX block's tail 1 s after the input: DECAY 0 under 1 % of the steady level", tail[0] < x / 100.0);
+    check("and DECAY 100 above 1 %", tail[1] > x / 100.0);
+    {
+        double rough[2];                        /* a low TONE leaves fewer highs in the tail: the first difference's share of the tail's energy */
+        for (p = 0; p < 2; p++) {
+            double flat = 0, diff = 0;
+            c.voice[0].block[3].param[DRONE_FX_DECAY] = 100;
+            c.voice[0].block[3].param[DRONE_FX_TONE] = p ? 127 : 0;
+            c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 127;
+            drone_init(&engine);
+            render(&c, SECOND / 4);
+            c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
+            render(&c, SECOND / 4);
+            render(&c, SECOND / 2);
+            for (i = 1; i < SECOND / 2; i++) {
+                flat += (double)mono[i] * mono[i];
+                diff += (double)(mono[i] - mono[i - 1]) * (mono[i] - mono[i - 1]);
+            }
+            rough[p] = diff / flat;
+        }
+        check("TONE low: less of the highs in the FX block's tail than TONE high", rough[0] < rough[1] / 2.0);
+    }
+    for (p = 0; p < 2; p++) {                   /* never grows: loud for 5 s at the longest decay, with the feedback from the FX block to the first one too */
+        c = plain();
+        c.voice[0].on = 1;
+        c.voice[0].block[3] = block_of(DRONE_BLOCK_FX, 0, 127, 127, 127);
+        RESONANCE(c, 0) = 127;
+        if (p) {
+            c.voice[0].fb[DRONE_FB_FROM] = 3;
+            c.voice[0].fb[DRONE_FB_TO] = 0;
+            c.voice[0].fb[DRONE_FB_LEVEL] = 127;
+        }
+        range_ok = 1;
+        drone_init(&engine);
+        for (i = 0; i < 5; i++)
+            render(&c, SECOND);
+        check(p ? "a loud input for 5 s at the longest decay, in the feedback loop: every sample in range"
+                : "a loud input for 5 s at the longest decay: every sample in range", range_ok);
+        c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
+        c.voice[0].fb[DRONE_FB_LEVEL] = 0;
+        render(&c, SECOND);
+        x = peak(SECOND);
+        for (i = 0; i < 20; i++)
+            render(&c, SECOND);
+        check("and the tail only falls", peak(SECOND) < x);
+    }
+    range_ok = 1;
+    {                                           /* the function alone: far above a full sample at the longest decay, every line write saturated */
+        static drone_fx_t reverb_a, reverb_b;
+        static int32_t noise[5000], wet_a[5000], wet_b[5000];
+        uint32_t seed = 12345u, at, size;
+        int32_t most = 0;
+        const uint32_t pieces[4] = { 1, 7, 32, 256 };
+        drone_fx_rest(&reverb_a, 0);
+        for (i = 0; i < 5000; i++) {
+            seed = seed * 1664525u + 1013904223u;
+            noise[i] = (int32_t)(seed >> 14) - 131072;
+        }
+        for (i = 0; i < 100; i++)
+            for (at = 0; at < 5000; at += 250) {
+                drone_fx_reverb(&reverb_a, 127, 127, noise + at, wet_a + at, 250);
+                for (p = 0; p < 250; p++)
+                    most = wet_a[at + p] > most ? wet_a[at + p] : -wet_a[at + p] > most ? -wet_a[at + p] : most;
+            }
+        check("the reverb alone, far above a full sample in, 500000 frames: out within four full samples", most <= 4 * 32767);
+        for (size = 0; size < 4; size++) {      /* the same sound in pieces of 1, 7, 32 and 256 frames: the same out and the same state */
+            drone_fx_rest(&reverb_a, 0);
+            drone_fx_rest(&reverb_b, 0);
+            for (at = 0; at < 5000; at += pieces[size])
+                drone_fx_reverb(&reverb_a, 77, 90, noise + at, wet_a + at, 5000 - at < pieces[size] ? 5000 - at : pieces[size]);
+            drone_fx_reverb(&reverb_b, 77, 90, noise, wet_b, 5000);
+            check("the reverb in pieces gives what it gives whole, to the bit",
+                  !memcmp(wet_a, wet_b, sizeof wet_a) && !memcmp(&reverb_a, &reverb_b, sizeof reverb_a));
+        }
+    }
+    /* two voices with an FX block: the one with no oscillator has no sound to put in its reverb, and adds nothing, so it did
+     * not hear the one that plays */
+    for (p = 0; p < 2; p++) {                   /* voice 0 or voice 1 plays the burst; the other has an FX block and nothing to play */
+        uint32_t other_on;
+        for (other_on = 0; other_on < 2; other_on++) {
+            c = plain();
+            c.voice[0].block[3] = block_of(DRONE_BLOCK_FX, 0, 127, 64, 127);
+            c.voice[1] = c.voice[0];
+            c.voice[1u - p].block[OSC].type = DRONE_BLOCK_NONE;
+            c.voice[1u - p].on = (uint8_t)other_on;
+            drone_init(&engine);
+            c.voice[p].on = 1;
+            render_from(&c, 0, BURST);
+            c.voice[p].block[AMP].param[DRONE_VCA_LEVEL] = 0;       /* the input closes, the voice stays: its reverb has the tail */
+            render_from(&c, BURST, SECOND / 2 - BURST);
+            if (!other_on)
+                memcpy(kept, mono, SECOND / 2 * sizeof kept[0]);
+        }
+        check("two voices with an FX block: the other one's reverb adds nothing to this one's tail",
+              !memcmp(kept, mono, SECOND / 2 * sizeof kept[0]) && peak_in(mono, 2 * BURST, SECOND / 8) > 1000);
+    }
+    /* a second FX block in one chain changes nothing; an FX block taken away and put back starts from rest */
+    c = plain();
+    c.voice[0].on = 1;
+    c.voice[0].block[3] = block_of(DRONE_BLOCK_FX, 0, 100, 64, 100);
+    drone_init(&engine);
+    render(&c, SECOND / 2);
+    memcpy(kept, mono, SECOND / 2 * sizeof kept[0]);
+    c.voice[0].block[4] = block_of(DRONE_BLOCK_FX, 0, 127, 127, 0);
+    drone_init(&engine);
+    render(&c, SECOND / 2);
+    check("a second FX block in a chain: the sound goes through it as it is, to the bit", !memcmp(kept, mono, SECOND / 2 * sizeof kept[0]));
+    c.voice[0].block[4].type = DRONE_BLOCK_NONE;
+    c.voice[0].block[3].type = DRONE_BLOCK_NONE;
+    drone_init(&engine);                        /* the block is new at 0.2 s, ... */
+    render_from(&c, 0, 40 * DRONE_BLOCK_FRAMES);
+    c.voice[0].block[3].type = DRONE_BLOCK_FX;
+    render_from(&c, 40 * DRONE_BLOCK_FRAMES, 40 * DRONE_BLOCK_FRAMES);
+    memcpy(kept, mono, 80 * DRONE_BLOCK_FRAMES * sizeof kept[0]);
+    c.voice[0].block[3].type = DRONE_BLOCK_NONE;
+    drone_init(&engine);                        /* ... and here it comes, goes, and comes again at 0.2 s with a tail built in between */
+    render_from(&c, 0, 10 * DRONE_BLOCK_FRAMES);
+    c.voice[0].block[3].type = DRONE_BLOCK_FX;
+    render_from(&c, 10 * DRONE_BLOCK_FRAMES, 20 * DRONE_BLOCK_FRAMES);
+    c.voice[0].block[3].type = DRONE_BLOCK_NONE;
+    render_from(&c, 30 * DRONE_BLOCK_FRAMES, 10 * DRONE_BLOCK_FRAMES);
+    c.voice[0].block[3].type = DRONE_BLOCK_FX;
+    render_from(&c, 40 * DRONE_BLOCK_FRAMES, 40 * DRONE_BLOCK_FRAMES);
+    check("an FX block taken away and put back starts from rest: the same samples as a block that is new",
+          !memcmp(kept + 40 * DRONE_BLOCK_FRAMES, mono + 40 * DRONE_BLOCK_FRAMES, 40 * DRONE_BLOCK_FRAMES * sizeof kept[0]));
     stereo_same = 1;
 
     drone_init(&engine);
@@ -1267,7 +1418,7 @@ int main(void)
     hash = heard(&c, 100, DRONE_BLOCK_FRAMES, hash);
     check_pinned("feedback", hash, 0xC5CDCA99u);
 
-    c = three_on();                             /* an FX block has the reverb; a second one and another voice's send */
+    c = three_on();                             /* an FX block has its own reverb; a second one and another voice's send */
     c.voice[0].block[0] = block_of(DRONE_BLOCK_VCO, DRONE_SAW, 50, 64, 0);
     c.voice[0].block[1] = block_of(DRONE_BLOCK_VCF, DRONE_MS20, 90, 40, 0);
     c.voice[0].block[2] = block_of(DRONE_BLOCK_FX, 0, 80, 100, 90);
@@ -1282,11 +1433,11 @@ int main(void)
     c.voice[2].send = c.voice[2].send_reverb = 127;
     drone_init(&engine);
     hash = heard(&c, 100, DRONE_BLOCK_FRAMES, 2166136261u);
-    c.voice[0].on = 0;                          /* the voice with the reverb silent: the reverb is cleared */
+    c.voice[0].on = 0;                          /* the voice with the FX block silent: its reverb is cleared */
     hash = heard(&c, 120, DRONE_BLOCK_FRAMES, hash);
     c.voice[0].on = 1;
     hash = heard(&c, 60, DRONE_BLOCK_FRAMES, hash);
-    check_pinned("an FX block", hash, 0xF8AEE13Du);
+    check_pinned("an FX block", hash, 0x71EC77FEu);
 
     c = three_on();                             /* the LFOs' cables: to a block's value, to OUT, to the LFOs */
     c.voice[0].block[0] = block_of(DRONE_BLOCK_VCO, DRONE_SAW, 45, 64, 0);
@@ -1387,11 +1538,11 @@ int main(void)
     burst_then(&c, SECOND);
     check("the echoes go into the reverb", peak_in(side, (uint32_t)x, BURST) > 100000 && peak_in(side, (uint32_t)x, BURST) > 10 * kept[0]);
 
-    c.delay[DRONE_DELAY_TIME] = 128;            /* a patch has the reverb: the sends still go into the delay */
+    c.delay[DRONE_DELAY_TIME] = 128;            /* a patch has an FX block: the sends still go into the delay */
     c.voice[0].block[3] = (drone_block_controls_t){ .type = DRONE_BLOCK_FX, .param = { 0, 64, 64 } };
     x = (int32_t)drone_delay_length(128);
     burst_then(&c, SECOND);
-    check("a patch has the reverb: the delay still gets the sends", peak_in(mono, (uint32_t)x, BURST) > 100000);
+    check("a patch has an FX block: the delay still gets the sends", peak_in(mono, (uint32_t)x, BURST) > 100000);
     c.voice[0].block[3].type = DRONE_BLOCK_NONE;
 
     c.delay[DRONE_DELAY_REPEATS] = 127;         /* repeats at the top: the echoes go on, and stay in the range */

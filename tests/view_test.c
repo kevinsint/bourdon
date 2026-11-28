@@ -206,7 +206,6 @@ static view_model_t plain(void)
         m.comp[i] = drone_comp_spec[i].start;
     for (i = 0; i < DRONE_DJ_NKNOB; i++)
         m.dj[i] = drone_dj_knob_spec[i].start;
-    m.reverb_holder = DRONE_VOICES;
     m.fx_place = DRONE_SLOTS;
     m.load_percent = 31;
     return m;
@@ -458,15 +457,11 @@ int main(int argc, char **argv)
     m.reverb[DRONE_REVERB_DECAY] = 127;
     view_show(&m);
     check("a longer decay: a longer tail", (uint32_t)picture_ink() > i + i / 2);
-    m.reverb_holder = 0;
+    m.fx_place = 0;
     view_show(&m);
-    check("a patch has the reverb: the page says which voice, and its own values are dim",
-          pixels_of(VIEW_AMBER, 128, 80, 104, 14) > 60 && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 50) == 0 && pixels_of(VIEW_GREY, 128, 104 + 18, 104, 50) == 0
-          && pixels_of(VIEW_GREY, 128, 104, 104, 14) == 0 && pixels_of(VIEW_WHITE, 128, 104, 104, 14) == 0);   /* no send there: it is the mixer's */
-    save(directory, "27_eoc_reverb_in_a_patch");
-    m.reverb_holder = DRONE_VOICES;
-    view_show(&m);
-    check("the shared reverb again", pixels_of(VIEW_AMBER, 128, 80, 104, 14) == 0 && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 14) > 50);
+    check("a patch has an FX block: the reverb's page is as ever, no voice's name and its values not dim",
+          pixels_of(VIEW_AMBER, 128, 80, 104, 14) == 0 && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 14) > 50);
+    m.fx_place = DRONE_SLOTS;
 
     m.page = PANEL_DELAY;
     m.touched = PANEL_ENC_VALUES;
@@ -813,7 +808,6 @@ int main(int argc, char **argv)
     m.block[3] = panel_block_new(DRONE_BLOCK_FX);
     m.place = 3;
     m.fx_place = 3;
-    m.reverb_holder = 0;
     view_show(&m);
     check("an FX block with the reverb: its tail in white, large below the row, and its three values",
           pixels_of(VIEW_WHITE, cell_x(3), 35, 28, 26) > 15 && pixels_of(VIEW_WHITE, 8, 102, 112, 62) > 100 && pixels_of(VIEW_GREY, 128, 140, 104, 14) > 40);
@@ -823,7 +817,6 @@ int main(int argc, char **argv)
     view_show(&m);
     check("a longer decay: a longer tail", (uint32_t)pixels_of(VIEW_WHITE, 8, 102, 112, 62) > i + i / 3);
     m.fx_place = DRONE_SLOTS;
-    m.reverb_holder = 1;
     view_show(&m);
     check("an FX block that does not have the reverb: its tail is dim", pixels_of(VIEW_WHITE, cell_x(3) + 3, 38, 22, 20) == 0);
     save(directory, "25_patch_fx_idle");
@@ -867,7 +860,6 @@ int main(int argc, char **argv)
         m.fb[(r >> 4) % DRONE_FB_NPARAM] = (uint8_t)(r >> 8);
         m.fb_amount[(r >> 6) % DRONE_LFOS] = (int8_t)(r >> 16 & 3u ? 0 : r >> 20);
         m.scope[r >> 3 & 1u][(r >> 5) % DRONE_SCOPE_POINTS] = (int8_t)(r >> 11);
-        m.reverb_holder = (uint8_t)((r >> 13) % 9u);
         m.fx_place = (uint8_t)((r >> 17) % 8u);
         m.bank_lfo = (uint8_t)(r >> 22 & 15u);
         m.amount_touched = (uint8_t)(r >> 25 & 7u);

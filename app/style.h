@@ -54,7 +54,7 @@ typedef struct {                        /* a knob to a value: at an end of the k
 } style_route_t;
 typedef struct {
     const char *name;
-    drone_voice_controls_t patch;       /* the first block is an oscillator; an FX block (BOW only) takes the one reverb from the end of the chain */
+    drone_voice_controls_t patch;       /* the first block is an oscillator; an FX block (BOW only) is a small reverb of the voice's own */
     style_route_t route[STYLE_ROUTES];
 } style_t;
 _Static_assert(STYLE_ROUTES == DRONE_BANK_ROUTES && STYLE_TO_FB == DRONE_SLOTS, "each route of a style is a route of the bank's cables");
@@ -114,8 +114,8 @@ static const style_t style_list[STYLE_NSTYLE] = {
         .lfo = { STYLE_LFO(96, DRONE_LFO_SQUARE, 64), STYLE_LFO(60, DRONE_LFO_SAW, 64) },
         .param = STYLE_FADE,
     }, { { PLAY_TONE, 1, DRONE_VCF_CUTOFF, 40 }, { PLAY_GRIT, 1, DRONE_VCF_RESONANCE, 60 } } },
-    /* a bowed string (the engine's physical model), a filter, the reverb; the out goes back into the string through
-     * a band-pass that an LFO moves, so SPEED is that filter's. TONE: the reverb, none to all; GRIT: the feedback,
+    /* a bowed string (the engine's physical model), a filter, a small reverb of its own; the out goes back into the string through
+     * a band-pass that an LFO moves, so SPEED is that filter's. TONE: that reverb, none to all; GRIT: the feedback,
      * none to twice what came (the loop sings) */
     [STYLE_BOW] = { "BOW", {
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_STRING, { 42, 64 } ),
