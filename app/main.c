@@ -7,7 +7,7 @@
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), three voices, OP1 to OP3, on the first three black keys:
  *   - a press of the voice's key selects it, on every page (in the mixer its channel too); the voices always run
- *   - in the mixer the white key at the left of each OP key mutes its channel, or not; at a start all are muted
+ *   - at a start all the voices are muted
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks slowly while its voice is muted
  *   - any button but OCT-, OCT+, SEL, the LFO key, FX, GLO, EDIT and SAVE mutes all the voices; the MASTER knob is the level
  *   - SAVE writes all the values the player sets into the flash, and a start reads them back (store.h); EDIT makes
@@ -207,7 +207,6 @@ static drone_bank_view_t bank_now, bank_shown;  /* the bank as the engine gave i
                                                  * takes it ten times a second */
 static uint32_t bank_shown_at;                  /* ms */
 static uint8_t dj_knob[DRONE_DJ_NKNOB];         /* the DJ filter's knobs (drone_dj_knob_spec); drone_dj_of_knobs puts them into the engine's controls */
-static int32_t dj_side;                         /* the side FILTER is on, or was on last (panel_dj_side): with OCT- held it stays there */
 static uint32_t dj_turned_ms;                   /* FILTER's last click; 0: none since the start. It leaves its middle after a rest */
 static uint32_t bent_at, cut_at;                /* ms: the engine's mix_bent and out_cut seen last; 0: not since the start */
 #define MIX_LIGHT_MS 300u                       /* the mixer's SAT and CLIP lights stay on this long after it */
@@ -573,7 +572,6 @@ static void values_move(store_values_t *values, int give)
     }
     drone_controls.tempo = values->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : values->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : values->tempo;
     drone_dj_of_knobs(dj_knob, drone_controls.dj_cut, drone_controls.dj_res);
-    dj_side = panel_dj_side(dj_knob[DRONE_DJ_KNOB_FILTER], 0);
     for (v = 0; v < DRONE_VOICES; v++) {
         play_voice[v].style_push = 0;           /* what the bank added then: bank_take has what it adds now */
         play_apply(v);
@@ -641,9 +639,8 @@ static void controls_show(uint32_t now_ms)
     volatile drone_voice_controls_t *voice;
     view_model_t model = { 0 };
     int turned = 0;                                             /* an encoder has clicks */
-    /* in the end of the chain (all its modules) a mute key changes its channel's mute; on every page an OP key with OCT-
-     * held changes its voice's; any other button mutes all the voices */
-    uint32_t muted = mixer_muted ^ (panel_in_eoc(&panel) ? panel_mutes_of_keys(notes_pressed) : 0u) ^ panel_op_mutes(notes_pressed, (int)snap);
+    /* on every page an OP key with OCT- held changes its voice's mute; any button with no use mutes all the voices */
+    uint32_t muted = mixer_muted ^ panel_op_mutes(notes_pressed, (int)snap);
     if (pressed & ~(1u << FM1_BTN_OCT_DOWN | 1u << FM1_BTN_OCT_UP | 1u << BTN_SEL | 1u << BTN_LFO | 1u << BTN_GLO | 1u << BTN_FX
                     | 1u << BTN_EDIT | 1u << BTN_HOME | 1u << BTN_SAVE))
         muted = (1u << DRONE_VOICES) - 1u;
@@ -746,16 +743,14 @@ static void controls_show(uint32_t now_ms)
         uint32_t n = i - PANEL_ENC_VALUES;
         int32_t clicks = fm1_enc_take(i);
         if (spec && clicks && panel.page == PANEL_FILTER) {
-            /* FILTER: its clicks as they are, to its limits, with a rest in its middle; with OCT- held past the limits, on
-             * its side of the middle. A resonance: as any knob */
+            /* FILTER: its clicks as they are, to its limits, with a rest in its middle; with OCT- held it is free, past the
+             * limits and through the middle. A resonance: as any knob */
             if (n == DRONE_DJ_KNOB_FILTER) {
-                dj_knob[n] = (uint8_t)panel_dj_filter_turned(dj_knob[n], clicks, (int)snap, dj_side,
-                                                             dj_turned_ms ? now_ms - dj_turned_ms : PANEL_DJ_REST_MS);
+                dj_knob[n] = (uint8_t)panel_dj_filter_turned(dj_knob[n], clicks, (int)snap, dj_turned_ms ? now_ms - dj_turned_ms : PANEL_DJ_REST_MS);
                 dj_turned_ms = now_ms ? now_ms : 1u;
             } else {
                 dj_knob[n] = knob_turned(i, spec, dj_knob[n], clicks, (int)snap);
             }
-            dj_side = panel_dj_side(dj_knob[DRONE_DJ_KNOB_FILTER], dj_side);
             drone_dj_of_knobs(dj_knob, drone_controls.dj_cut, drone_controls.dj_res);
             touched[panel.page] = (uint8_t)i;
         } else if (spec && clicks) {
@@ -837,8 +832,6 @@ static void controls_show(uint32_t now_ms)
         keys_on |= panel_layer_lights(PANEL_BANK_NSET, panel.bank_set, now_ms);
     if (panel.page == PANEL_PLAY)
         keys_on |= panel_layer_lights(PANEL_PLAY_LAYERS, panel.play_layer, now_ms);
-    if (panel_in_eoc(&panel))                   /* the mute keys, in all the end of the chain: lit; a muted voice's goes black every 2 s */
-        keys_on |= panel_mute_lights(mixer_muted, now_ms);
     for (i = 0; i < NBUTTON; i++)
         if ((buttons ^ lit.buttons) >> i & 1u)
             fm1_led_key(i, buttons >> i & 1u);                  /* felucca-bsp's ids: buttons 0..13, then the notes */

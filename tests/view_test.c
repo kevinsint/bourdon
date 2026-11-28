@@ -1359,13 +1359,13 @@ int main(int argc, char **argv)
     check("below the chain six strips: the three voices' in a dim frame, OP4 to OP6's empty and fainter; nothing amber",
           pixels_of(VIEW_DIM, 8, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 84, 76, 34, 1) == 34 && pixels_of(VIEW_FAINT, 122, 76, 34, 1) == 34
           && pixels_of(VIEW_FAINT, 198, 76, 34, 1) == 34 && pixels_of(VIEW_WHITE, 122, 76, 110, 86) == 0 && pixels_of(VIEW_AMBER, 0, 74, 240, 166) == 0);
-    check("at the bottom, as the keys: the OP boxes 1 to 3 white, 4 to 6 empty; under them the mute boxes, OP2's all red (muted)",
+    check("at the bottom, as the keys: the OP boxes 1 and 3 white, OP2's red (muted), 4 to 6 empty; no mute boxes under them",
           pixels_of(VIEW_WHITE, 8, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 84, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 122, 195, 110, 16) == 0
-          && pixels_of(VIEW_RED, 46, 215, 34, 14) == 34 * 14 && pixels_of(VIEW_RED, 8, 215, 34, 14) == 0 && pixels_of(VIEW_RED, 84, 215, 34, 14) == 0
-          && pixels_of(VIEW_DIM, 8, 215, 34, 1) == 34 && pixels_of(VIEW_BLACK, 122, 215, 110, 14) == 110 * 14);
+          && pixels_of(VIEW_RED, 46, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 46, 195, 34, 16) == 0 && pixels_of(VIEW_RED, 8, 195, 34, 16) == 0
+          && pixels_of(VIEW_BLACK, 0, 212, 240, 18) == 240 * 18);
     check("a muted voice's strip has its marks in red; the others' in white", pixels_of(VIEW_RED, 46, 76, 34, 86) > 60
           && pixels_of(VIEW_RED, 8, 76, 34, 86) == 0 && pixels_of(VIEW_WHITE, 8, 76, 34, 86) > 60);
-    check("no voices' boxes of the other pages under the mute boxes", pixels_of(VIEW_BLACK, 0, 230, 240, 8) == 240 * 8);
+    check("no voices' boxes of the other pages under them", pixels_of(VIEW_BLACK, 0, 230, 240, 8) == 240 * 8);
     check("no channel selected: the three levels in the row below the strips", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
           && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) == 0);
     save(directory, "10_mixer");
@@ -1390,9 +1390,10 @@ int main(int argc, char **argv)
     m.post[1] = 1;
     m.mixer[1][MIXER_SEND_DELAY] = 127;
     view_show(&m);
-    check("a channel selected: its strip and its OP box have the amber frame, the others not",
+    check("a channel selected: its strip and its OP box have the amber frame, the others not; it is muted: its number is red in the box",
           pixels_of(VIEW_AMBER, 46, 76, 34, 2) == 34 * 2 && pixels_of(VIEW_AMBER, 8, 76, 34, 86) == 0 && pixels_of(VIEW_AMBER, 84, 76, 34, 86) == 0
-          && pixels_of(VIEW_AMBER, 46, 195, 34, 2) == 34 * 2 && pixels_of(VIEW_AMBER, 8, 195, 34, 16) == 0 && as_if_drawn_again(&m));
+          && pixels_of(VIEW_AMBER, 46, 195, 34, 1) == 34 && pixels_of(VIEW_AMBER, 46, 195, 2, 16) == 2 * 16 && pixels_of(VIEW_RED, 50, 196, 26, 14) > 20
+          && pixels_of(VIEW_AMBER, 8, 195, 34, 16) == 0 && as_if_drawn_again(&m));
     check("its four values in the row below: LEVEL, PAN, SEND 1, SEND 2", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
           && pixels_of(VIEW_WHITE, 66, 177, 56, 14) > 20 && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30);
     check("the top line says MIX, which channel, and that its sends are taken after the level", pixels_of(VIEW_GREY, 88, 4, 144, 18) > 120);
@@ -1400,8 +1401,8 @@ int main(int argc, char **argv)
     m.voices_heard |= 1u << 1;
     watch();
     view_show(&m);
-    check("OP2 heard again: its mute box and its strip lose their red; the strips and the keys' boxes only are drawn",
-          pixels_of(VIEW_RED, 46, 76, 34, 154) == 0 && pixels_of(VIEW_DIM, 46, 215, 34, 1) == 34 && top_drawn >= 76 && as_if_drawn_again(&m));
+    check("OP2 heard again: its box and its strip lose their red; the strips and the keys' boxes only are drawn",
+          pixels_of(VIEW_RED, 46, 76, 34, 154) == 0 && top_drawn >= 76 && as_if_drawn_again(&m));
     m.voices_heard &= (uint8_t)~(1u << 1);
     view_show(&m);
     m.page = PANEL_DELAY;

@@ -71,37 +71,29 @@ int main(void)
           && panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 2) == &drone_dj_knob_spec[DRONE_DJ_KNOB_HIGH_RES]
           && !panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 3) && !panel_eoc_spec(PANEL_FILTER, PANEL_ENC_KIND));
     check("FILTER: four steps a click, however fast it turns: 12 clicks, about half a turn, from the middle to near a limit, the 13th to it",
-          PANEL_DJ_CLICK == 4 && panel_dj_filter_turned(20, 2, 0, -1, 0) == 28 && panel_dj_filter_turned(100, -3, 0, 1, 9999) == 88
-          && panel_dj_filter_turned(64, -12, 0, 0, 9999) == 16 && panel_dj_filter_turned(16, -1, 0, -1, 0) == DRONE_DJ_LOW_LIMIT
-          && panel_dj_filter_turned(64, 12, 0, 0, 9999) == 112 && panel_dj_filter_turned(112, 1, 0, 1, 0) == DRONE_DJ_HIGH_LIMIT);
+          PANEL_DJ_CLICK == 4 && panel_dj_filter_turned(20, 2, 0, 0) == 28 && panel_dj_filter_turned(100, -3, 0, 9999) == 88
+          && panel_dj_filter_turned(64, -12, 0, 9999) == 16 && panel_dj_filter_turned(16, -1, 0, 0) == DRONE_DJ_LOW_LIMIT
+          && panel_dj_filter_turned(64, 12, 0, 9999) == 112 && panel_dj_filter_turned(112, 1, 0, 0) == DRONE_DJ_HIGH_LIMIT);
     check("it always stops in its middle: a turn that gets there or goes over it ends there, from each side",
-          panel_dj_filter_turned(60, 2, 0, -1, 0) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(70, -9, 0, 1, 9999) == DRONE_DJ_MIDDLE
-          && panel_dj_filter_turned(60, 1, 0, -1, 0) == DRONE_DJ_MIDDLE);
+          panel_dj_filter_turned(60, 2, 0, 0) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(70, -9, 0, 9999) == DRONE_DJ_MIDDLE
+          && panel_dj_filter_turned(60, 1, 0, 0) == DRONE_DJ_MIDDLE);
     check("in the middle it stays while the knob still moves: a click less than half a second after the one before does nothing",
-          PANEL_DJ_REST_MS == 500u && panel_dj_filter_turned(64, 1, 0, -1, 0) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(64, -3, 0, 1, 499) == DRONE_DJ_MIDDLE
-          && panel_dj_filter_turned(64, 5, 1, 0, 100) == DRONE_DJ_MIDDLE);
-    check("after half a second with no click the next turn leaves it, either way", panel_dj_filter_turned(64, 1, 0, -1, 500) == 68
-          && panel_dj_filter_turned(64, -1, 0, 1, 500) == 60 && panel_dj_filter_turned(64, -2, 0, -1, 2000) == 56);
-    check("out of the middle a click moves it at once, with no rest", panel_dj_filter_turned(68, 1, 0, 1, 0) == 72 && panel_dj_filter_turned(60, -1, 0, -1, 10) == 56);
+          PANEL_DJ_REST_MS == 500u && panel_dj_filter_turned(64, 1, 0, 0) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(64, -3, 0, 499) == DRONE_DJ_MIDDLE);
+    check("after half a second with no click the next turn leaves it, either way", panel_dj_filter_turned(64, 1, 0, 500) == 68
+          && panel_dj_filter_turned(64, -1, 0, 500) == 60 && panel_dj_filter_turned(64, -2, 0, 2000) == 56);
+    check("out of the middle a click moves it at once, with no rest", panel_dj_filter_turned(68, 1, 0, 0) == 72 && panel_dj_filter_turned(60, -1, 0, 10) == 56);
     check("it stops at its limits: the low-pass at 100 Hz, the high-pass at 4 kHz",
-          DRONE_DJ_LOW_LIMIT == 15 && DRONE_DJ_HIGH_LIMIT == 113 && panel_dj_filter_turned(24, -3, 0, -1, 0) == 15 && panel_dj_filter_turned(15, -9, 0, -1, 0) == 15
-          && panel_dj_filter_turned(110, 1, 0, 1, 0) == 113 && panel_dj_filter_turned(113, 20, 0, 1, 0) == 113 && panel_dj_filter_turned(64, 100, 0, 0, 9999) == 113
-          && panel_dj_filter_turned(64, -100, 0, 0, 9999) == 15);
-    check("with OCT- held it goes past them, to its ends", panel_dj_filter_turned(15, -1, 1, -1, 0) == 11 && panel_dj_filter_turned(15, -1000000, 1, -1, 0) == 0
-          && panel_dj_filter_turned(113, 1, 1, 1, 0) == 117 && panel_dj_filter_turned(120, 9, 1, 1, 0) == 128);
-    check("past a limit with OCT- let go: it comes back, and goes no further out", panel_dj_filter_turned(5, -1, 0, -1, 0) == 5
-          && panel_dj_filter_turned(5, 1, 0, -1, 0) == 9 && panel_dj_filter_turned(5, 3, 0, -1, 0) == 17 && panel_dj_filter_turned(125, 1, 0, 1, 0) == 125
-          && panel_dj_filter_turned(125, -1, 0, 1, 0) == 121 && panel_dj_filter_turned(200, -1, 0, 1, 0) == 124);
-    check("with OCT- held it leaves the middle only back to the side it was on, after its rest; out of the middle it turns as far as it is turned there",
-          panel_dj_filter_turned(60, 2, 1, -1, 0) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(64, 1, 1, -1, 9999) == DRONE_DJ_MIDDLE
-          && panel_dj_filter_turned(64, 9, 1, -1, 9999) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(64, -1, 1, -1, 9999) == 60
-          && panel_dj_filter_turned(64, -1, 1, -1, 100) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(40, -2, 1, -1, 0) == 32
-          && panel_dj_filter_turned(30, 3, 1, -1, 0) == 42 && panel_dj_filter_turned(70, -9, 1, 1, 0) == DRONE_DJ_MIDDLE
-          && panel_dj_filter_turned(64, -1, 1, 1, 9999) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(64, 2, 1, 1, 9999) == 72);
-    check("in the middle with no side yet (it has not left the middle): OCT- held, it goes either way",
-          panel_dj_filter_turned(64, 1, 1, 0, 9999) == 68 && panel_dj_filter_turned(64, -1, 1, 0, 9999) == 60);
-    check("the side the filter is on: the low-pass's below the middle, the high-pass's above it; in the middle, the one it had",
-          panel_dj_side(10, 1) == -1 && panel_dj_side(100, -1) == 1 && panel_dj_side(64, -1) == -1 && panel_dj_side(64, 1) == 1 && panel_dj_side(64, 0) == 0);
+          DRONE_DJ_LOW_LIMIT == 15 && DRONE_DJ_HIGH_LIMIT == 113 && panel_dj_filter_turned(24, -3, 0, 0) == 15 && panel_dj_filter_turned(15, -9, 0, 0) == 15
+          && panel_dj_filter_turned(110, 1, 0, 0) == 113 && panel_dj_filter_turned(113, 20, 0, 0) == 113 && panel_dj_filter_turned(64, 100, 0, 9999) == 113
+          && panel_dj_filter_turned(64, -100, 0, 9999) == 15);
+    check("past a limit with OCT- let go: it comes back, and goes no further out", panel_dj_filter_turned(5, -1, 0, 0) == 5
+          && panel_dj_filter_turned(5, 1, 0, 0) == 9 && panel_dj_filter_turned(5, 3, 0, 0) == 17 && panel_dj_filter_turned(125, 1, 0, 0) == 125
+          && panel_dj_filter_turned(125, -1, 0, 0) == 121 && panel_dj_filter_turned(200, -1, 0, 0) == 124);
+    check("with OCT- held it goes past the limits, to its ends", panel_dj_filter_turned(15, -1, 1, 0) == 11 && panel_dj_filter_turned(15, -1000000, 1, 0) == 0
+          && panel_dj_filter_turned(113, 1, 1, 0) == 117 && panel_dj_filter_turned(120, 9, 1, 0) == 128);
+    check("with OCT- held it does not lock in the middle: it goes through with no stop, and leaves it with no rest",
+          panel_dj_filter_turned(60, 2, 1, 0) == 68 && panel_dj_filter_turned(70, -9, 1, 0) == 34 && panel_dj_filter_turned(64, 1, 1, 0) == 68
+          && panel_dj_filter_turned(64, -1, 1, 10) == 60 && panel_dj_filter_turned(60, 1, 1, 0) == 64 && panel_dj_filter_turned(16, 30, 1, 0) == 128);
     check("no value on the other encoders, or on a patch's page",
           !panel_eoc_spec(PANEL_DELAY, 0) && !panel_eoc_spec(PANEL_COMP, PANEL_ENC_KIND) && !panel_eoc_spec(PANEL_REVERB, PANEL_ENC_MOVE)
           && !panel_eoc_spec(PANEL_VOICE, PANEL_ENC_VALUES) && !panel_eoc_spec(PANEL_FEEDBACK, PANEL_ENC_VALUES));
@@ -749,18 +741,7 @@ int main(void)
         check("an LFO is in use when any voice has an amount of it, on anything", panel_bank_used(voices) == (1u << 4 | 1u << 11));
     }
 
-    /* ---- the mutes: the white key at the left of each OP key ---- */
-    check("the mixer has six channels' keys: F, G, A, C, D, F, the white key at the left of OP1 to OP6",
-          PANEL_CHANNELS == 6u && panel_mute_key[0] == 0 && panel_mute_key[1] == 2 && panel_mute_key[2] == 4
-          && panel_mute_key[3] == 7 && panel_mute_key[4] == 9 && panel_mute_key[5] == 12);
-    check("a mute key pressed: its voice's bit; the keys of OP4 to OP6 (no voice yet) and the OP keys: none",
-          panel_mutes_of_keys(1u << 0) == 1u && panel_mutes_of_keys(1u << 4 | 1u << 2) == 6u
-          && panel_mutes_of_keys(1u << 7 | 1u << 9 | 1u << 12) == 0 && panel_mutes_of_keys(1u << 1 | 1u << 3 | 1u << 5) == 0);
-    check("their lights: each voice's mute key is lit; a muted one's goes black for 256 ms every 2 s",
-          panel_mute_lights(0, 0) == (1u << 0 | 1u << 2 | 1u << 4) && panel_mute_lights(0, 100) == (1u << 0 | 1u << 2 | 1u << 4)
-          && panel_mute_lights(2u, 100) == (1u << 0 | 1u << 4) && panel_mute_lights(2u, 300) == (1u << 0 | 1u << 2 | 1u << 4)
-          && panel_mute_lights(7u, 2047) == (1u << 0 | 1u << 2 | 1u << 4) && panel_mute_lights(7u, 2048 + 255) == 0
-          && panel_mute_lights(7u, 2048 + 256) == (1u << 0 | 1u << 2 | 1u << 4));
+    check("the mixer has six channels", PANEL_CHANNELS == 6u);
     /* ---- OCT- (the shift key) and an OP key: that voice's mute, on every page; the OP keys' lights ---- */
     check("the OP keys are the first three black keys", panel_op_key[0] == 1 && panel_op_key[1] == 3 && panel_op_key[2] == 5);
     check("an OP key pressed with OCT- held: its voice's mute changes; with no OCT-, or another key: none",

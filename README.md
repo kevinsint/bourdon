@@ -180,14 +180,13 @@ under MIX, an amber SAT while the voices together are so loud that their sum sat
 the output is cut at a full sample. On MIX with no channel, `KNOB1` to
 `KNOB3` are the three levels. On a channel, the knobs are its LEVEL, PAN, SEND 1 (to the delay) and SEND 2 (to the
 reverb; both in dB below the top), and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP4 to OP6 are kept for later
-voices. An OP key selects its channel. The white key at the left of each OP key (F, G, A) mutes its channel, or not:
-the channel and its two sends fade out in about 0.3 s, and the voice still runs, so its links still hear it. A mute key is lit;
-a muted voice's goes black for a moment every 2 s; on the screen, a muted channel's box under its number is red. At power-on all three are
-muted. The mute keys work in all the modules of the end of the chain, not only in the mixer. On every page, an OP key with `OCT-` held mutes its voice, or not, and selects nothing. An OP key's light is always on; it blinks slowly (a second on, a second off) while its voice is muted. Any button with no use mutes all three. On an effect, the four right knobs are its values. The delay
+voices. An OP key selects its channel. An OP key with `OCT-` held mutes its voice, or not, on every page; it then selects nothing. This is the one way to mute a voice.
+The channel and its two sends fade out in about 0.3 s, and the voice still runs, so its links still hear it. An OP key's light is always on; it blinks slowly (a second on, a second off) while its voice is muted. On the screen, a muted channel's OP box and its strip's marks are red. At power-on all three are
+muted. Any button with no use mutes all three. On an effect, the four right knobs are its values. The delay
 is silent until you turn its LVL up. The DJ filter (FILT) is on all the sound, in stereo, before the compressor: a
 low-pass and a high-pass of 24 dB an octave on one knob. `KNOB1` in its middle (OFF, at power-on) is no filter; turned
 left it is the low-pass (LP), down to 100 Hz; turned right it is the high-pass (HP), up to 4 kHz. With `OCT-` held it
-goes past these limits, to 20 Hz and 20 kHz, and it never goes over the middle. About half a turn goes from OFF to a
+is free: it goes past these limits, to 20 Hz and 20 kHz, and through the middle with no stop. About half a turn goes from OFF to a
 limit; every click is the same step, however fast you turn, and the filter glides to it, so a sweep is smooth. The
 knob always stops in the middle: stop turning for half a second, then turn again to go on. `KNOB2` is the resonance of the low-pass and `KNOB3` the resonance of the high-pass:
 a wide peak at the cut. The screen shows what a knob sets, not its place: the cut in Hz, the peak in dB.

@@ -2345,14 +2345,13 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
  * its two sends as two thin bars, and PRE or POST for where its sends are taken. OP4 to OP6 have no voice yet: an
  * empty dim strip. The selected channel's strip has the amber frame; a muted one's marks are red. Below the strips, a
  * row for the four right encoders: the selected channel's four values, or the three voices' levels. At the bottom,
- * as the keys are: a box for each OP key, and under it a box for its mute key, all red while it is muted. */
+ * as the keys are: a box for each OP key, red while its voice is muted. */
 #define VIEW_STRIP_Y 76u
 #define VIEW_STRIP_H 86u
 #define VIEW_STRIP_X(c) (8u + (c) * 38u)
 #define VIEW_STRIP_W 34u
 #define VIEW_MIXER_ROW_Y 166u
 #define VIEW_MIXER_OP_Y 195u
-#define VIEW_MIXER_MUTE_Y 215u                  /* it ends at 229: the voices' boxes of the other pages draw over it */
 
 static void view_pan_text(char *to, uint32_t pan)       /* "L 64" .. "0" .. "R 64" */
 {
@@ -2389,19 +2388,16 @@ static void view_strip(const view_model_t *m, uint32_t c)
     }
 }
 
-static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes, and under them the mute keys' */
+static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes: white, a muted voice's red, the selected one's in the amber frame */
 {
     uint32_t c;
     for (c = 0; c < PANEL_CHANNELS; c++) {
         uint32_t x = VIEW_STRIP_X(c), voice = c < DRONE_VOICES, on = m->channel == c + 1u, heard = m->voices_heard >> c & 1u;
         char digit[2] = { (char)('1' + c), 0 };
-        FONT_RECT(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, voice && !on ? VIEW_WHITE : VIEW_BLACK);
-        view_frame(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? 2 : 1, on ? VIEW_AMBER : voice ? VIEW_WHITE : VIEW_FAINT);
+        FONT_RECT(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, !voice || on ? VIEW_BLACK : heard ? VIEW_WHITE : VIEW_RED);
+        view_frame(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? 2 : 1, on ? VIEW_AMBER : !voice ? VIEW_FAINT : heard ? VIEW_WHITE : VIEW_RED);
         font_draw_text(x + (VIEW_STRIP_W - font_text_width(digit, 2)) / 2u, VIEW_MIXER_OP_Y + 1u, 2, digit,
-                       !voice ? VIEW_FAINT : on ? VIEW_AMBER : VIEW_BLACK);
-        FONT_RECT(x, VIEW_MIXER_MUTE_Y, VIEW_STRIP_W, 14, voice && !heard ? VIEW_RED : VIEW_BLACK);
-        if (voice && heard)
-            view_frame(x, VIEW_MIXER_MUTE_Y, VIEW_STRIP_W, 14, 1, VIEW_DIM);
+                       !voice ? VIEW_FAINT : !on ? VIEW_BLACK : heard ? VIEW_AMBER : VIEW_RED);
     }
 }
 

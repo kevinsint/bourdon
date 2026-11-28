@@ -247,26 +247,22 @@ static const param_spec_t *panel_eoc_spec(uint32_t page, uint32_t encoder)
  * cut is there: a turn that gets there or goes over it ends there, and it stays there until the knob has been still
  * for half a second (`rest_ms`: the time since its click before this one); the turn after that leaves. It stops at
  * its limits too, the low-pass at 100 Hz and the high-pass at 4 kHz (DRONE_DJ_LOW_LIMIT, DRONE_DJ_HIGH_LIMIT); from
- * past a limit it comes back, and goes no further out. With `hold` (OCT- held) it does not snap: it goes past the
- * limits, to 20 Hz and 20 kHz, and it leaves the middle only back to `side`, the side it is on or was on last
- * (panel_dj_side; 0: none yet, it goes either way) */
+ * past a limit it comes back, and goes no further out. With `hold` (OCT- held) it is free: it does not snap, it goes
+ * past the limits, to 20 Hz and 20 kHz, and through the middle with no stop */
 #define PANEL_DJ_CLICK 4
 #define PANEL_DJ_REST_MS 500u
-static int32_t panel_dj_side(uint32_t value, int32_t side)     /* -1: the low-pass's side; 1: the high-pass's; the middle: as it was */
-{
-    return value < DRONE_DJ_MIDDLE ? -1 : value > DRONE_DJ_MIDDLE ? 1 : side;
-}
-static uint32_t panel_dj_filter_turned(uint32_t value, int32_t clicks, int hold, int32_t side, uint32_t rest_ms)
+static uint32_t panel_dj_filter_turned(uint32_t value, int32_t clicks, int hold, uint32_t rest_ms)
 {
     int32_t from = (int32_t)(value > 2 * DRONE_DJ_MIDDLE ? 2 * DRONE_DJ_MIDDLE : value);
     int32_t low = hold ? 0 : from < DRONE_DJ_LOW_LIMIT ? from : DRONE_DJ_LOW_LIMIT;
     int32_t high = hold ? 2 * DRONE_DJ_MIDDLE : from > DRONE_DJ_HIGH_LIMIT ? from : DRONE_DJ_HIGH_LIMIT;
     int32_t to = from + drone_limited(clicks, 2 * DRONE_DJ_MIDDLE) * PANEL_DJ_CLICK;
+    to = to < low ? low : to > high ? high : to;
+    if (hold)
+        return (uint32_t)to;
     if (from == DRONE_DJ_MIDDLE && rest_ms < PANEL_DJ_REST_MS)
         return DRONE_DJ_MIDDLE;
-    to = to < low ? low : to > high ? high : to;
-    side = panel_dj_side((uint32_t)from, hold ? side : 0);
-    return (side < 0 && to > DRONE_DJ_MIDDLE) || (side > 0 && to < DRONE_DJ_MIDDLE) ? DRONE_DJ_MIDDLE : (uint32_t)to;
+    return (from < DRONE_DJ_MIDDLE && to > DRONE_DJ_MIDDLE) || (from > DRONE_DJ_MIDDLE && to < DRONE_DJ_MIDDLE) ? DRONE_DJ_MIDDLE : (uint32_t)to;
 }
 
 /* which of an LFO's parameters an encoder holds on a patch's LFO page, or -1: its wave, its speed and its depth,
@@ -383,30 +379,12 @@ static int32_t panel_layer_of_keys(uint32_t notes, uint32_t layers)    /* the la
             return (int32_t)l;
     return -1;
 }
-/* ---- the mutes ----
- * In the mixer, the white key at the left of each OP key mutes its channel, or not: F, G, A, C, D, F. The mixer has
- * six channels; OP4 to OP6 have no voice yet, so their keys do nothing. Each voice's key is lit; a muted one's goes
- * black for a moment every 2 s */
-#define PANEL_CHANNELS 6u
-static const uint8_t panel_mute_key[PANEL_CHANNELS] = { 0, 2, 4, 7, 9, 12 };
-static uint32_t panel_mutes_of_keys(uint32_t notes)     /* bit n: the mute key of voice n is pressed */
-{
-    uint32_t v, mutes = 0;
-    for (v = 0; v < DRONE_VOICES; v++)
-        mutes |= (notes >> panel_mute_key[v] & 1u) << v;
-    return mutes;
-}
-static uint32_t panel_mute_lights(uint32_t muted, uint32_t now_ms)     /* `muted`: bit n, voice n is muted */
-{
-    uint32_t v, lit = 0, black = (now_ms & 2047u) < 256u;   /* the first 256 ms of each 2048 */
-    for (v = 0; v < DRONE_VOICES; v++)
-        lit |= (uint32_t)!(black && muted >> v & 1u) << panel_mute_key[v];
-    return lit;
-}
+#define PANEL_CHANNELS 6u               /* the mixer's channels: OP4 to OP6 have no voice yet */
 /* ---- the OP keys ----
  * Each voice's key, as felucca-bsp numbers the 27 note keys from the left: 0 is F, so these are the first three black
  * keys, the ones the panel labels OP1 to OP3 (F sharp, G sharp, A sharp). A press selects its voice. With OCT- held
- * (the shift key) it changes the voice's mute, on every page, and selects nothing. Its light is always on; a muted
+ * (the shift key) it changes the voice's mute, on every page, and selects nothing: the one way to mute a voice (until
+ * V0.39 the white key at the left of each OP key did it in the end of the chain). Its light is always on; a muted
  * voice's blinks slowly: on for 1024 ms, off for 1024 ms */
 static const uint8_t panel_op_key[DRONE_VOICES] = { 1, 3, 5 };
 static uint32_t panel_op_mutes(uint32_t notes, int shift)      /* bit n: voice n's mute changes */
