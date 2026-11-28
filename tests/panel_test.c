@@ -750,11 +750,11 @@ int main(void)
     check("an OP key pressed alone selects its voice; with OCT- held it does not: -1",
           panel_op_selects(1u << 3, 0) == 1 && panel_op_selects(1u << 5, 0) == 2 && panel_op_selects(1u << 3, 1) == -1 && panel_op_selects(1u << 0, 0) == -1
           && panel_op_selects(1u << 1 | 1u << 5, 0) == 2);
-    check("the OP keys' lights: always on for a voice that is heard; a muted voice's blinks slowly, a second on and a second off",
-          panel_op_lights(0, 0) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(0, 1500) == (1u << 1 | 1u << 3 | 1u << 5)
-          && panel_op_lights(2u, 100) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(2u, 1023) == (1u << 1 | 1u << 3 | 1u << 5)
-          && panel_op_lights(2u, 1024) == (1u << 1 | 1u << 5) && panel_op_lights(2u, 2047) == (1u << 1 | 1u << 5)
-          && panel_op_lights(7u, 2048) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(7u, 2048 + 1024) == 0);
+    check("the OP keys' lights: always on for a voice that is heard; a muted voice's is on for 1.9 s, then off for 0.1 s",
+          panel_op_lights(0, 0) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(0, 1950) == (1u << 1 | 1u << 3 | 1u << 5)
+          && panel_op_lights(2u, 100) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(2u, 1899) == (1u << 1 | 1u << 3 | 1u << 5)
+          && panel_op_lights(2u, 1900) == (1u << 1 | 1u << 5) && panel_op_lights(2u, 1999) == (1u << 1 | 1u << 5)
+          && panel_op_lights(7u, 2000) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(7u, 2000 + 1950) == 0);
     check("the band's graph: from a band knob's turn to a second after it; never before one is turned",
           !panel_band_graph(0, 0) && !panel_band_graph(0, 500) && panel_band_graph(1, 1) && panel_band_graph(5000, 5999)
           && !panel_band_graph(5000, 6000) && panel_band_graph(0xFFFFFF00u, 100));

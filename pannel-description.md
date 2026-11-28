@@ -153,7 +153,7 @@ when a turn goes over the centre; the next turn leaves it.
 | Control | Alone | With OCT- held (snap) |
 |---|---|---|
 | SELECT (encoder 0) | the end of the chain's stops: MIX (no channel, at power-on), MIX OP1, MIX OP2, MIX OP3, then the delay, the reverb, the DJ filter, the compressor. A selected channel's voice is the selected voice; leaving the mixer keeps its channel | the same |
-| OP1, OP2, OP3 keys | as on the play page; the voice it selects is the selected channel too. Its light is always on, and blinks slowly (1024 ms on, 1024 ms off) while its voice is muted (`panel_op_lights` in `app/panel.h`) | on every page: the voice's mute, or not; it selects nothing (`panel_op_mutes`) |
+| OP1, OP2, OP3 keys | as on the play page; the voice it selects is the selected channel too. Its light is always on, and goes off for 0.1 s every 2 s (1.9 s on) while its voice is muted (`panel_op_lights` in `app/panel.h`) | on every page: the voice's mute, or not; it selects nothing (`panel_op_mutes`) |
 | KNOB1 to KNOB3, no channel selected | the levels of OP1, OP2, OP3 | each click to the next of the value's places |
 | KNOB4, no channel selected | none | none |
 | KNOB1 to KNOB4, a channel selected | its LEVEL, its PAN, its SEND 1, its SEND 2 | each click to the next of the value's places |
@@ -385,6 +385,9 @@ compressor is cut at a full sample (`out_cut`). Each stays 300 ms (`MIX_LIGHT_MS
 A value on the screen is what the knob sets, not the knob's place (Kevin's rule, 2026-11-27): the DJ filter's cut in Hz
 and its resonance's peak in dB; on play layer 3, LOW and HIGH in Hz and POSITION as the band, "180-3.5K"
 (`view_band_text` in `app/view.h`). It is the same on the other pages that have a key (V0.39): in dB for a linear gain (the sends, LVL, RET, OWN), a percent for what moves more than one thing (TONE, GRIT, LINK, a disruptor's amount for a voice, and the LFO's SLEW), RPT as what goes back in, the tone filters' cut in Hz (`LP`; the cell has no room for TONE and OPEN), SPEED as a factor, a disruptor's FOLD as a factor, DRIFT in semitones. The older patch pages still show places for some values.
+
+A new SHAPE on an LFO that runs does not click (V0.39): its height goes to the new shape's in 20 ms at the fastest
+(`DRONE_BANK_SOFT_FRAMES` in `app/drone.h`). A shape's own edges, a gate's, are still at once.
 
 The LFO page's picture (V0.39): a step is 56 pixels while it takes half a second or more, then 28, 14 and 7 pixels as
 the LFO gets twice as fast each time, so the wave goes left at 112 pixels a second at most (`view_bank_points` in

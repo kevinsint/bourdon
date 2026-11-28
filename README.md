@@ -181,7 +181,7 @@ the output is cut at a full sample. On MIX with no channel, `KNOB1` to
 `KNOB3` are the three levels. On a channel, the knobs are its LEVEL, PAN, SEND 1 (to the delay) and SEND 2 (to the
 reverb; both in dB below the top), and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP4 to OP6 are kept for later
 voices. An OP key selects its channel. An OP key with `OCT-` held mutes its voice, or not, on every page; it then selects nothing. This is the one way to mute a voice.
-The channel and its two sends fade out in about 0.3 s, and the voice still runs, so its links still hear it. An OP key's light is always on; it blinks slowly (a second on, a second off) while its voice is muted. On the screen, a muted channel's OP box and its strip's marks are red. At power-on all three are
+The channel and its two sends fade out in about 0.3 s, and the voice still runs, so its links still hear it. An OP key's light is always on; it goes off for a tenth of a second every 2 s while its voice is muted. On the screen, a muted channel's OP box and its strip's marks are red. At power-on all three are
 muted. Any button with no use mutes all three. On an effect, the four right knobs are its values. The delay
 is silent until you turn its LVL up. The DJ filter (FILT) is on all the sound, in stereo, before the compressor: a
 low-pass and a high-pass of 24 dB an octave on one knob. `KNOB1` in its middle (OFF, at power-on) is no filter; turned

@@ -2333,6 +2333,33 @@ int main(void)
         check("PHASE: a synced LFO's place against the clock, PHASE / 128 of a cycle on", ok);
         check("two synced LFOs at x3, one in loops of 7 beats: never apart", ok);
 
+        /* a new SHAPE while it runs: the height goes to the new shape's softly, in 20 ms; a shape's own edge is at once */
+        bank = banked();
+        bank.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_SINE;
+        bank.bank[0][DRONE_BANK_RATE] = 20;     /* slow: it stays near the start of its cycle, where the sine is all down */
+        bank.bank[1][DRONE_BANK_SHAPE] = DRONE_BANK_GATE;
+        bank.bank[1][DRONE_BANK_RATE] = 120;    /* a fast gate: its edges */
+        drone_init(&engine);
+        bank_calls(&bank, 3);
+        {
+            int32_t before = engine.bank.lfo[0].height, most = 0, edge = 0, was, target;
+            bank.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_GATE;   /* the gate is all up there: a full swing */
+            for (n = 0, ok = 1; n < 6u; n++) {
+                was = engine.bank.lfo[0].height;
+                bank_calls(&bank, 1);
+                most = abs(engine.bank.lfo[0].height - was) > most ? abs(engine.bank.lfo[0].height - was) : most;
+            }
+            target = engine.bank.lfo[0].height;
+            check("a new shape: no call moves the height more than 20 ms' part of a full swing (0.29 of it), and it is there in 6 calls",
+                  before < -30000 && target == 32767 && most <= 65534 * 256 / 882 && most > 8000);
+            for (n = 0; n < 200u; n++) {
+                was = engine.bank.lfo[1].height;
+                bank_calls(&bank, 1);
+                edge = abs(engine.bank.lfo[1].height - was) > edge ? abs(engine.bank.lfo[1].height - was) : edge;
+            }
+            check("a gate's own edges are still at once: a full swing in one call", edge > 60000);
+        }
+
         /* V0.39's ratios: so many cycles in so many beats, the two more than one; more beats a cycle, more cycles a beat */
         bank = banked();
         {

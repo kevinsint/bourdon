@@ -385,7 +385,7 @@ static int32_t panel_layer_of_keys(uint32_t notes, uint32_t layers)    /* the la
  * keys, the ones the panel labels OP1 to OP3 (F sharp, G sharp, A sharp). A press selects its voice. With OCT- held
  * (the shift key) it changes the voice's mute, on every page, and selects nothing: the one way to mute a voice (until
  * V0.39 the white key at the left of each OP key did it in the end of the chain). Its light is always on; a muted
- * voice's blinks slowly: on for 1024 ms, off for 1024 ms */
+ * voice's blinks: on for 1.9 s, off for 0.1 s */
 static const uint8_t panel_op_key[DRONE_VOICES] = { 1, 3, 5 };
 static uint32_t panel_op_mutes(uint32_t notes, int shift)      /* bit n: voice n's mute changes */
 {
@@ -403,7 +403,7 @@ static int32_t panel_op_selects(uint32_t notes, int shift)     /* the voice a pr
 }
 static uint32_t panel_op_lights(uint32_t muted, uint32_t now_ms)       /* `muted`: bit n, voice n is muted */
 {
-    uint32_t v, lit = 0, off = (now_ms & 2047u) >= 1024u;
+    uint32_t v, lit = 0, off = now_ms % 2000u >= 1900u;
     for (v = 0; v < DRONE_VOICES; v++)
         lit |= (uint32_t)!(off && muted >> v & 1u) << panel_op_key[v];
     return lit;

@@ -143,6 +143,7 @@ enum { DRONE_BANK_TO_RATE, DRONE_BANK_TO_WIDTH, DRONE_BANK_TO_LEVEL, DRONE_BANK_
 enum { DRONE_BANK_EMPTY, DRONE_BANK_TRIG, DRONE_BANK_RANDOM_TRIG };    /* a cell of the pattern */
 enum { DRONE_BANK_USE_HEIGHT = 1, DRONE_BANK_USE_CHANCE = 3, DRONE_BANK_USE_ORDER = 7 };  /* what a random number is for */
 #define DRONE_BANK_RATIOS 26u
+#define DRONE_BANK_SOFT_FRAMES 882u     /* a new SHAPE: the height goes to it in 20 ms at the fastest, not at once: no click */
 #define DRONE_BANK_OFFSET_ZERO 100u     /* OFFSET's value for none: 0 .. 200 is -100 % .. +100 % of a full output */
 #define DRONE_TEMPO_LOW 10u             /* BPM */
 #define DRONE_TEMPO_HIGH 300u
@@ -466,6 +467,8 @@ typedef struct {
     int32_t height;                     /* its shape after the range and the slew, before LEVEL and OFFSET: -32767 .. 32767 */
     int32_t out;                        /* what it gives, after LEVEL and OFFSET: -32767 .. 32767 */
     int16_t held;                       /* the height at the end of the last step that played, as RANGE had it: a step that does not play holds it */
+    uint8_t shape_was;                  /* its SHAPE in the call before, and 1; 0: it has not run yet */
+    uint16_t soft;                      /* the frames left of a new SHAPE's soft start (DRONE_BANK_SOFT_FRAMES) */
 } drone_bank_lfo_t;
 
 typedef struct {                        /* the main loop sets `wanted`; the render fills it and clears `wanted` */
@@ -1603,6 +1606,7 @@ static void drone_bank_lfo(drone_bank_t *bank, uint32_t n, const drone_controls_
     uint8_t value[DRONE_BANK_NPARAM];
     int32_t rate_q8 = drone_bank_values(value, c->bank[n], c->bank_amount[n], was);
     uint32_t loop_length = value[DRONE_BANK_LOOP], on = (uint32_t)value[DRONE_BANK_PHASE] << 25, steps, step, loop, phase, move, p;
+    int32_t most;
     if (value[DRONE_BANK_SYNC]) {               /* locked: its place from the clock's, never its own */
         uint32_t ratio = value[DRONE_BANK_RATIO], per = drone_bank_beats[ratio];
         uint32_t beat = loop_length ? bank->beats % loop_length : bank->beats;
@@ -1632,8 +1636,16 @@ static void drone_bank_lfo(drone_bank_t *bank, uint32_t n, const drone_controls_
     lfo->phase = phase;
     lfo->step = step;
     lfo->loop = loop;
-    lfo->height += drone_limited(drone_bank_height(n, value, step, loop, phase, lfo->held) - lfo->height,
-                                 drone_bank_slew_limit(move, value[DRONE_BANK_SLEW]));
+    most = drone_bank_slew_limit(move, value[DRONE_BANK_SLEW]);
+    if (lfo->shape_was && lfo->shape_was != value[DRONE_BANK_SHAPE] + 1u)      /* another shape: its height is somewhere else */
+        lfo->soft = DRONE_BANK_SOFT_FRAMES;
+    lfo->shape_was = (uint8_t)(value[DRONE_BANK_SHAPE] + 1u);
+    if (lfo->soft) {                            /* a full swing in DRONE_BANK_SOFT_FRAMES: 65534 * 256 / 882 is below 2^31 */
+        int32_t soft = (int32_t)(65534u * (frames > DRONE_BLOCK_FRAMES ? DRONE_BLOCK_FRAMES : frames) / DRONE_BANK_SOFT_FRAMES);
+        most = soft < most ? soft : most;
+        lfo->soft = (uint16_t)(lfo->soft > frames ? lfo->soft - frames : 0u);
+    }
+    lfo->height += drone_limited(drone_bank_height(n, value, step, loop, phase, lfo->held) - lfo->height, most);
     lfo->out = drone_bank_out(lfo->height, value);
     if (bank->view.wanted) {
         for (p = 0; p < DRONE_BANK_NPARAM; p++)
