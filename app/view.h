@@ -67,7 +67,6 @@ typedef struct {                        /* all that the screen shows */
     int8_t lfo_amount[DRONE_LFOS][DRONE_LFO_NCABLED][DRONE_LFOS];
     uint8_t fb[DRONE_FB_NPARAM];
     int8_t fb_amount[DRONE_LFOS];
-    uint8_t fx_place;                   /* the place of the selected patch's FX block that has the reverb, or DRONE_SLOTS: none */
     int8_t scope[2][DRONE_SCOPE_POINTS];        /* the feedback's page: the sound down the chain, the sound from the cable; -28 .. 28.
                                                  * The play page: the first one is the voice's sound */
     uint8_t style;                      /* the play page: the selected voice's style, its frequency and its knobs */
@@ -350,7 +349,7 @@ typedef struct {                        /* all that one picture shows: bytes onl
     int8_t out_amount[DRONE_OUT_NCABLED][DRONE_LFOS];
     uint8_t cabled;                     /* bit l: LFO l has a cable to it */
     uint8_t lfo_current;
-    uint8_t idle;                       /* an FX block that does not have the voice's reverb */
+    uint8_t idle;                       /* an FX block: it has no sound of its own, the sound goes through it */
 } view_cell_t;
 
 static int view_same(const void *a, const void *b, uint32_t bytes)
@@ -372,7 +371,7 @@ static view_cell_t view_cell(const view_model_t *m, uint32_t cell)
     c.lfo_current = m->lfo_current;
     if (c.at == PANEL_AT_BLOCK)
         c.block = m->block[cell];
-    c.idle = c.at == PANEL_AT_BLOCK && c.block.type == DRONE_BLOCK_FX && cell != m->fx_place;
+    c.idle = c.at == PANEL_AT_BLOCK && c.block.type == DRONE_BLOCK_FX;
     if (c.at == PANEL_AT_OUT)
         c.level = m->param[DRONE_LEVEL], c.fade = m->param[DRONE_FADE], c.send = m->send;
     for (l = 0; l < DRONE_LFOS; l++) {
@@ -537,7 +536,7 @@ static const char *view_kind_name(const view_cell_t *c)
         return view_wave_name[c->block.kind < DRONE_NWAVE ? c->block.kind : DRONE_SAW];
     if (c->block.type == DRONE_BLOCK_VCF)
         return panel_filter_name[c->block.kind < DRONE_NFILTER ? c->block.kind : DRONE_LADDER];
-    if (c->block.type == DRONE_BLOCK_FX)        /* the first FX block has the voice's reverb: another one lets the sound through */
+    if (c->block.type == DRONE_BLOCK_FX)        /* a patch's FX block lets the sound through; the end of the chain's reverb, drawn as one, is not idle */
         return c->idle ? "NO REVERB" : "REVERB";
     return "";
 }
@@ -1120,8 +1119,10 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
 #define VIEW_DIAL_VALUE_Y 172u         /* the line under them: the name and the value turned last */
 static const char *const view_knob_name[PLAY_NKNOB] = {
     [PLAY_TONE] = "TONE", [PLAY_STYLE] = "STYLE", [PLAY_GRIT] = "GRIT", [PLAY_LINK] = "LINK", [PLAY_SPEED] = "SPEED", [PLAY_OWN] = "OWN",
-    [PLAY_LOW] = "LOW", [PLAY_POS] = "POSITION", [PLAY_HIGH] = "HIGH",
+    [PLAY_LOW] = "LOW", [PLAY_POS] = "POSITION", [PLAY_HIGH] = "HIGH", [PLAY_RING] = "RING", [PLAY_BRIGHT] = "BRIGHT",
 };
+/* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
+static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
 
 static void view_freq_text(char *to, uint32_t freq)     /* "92.5 HZ"; from 1 kHz: "1047 HZ" */
 {
@@ -2090,15 +2091,16 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 }
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
- * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN and a THROUGH voice's OWN; in the third
- * the band's LOW, POSITION, HIGH), the
+ * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN, a THROUGH voice's OWN and a BOW's RING; in the third
+ * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; a BOW's TONE and GRIT are called PRESS and POINT), the
  * current one's cyan while the LFO key is held. On a dial: the range the bank moves its value over, and its value
  * now, with what the bank adds */
 static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_FREQ] = "FREQ", [PLAY_BANKED_TONE] = "TONE", [PLAY_BANKED_STYLE] = "STYLE", [PLAY_BANKED_GRIT] = "GRIT", [PLAY_BANKED_LINK] = "LINK", [PLAY_BANKED_SPEED] = "SPEED",
     [PLAY_BANKED_GAIN] = "GAIN", [PLAY_BANKED_OWN] = "OWN", [PLAY_BANKED_LOW] = "LOW", [PLAY_BANKED_POS] = "POSITION",
-    [PLAY_BANKED_HIGH] = "HIGH",
+    [PLAY_BANKED_HIGH] = "HIGH", [PLAY_BANKED_RING] = "RING", [PLAY_BANKED_BRIGHT] = "BRIGHT",
 };
+static const char *const view_bow_banked_name[PLAY_NBANKED] = { [PLAY_BANKED_TONE] = "PRESS", [PLAY_BANKED_GRIT] = "POINT" };
 static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "0" at the top, "-12", "OFF" at the bottom */
 {
     if (!level)
@@ -2106,17 +2108,18 @@ static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "0" 
     else
         view_put_number(view_put(to, mixer_level_db(level) ? "-" : ""), mixer_level_db(level));
 }
-static const char *view_play_name(int32_t knob) /* what panel_play_knob gave: a knob's name, FREQ, GAIN, or none */
+static const char *view_play_name(int32_t knob, int kind) /* what panel_play_knob gave: a knob's name, FREQ, GAIN, or none */
 {
-    return knob < 0 ? "" : knob == PANEL_PLAY_FREQ ? "FREQ" : knob == PANEL_PLAY_GAIN ? "GAIN" : view_knob_name[knob];
+    return knob < 0 ? "" : knob == PANEL_PLAY_FREQ ? "FREQ" : knob == PANEL_PLAY_GAIN ? "GAIN"
+           : kind & PANEL_PLAY_BOW && view_bow_knob_name[knob] ? view_bow_knob_name[knob] : view_knob_name[knob];
 }
 static uint32_t view_play_gain(const view_model_t *m)   /* the selected voice's level: its channel's in the mixer */
 {
     return m->mixer[m->selected % DRONE_VOICES][MIXER_LEVEL] & 127u;
 }
-static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int through)
+static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
 {
-    int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, through), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, through);
+    int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, kind), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, kind);
     int32_t value = knob == PANEL_PLAY_FREQ ? (int32_t)m->freq * 256 : knob == PANEL_PLAY_GAIN ? (int32_t)view_play_gain(m) * 256
                   : knob < 0 ? 0 : (m->knob[knob] & 127) * 256;
     uint32_t top = knob == PANEL_PLAY_FREQ ? PLAY_FREQ_TOP : knob >= 0 && knob < PLAY_NKNOB ? play_knob_spec[knob].top : 127u;
@@ -2141,10 +2144,12 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int through
 /* the LFO key held: the value line is the knob's name and the current LFO's amount on it, "TONE +38" */
 static void view_amount_line_text(char *to, const view_model_t *m)
 {
-    int32_t banked = panel_banked(m->amount_touched, m->layer, m->link_kind[m->selected % DRONE_VOICES] == DRONE_LINK_THROUGH);
+    int kind = panel_play_kind(m->link_kind[m->selected % DRONE_VOICES], m->style);
+    int32_t banked = panel_banked(m->amount_touched, m->layer, kind);
     *to = 0;
     if (banked >= 0)
-        view_amount_text(to, view_banked_name[banked], drone_limited(m->bank_amount[banked][view_bank_lfo(m)], DRONE_AMOUNT_TOP));
+        view_amount_text(to, kind & PANEL_PLAY_BOW && view_bow_banked_name[banked] ? view_bow_banked_name[banked] : view_banked_name[banked],
+                         drone_limited(m->bank_amount[banked][view_bank_lfo(m)], DRONE_AMOUNT_TOP));
 }
 /* the value line: the name and the value of the knob turned last, "TONE 50%", "SPEED X1.5", "OWN -6"; the FREQ in hertz, "FREQ 92.5"; the
  * GAIN as the mixer has the level, in dB, "GAIN -12"; the STYLE that ALGORITHM is on, its name alone, "GROWL": the
@@ -2175,9 +2180,26 @@ static void view_band_text(char *to, const view_model_t *m, int32_t knob)
     else if (to[-1] != 'F')
         view_put(to, " HZ");
 }
+/* a BOW's BRIGHT in hertz: drone.h's bridge low-pass, 500 Hz * 24 ^ (value / 127) */
+static const uint16_t view_bright_hz[128] = {
+    500, 513, 526, 539, 553, 567, 581, 596, 611, 626, 642, 658, 675, 692, 710, 728,
+    746, 765, 784, 804, 825, 846, 867, 889, 912, 935, 958, 983, 1008, 1033, 1059, 1086,
+    1114, 1142, 1171, 1200, 1231, 1262, 1294, 1327, 1360, 1395, 1430, 1467, 1504, 1542, 1581, 1621,
+    1662, 1704, 1747, 1792, 1837, 1883, 1931, 1980, 2030, 2082, 2135, 2189, 2244, 2301, 2359, 2419,
+    2480, 2543, 2608, 2674, 2741, 2811, 2882, 2955, 3030, 3107, 3186, 3266, 3349, 3434, 3521, 3610,
+    3702, 3795, 3892, 3990, 4091, 4195, 4301, 4410, 4522, 4637, 4754, 4875, 4998, 5125, 5255, 5388,
+    5524, 5664, 5808, 5955, 6106, 6261, 6419, 6582, 6749, 6920, 7095, 7275, 7459, 7648, 7842, 8041,
+    8244, 8453, 8668, 8887, 9112, 9343, 9580, 9823, 10072, 10327, 10589, 10857, 11132, 11414, 11703, 12000,
+};
+/* a BOW's POINT: how far from the bridge the bow touches, in percent of the string, "12%" (an eighth: half down, so it does not read 13) */
+static void view_point_text(char *to, uint32_t value)
+{
+    view_put(view_put_number(to, ((uint32_t)drone_string_point_q16[value > 127u ? 127u : value] * 100u + 32767u) >> 16), "%");
+}
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
-    char *value = view_put(view_put(to, view_play_name(touched)), " ");
+    int bow = m->style == STYLE_BOW;            /* the voice's style now: its TONE is PRESS, its GRIT is POINT, and it has RING and BRIGHT */
+    char *value = view_put(view_put(to, view_play_name(touched, bow ? PANEL_PLAY_BOW : 0)), " ");
     if (touched == PLAY_STYLE) {
         view_put(to, style_list[m->knob[PLAY_STYLE] < STYLE_NSTYLE ? m->knob[PLAY_STYLE] : STYLE_NSTYLE - 1u].name);
     } else if (touched == PANEL_PLAY_FREQ) {
@@ -2189,8 +2211,14 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_level_text(value, view_play_gain(m));
     } else if (touched == PLAY_LOW || touched == PLAY_POS || touched == PLAY_HIGH) {
         view_band_text(value, m, touched);
-    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || touched == PLAY_LINK) {
-        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob */
+    } else if (bow && touched == PLAY_GRIT) {
+        view_point_text(value, m->knob[PLAY_GRIT]);
+    } else if (bow && touched == PLAY_RING) {
+        view_time_text(value, drone_string_ring_ms[m->knob[PLAY_RING] & 127u]);
+    } else if (bow && touched == PLAY_BRIGHT) {
+        view_hz_text(value, view_bright_hz[m->knob[PLAY_BRIGHT] & 127u]);
+    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || touched == PLAY_LINK || (bow && touched == PLAY_SPEED)) {
+        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob; a BOW's PRESS and SPEED */
     } else if (touched == PLAY_SPEED) {
         view_speed_text(value, m->knob[PLAY_SPEED]);
     } else if (touched == PLAY_OWN) {
@@ -2272,9 +2300,10 @@ static int view_band_new(const view_model_t *m, const view_model_t *shown)     /
 
 static void view_play(const view_model_t *m, const view_model_t *shown, int all)
 {
-    int through = m->layer == 1 && m->link_kind[m->selected % DRONE_VOICES] == DRONE_LINK_THROUGH;     /* OWN is there: the dials change with it */
-    int was_through = shown->layer == 1 && shown->link_kind[shown->selected % DRONE_VOICES] == DRONE_LINK_THROUGH;
-    int32_t touched = panel_play_knob(m->touched, m->layer, through);
+    /* the voice's kind (panel_play_kind): a THROUGH voice in the second layer has OWN, a BOW has RING and BRIGHT; the dials change with them */
+    int kind = panel_play_kind(m->layer == 1 ? m->link_kind[m->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW, m->style);
+    int was_kind = panel_play_kind(shown->layer == 1 ? shown->link_kind[shown->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW, shown->style);
+    int32_t touched = panel_play_knob(m->touched, m->layer, kind);
     int band = m->layer == 2;                   /* the band's layer: no link there, its value line has the whole width ("POSITION 127") */
     int value_new = touched == PANEL_PLAY_FREQ ? m->freq != shown->freq : touched == PANEL_PLAY_GAIN ? view_play_gain(m) != view_play_gain(shown)
                   : touched >= 0 && m->knob[touched] != shown->knob[touched];
@@ -2299,21 +2328,21 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
     if (all || m->layer != shown->layer)
         view_layers(PANEL_PLAY_LAYERS, m->layer);
     for (n = 0; n < 4u; n++) {
-        int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, through), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, through);
-        view_dial_t now = view_play_dial(m, n, through), before = view_play_dial(shown, n, was_through);
-        const char *name = view_play_name(knob);
+        int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, kind), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, kind);
+        view_dial_t now = view_play_dial(m, n, kind), before = view_play_dial(shown, n, was_kind);
+        const char *name = view_play_name(knob, kind);
         /* the LFO key held: the knob the amount turned last is on */
         int bright = held ? banked >= 0 && m->amount_touched == PANEL_ENC_VALUES + n : knob >= 0 && knob == touched;
-        if (amounts_new || all || m->layer != shown->layer)
+        if (amounts_new || all || m->layer != shown->layer || kind != was_kind)      /* what the dial holds changed: its marks too */
             view_marks(n, banked >= 0 ? m->bank_amount[banked] : 0, m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
-        if (!all && !held_new && m->layer == shown->layer && m->touched == shown->touched && through == was_through
+        if (!all && !held_new && m->layer == shown->layer && m->touched == shown->touched && kind == was_kind
             && m->amount_touched == shown->amount_touched && view_same(&now, &before, sizeof now))
             continue;
         view_dial(VIEW_DIAL_X(n), &now);
         FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
         font_draw_text(VIEW_DIAL_X(n) - font_text_width(name, 1) / 2u, VIEW_DIAL_NAME_Y, 1, name, bright ? VIEW_WHITE : VIEW_GREY);
     }
-    if (all || held_new || m->layer != shown->layer || m->touched != shown->touched || through != was_through
+    if (all || held_new || m->layer != shown->layer || m->touched != shown->touched || kind != was_kind
         || value_new || (held && (amounts_new || m->amount_touched != shown->amount_touched))) {
         char text[24] = "";                     /* "POSITION 1.2K-12K" */
         if (held)

@@ -336,8 +336,8 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
 /* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT, LINK; ALGORITHM is its STYLE, a
  * style a click. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
  * KNOB3 its GAIN (its level, the mixer's), KNOB4 a THROUGH voice's OWN, and ALGORITHM the kind of its link; KNOB2
- * holds nothing. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 and ALGORITHM hold nothing. OCT- held (`snap`): a knob
- * snaps. SELECT holds nothing here, nor ALGORITHM where it has no value: their clicks are dropped */
+ * holds a BOW's RING and nothing on another style. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
+ * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. OCT- held (`snap`): a knob snaps. SELECT holds nothing here, nor ALGORITHM where it has no value: their clicks are dropped */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
     play_voice_t *play = &play_voice[v];
@@ -347,7 +347,7 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
     int changed = 0;
     fm1_enc_take(ENC_SELECT);
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* ALGORITHM in the first layer: a knob as the others. PRESETS too: it has no knob, its clicks are dropped */
-        int32_t knob = panel_play_knob(i, layer, link_kind == DRONE_LINK_THROUGH), clicks;
+        int32_t knob = panel_play_knob(i, layer, panel_play_kind(link_kind, style_now(play))), clicks;
         if (knob == PANEL_PLAY_FREQ) {
             uint32_t to = freq_turned(freq, i, snap, oct_up);
             if (to != freq)
@@ -380,7 +380,7 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; in the second layer the FREQ, the
- * GAIN and a THROUGH voice's OWN; in the third the band's LOW, POSITION and HIGH), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
+ * GAIN and a THROUGH voice's OWN, and a BOW's RING; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
  * 100. An encoder with no amount (ALGORITHM in the second layer): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)
@@ -390,7 +390,7 @@ static void amount_controls(uint32_t v, int layer, int snap)
     int changed = 0;
     bank_lfo = panel_bank_select(bank_lfo, fm1_enc_take(ENC_SELECT));
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
-        int32_t clicks = fm1_enc_take(i), banked = panel_banked(i, layer, play->link_kind == DRONE_LINK_THROUGH);
+        int32_t clicks = fm1_enc_take(i), banked = panel_banked(i, layer, panel_play_kind(play->link_kind, style_now(play)));
         int8_t *amount;
         if (!clicks || banked < 0)
             continue;
@@ -730,10 +730,6 @@ static void controls_show(uint32_t now_ms)
         for (i = 0; i < 2u * DRONE_SCOPE_POINTS; i++)
             model.scope[i / DRONE_SCOPE_POINTS][i % DRONE_SCOPE_POINTS] = scope_picture[i / DRONE_SCOPE_POINTS][i % DRONE_SCOPE_POINTS];
     }
-    model.fx_place = DRONE_SLOTS;               /* the voice's reverb is its first FX block's, as drone_fx_slot */
-    for (i = DRONE_SLOTS; i-- > 0;)
-        if (drone_controls.voice[selected_voice].block[i].type == DRONE_BLOCK_FX)
-            model.fx_place = (uint8_t)i;
     model.place = patch_place[selected_voice];
     model.lfo_held = (uint8_t)lfo_down;
     model.lfo_current = patch_lfo;

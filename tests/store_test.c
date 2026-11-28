@@ -64,7 +64,7 @@ int main(void)
         static store_values_t taken;
         uint32_t v, l, band_open = 1, amounts_none = 1;
         check("V0.38's play voice: 112 bytes; its record: the one it saved", sizeof(store_play_v1_t) == 112u
-              && sizeof(store_values_v1_t) - offsetof(store_values_v1_t, mixer) == STORE_VALUES_V2 - offsetof(store_values_t, mixer));
+              && sizeof(store_values_v1_t) - offsetof(store_values_v1_t, mixer) == STORE_VALUES_V2 - offsetof(store_values_v4_t, mixer));
         memset(&old, 0, sizeof old);
         old.values.play[1].freq = 5000;
         old.values.play[1].link_kind = DRONE_LINK_FM;
@@ -97,6 +97,8 @@ int main(void)
               && taken.play[2].bank_amount[PLAY_BANKED_OWN][11] == -33 && taken.mixer[2].value[0] == 77 && taken.tempo == 133
               && taken.tempo_amount[4] == 25);
         check("and the band each voice did not have is open, with no LFO on it", band_open && amounts_none);
+        check("and RING and BRIGHT, which a BOW has since layout 5: at their start, 78 and 79, with no LFO on them", taken.play[1].knob[PLAY_RING] == 78
+              && taken.play[1].knob[PLAY_BRIGHT] == 79 && !taken.play[2].bank_amount[PLAY_BANKED_RING][11] && !taken.play[1].bank_amount[PLAY_BANKED_BRIGHT][0]);
         check("the DJ filter it did not have: in its middle, no resonance", taken.dj[DRONE_DJ_KNOB_FILTER] == DRONE_DJ_MIDDLE
               && !taken.dj[DRONE_DJ_KNOB_LOW_RES] && !taken.dj[DRONE_DJ_KNOB_HIGH_RES]);
         check("its LFOs' ratios, one of twelve then: each the same ratio in the list now (x2, 32 beats, 1 beat)",
@@ -114,27 +116,29 @@ int main(void)
         slots[0].values.dj[DRONE_DJ_KNOB_FILTER] = 20;
         store_seal(&slots[0], 3);
         store_values_take(&slots[0], &taken);
-        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_HIGH] == 40 && slots[0].layout == STORE_LAYOUT && STORE_LAYOUT == 4u
+        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_HIGH] == 40 && slots[0].layout == STORE_LAYOUT && STORE_LAYOUT == 5u
               && taken.bank[5][DRONE_BANK_RATIO] == 11 && taken.dj[DRONE_DJ_KNOB_FILTER] == 20);
     }
 
     /* ---- a record of layout 2 (the band, no DJ filter, twelve ratios): 3068 bytes, as that firmware saved it ---- */
     {
         static store_values_t taken;
+        static store_record_v4_t old;           /* the layout's own shape: its play voices have 9 knobs and 11 amounts */
         static const uint8_t twelve[12][2] = { { 1, 32 }, { 1, 16 }, { 1, 8 }, { 1, 4 }, { 1, 3 }, { 1, 2 }, { 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 1 }, { 8, 1 }, { 16, 1 } };
         uint32_t l, same_ratio = 1;
-        memset(slots, 0xFF, sizeof slots);      /* erased flash after the record's end */
-        memset(&slots[0], 0, STORE_RECORD_V2);
-        slots[0].values.play[2].knob[PLAY_HIGH] = 55;
-        slots[0].values.play[0].bank_amount[PLAY_BANKED_LOW][3] = 44;
-        slots[0].values.comp[DRONE_COMP_RATIO] = 99;
-        slots[0].values.tempo = 141;
+        memset(&old, 0, sizeof old);
+        old.values.play[2].knob[PLAY_HIGH] = 55;
+        old.values.play[0].bank_amount[PLAY_BANKED_LOW][3] = 44;
+        old.values.comp[DRONE_COMP_RATIO] = 99;
+        old.values.tempo = 141;
         for (l = 0; l < DRONE_BANK_LFOS; l++)
-            slots[0].values.bank[l][DRONE_BANK_RATIO] = (uint8_t)l;
-        slots[0].magic = STORE_MAGIC;
-        slots[0].layout = 2;
-        slots[0].count = 30;
-        slots[0].check = store_crc(&slots[0], STORE_RECORD_V2);
+            old.values.bank[l][DRONE_BANK_RATIO] = (uint8_t)l;
+        old.magic = STORE_MAGIC;
+        old.layout = 2;
+        old.count = 30;
+        old.check = store_crc(&old, STORE_RECORD_V2);
+        memset(slots, 0xFF, sizeof slots);      /* erased flash after the record's end */
+        memcpy(&slots[0], &old, STORE_RECORD_V2);
         check("a record of layout 2 is 3068 bytes, and is a saved one", STORE_RECORD_V2 == 3068u && sizeof(store_record_t) > STORE_RECORD_V2
               && store_valid(&slots[0]) && store_newest(slots) == 0);
         store_values_take(&slots[0], &taken);
@@ -144,30 +148,100 @@ int main(void)
               && taken.comp[DRONE_COMP_RATIO] == 99 && taken.tempo == 141);
         check("each of its twelve ratios is the same ratio now; the DJ filter in its middle", same_ratio && taken.dj[DRONE_DJ_KNOB_FILTER] == DRONE_DJ_MIDDLE
               && !taken.dj[DRONE_DJ_KNOB_LOW_RES] && !taken.dj[DRONE_DJ_KNOB_HIGH_RES]);
-        slots[0].values.tempo = 142;
+        check("RING and BRIGHT at their start", taken.play[2].knob[PLAY_RING] == 78 && taken.play[2].knob[PLAY_BRIGHT] == 79);
+        old.values.tempo = 142;
+        memcpy(&slots[0], &old, STORE_RECORD_V2);
         check("changed after its seal: left", !store_valid(&slots[0]));
     }
 
     /* ---- a record of layout 3 (the DJ filter, no mutes): the size it was, all the voices muted ---- */
     {
         static store_values_t taken;
+        static store_record_v4_t old;
+        memset(&old, 0, sizeof old);
+        old.values.tempo = 150;
+        old.values.dj[DRONE_DJ_KNOB_FILTER] = 20;
+        old.values.dj[DRONE_DJ_KNOB_LOW_RES] = 33;
+        old.values.play[1].knob[PLAY_TONE] = 17;
+        old.magic = STORE_MAGIC;
+        old.layout = 3;
+        old.count = 40;
+        old.check = store_crc(&old, STORE_RECORD_V3);
         memset(slots, 0xFF, sizeof slots);
-        memset(&slots[0], 0, STORE_RECORD_V3);
-        slots[0].values.tempo = 150;
-        slots[0].values.dj[DRONE_DJ_KNOB_FILTER] = 20;
-        slots[0].values.dj[DRONE_DJ_KNOB_LOW_RES] = 33;
-        slots[0].magic = STORE_MAGIC;
-        slots[0].layout = 3;
-        slots[0].count = 40;
-        slots[0].check = store_crc(&slots[0], STORE_RECORD_V3);
-        check("a record of layout 3 ends before the mutes, and is a saved one", STORE_VALUES_V3 == offsetof(store_values_t, dj) + DRONE_DJ_NKNOB
+        memcpy(&slots[0], &old, STORE_RECORD_V3);
+        check("a record of layout 3 ends before the mutes, and is a saved one", STORE_VALUES_V3 == offsetof(store_values_v4_t, dj) + DRONE_DJ_NKNOB
               && STORE_RECORD_V3 <= sizeof(store_record_t) && STORE_RECORD_V3 > STORE_RECORD_V2 && store_valid(&slots[0]) && store_newest(slots) == 0);
         store_values_take(&slots[0], &taken);
         check("its values are taken as they were, the DJ filter too", taken.tempo == 150 && taken.dj[DRONE_DJ_KNOB_FILTER] == 20
-              && taken.dj[DRONE_DJ_KNOB_LOW_RES] == 33);
-        check("the mutes it did not have: all the voices", taken.muted == (1u << DRONE_VOICES) - 1u);
-        slots[0].values.tempo = 151;
+              && taken.dj[DRONE_DJ_KNOB_LOW_RES] == 33 && taken.play[1].knob[PLAY_TONE] == 17);
+        check("the mutes it did not have: all the voices; RING and BRIGHT at their start", taken.muted == (1u << DRONE_VOICES) - 1u
+              && taken.play[0].knob[PLAY_RING] == 78 && taken.play[0].knob[PLAY_BRIGHT] == 79);
+        old.values.tempo = 151;
+        memcpy(&slots[0], &old, STORE_RECORD_V3);
         check("changed after its seal: left", !store_valid(&slots[0]));
+    }
+
+    /* ---- a record of layout 4 (the mutes; V0.38 and after, no RING and BRIGHT): RING 78 and BRIGHT 79, no amounts on them, all else as saved ---- */
+    {
+        static store_values_t taken;
+        static store_record_v4_t old;
+        uint32_t v, l, start_ok = 1, none_ok = 1;
+        memset(&old, 0, sizeof old);
+        old.values.play[0].freq = 5376;
+        old.values.play[1].knob[PLAY_STYLE] = STYLE_BOW;
+        old.values.play[1].knob[PLAY_TONE] = 33;
+        old.values.play[1].knob[PLAY_HIGH] = 101;
+        old.values.play[2].link_kind = DRONE_LINK_THROUGH;
+        old.values.play[2].dis_to[1] = DRONE_TO_PITCH;
+        old.values.play[2].bank_amount[PLAY_BANKED_TONE][4] = 45;
+        old.values.play[2].bank_amount[PLAY_BANKED_HIGH][11] = -77;
+        old.values.mixer[1].value[0] = 66;
+        old.values.tempo = 99;
+        old.values.dj[DRONE_DJ_KNOB_FILTER] = 30;
+        old.values.muted = 0x04;
+        old.values.bank_amount[3][1][2] = -9;
+        old.magic = STORE_MAGIC;
+        old.layout = 4;
+        old.count = 50;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[1], &old, sizeof old);
+        check("a record of layout 4 is a saved one: the size it was", store_valid(&slots[1]) && store_newest(slots) == 1 && sizeof old == STORE_RECORD_V4
+              && STORE_RECORD_V4 >= STORE_RECORD_V3 && sizeof(store_record_t) > STORE_RECORD_V4);
+        memset(&taken, 0x55, sizeof taken);
+        store_values_take(&slots[1], &taken);
+        for (v = 0; v < DRONE_VOICES; v++) {
+            start_ok &= taken.play[v].knob[PLAY_RING] == 78 && taken.play[v].knob[PLAY_BRIGHT] == 79;
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                none_ok &= !taken.play[v].bank_amount[PLAY_BANKED_RING][l] && !taken.play[v].bank_amount[PLAY_BANKED_BRIGHT][l];
+        }
+        check("a layout 4 record: RING 78 and BRIGHT 79 for each voice, with no LFO on them", start_ok && none_ok);
+        check("and all the rest as it was saved: the voices, the mixer, the tempo, the DJ filter, the mutes, the bank's cables",
+              taken.play[0].freq == 5376 && taken.play[1].knob[PLAY_STYLE] == STYLE_BOW && taken.play[1].knob[PLAY_TONE] == 33
+              && taken.play[1].knob[PLAY_HIGH] == 101 && taken.play[2].link_kind == DRONE_LINK_THROUGH && taken.play[2].dis_to[1] == DRONE_TO_PITCH
+              && taken.play[2].bank_amount[PLAY_BANKED_TONE][4] == 45 && taken.play[2].bank_amount[PLAY_BANKED_HIGH][11] == -77
+              && taken.mixer[1].value[0] == 66 && taken.tempo == 99 && taken.dj[DRONE_DJ_KNOB_FILTER] == 30 && taken.muted == 0x04
+              && taken.bank_amount[3][1][2] == -9);
+        old.values.tempo = 100;
+        memcpy(&slots[1], &old, sizeof old);
+        check("changed after its seal: left", !store_valid(&slots[1]));
+    }
+
+    /* ---- a record of this layout (5) keeps a BOW's RING and BRIGHT and their amounts ---- */
+    {
+        static store_values_t taken;
+        memset(slots, 0, sizeof slots);
+        slots[0].values.play[1].knob[PLAY_RING] = 12;
+        slots[0].values.play[1].knob[PLAY_BRIGHT] = 120;
+        slots[0].values.play[2].bank_amount[PLAY_BANKED_RING][5] = -60;
+        slots[0].values.play[2].bank_amount[PLAY_BANKED_BRIGHT][11] = 100;
+        slots[0].values.muted = 0x03;
+        store_seal(&slots[0], 9);
+        memset(&taken, 0, sizeof taken);
+        store_values_take(&slots[0], &taken);
+        check("a layout 5 record round-trips RING, BRIGHT and the amounts onto them, and the mutes", store_valid(&slots[0]) && slots[0].layout == 5u
+              && taken.play[1].knob[PLAY_RING] == 12 && taken.play[1].knob[PLAY_BRIGHT] == 120 && taken.play[2].bank_amount[PLAY_BANKED_RING][5] == -60
+              && taken.play[2].bank_amount[PLAY_BANKED_BRIGHT][11] == 100 && taken.muted == 0x03);
     }
     {   /* layouts 1 and 2 did not have the mutes either */
         static store_record_v1_t old;

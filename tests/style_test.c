@@ -92,18 +92,31 @@ int main(void)
         check("with the knobs at their start, every value is in its range", in_range(&patch));
         for (s = 0; s < DRONE_SLOTS; s++)
             fx |= patch.block[s].type == DRONE_BLOCK_FX;
-        check("BOW alone has an FX block (a small reverb of its own): no style takes the end of the chain's reverb, which nothing can take", fx == (style == STYLE_BOW));
+        check("no style has an FX block: the voice's own reverb is gone, and the sound goes through such a block", !fx);
         check("the engine plays it: there is sound", loudest(&patch) > 1000u);
-        if (style == STYLE_BOW) {               /* a bowed string; TONE is its reverb, GRIT its feedback, each from none to all */
-            check("BOW starts with the string", patch.block[0].kind == DRONE_STRING);
-            check("its feedback goes from the reverb back to the string, through a filter that an LFO moves",
-                  patch.block[patch.fb[DRONE_FB_FROM]].type == DRONE_BLOCK_FX && patch.fb[DRONE_FB_TO] == 0 && patch.fb_cut && patch.fb_cut_amount[0]);
-            play.knob[PLAY_TONE] = 0, play.knob[PLAY_GRIT] = 0;
+        if (style == STYLE_BOW) {               /* a bowed string and a level, nothing else; its knobs are the string's values */
+            uint32_t vco = 0, vcf = 0, vca = 0, cabled = 0, l, p;
+            for (s = 0; s < DRONE_SLOTS; s++) {
+                vco += patch.block[s].type == DRONE_BLOCK_VCO;
+                vcf += patch.block[s].type == DRONE_BLOCK_VCF;
+                vca += patch.block[s].type == DRONE_BLOCK_VCA;
+                for (p = 0; p < DRONE_BLOCK_NPARAM; p++)
+                    for (l = 0; l < DRONE_LFOS; l++)
+                        cabled |= (uint32_t)(patch.block[s].amount[p][l] != 0);
+            }
+            for (l = 0; l < DRONE_LFOS; l++)
+                cabled |= (uint32_t)(patch.lfo[l][DRONE_LFO_DEPTH] != 0 || patch.fb_amount[l] != 0);
+            check("BOW starts with the string, then a level: no filter, no FX, no feedback, no LFO", patch.block[0].kind == DRONE_STRING && vco == 1 && vca == 1
+                  && !vcf && !fx && patch.fb[DRONE_FB_LEVEL] == 0 && !cabled && patch.block[0].type == DRONE_BLOCK_VCO);
+            check("its five values are at the engine's start: PRESS, SPEED, POINT in the middle, RING 78, BRIGHT 79", patch.string[DRONE_STRING_PRESS] == 64
+                  && patch.string[DRONE_STRING_SPEED] == 64 && patch.string[DRONE_STRING_POINT] == 64 && patch.string[DRONE_STRING_RING] == 78
+                  && patch.string[DRONE_STRING_BRIGHT] == 79);
+            play.knob[PLAY_TONE] = 10, play.knob[PLAY_SPEED] = 30, play.knob[PLAY_GRIT] = 20, play.knob[PLAY_RING] = 40, play.knob[PLAY_BRIGHT] = 50;
             style_patch(&play, &patch);
-            check("TONE and GRIT down: no reverb, no feedback", patch.block[patch.fb[DRONE_FB_FROM]].param[DRONE_FX_MIX] == 0 && patch.fb[DRONE_FB_LEVEL] == 0);
-            play.knob[PLAY_TONE] = 127, play.knob[PLAY_GRIT] = 127;
-            style_patch(&play, &patch);
-            check("up: all reverb, the feedback at its top", patch.block[patch.fb[DRONE_FB_FROM]].param[DRONE_FX_MIX] >= 126 && patch.fb[DRONE_FB_LEVEL] >= 126);
+            check("TONE is PRESS, SPEED is the bow's SPEED, GRIT is POINT, then RING and BRIGHT: each knob's value as it is",
+                  patch.string[DRONE_STRING_PRESS] == 10 && patch.string[DRONE_STRING_SPEED] == 30 && patch.string[DRONE_STRING_POINT] == 20
+                  && patch.string[DRONE_STRING_RING] == 40 && patch.string[DRONE_STRING_BRIGHT] == 50);
+            check("and the SPEED moves no LFO's speed: there is none", patch.lfo[0][DRONE_LFO_DEPTH] == 0);
         }
 
         for (k = 0; k < PLAY_NKNOB; k++) {      /* each knob at its two ends, and all of them together */
@@ -126,14 +139,14 @@ int main(void)
         style_patch(&play, &patch);
         check("all at 0: in range", in_range(&patch));
 
-        play = plain(style);                    /* TONE is brighter on every style but BOW (there it is the reverb): its first filter opens */
+        play = plain(style);                    /* TONE is brighter on every style but BOW (there it is PRESS, and there is no filter): its first filter opens */
         style_patch(&play, &patch);
         play.knob[PLAY_TONE] = 127;
         style_patch(&play, &other);
         for (s = 0; s < DRONE_SLOTS && patch.block[s].type != DRONE_BLOCK_VCF; s++)
             ;
-        check("a style has a filter, and TONE opens it", s < DRONE_SLOTS
-              && (style == STYLE_BOW || other.block[s].param[DRONE_VCF_CUTOFF] > patch.block[s].param[DRONE_VCF_CUTOFF]));
+        check("a style has a filter, and TONE opens it; BOW has none", style == STYLE_BOW ? s == DRONE_SLOTS
+              : s < DRONE_SLOTS && other.block[s].param[DRONE_VCF_CUTOFF] > patch.block[s].param[DRONE_VCF_CUTOFF]);
     }
 
     /* the frequency is free: 1/128 of a semitone, the first oscillator's pitch and fine tuning together */
@@ -165,7 +178,7 @@ int main(void)
     play = plain(STYLE_REED);
     style_patch(&play, &patch);
     check("a style leaves the voice's level, pan and sends to the mixer", patch.param[DRONE_LEVEL] == 0 && patch.send == 0
-          && patch.send_reverb == 0 && patch.pan == 0 && !patch.post && PLAY_NKNOB == 9);
+          && patch.send_reverb == 0 && patch.pan == 0 && !patch.post && PLAY_NKNOB == 11);
     check("LINK starts closed: a voice is alone until it is turned", play_knob_spec[PLAY_LINK].start == 0 && patch.link == 0);
     play.knob[PLAY_LINK] = 90;
     style_patch(&play, &patch);
@@ -261,7 +274,7 @@ int main(void)
     style_patch(&play, &patch);
     for (s = 0, k = 0; s < DRONE_NBANKED * DRONE_BANK_LFOS; s++)
         k |= (uint32_t)patch.bank_amount[s / DRONE_BANK_LFOS][s % DRONE_BANK_LFOS];
-    check("no amount on the play page: none in the patch (it sounds as it did)", k == 0 && PLAY_NBANKED == 11);
+    check("no amount on the play page: none in the patch (it sounds as it did)", k == 0 && PLAY_NBANKED == 13);
     play.bank_amount[PLAY_BANKED_FREQ][3] = 40;
     play.bank_amount[PLAY_BANKED_TONE][5] = -30;
     play.bank_amount[PLAY_BANKED_STYLE][0] = 100;
@@ -352,12 +365,40 @@ int main(void)
         check("TONE at its top and the bank all up on it: the filter stays where the knob has it, 109", got >= want - 1 && got <= want + 1);
     }
 
+    /* ---- the bank's cables onto a BOW's five values: TONE (PRESS), SPEED, GRIT (POINT), RING, BRIGHT; each over the knob's whole range ---- */
+    {
+        static const uint8_t knob_of[DRONE_STRING_NCTL] = { PLAY_TONE, PLAY_SPEED, PLAY_GRIT, PLAY_RING, PLAY_BRIGHT };
+        static const uint8_t banked_of[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT };
+        static const uint8_t knob_at[3] = { 0, 40, 127 };
+        uint32_t at, ok = 1, l, who;
+        for (at = 0; at < 3u; at++) {
+            play = plain(STYLE_BOW);
+            for (who = 0; who < DRONE_STRING_NCTL; who++) {
+                play.knob[knob_of[who]] = knob_at[at];
+                play.bank_amount[banked_of[who]][who + 1u] = (int8_t)(10 * (int)(who + 1u));
+            }
+            style_patch(&play, &patch);
+            for (who = 0; who < DRONE_STRING_NCTL; who++) {
+                ok &= patch.string[who] == knob_at[at];
+                ok &= patch.bank_low[DRONE_BANKED_STRING + who] == -(int)knob_at[at] && patch.bank_high[DRONE_BANKED_STRING + who] == 127 - (int)knob_at[at];
+                for (l = 0; l < DRONE_BANK_LFOS; l++)
+                    ok &= patch.bank_amount[DRONE_BANKED_STRING + who][l] == (l == who + 1u ? 10 * (int)(who + 1u) : 0);
+            }
+        }
+        check("a BOW's five values: the bank's amounts as the voice has them, and the room a knob has left, down and up (-knob, 127 - knob)", ok);
+        play = plain(STYLE_BOW);
+        play.bank_amount[PLAY_BANKED_TONE][0] = 50;
+        style_patch(&play, &patch);
+        check("a BOW has no route: the amount onto TONE is PRESS's, and no route takes it", patch.bank_amount[DRONE_BANKED_STRING + DRONE_STRING_PRESS][0] == 50
+              && patch.bank_route[0].reach == 0 && patch.bank_route[1].reach == 0 && patch.bank_route[2].reach == 0);
+    }
+
     /* ---- EDIT: a voice's knobs and its amounts at random ---- */
     {
         static const uint8_t random_knob[] = { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_LINK, PLAY_SPEED };
         static const uint8_t random_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_LINK, PLAY_BANKED_SPEED };
         static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS,
-                                               PLAY_BANKED_HIGH };
+                                               PLAY_BANKED_HIGH, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT };
         uint32_t seed, k, l, moved = 0, cabled = 0, styles = 0;
         int kept = 1, ranged = 1, few = 1, same;
         play_voice_t before = plain(STYLE_REED), other;
@@ -365,6 +406,10 @@ int main(void)
         before.knob[PLAY_OWN] = 33;
         before.knob[PLAY_LOW] = 30;             /* the band: EDIT leaves it, as the voice's pitch and loudness */
         before.knob[PLAY_HIGH] = 90;
+        before.knob[PLAY_RING] = 99;            /* and a BOW's RING and BRIGHT, with their amounts: not touched */
+        before.knob[PLAY_BRIGHT] = 111;
+        before.bank_amount[PLAY_BANKED_RING][7] = 12;
+        before.bank_amount[PLAY_BANKED_BRIGHT][8] = -13;
         before.bank_amount[PLAY_BANKED_HIGH][6] = -30;
         before.dis[1] = 50;
         before.dis_to[1] = DRONE_TO_SOUND;
@@ -380,6 +425,7 @@ int main(void)
             play_randomize(&play, &state);
             kept &= play.freq == before.freq && play.link_kind == before.link_kind && play.knob[PLAY_OWN] == before.knob[PLAY_OWN]
                  && play.knob[PLAY_LOW] == before.knob[PLAY_LOW] && play.knob[PLAY_HIGH] == before.knob[PLAY_HIGH]
+                 && play.knob[PLAY_RING] == before.knob[PLAY_RING] && play.knob[PLAY_BRIGHT] == before.knob[PLAY_BRIGHT]
                  && !memcmp(play.dis, before.dis, sizeof play.dis) && !memcmp(play.dis_to, before.dis_to, sizeof play.dis_to);
             for (k = 0; k < sizeof kept_banked; k++)
                 kept &= !memcmp(play.bank_amount[kept_banked[k]], before.bank_amount[kept_banked[k]], DRONE_BANK_LFOS);
@@ -401,8 +447,8 @@ int main(void)
             style_patch(&play, &patch);
             ranged &= in_range(&patch);
         }
-        check("a random voice keeps its frequency, its link's kind, its OWN and its disruptors", kept);
-        check("and the amounts onto its FREQ, its GAIN and its OWN", kept);
+        check("a random voice keeps its frequency, its link's kind, its OWN, its band, its RING and BRIGHT and its disruptors", kept);
+        check("and the amounts onto its FREQ, its GAIN, its OWN, its band, its RING and its BRIGHT", kept);
         check("its TONE, STYLE, GRIT, LINK and SPEED are in their ranges, its amounts -100 to 100, and its patch is one the engine knows", ranged);
         check("the knobs do change", moved > 800u);
         check("every style comes", styles == (1u << STYLE_NSTYLE) - 1u);
@@ -420,7 +466,8 @@ int main(void)
     /* ---- EDIT's other actions: RANDOM LFO, RESET LFO, SET VOICE ---- */
     {
         static const uint8_t random_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_LINK, PLAY_BANKED_SPEED };
-        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH };
+        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH,
+                                               PLAY_BANKED_RING, PLAY_BANKED_BRIGHT };
         play_voice_t before = plain(STYLE_REED), after;
         uint32_t seed, k, l, cabled = 0;
         int knobs_stay = 1, kept = 1, few = 1, ranged = 1, again = 0;
@@ -434,10 +481,12 @@ int main(void)
         before.knob[PLAY_LOW] = 66;
         before.knob[PLAY_POS] = 77;
         before.knob[PLAY_HIGH] = 88;
+        before.knob[PLAY_RING] = 99;
+        before.knob[PLAY_BRIGHT] = 111;
         before.dis[1] = 50;
         before.dis_to[1] = DRONE_TO_PITCH;
         for (k = 0; k < PLAY_NBANKED; k++)
-            before.bank_amount[k][k] = (int8_t)(k + 1);       /* an amount of each kind */
+            before.bank_amount[k][k % DRONE_BANK_LFOS] = (int8_t)(k + 1);       /* an amount of each kind */
         before.bank_amount[PLAY_BANKED_TONE][5] = 100;
         for (seed = 1; seed <= 200u; seed++) {
             uint32_t state = seed * 2654435761u;
@@ -487,8 +536,9 @@ int main(void)
         kept = 1;
         for (k = 0; k < PLAY_NKNOB; k++)
             kept &= k == PLAY_STYLE ? after.knob[k] == before.knob[k] : after.knob[k] == play_knob_spec[k].start;
-        check("SET VOICE: every knob at its power-on value (TONE, GRIT, LINK, SPEED, OWN, LOW, POS, HIGH), the STYLE as it was", kept
-              && after.knob[PLAY_TONE] == PLAY_KNOB_MIDDLE && after.knob[PLAY_OWN] == 127 && after.knob[PLAY_LOW] == 0);
+        check("SET VOICE: every knob at its power-on value (TONE, GRIT, LINK, SPEED, OWN, LOW, POS, HIGH, RING, BRIGHT), the STYLE as it was", kept
+              && after.knob[PLAY_TONE] == PLAY_KNOB_MIDDLE && after.knob[PLAY_OWN] == 127 && after.knob[PLAY_LOW] == 0
+              && after.knob[PLAY_RING] == 78 && after.knob[PLAY_BRIGHT] == 79);
         check("it leaves the frequency, the link's kind, the disruptors, the bank's amounts and the push", after.freq == before.freq
               && after.link_kind == before.link_kind && !memcmp(after.dis, before.dis, sizeof after.dis)
               && !memcmp(after.dis_to, before.dis_to, sizeof after.dis_to) && !memcmp(after.bank_amount, before.bank_amount, sizeof after.bank_amount)

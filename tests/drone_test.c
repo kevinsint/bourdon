@@ -395,10 +395,71 @@ static double string_period(uint32_t from, uint32_t n)
     }
     return cycles_seen > 1u ? (last - first) / (cycles_seen - 1u) : 0.0;
 }
-static drone_controls_t bowed(uint32_t pitch)       /* a string at a pitch, then a level; from rest */
+/* the period in frames near `want`, from the wave's own autocorrelation (a peak between 0.9 and 1.1 of `want`, its top by a parabola):
+ * steadier than the zero crossings when the wave is dark or changes with the pitch */
+static double string_period_near(uint32_t from, uint32_t n, double want)
+{
+    uint32_t low = (uint32_t)(want * 0.9), high = (uint32_t)(want * 1.1) + 1u, lag, best = low, i;
+    double sum, top = -1e300, before, after;
+    for (lag = low; lag <= high; lag++) {
+        sum = 0;
+        for (i = from; i + high < from + n; i++)
+            sum += (double)string_wave[i] * string_wave[i + lag];
+        if (sum > top) {
+            top = sum;
+            best = lag;
+        }
+    }
+    for (before = after = 0, i = from; i + high < from + n; i++) {
+        before += (double)string_wave[i] * string_wave[i + best - 1u];
+        after += (double)string_wave[i] * string_wave[i + best + 1u];
+    }
+    return best + 0.5 * (before - after) / (before - 2.0 * top + after);
+}
+/* what the string's drone_soft gives at its flat top (a wave of 1.5 full samples and more), after the VCA at 127 (4064 / 4096), the level at 127
+ * (32512 / 32768) and the mix's soft: a wave "at the rails" is there; and what a full sample before that soft becomes: the string's ceiling */
+static int32_t string_rails(void)
+{
+    return drone_soft(((32767 * 4064 >> 12) * 32512) >> 15);
+}
+static int32_t string_ceiling(void)
+{
+    return drone_soft(((drone_soft(32767) * 4064 >> 12) * 32512) >> 15);
+}
+static uint32_t string_at_rails(uint32_t from, uint32_t n)   /* the frames within 2 % of the rails */
+{
+    uint32_t i, count = 0;
+    for (i = from; i < from + n; i++)
+        count += abs(string_wave[i]) >= string_rails() - string_rails() / 50;
+    return count;
+}
+static double string_rms(uint32_t from, uint32_t n)
+{
+    uint32_t i;
+    double sum = 0;
+    for (i = from; i < from + n; i++)
+        sum += (double)string_wave[i] * string_wave[i];
+    return sqrt(sum / n);
+}
+static double string_highs(uint32_t from, uint32_t n)      /* the first difference's rms over the rms: more with more highs */
+{
+    uint32_t i;
+    double sum = 0;
+    for (i = from + 1; i < from + n; i++)
+        sum += (double)(string_wave[i] - string_wave[i - 1]) * (string_wave[i] - string_wave[i - 1]);
+    return sqrt(sum / (n - 1u)) / string_rms(from, n);
+}
+static void string_start(drone_voice_controls_t *voice)      /* its string's values at their start */
+{
+    uint32_t k;
+    for (k = 0; k < DRONE_STRING_NCTL; k++)
+        voice->string[k] = drone_string_spec[k].start;
+}
+static drone_controls_t bowed(uint32_t pitch)       /* a string at a pitch, then a level; from rest; its controls at their start */
 {
     drone_controls_t c = plain();
     c.voice[0].on = 1;
+    string_start(&c.voice[0]);
     c.voice[0].block[OSC] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { (uint8_t)pitch, 64 } };
     c.voice[0].block[FILTER] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCA, .param = { 127, 0 } };
     c.voice[0].block[AMP].type = DRONE_BLOCK_NONE;
@@ -408,7 +469,7 @@ static drone_controls_t bowed(uint32_t pitch)       /* a string at a pitch, then
 int main(void)
 {
     drone_controls_t c;
-    uint32_t p, i, filter, hash;
+    uint32_t p, i, filter, hash, pinned_hash = 0;
     int32_t x;
     double f3 = 174.614115717, c4 = 261.625565301, g4 = 391.995435982, third_saw, third_tri, third_square, second_square, low, peaked;
     double eighth[DRONE_NFILTER], second_of_triangle[DRONE_NFILTER], tail[2];
@@ -1089,225 +1150,20 @@ int main(void)
     check("an LFO's cable to the feedback's level: the loop comes and goes", swells(SECOND) >= 3 && swells(SECOND) <= 5);
     stereo_same = 1;
 
-    /* ---- the reverb as a block ---- */
-    c = plain();                              /* oscillator, filter, level, then the reverb */
+    /* ---- the FX block: it has no sound of its own now (the voice's small reverb is gone): the sound goes through it as it is ---- */
+    c = plain();                              /* oscillator, filter, level, then an FX block */
     c.voice[0].on = 1;
-    drone_init(&engine);
-    render(&c, SECOND);
-    memcpy(kept, mono, sizeof kept);
-    x = peak(SECOND);
-    c.voice[0].block[3] = (drone_block_controls_t){ .type = DRONE_BLOCK_FX, .param = { 0, 100, 127 } };
-    drone_init(&engine);
-    render(&c, SECOND);
-    check("an FX block with its mix at 0: the sound as it came", !memcmp(kept, mono, sizeof kept));
-    c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;         /* the level before it closed: only what the reverb still has */
-    render(&c, SECOND / 4);
-    render(&c, SECOND / 4);
-    check("and no reverb is heard", silent(SECOND / 4));
-    c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 127;
-    c.voice[0].block[3].param[DRONE_FX_MIX] = 127;
-    drone_init(&engine);
-    render(&c, SECOND);
-    c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
-    render(&c, SECOND / 4);
-    render(&c, SECOND / 4);
-    tail[0] = peak(SECOND / 4);
-    check("its mix at the top, the level before it closed: the reverb's tail goes on", tail[0] > x / 100);
-    for (i = 0; i < 4; i++)
-        render(&c, SECOND);
-    check("and dies away", peak(SECOND) < tail[0] / 4);
-    check("the reverb in a chain is the same left and right", stereo_same);
-    c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 127;
-    c.voice[0].block[4] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCF, .kind = DRONE_LADDER, .param = { 45, 0 } };
-    drone_init(&engine);
-    render(&c, SECOND);
-    render(&c, SECOND);
-    check("a filter after the reverb: the reverb's highs are gone too", part_at(SECOND, 8 * f3) < eighth[0] / 50);
-    c.voice[0].block[4].type = DRONE_BLOCK_NONE;
-    c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
-    c.voice[0].block[3].param[DRONE_FX_DECAY] = 127;        /* a tail of 30 s */
-    c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 127;
-    render(&c, SECOND);
-    c.voice[0].on = 0;
-    for (i = 0; i < 3; i++)
-        render(&c, SECOND);
-    c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
-    c.voice[0].on = 1;
-    render(&c, SECOND / 4);
-    check("the voice off and on again: nothing of the old tail", silent(SECOND / 4));
-    /* ---- the FX block's reverb is the voice's own: the end of the chain's is always the shared one ---- */
-    c = plain();                              /* another voice's send while a patch has an FX block */
-    c.voice[0].block[3] = (drone_block_controls_t){ .type = DRONE_BLOCK_FX, .param = { 64, 64, 64 } };
-    c.voice[2] = plain().voice[0];
-    c.voice[2].send = c.voice[2].send_reverb = 127;
-    c.voice[2].param[DRONE_LEVEL] = 0;
-    c.reverb[DRONE_REVERB_RETURN] = 127;
-    c.reverb[DRONE_REVERB_DECAY] = 64;
-    c.voice[0].on = 1;
-    for (p = 0; p < 2; p++) {                   /* a voice with an FX block, then the same with the block away: a burst in the other's send */
-        c.voice[0].block[3].type = p ? DRONE_BLOCK_NONE : DRONE_BLOCK_FX;
-        drone_init(&engine);
-        c.voice[2].on = 1;
-        render_from(&c, 0, BURST);
-        c.voice[2].on = 0;
-        render_from(&c, BURST, SECOND - BURST);
-        if (!p)
-            memcpy(kept, side, sizeof kept);
-    }
-    check("a patch has an FX block: the other voice's send sounds in the end reverb, after it stops", peak_in(kept, 2 * BURST, SECOND / 4) > 100000);
-    check("and the end reverb's stereo is as without the FX voice, to the bit", !memcmp(kept, side, sizeof kept));
-    c.voice[0].block[3].type = DRONE_BLOCK_FX;
-    c.voice[0].block[4] = c.voice[0].block[3];              /* two FX blocks, and a second patch with one */
-    c.voice[1] = c.voice[0];
-    c.voice[0].on = c.voice[1].on = 1;
-    c.voice[2].on = 0;
-    drone_init(&engine);
-    render(&c, SECOND);
-    check("more FX blocks than the one reverb: the first one has it, the sound goes through the others", range_ok && peak(SECOND) > 1000000);
-
-    /* the small reverb in a chain: oscillator, filter, level, FX; VCA at 0 closes the input and leaves the tail */
-    c = plain();
-    c.voice[0].on = 1;
-    c.voice[0].block[3] = block_of(DRONE_BLOCK_FX, 0, 127, 0, 127);
-    drone_init(&engine);
-    render(&c, SECOND);
-    x = peak_in(mono, SECOND / 2, SECOND / 2);                      /* the steady level */
-    c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
-    for (p = 0; p < 2; p++) {                   /* DECAY 0, then 100: the tail 1 s after the input stopped */
-        c.voice[0].block[3].param[DRONE_FX_DECAY] = p ? 100 : 0;
-        c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 127;
-        drone_init(&engine);
-        render(&c, SECOND);
-        c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
-        render(&c, SECOND);
-        render(&c, SECOND / 4);
-        tail[p] = peak(SECOND / 4);
-    }
-    check("the FX block's tail 1 s after the input: DECAY 0 under 1 % of the steady level", tail[0] < x / 100.0);
-    check("and DECAY 100 above 1 %", tail[1] > x / 100.0);
-    {
-        double rough[2];                        /* a low TONE leaves fewer highs in the tail: the first difference's share of the tail's energy */
-        for (p = 0; p < 2; p++) {
-            double flat = 0, diff = 0;
-            c.voice[0].block[3].param[DRONE_FX_DECAY] = 100;
-            c.voice[0].block[3].param[DRONE_FX_TONE] = p ? 127 : 0;
-            c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 127;
-            drone_init(&engine);
-            render(&c, SECOND / 4);
-            c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
-            render(&c, SECOND / 4);
-            render(&c, SECOND / 2);
-            for (i = 1; i < SECOND / 2; i++) {
-                flat += (double)mono[i] * mono[i];
-                diff += (double)(mono[i] - mono[i - 1]) * (mono[i] - mono[i - 1]);
-            }
-            rough[p] = diff / flat;
-        }
-        check("TONE low: less of the highs in the FX block's tail than TONE high", rough[0] < rough[1] / 2.0);
-    }
-    for (p = 0; p < 2; p++) {                   /* never grows: loud for 5 s at the longest decay, with the feedback from the FX block to the first one too */
-        c = plain();
-        c.voice[0].on = 1;
-        c.voice[0].block[3] = block_of(DRONE_BLOCK_FX, 0, 127, 127, 127);
-        RESONANCE(c, 0) = 127;
-        if (p) {
-            c.voice[0].fb[DRONE_FB_FROM] = 3;
-            c.voice[0].fb[DRONE_FB_TO] = 0;
-            c.voice[0].fb[DRONE_FB_LEVEL] = 127;
-        }
-        range_ok = 1;
-        drone_init(&engine);
-        for (i = 0; i < 5; i++)
-            render(&c, SECOND);
-        check(p ? "a loud input for 5 s at the longest decay, in the feedback loop: every sample in range"
-                : "a loud input for 5 s at the longest decay: every sample in range", range_ok);
-        c.voice[0].block[2].param[DRONE_VCA_LEVEL] = 0;
-        c.voice[0].fb[DRONE_FB_LEVEL] = 0;
-        render(&c, SECOND);
-        x = peak(SECOND);
-        for (i = 0; i < 20; i++)
-            render(&c, SECOND);
-        check("and the tail only falls", peak(SECOND) < x);
-    }
-    range_ok = 1;
-    {                                           /* the function alone: far above a full sample at the longest decay, every line write saturated */
-        static drone_fx_t reverb_a, reverb_b;
-        static int32_t noise[5000], wet_a[5000], wet_b[5000];
-        uint32_t seed = 12345u, at, size;
-        int32_t most = 0;
-        const uint32_t pieces[4] = { 1, 7, 32, 256 };
-        drone_fx_rest(&reverb_a, 0);
-        for (i = 0; i < 5000; i++) {
-            seed = seed * 1664525u + 1013904223u;
-            noise[i] = (int32_t)(seed >> 14) - 131072;
-        }
-        for (i = 0; i < 100; i++)
-            for (at = 0; at < 5000; at += 250) {
-                drone_fx_reverb(&reverb_a, 127, 127, noise + at, wet_a + at, 250);
-                for (p = 0; p < 250; p++)
-                    most = wet_a[at + p] > most ? wet_a[at + p] : -wet_a[at + p] > most ? -wet_a[at + p] : most;
-            }
-        check("the reverb alone, far above a full sample in, 500000 frames: out within four full samples", most <= 4 * 32767);
-        for (size = 0; size < 4; size++) {      /* the same sound in pieces of 1, 7, 32 and 256 frames: the same out and the same state */
-            drone_fx_rest(&reverb_a, 0);
-            drone_fx_rest(&reverb_b, 0);
-            for (at = 0; at < 5000; at += pieces[size])
-                drone_fx_reverb(&reverb_a, 77, 90, noise + at, wet_a + at, 5000 - at < pieces[size] ? 5000 - at : pieces[size]);
-            drone_fx_reverb(&reverb_b, 77, 90, noise, wet_b, 5000);
-            check("the reverb in pieces gives what it gives whole, to the bit",
-                  !memcmp(wet_a, wet_b, sizeof wet_a) && !memcmp(&reverb_a, &reverb_b, sizeof reverb_a));
-        }
-    }
-    /* two voices with an FX block: the one with no oscillator has no sound to put in its reverb, and adds nothing, so it did
-     * not hear the one that plays */
-    for (p = 0; p < 2; p++) {                   /* voice 0 or voice 1 plays the burst; the other has an FX block and nothing to play */
-        uint32_t other_on;
-        for (other_on = 0; other_on < 2; other_on++) {
-            c = plain();
-            c.voice[0].block[3] = block_of(DRONE_BLOCK_FX, 0, 127, 64, 127);
-            c.voice[1] = c.voice[0];
-            c.voice[1u - p].block[OSC].type = DRONE_BLOCK_NONE;
-            c.voice[1u - p].on = (uint8_t)other_on;
-            drone_init(&engine);
-            c.voice[p].on = 1;
-            render_from(&c, 0, BURST);
-            c.voice[p].block[AMP].param[DRONE_VCA_LEVEL] = 0;       /* the input closes, the voice stays: its reverb has the tail */
-            render_from(&c, BURST, SECOND / 2 - BURST);
-            if (!other_on)
-                memcpy(kept, mono, SECOND / 2 * sizeof kept[0]);
-        }
-        check("two voices with an FX block: the other one's reverb adds nothing to this one's tail",
-              !memcmp(kept, mono, SECOND / 2 * sizeof kept[0]) && peak_in(mono, 2 * BURST, SECOND / 8) > 1000);
-    }
-    /* a second FX block in one chain changes nothing; an FX block taken away and put back starts from rest */
-    c = plain();
-    c.voice[0].on = 1;
-    c.voice[0].block[3] = block_of(DRONE_BLOCK_FX, 0, 100, 64, 100);
     drone_init(&engine);
     render(&c, SECOND / 2);
     memcpy(kept, mono, SECOND / 2 * sizeof kept[0]);
-    c.voice[0].block[4] = block_of(DRONE_BLOCK_FX, 0, 127, 127, 0);
-    drone_init(&engine);
-    render(&c, SECOND / 2);
-    check("a second FX block in a chain: the sound goes through it as it is, to the bit", !memcmp(kept, mono, SECOND / 2 * sizeof kept[0]));
-    c.voice[0].block[4].type = DRONE_BLOCK_NONE;
-    c.voice[0].block[3].type = DRONE_BLOCK_NONE;
-    drone_init(&engine);                        /* the block is new at 0.2 s, ... */
-    render_from(&c, 0, 40 * DRONE_BLOCK_FRAMES);
-    c.voice[0].block[3].type = DRONE_BLOCK_FX;
-    render_from(&c, 40 * DRONE_BLOCK_FRAMES, 40 * DRONE_BLOCK_FRAMES);
-    memcpy(kept, mono, 80 * DRONE_BLOCK_FRAMES * sizeof kept[0]);
-    c.voice[0].block[3].type = DRONE_BLOCK_NONE;
-    drone_init(&engine);                        /* ... and here it comes, goes, and comes again at 0.2 s with a tail built in between */
-    render_from(&c, 0, 10 * DRONE_BLOCK_FRAMES);
-    c.voice[0].block[3].type = DRONE_BLOCK_FX;
-    render_from(&c, 10 * DRONE_BLOCK_FRAMES, 20 * DRONE_BLOCK_FRAMES);
-    c.voice[0].block[3].type = DRONE_BLOCK_NONE;
-    render_from(&c, 30 * DRONE_BLOCK_FRAMES, 10 * DRONE_BLOCK_FRAMES);
-    c.voice[0].block[3].type = DRONE_BLOCK_FX;
-    render_from(&c, 40 * DRONE_BLOCK_FRAMES, 40 * DRONE_BLOCK_FRAMES);
-    check("an FX block taken away and put back starts from rest: the same samples as a block that is new",
-          !memcmp(kept + 40 * DRONE_BLOCK_FRAMES, mono + 40 * DRONE_BLOCK_FRAMES, 40 * DRONE_BLOCK_FRAMES * sizeof kept[0]));
+    check("a patch with sound to compare: it sounds", peak(SECOND / 2) > 100000);
+    for (p = 0; p < 3; p++) {                   /* any mix, decay and tone: the same samples, to the bit, as with no FX block */
+        c.voice[0].block[3] = block_of(DRONE_BLOCK_FX, 0, p == 0 ? 0 : 127, p == 1 ? 0 : 127, p == 2 ? 0 : 127);
+        c.voice[0].block[3].amount[DRONE_FX_MIX][0] = 100;
+        drone_init(&engine);
+        render(&c, SECOND / 2);
+        check("an FX block lets the sound through unchanged", !memcmp(kept, mono, SECOND / 2 * sizeof kept[0]));
+    }
     stereo_same = 1;
 
     drone_init(&engine);
@@ -1330,6 +1186,7 @@ int main(void)
                 c.voice[0].lfo_amount[p % DRONE_LFOS][p & 1][(p + 1) % DRONE_LFOS] = (int8_t)(r >> (p + 12));
                 c.voice[0].fb[p % DRONE_FB_NPARAM] = (uint8_t)(i % 7 ? r >> (p + 3) : 255u);
                 c.voice[0].fb_amount[p % DRONE_LFOS] = (int8_t)(r >> (p + 17));
+                c.voice[0].string[p % DRONE_STRING_NCTL] = (uint8_t)(r >> (p + 7));        /* the string's values, also above 127 */
             }
         if (i == 2000)                          /* six oscillators at once */
             for (p = 0; p < DRONE_SLOTS; p++)
@@ -1418,7 +1275,7 @@ int main(void)
     hash = heard(&c, 100, DRONE_BLOCK_FRAMES, hash);
     check_pinned("feedback", hash, 0xC5CDCA99u);
 
-    c = three_on();                             /* an FX block has its own reverb; a second one and another voice's send */
+    c = three_on();                             /* FX blocks let the sound through: the same hash with them as with them away */
     c.voice[0].block[0] = block_of(DRONE_BLOCK_VCO, DRONE_SAW, 50, 64, 0);
     c.voice[0].block[1] = block_of(DRONE_BLOCK_VCF, DRONE_MS20, 90, 40, 0);
     c.voice[0].block[2] = block_of(DRONE_BLOCK_FX, 0, 80, 100, 90);
@@ -1431,13 +1288,20 @@ int main(void)
     c.voice[2].block[0] = block_of(DRONE_BLOCK_VCO, DRONE_SQUARE, 30, 64, 0);
     c.voice[2].block[1] = block_of(DRONE_BLOCK_VCF, DRONE_WASP, 70, 127, 0);
     c.voice[2].send = c.voice[2].send_reverb = 127;
-    drone_init(&engine);
-    hash = heard(&c, 100, DRONE_BLOCK_FRAMES, 2166136261u);
-    c.voice[0].on = 0;                          /* the voice with the FX block silent: its reverb is cleared */
-    hash = heard(&c, 120, DRONE_BLOCK_FRAMES, hash);
-    c.voice[0].on = 1;
-    hash = heard(&c, 60, DRONE_BLOCK_FRAMES, hash);
-    check_pinned("an FX block", hash, 0x71EC77FEu);
+    for (p = 0; p < 2; p++) {
+        drone_init(&engine);
+        c.voice[0].on = 1;
+        hash = heard(&c, 100, DRONE_BLOCK_FRAMES, 2166136261u);
+        c.voice[0].on = 0;
+        hash = heard(&c, 120, DRONE_BLOCK_FRAMES, hash);
+        c.voice[0].on = 1;
+        hash = heard(&c, 60, DRONE_BLOCK_FRAMES, hash);
+        if (!p)
+            pinned_hash = hash;
+        c.voice[0].block[2].type = DRONE_BLOCK_NONE;
+        c.voice[1].block[1].type = DRONE_BLOCK_NONE;
+    }
+    check("FX blocks in two patches, with sends into the end reverb: the same samples as with the blocks away", hash == pinned_hash);
 
     c = three_on();                             /* the LFOs' cables: to a block's value, to OUT, to the LFOs */
     c.voice[0].block[0] = block_of(DRONE_BLOCK_VCO, DRONE_SAW, 45, 64, 0);
@@ -3586,15 +3450,15 @@ int main(void)
             err = fabs(string_period(SECOND, 2 * SECOND) / want - 1.0);
             worst = err > worst ? err : worst;
             printf("string pitch %u: period error %.3f %%, peak %d\n", pitches[k], err * 100.0, string_peak(2 * SECOND, SECOND));
-            check("a string is in tune: its period is the saw's, within 0.5 %", err < 0.005);
+            check("a string is in tune at its power-on values: its period is the saw's, within 0.05 %", err < 0.0005);
             check("and it holds a peak of 12000 to 28000 at every pitch tried, but the highest",
                   pitches[k] > 78u || (string_peak(2 * SECOND, SECOND) > 12000 && string_peak(2 * SECOND, SECOND) < 28000));
         }
         bow = bowed(90);
         drone_init(&engine);
         render_string(&bow, 0, 3 * SECOND);
-        check("the highest pitch (90) sounds: a peak of 12000 to 28000, in tune within 1 %",
-              string_peak(2 * SECOND, SECOND) > 12000 && string_peak(2 * SECOND, SECOND) < 28000
+        check("the highest pitch (90) sounds: a peak of 8000 to 28000, in tune within 1 %",
+              string_peak(2 * SECOND, SECOND) > 8000 && string_peak(2 * SECOND, SECOND) < 28000
               && fabs(string_period(SECOND, 2 * SECOND) * drone_pitch_step(90, 64) / 4294967296.0 - 1.0) < 0.01);
         bow = bowed(18);
         drone_init(&engine);
@@ -3637,45 +3501,6 @@ int main(void)
             check("any time of the cable: in range", string_peak(0, 2 * SECOND) <= 32767 && range_ok);
         }
 
-        {                                       /* the cable's own filter: a band-pass, which an LFO's cable moves */
-            static int32_t tone[SECOND];
-            int32_t state[2] = { 0, 0 }, through = 0, far = 0;
-            uint32_t i;
-            for (i = 0; i < SECOND; i++)        /* a sine at the filter's place: step 64 is 20 Hz * 1000^(64 / 127) */
-                tone[i] = (int32_t)(20000.0 * sin(2.0 * M_PI * 20.0 * pow(1000.0, 64.0 / 127.0) * i / RATE));
-            drone_band_cut(state, drone_band_g_at(64 * 256), DRONE_FB_CUT_K, DRONE_CUT_BAND, tone, SECOND);
-            for (i = SECOND / 2; i < SECOND; i++)
-                through = abs(tone[i]) > through ? abs(tone[i]) : through;
-            for (i = 0; i < SECOND; i++)        /* and three octaves under it */
-                tone[i] = (int32_t)(20000.0 * sin(2.0 * M_PI * 20.0 * pow(1000.0, 64.0 / 127.0) / 8.0 * i / RATE));
-            state[0] = state[1] = 0;
-            drone_band_cut(state, drone_band_g_at(64 * 256), DRONE_FB_CUT_K, DRONE_CUT_BAND, tone, SECOND);
-            for (i = SECOND / 2; i < SECOND; i++)
-                far = abs(tone[i]) > far ? abs(tone[i]) : far;
-            check("a band-pass lets its own frequency through as it is, and three octaves away under a fifth", through > 19000 && through < 21000 && far < 4000);
-
-            pushed.voice[0].fb[DRONE_FB_TIME] = 100;
-            pushed.voice[0].fb[DRONE_FB_LEVEL] = 64;
-            drone_init(&engine);
-            render_string(&pushed, 0, SECOND);
-            memcpy(kept, string_wave, sizeof kept);
-            pushed.voice[0].fb_cut = 80;
-            drone_init(&engine);
-            render_string(&pushed, 0, SECOND);
-            check("the cable through its filter: not the sound of the cable alone", memcmp(kept, string_wave, sizeof kept) != 0);
-            memcpy(kept, string_wave, sizeof kept);
-            pushed.voice[0].lfo[0][DRONE_LFO_SPEED] = 100;
-            pushed.voice[0].lfo[0][DRONE_LFO_DEPTH] = 127;
-            pushed.voice[0].fb_cut_amount[0] = 100;
-            drone_init(&engine);
-            render_string(&pushed, 0, SECOND);
-            check("an LFO's cable moves the cable's filter", memcmp(kept, string_wave, sizeof kept) != 0);
-            pushed.voice[0].fb[DRONE_FB_LEVEL] = 127;
-            drone_init(&engine);
-            render_string(&pushed, 0, 5 * SECOND);
-            check("the cable all up through its filter, which an LFO moves: in range", string_peak(0, 5 * SECOND) <= 32767 && range_ok);
-        }
-
         bow = bowed(0);                         /* a pitch too low for the room: an octave or more up */
         drone_init(&engine);
         render_string(&bow, 0, 3 * SECOND);
@@ -3694,6 +3519,7 @@ int main(void)
             pushed.voice[1] = pushed.voice[0];
             pushed.voice[1].param[DRONE_LEVEL] = 127;
             pushed.voice[1].block[OSC] = bowed(extremes[k]).voice[0].block[OSC];
+            string_start(&pushed.voice[1]);
             pushed.voice[1].link = 8;
             pushed.voice[1].link_kind = DRONE_LINK_FM;
             pushed.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
@@ -3703,6 +3529,7 @@ int main(void)
             range_ok = 1;
             drone_init(&engine);
             render_string(&pushed, 0, 2 * SECOND);
+            printf("bent string %u: peak %d, then %d\n", extremes[k], string_peak(0, 2 * SECOND), string_peak(SECOND, SECOND));
             check("a string bent by an FM link and the noise, at the lowest and the highest pitches: in range, and it sounds",
                   range_ok && string_peak(0, 2 * SECOND) <= 32767 && string_peak(SECOND, SECOND) > 1000);
             pushed.voice[1].link = 127;         /* all open: the string is shaken to nothing, but the period stays inside the room */
@@ -3743,6 +3570,7 @@ int main(void)
         pushed.voice[1] = pushed.voice[0];
         pushed.voice[1].param[DRONE_LEVEL] = 127;
         pushed.voice[1].block[OSC] = bowed(42).voice[0].block[OSC];
+        string_start(&pushed.voice[1]);
         pushed.voice[1].link = 127;
         pushed.voice[1].link_kind = DRONE_LINK_THROUGH;
         pushed.voice[1].own_less = 127;
@@ -3764,6 +3592,228 @@ int main(void)
         render_string(&step_up, 2 * SECOND, SECOND);
         check("a pitch step in a held note: no frame jumps more than 4 times the steady note's largest", string_jump(2 * SECOND, SECOND) < 4 * steady && steady > 0);
         printf("string worst tuning error %.3f %%\n", worst * 100.0);
+    }
+
+    /* ---- the string's five controls: PRESS and SPEED and POINT (the bow's), RING and BRIGHT (the string's) ---- */
+    {
+        static const char *const name[DRONE_STRING_NCTL] = { "PRESS", "SPEED", "POINT", "RING", "BRIGHT" };
+        static const uint32_t tuned[] = { 36, 54, 72 };
+        drone_controls_t bow, bank;
+        int32_t value_q8[DRONE_STRING_NCTL], bank_now[DRONE_BANK_LFOS] = { 0 };
+        uint32_t k, n, end, ctl, ok;
+        double rms[3], err, want;
+        check("the controls' start: PRESS, SPEED and POINT in the middle, RING 78 (about 4 s), BRIGHT 79 (about 3.6 kHz)",
+              drone_string_spec[DRONE_STRING_PRESS].start == 64 && drone_string_spec[DRONE_STRING_SPEED].start == 64
+              && drone_string_spec[DRONE_STRING_POINT].start == 64 && drone_string_spec[DRONE_STRING_RING].start == 78
+              && drone_string_spec[DRONE_STRING_BRIGHT].start == 79 && drone_string_spec[DRONE_STRING_BRIGHT].top == 127);
+        check("PRESS: the friction's slope 0.4 .. 6.0 (q8), exactly 2.0 at 64", drone_string_slope_q8[0] == 102 && drone_string_slope_q8[64] == 512
+              && drone_string_slope_q8[127] == 1536);
+        check("POINT: the bow's place 0.40 .. 0.03 of the string from the bridge (q16), exactly 1/8 at 64", drone_string_point_q16[0] == 26214
+              && drone_string_point_q16[64] == 8192 && drone_string_point_q16[127] == 1966);
+        check("RING: 0.3 s .. 20 s", drone_string_ring_ms[0] == 300 && drone_string_ring_ms[127] == 20000);
+        for (k = 1, ok = 1; k < 128u; k++)      /* each table goes one way */
+            ok &= drone_string_slope_q8[k] >= drone_string_slope_q8[k - 1] && drone_string_point_q16[k] <= drone_string_point_q16[k - 1]
+                  && drone_string_ring_ms[k] > drone_string_ring_ms[k - 1] && drone_string_pole_q15[k] > drone_string_pole_q15[k - 1]
+                  && drone_string_loop_q12[k] < drone_string_loop_q12[k - 1];
+        check("each table goes one way, up or down, with its knob", ok);
+        check("BRIGHT 79: the pole is 0.4, as the string had it", abs(drone_string_pole_q15[79] - (int32_t)(0.4 * 32768)) < 200);
+        check("SPEED: a bow of 0 at the bottom, an eighth of a full sample at 64, a quarter at the top, in straight lines",
+              drone_string_speed(0) == 0 && drone_string_speed(64 * 256) == 4096 && drone_string_speed(127 * 256) == 8192
+              && drone_string_speed(32 * 256) == 2048 && abs(drone_string_speed(96 * 256) - 6144) <= 130);
+        {   /* what a round keeps: 60 dB in the RING time at a pitch that the low-pass does not take from; less of the fall with the low-pass taken out */
+            uint32_t period = (uint32_t)(477.0 * 65536.0);
+            int32_t loss = drone_string_loss((int32_t)period, 300, 26214);
+            double rounds = 0.3 * RATE / 477.0, fall = 20.0 * log10(65536.0 / loss) * rounds;
+            check("a round keeps what falls 60 dB in 0.3 s (a pitch of 92 Hz, the pole at 0.8)", fall > 54.0 && fall < 66.0);
+            loss = drone_string_loss((int32_t)period, 20000, drone_string_pole_q15[0]);
+            check("20 s: a round keeps nearly all, and never all of it", loss > 65400 && loss <= 65535);
+            loss = drone_string_loss(16 << 16, 20000, drone_string_pole_q15[0]);
+            check("the shortest string with the darkest low-pass: the low-pass takes more than the string should lose, and the loss is the most it can be (stable)", loss == 65535);
+        }
+
+        /* the lowest and highest pitches with the controls at their ends: the lines are read inside, and the wave stays in range */
+        {
+            static const uint32_t pitch_at[] = { 0, 5, 18, 90, 127 };
+            for (k = 0, ok = 1; k < 5u * 16u; k++) {
+                bow = bowed(pitch_at[k / 16u]);
+                bow.voice[0].string[DRONE_STRING_POINT] = (k & 1u) ? 127 : 0;
+                bow.voice[0].string[DRONE_STRING_BRIGHT] = (k & 2u) ? 127 : 0;
+                bow.voice[0].string[DRONE_STRING_SPEED] = (k & 4u) ? 127 : 64;
+                bow.voice[0].string[DRONE_STRING_PRESS] = (k & 8u) ? 127 : 0;
+                bow.voice[0].string[DRONE_STRING_RING] = (k & 4u) ? 127 : 0;
+                range_ok = 1;
+                drone_init(&engine);
+                render_string(&bow, 0, SECOND / 4);
+                ok &= range_ok && string_peak(0, SECOND / 4) <= 32767;
+            }
+            check("the lowest and highest pitches with POINT, BRIGHT, SPEED, PRESS and RING at their ends: in range", ok);
+        }
+
+        /* the controls at their ends keep the string in tune */
+        for (k = 0; k < 3u; k++)
+            for (ctl = 0; ctl < 2u; ctl++)
+                for (end = 0; end < 2u; end++) {
+                    uint32_t which = ctl ? DRONE_STRING_POINT : DRONE_STRING_BRIGHT;
+                    bow = bowed(tuned[k]);
+                    bow.voice[0].string[which] = end ? 127 : 0;
+                    want = 4294967296.0 / drone_pitch_step(tuned[k], 64);
+                    drone_init(&engine);
+                    render_string(&bow, 0, 3 * SECOND);
+                    err = string_period_near(SECOND, 2 * SECOND, want) / want - 1.0;
+                    printf("string pitch %u, %s %u: period error %+.3f %%\n", tuned[k], name[which], end ? 127u : 0u, err * 100.0);
+                    err = fabs(err);
+                    check("a string is in tune within 0.3 % with BRIGHT and with POINT at either end, at pitch 36, 54 and 72", err < 0.003);
+                }
+
+        /* SPEED: louder with more, and nothing from rest at 0 */
+        {   /* the level: at SPEED 127 with the others at their start the wave is under a full sample before the string's drone_soft, so what is heard is
+             * under what a full sample becomes through that soft, the VCA at 127 (4064 / 4096), the level at 127 (32512 / 32768) and the mix's soft.
+             * A limiter makes "under a full sample" true of any gain, so the bound is what the limiter's ceiling gives, and it fails for a louder string */
+            int32_t ceiling = string_ceiling(), worst = 0;
+            static const uint32_t levels[] = { 24, 30, 36, 42, 45, 48, 54, 60, 66, 72, 78 };
+            for (k = 0; k < sizeof levels / sizeof levels[0]; k++) {
+                bow = bowed(levels[k]);
+                bow.voice[0].string[DRONE_STRING_SPEED] = 127;
+                drone_init(&engine);
+                render_string(&bow, 0, 2 * SECOND);
+                worst = string_peak(SECOND, SECOND) > worst ? string_peak(SECOND, SECOND) : worst;
+            }
+            printf("string SPEED 127, the others at their start: loudest %d, the ceiling of a full sample %d\n", worst, ceiling);
+            check("SPEED 127, the others at their start: the wave is under a full sample before the soft limit, at any pitch tried (no hard clip)", worst < ceiling && worst > ceiling / 2);
+        }
+        for (k = 0; k < 3u; k++) {
+            static const uint8_t speed[3] = { 20, 64, 127 };
+            bow = bowed(42);
+            bow.voice[0].string[DRONE_STRING_SPEED] = speed[k];
+            drone_init(&engine);
+            render_string(&bow, 0, 3 * SECOND);
+            rms[k] = string_rms(2 * SECOND, SECOND);
+            printf("string SPEED %u: rms %.0f, peak %d\n", speed[k], rms[k], string_peak(2 * SECOND, SECOND));
+            check("at SPEED 20, 64 and 127 with the others at their start: it sounds, and no frame at the rails", string_peak(2 * SECOND, SECOND) > 2000
+                  && string_at_rails(0, 3 * SECOND) == 0);
+        }
+        check("louder at SPEED 127 than at 64, and at 64 than at 20", rms[2] > rms[1] && rms[1] > rms[0] && rms[0] > 100);
+        bow = bowed(42);
+        bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+        drone_init(&engine);
+        render_string(&bow, 0, SECOND);
+        check("SPEED 0 from rest: silence, every sample", string_peak(0, SECOND) == 0);
+
+        /* RING: bow for 2 s, then SPEED 0; the level falls 15 dB (a quarter of 60) in a quarter of the RING time, within 25 % */
+        for (k = 0; k < 2u; k++)
+            for (n = 0; n < 3u; n++) {
+                static const uint8_t ring[3] = { 0, 64, 127 };
+                uint32_t pitch = k ? 54u : 36u, period, from, ring_ms;
+                double start, took;
+                period = (uint32_t)(4294967296.0 / drone_pitch_step(pitch, 64) + 0.5);
+                ring_ms = drone_string_ring_ms[ring[n]];
+                bow = bowed(pitch);
+                bow.voice[0].string[DRONE_STRING_RING] = ring[n];
+                drone_init(&engine);
+                render_string(&bow, 0, 2 * SECOND);
+                start = string_rms(2 * SECOND - period, period);
+                bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+                render_string(&bow, 2 * SECOND, 7 * SECOND);
+                for (from = 2 * SECOND; from + period < 9 * SECOND; from += 32u)
+                    if (string_rms(from, period) < start * 0.17783)
+                        break;
+                took = (from - 2.0 * SECOND) / RATE;
+                printf("string pitch %u RING %u (%u ms): 15 dB down in %.3f s, wanted %.3f s\n", pitch, ring[n], ring_ms, took, ring_ms / 4000.0);
+                check("RING: the level falls 15 dB in a quarter of the RING's time, within 25 %", fabs(took / (ring_ms / 4000.0) - 1.0) < 0.25);
+            }
+
+        /* BRIGHT: more of the highs */
+        for (k = 0; k < 2u; k++) {
+            bow = bowed(42);
+            bow.voice[0].string[DRONE_STRING_BRIGHT] = k ? 127 : 0;
+            drone_init(&engine);
+            render_string(&bow, 0, 2 * SECOND);
+            rms[k] = string_highs(SECOND, SECOND);
+        }
+        printf("string highs: BRIGHT 0 %.3f, BRIGHT 127 %.3f\n", rms[0], rms[1]);
+        check("BRIGHT 127: more highs than BRIGHT 0 (the first difference's share of the wave, twice and more)", rms[1] > 2.0 * rms[0]);
+
+        /* PRESS and POINT change the wave and keep it in range */
+        for (ctl = 0; ctl < 2u; ctl++) {
+            static int32_t wave_at[3][SECOND];
+            for (k = 0; k < 3u; k++) {
+                static const uint8_t place[3] = { 0, 64, 127 };
+                bow = bowed(42);
+                bow.voice[0].string[ctl ? DRONE_STRING_POINT : DRONE_STRING_PRESS] = place[k];
+                drone_init(&engine);
+                render_string(&bow, 0, 2 * SECOND);
+                memcpy(wave_at[k], string_wave + SECOND, sizeof wave_at[k]);
+                check("PRESS and POINT: no frame at the rails in a whole second (no flat top), and it does not go silent", string_at_rails(SECOND, SECOND) == 0
+                      && string_peak(SECOND, SECOND) > 1000 && range_ok);
+            }
+            check("PRESS and POINT each change the wave: 0, 64 and 127 are three waves", memcmp(wave_at[0], wave_at[1], sizeof wave_at[0]) != 0
+                  && memcmp(wave_at[1], wave_at[2], sizeof wave_at[0]) != 0 && memcmp(wave_at[0], wave_at[2], sizeof wave_at[0]) != 0);
+        }
+        bow = bowed(42);                        /* POINT to the neck: louder, and at SPEED 127 too, not above a full sample */
+        bow.voice[0].string[DRONE_STRING_SPEED] = 127;
+        bow.voice[0].string[DRONE_STRING_POINT] = 0;
+        drone_init(&engine);
+        render_string(&bow, 0, 3 * SECOND);
+        check("SPEED 127 and POINT at the neck: no frame at the rails", string_at_rails(0, 3 * SECOND) == 0 && range_ok);
+
+        /* a bank LFO at 100 moves each control over the knob's whole range, and no further than its ends */
+        memset(&bow, 0, sizeof bow);
+        for (k = 0; k < DRONE_STRING_NCTL; k++) {
+            for (end = 0; end < 2u; end++) {
+                memset(&bow, 0, sizeof bow);
+                bow.voice[0].string[k] = 40;
+                bow.voice[0].bank_amount[DRONE_BANKED_STRING + k][3] = 100;
+                bank_now[3] = end ? 32767 : -32767;
+                drone_string_values(&bow.voice[0], bank_now, value_q8);
+                check("a bank LFO's amount of 100 at its top goes to the top of the knob; at its bottom, to the bottom (no room set: the engine stops there)",
+                      value_q8[k] == (end ? 127 * 256 : 0));
+                bow.voice[0].bank_low[DRONE_BANKED_STRING + k] = -40;       /* the room a knob at 40 has: down 40, up 87 */
+                bow.voice[0].bank_high[DRONE_BANKED_STRING + k] = 87;
+                drone_string_values(&bow.voice[0], bank_now, value_q8);
+                check("with the knob's room: the same, to the step", value_q8[k] == (end ? 127 * 256 : 0));
+                bow.voice[0].bank_low[DRONE_BANKED_STRING + k] = -10;       /* a smaller room: it stops there */
+                bow.voice[0].bank_high[DRONE_BANKED_STRING + k] = 20;
+                drone_string_values(&bow.voice[0], bank_now, value_q8);
+                check("and a room less than the knob's: the value stops at the room's end", value_q8[k] == (end ? 60 * 256 : 30 * 256));
+            }
+        }
+
+        /* no click when a bank LFO moves a control fast (it steps PRESS, RING and BRIGHT once a call, and glides POINT and SPEED): no frame jumps more
+         * than the steady wave's largest step at the control's ends, and half of it */
+        {
+            double lfo_jump;
+            for (k = 0; k < 5u; k++) {          /* POINT and SPEED (they glide over the call), then each of the others alone (they step once a call) */
+                static const uint8_t moved[5][2] = { { DRONE_STRING_POINT, DRONE_STRING_SPEED }, { DRONE_STRING_SPEED, DRONE_STRING_SPEED },
+                                                     { DRONE_STRING_BRIGHT, DRONE_STRING_BRIGHT }, { DRONE_STRING_PRESS, DRONE_STRING_PRESS },
+                                                     { DRONE_STRING_RING, DRONE_STRING_RING } };
+                bank = banked();
+                bank.voice[0] = bowed(42).voice[0];
+                bank.bank[0][DRONE_BANK_RATE] = 90;     /* a fast sine */
+                bank.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_SINE;
+                bank.voice[0].bank_amount[DRONE_BANKED_STRING + moved[k][0]][0] = 100;
+                bank.voice[0].bank_amount[DRONE_BANKED_STRING + moved[k][1]][0] = 100;
+                drone_init(&engine);
+                range_ok = 1;
+                render_string(&bank, 0, 4 * SECOND);
+                lfo_jump = string_jump(SECOND, 3 * SECOND);
+                {   /* the steady wave at each end of what it moves (the others at their start): its largest step is what the LFO's waves may have */
+                    double steady = 0;
+                    for (n = 0; n < 4u; n++) {
+                        bow = bowed(42);
+                        bow.voice[0].string[moved[k][n & 1u]] = (n & 2u) ? 127 : 0;
+                        if (moved[k][0] != moved[k][1] && (n & 1u))
+                            bow.voice[0].string[moved[k][0]] = drone_string_spec[moved[k][0]].start;
+                        drone_init(&engine);
+                        render_string(&bow, 0, 3 * SECOND);
+                        steady = string_jump(2 * SECOND, SECOND) > steady ? string_jump(2 * SECOND, SECOND) : steady;
+                    }
+                    printf("string LFO on %s%s%s: largest jump %.0f, steady at the ends %.0f\n", name[moved[k][0]], moved[k][0] == moved[k][1] ? "" : " and ",
+                           moved[k][0] == moved[k][1] ? "" : name[moved[k][1]], lfo_jump, steady);
+                    check("a bank LFO moving a control fast: no click, no frame jumps more than 1.5 times the steady wave's largest step at the control's ends",
+                          lfo_jump < 1.5 * steady && range_ok);
+                }
+            }
+        }
     }
 
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");

@@ -294,6 +294,22 @@ int main(void)
               && panel_play_knob(PANEL_ENC_VALUES, 2, 0) == PLAY_LOW && panel_play_knob(PANEL_ENC_VALUES + 1, 2, 0) == PLAY_POS
               && panel_play_knob(PANEL_ENC_VALUES + 2, 2, 0) < 0 && panel_play_knob(PANEL_ENC_VALUES + 3, 2, 1) == PLAY_HIGH
               && panel_play_knob(PANEL_ENC_VALUES + 3, 2, 0) == PLAY_HIGH && panel_play_knob(PANEL_ENC_KIND, 2, 0) < 0);
+        check("a BOW voice: the first layer is as any (PRESS is TONE's knob, POINT is GRIT's), the second layer's KNOB2 is RING, the third's KNOB3 is BRIGHT",
+              panel_play_knob(PANEL_ENC_VALUES, 0, PANEL_PLAY_BOW) == PLAY_TONE && panel_play_knob(PANEL_ENC_VALUES + 1, 0, PANEL_PLAY_BOW) == PLAY_SPEED
+              && panel_play_knob(PANEL_ENC_VALUES + 2, 0, PANEL_PLAY_BOW) == PLAY_GRIT && panel_play_knob(PANEL_ENC_VALUES + 3, 0, PANEL_PLAY_BOW) == PLAY_LINK
+              && panel_play_knob(PANEL_ENC_VALUES + 1, 1, PANEL_PLAY_BOW) == PLAY_RING && panel_play_knob(PANEL_ENC_VALUES, 1, PANEL_PLAY_BOW) == PANEL_PLAY_FREQ
+              && panel_play_knob(PANEL_ENC_VALUES + 2, 1, PANEL_PLAY_BOW) == PANEL_PLAY_GAIN && panel_play_knob(PANEL_ENC_VALUES + 3, 1, PANEL_PLAY_BOW) < 0
+              && panel_play_knob(PANEL_ENC_VALUES + 2, 2, PANEL_PLAY_BOW) == PLAY_BRIGHT && panel_play_knob(PANEL_ENC_VALUES, 2, PANEL_PLAY_BOW) == PLAY_LOW
+              && panel_play_knob(PANEL_ENC_VALUES + 1, 2, PANEL_PLAY_BOW) == PLAY_POS && panel_play_knob(PANEL_ENC_VALUES + 3, 2, PANEL_PLAY_BOW) == PLAY_HIGH);
+        check("a BOW that is THROUGH too: OWN is on KNOB4 of the second layer, RING on KNOB2; and no BOW: RING and BRIGHT are nowhere, in any layer",
+              panel_play_knob(PANEL_ENC_VALUES + 3, 1, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_OWN
+              && panel_play_knob(PANEL_ENC_VALUES + 1, 1, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_RING
+              && panel_play_knob(PANEL_ENC_VALUES + 1, 1, PANEL_PLAY_THROUGH) < 0 && panel_play_knob(PANEL_ENC_VALUES + 2, 2, PANEL_PLAY_THROUGH) < 0
+              && panel_play_knob(PANEL_ENC_KIND, 0, PANEL_PLAY_BOW) == PLAY_STYLE && panel_play_knob(PANEL_ENC_KIND, 1, PANEL_PLAY_BOW) < 0
+              && panel_play_knob(PANEL_ENC_KIND, 2, PANEL_PLAY_BOW) < 0);
+        check("the kind of a voice: THROUGH by its link, BOW by its style now", panel_play_kind(DRONE_LINK_FOLLOW, STYLE_FLOOR) == 0
+              && panel_play_kind(DRONE_LINK_THROUGH, STYLE_FLOOR) == PANEL_PLAY_THROUGH && panel_play_kind(DRONE_LINK_FM, STYLE_BOW) == PANEL_PLAY_BOW
+              && panel_play_kind(DRONE_LINK_THROUGH, STYLE_BOW) == (PANEL_PLAY_THROUGH | PANEL_PLAY_BOW));
         check("the three leftmost white keys (keys 0, 2, 4) choose the play page's layer; the others, none", panel_layer_of_keys(1u << 0, PANEL_PLAY_LAYERS) == 0
               && panel_layer_of_keys(1u << 2, PANEL_PLAY_LAYERS) == 1 && panel_layer_of_keys(1u << 4, PANEL_PLAY_LAYERS) == 2
               && panel_layer_of_keys(1u << 6 | 1u << 7 | 1u << 1, PANEL_PLAY_LAYERS) < 0 && panel_layer_of_keys(0, PANEL_PLAY_LAYERS) < 0
@@ -781,14 +797,20 @@ int main(void)
               && panel_banked(PANEL_ENC_VALUES + 1, 2, 0) == PLAY_BANKED_POS && panel_banked(PANEL_ENC_VALUES + 2, 2, 0) < 0
               && panel_banked(PANEL_ENC_VALUES + 3, 2, 1) == PLAY_BANKED_HIGH && panel_banked(PANEL_ENC_KIND, 2, 0) < 0
               && panel_banked(PANEL_ENC_MOVE, 2, 0) == PLAY_BANKED_FREQ);
-        {   /* the rule: each value that one of the four knobs holds, in each layer, takes an LFO */
-            uint32_t layer, n, through, ok = 1;
+        check("a BOW voice, the LFO key held: the amounts onto TONE (PRESS), SPEED, GRIT (POINT), LINK; in the second layer RING on KNOB2, in the third BRIGHT on KNOB3",
+              panel_banked(PANEL_ENC_VALUES, 0, PANEL_PLAY_BOW) == PLAY_BANKED_TONE && panel_banked(PANEL_ENC_VALUES + 1, 0, PANEL_PLAY_BOW) == PLAY_BANKED_SPEED
+              && panel_banked(PANEL_ENC_VALUES + 2, 0, PANEL_PLAY_BOW) == PLAY_BANKED_GRIT && panel_banked(PANEL_ENC_VALUES + 3, 0, PANEL_PLAY_BOW) == PLAY_BANKED_LINK
+              && panel_banked(PANEL_ENC_VALUES + 1, 1, PANEL_PLAY_BOW) == PLAY_BANKED_RING && panel_banked(PANEL_ENC_VALUES + 2, 2, PANEL_PLAY_BOW) == PLAY_BANKED_BRIGHT
+              && panel_banked(PANEL_ENC_VALUES + 1, 1, 0) < 0 && panel_banked(PANEL_ENC_VALUES + 2, 2, 0) < 0
+              && panel_banked(PANEL_ENC_VALUES + 3, 1, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_BANKED_OWN && panel_banked(PANEL_ENC_VALUES + 3, 1, PANEL_PLAY_BOW) < 0);
+        {   /* the rule: each value that one of the four knobs holds, in each layer, takes an LFO, whatever the voice is */
+            uint32_t layer, n, kind, ok = 1;
             for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
                 for (n = 0; n < 4u; n++)
-                    for (through = 0; through < 2u; through++)
-                        ok &= (uint32_t)((panel_play_knob(PANEL_ENC_VALUES + n, (int)layer, (int)through) >= 0)
-                                         == (panel_banked(PANEL_ENC_VALUES + n, (int)layer, (int)through) >= 0));
-            check("each value that KNOB1 to KNOB4 hold, in each layer, takes an LFO's amount on the same knob", ok);
+                    for (kind = 0; kind < 4u; kind++)
+                        ok &= (uint32_t)((panel_play_knob(PANEL_ENC_VALUES + n, (int)layer, (int)kind) >= 0)
+                                         == (panel_banked(PANEL_ENC_VALUES + n, (int)layer, (int)kind) >= 0));
+            check("each value that KNOB1 to KNOB4 hold, in each layer, on every kind of voice (THROUGH, BOW, both), takes an LFO's amount on the same knob", ok);
         }
         check("SELECT holds no amount; ALGORITHM none in the second layer", panel_banked(0, 0, 0) < 0 && panel_banked(0, 1, 0) < 0
               && panel_banked(PANEL_ENC_KIND, 1, 0) < 0 && panel_banked(7, 1, 0) < 0);

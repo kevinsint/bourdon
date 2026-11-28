@@ -206,7 +206,6 @@ static view_model_t plain(void)
         m.comp[i] = drone_comp_spec[i].start;
     for (i = 0; i < DRONE_DJ_NKNOB; i++)
         m.dj[i] = drone_dj_knob_spec[i].start;
-    m.fx_place = DRONE_SLOTS;
     m.load_percent = 31;
     return m;
 }
@@ -457,11 +456,11 @@ int main(int argc, char **argv)
     m.reverb[DRONE_REVERB_DECAY] = 127;
     view_show(&m);
     check("a longer decay: a longer tail", (uint32_t)picture_ink() > i + i / 2);
-    m.fx_place = 0;
+    m.block[0] = panel_block_new(DRONE_BLOCK_FX);
     view_show(&m);
     check("a patch has an FX block: the reverb's page is as ever, no voice's name and its values not dim",
           pixels_of(VIEW_AMBER, 128, 80, 104, 14) == 0 && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 14) > 50);
-    m.fx_place = DRONE_SLOTS;
+    m.block[0].type = DRONE_BLOCK_NONE;
 
     m.page = PANEL_DELAY;
     m.touched = PANEL_ENC_VALUES;
@@ -803,22 +802,17 @@ int main(int argc, char **argv)
     check("on the chain's page the cable stays over the chain when a block changes", pixels_of(VIEW_GREEN, cell_x(2) + 30, 25, 2, 22) == 44);
     save(directory, "23_patch_with_feedback");
 
-    /* ---- the reverb as a block ---- */
+    /* ---- the FX block: it has no sound of its own, the sound goes through it: its tail is always dim ---- */
     m = plain();
     m.block[3] = panel_block_new(DRONE_BLOCK_FX);
     m.place = 3;
-    m.fx_place = 3;
     view_show(&m);
-    check("an FX block with the reverb: its tail in white, large below the row, and its three values",
-          pixels_of(VIEW_WHITE, cell_x(3), 35, 28, 26) > 15 && pixels_of(VIEW_WHITE, 8, 102, 112, 62) > 100 && pixels_of(VIEW_GREY, 128, 140, 104, 14) > 40);
-    i = (uint32_t)pixels_of(VIEW_WHITE, 8, 102, 112, 62);
+    check("an FX block: its tail is dim, in its cell and large below the row", pixels_of(VIEW_WHITE, cell_x(3) + 3, 38, 22, 20) == 0
+          && pixels_of(VIEW_WHITE, 8, 102, 112, 62) == 0);
     save(directory, "24_patch_fx");
     m.block[3].param[DRONE_FX_DECAY] = 127;
     view_show(&m);
-    check("a longer decay: a longer tail", (uint32_t)pixels_of(VIEW_WHITE, 8, 102, 112, 62) > i + i / 3);
-    m.fx_place = DRONE_SLOTS;
-    view_show(&m);
-    check("an FX block that does not have the reverb: its tail is dim", pixels_of(VIEW_WHITE, cell_x(3) + 3, 38, 22, 20) == 0);
+    check("a longer decay of it: still dim", pixels_of(VIEW_WHITE, cell_x(3) + 3, 38, 22, 20) == 0);
     save(directory, "25_patch_fx_idle");
     m.choosing = 1;
     m.choice = DRONE_BLOCK_FX;
@@ -860,7 +854,6 @@ int main(int argc, char **argv)
         m.fb[(r >> 4) % DRONE_FB_NPARAM] = (uint8_t)(r >> 8);
         m.fb_amount[(r >> 6) % DRONE_LFOS] = (int8_t)(r >> 16 & 3u ? 0 : r >> 20);
         m.scope[r >> 3 & 1u][(r >> 5) % DRONE_SCOPE_POINTS] = (int8_t)(r >> 11);
-        m.fx_place = (uint8_t)((r >> 17) % 8u);
         m.bank_lfo = (uint8_t)(r >> 22 & 15u);
         m.amount_touched = (uint8_t)(r >> 25 & 7u);
         m.tempo = (uint16_t)(r >> 9);
@@ -1101,6 +1094,106 @@ int main(int argc, char **argv)
         view_show(&styled);
         check("the second layer after that: ALGORITHM holds no knob there, the value line is empty", pixels_of(VIEW_WHITE, 8, 172, 120, 14) == 0
               && as_if_drawn_again(&styled));
+        view_show(&m);
+    }
+    {   /* a BOW voice: its dials are PRESS, SPEED, POINT, LINK; RING in the second layer, BRIGHT in the third; each shows what it sets, not its place */
+        static const struct { uint8_t layer, encoder, knob; const char *name; const char *at[3]; } five[DRONE_STRING_NCTL] = {
+            { 0, PANEL_ENC_VALUES + 0, PLAY_TONE, "PRESS", { "PRESS 0%", "PRESS 50%", "PRESS 100%" } },
+            { 0, PANEL_ENC_VALUES + 1, PLAY_SPEED, "SPEED", { "SPEED 0%", "SPEED 50%", "SPEED 100%" } },
+            { 0, PANEL_ENC_VALUES + 2, PLAY_GRIT, "POINT", { "POINT 40%", "POINT 12%", "POINT 3%" } },
+            { 1, PANEL_ENC_VALUES + 1, PLAY_RING, "RING", { "RING 0.3 S", "RING 2.5 S", "RING 20 S" } },
+            { 2, PANEL_ENC_VALUES + 2, PLAY_BRIGHT, "BRIGHT", { "BRIGHT 500", "BRIGHT 2.5K", "BRIGHT 12K" } },
+        };
+        static const uint8_t place[3] = { 0, 64, 127 };
+        view_model_t bow = m, other_style = m;
+        uint32_t who, at, width_ok = 1;
+        int32_t lfo_amount;
+        bow.style = STYLE_BOW;
+        other_style.style = STYLE_REED;
+        for (who = 0; who < DRONE_STRING_NCTL; who++)
+            for (at = 0; at < 3u; at++) {
+                bow.layer = five[who].layer;
+                bow.touched = five[who].encoder;
+                bow.knob[five[who].knob] = place[at];
+                view_play_value_text(text, &bow, panel_play_knob(bow.touched, bow.layer, PANEL_PLAY_BOW));
+                if (!same(text, five[who].at[at]))
+                    printf("  the value line of %s at %u is \"%s\", wanted \"%s\"\n", five[who].name, place[at], text, five[who].at[at]);
+                check("a BOW's value lines, at 0, 64 and 127: the real quantity (%, seconds, hertz), not the knob's place", same(text, five[who].at[at]));
+                width_ok &= font_text_width(text, 2) <= (bow.layer == 2 ? 224u : 120u);
+            }
+        bow.knob[PLAY_RING] = 78;               /* the power-on values: about 4 s, about 3.6 kHz */
+        bow.knob[PLAY_BRIGHT] = 79;
+        view_play_value_text(text, &bow, PLAY_RING);
+        check("RING at its power-on value, 78: RING 4.0 S", same(text, "RING 4.0 S"));
+        view_play_value_text(text, &bow, PLAY_BRIGHT);
+        check("BRIGHT at its power-on value, 79: BRIGHT 3.6K", same(text, "BRIGHT 3.6K"));
+        check("each one fits the value line of its layer, the third layer's wide one too", width_ok);
+        for (who = 0; who < DRONE_STRING_NCTL; who++)       /* every place of every knob fits the line, and the LFO key's line too */
+            for (at = 0; at < 128u; at++) {
+                bow.layer = five[who].layer;
+                bow.touched = five[who].encoder;
+                bow.knob[five[who].knob] = (uint8_t)at;
+                view_play_value_text(text, &bow, five[who].knob);
+                width_ok &= font_text_width(text, 2) <= (bow.layer == 2 ? 224u : 120u) && text[0] != 0;
+            }
+        check("all 128 places of each: a line that fits, and a line", width_ok);
+        for (who = 0; who < DRONE_STRING_NCTL; who++) {    /* the LFO key held: the value line is the name and the amount, "PRESS +38" */
+            static const char *const amount_line[DRONE_STRING_NCTL] = { "PRESS +38", "SPEED +38", "POINT +38", "RING +38", "BRIGHT +38" };
+            static const uint8_t banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT };
+            bow.layer = five[who].layer;
+            bow.amount_touched = five[who].encoder;
+            bow.bank_lfo = 4;
+            bow.bank_amount[banked[who]][4] = 38;
+            view_amount_line_text(text, &bow);
+            check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38", same(text, amount_line[who]));
+            other_style.layer = five[who].layer;
+            other_style.amount_touched = five[who].encoder;
+            other_style.bank_lfo = 4;
+            other_style.bank_amount[banked[who]][4] = 38;
+            view_amount_line_text(text, &other_style);
+            check("another style: its TONE, SPEED and GRIT keep their names, and RING and BRIGHT hold nothing", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
+                  : same(text, ""));
+        }
+        lfo_amount = bow.bank_amount[PLAY_BANKED_RING][4];
+        bow.bank_amount[PLAY_BANKED_RING][4] = 0;
+        bow.bank_amount[PLAY_BANKED_BRIGHT][4] = 0;
+        bow.layer = 0;
+        bow.touched = PANEL_ENC_VALUES;
+        bow.knob[PLAY_TONE] = 64;
+        bow.knob[PLAY_GRIT] = 64;
+        view_show(&bow);
+        check("BOW, the first layer: PRESS's name under its dial in white, POINT's, SPEED's and LINK's in grey; the value line, PRESS 50%",
+              pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 20
+              && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60 && as_if_drawn_again(&bow));
+        save(directory, "9b_play_bow_press");
+        bow.touched = PANEL_ENC_VALUES + 2;
+        view_show(&bow);
+        save(directory, "9c_play_bow_point");
+        bow.layer = 1;
+        bow.touched = PANEL_ENC_VALUES + 1;
+        view_show(&bow);
+        check("BOW, the second layer: KNOB2 is RING, a dial with its line, its name in white and its time in the value line; the others as on any voice",
+              knob_line(1) >= 0 && near(knob_line(1), (int)(bow.knob[PLAY_RING] * VIEW_DIAL_STEPS / 127)) && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20
+              && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && knob_line(3) == -1 && as_if_drawn_again(&bow));
+        save(directory, "9d_play_bow_ring");
+        bow.layer = 2;
+        bow.touched = PANEL_ENC_VALUES + 2;
+        view_show(&bow);
+        check("BOW, the third layer: KNOB3 is BRIGHT, a dial with its line, its name in white; LOW, POSITION and HIGH as ever, and the wide value line, BRIGHT 3.6K",
+              knob_line(2) >= 0 && near(knob_line(2), (int)(bow.knob[PLAY_BRIGHT] * VIEW_DIAL_STEPS / 127)) && pixels_of(VIEW_WHITE, 122, 150, 52, 7) > 20
+              && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
+        save(directory, "9e_play_bow_bright");
+        bow.bank_amount[PLAY_BANKED_BRIGHT][2] = 100;       /* an LFO on it: the dial has its range arc, as the others' */
+        bow.bank_lfo = 2;
+        bow.bank_low[2] = -32767;               /* the LFO goes over its whole range */
+        bow.bank_high[2] = 32767;
+        view_show(&bow);
+        check("an LFO on BRIGHT: its marks under the dial, and its range on the dial", pixels_of(VIEW_GREY, 125 + 2 * 4, 163, 3, 5) > 5 && !no_arc(2) && as_if_drawn_again(&bow));
+        (void)lfo_amount;
+        bow.style = STYLE_REED;
+        view_show(&bow);
+        check("the voice's style changes to another one: KNOB3 of the third layer holds nothing again, no dial, no marks",
+              knob_line(2) == -1 && pixels_of(VIEW_GREY, 125 + 2 * 4, 163, 3, 5) == 0 && as_if_drawn_again(&bow));
         view_show(&m);
     }
     check("the layers' squares at the left of the dials: three on the play page, at the first three of the four places; the first layer in hand: amber, the others grey frames",
