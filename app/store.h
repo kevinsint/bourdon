@@ -34,7 +34,7 @@ typedef struct {
     int8_t bank_amount[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][DRONE_BANK_LFOS];
     int8_t tempo_amount[DRONE_BANK_LFOS];
     uint16_t tempo;
-    uint8_t dj[DRONE_DJ_NPARAM];                /* the DJ filter's knobs (drone_dj_spec). Layout 2 ended before it */
+    uint8_t dj[DRONE_DJ_NKNOB];                /* the DJ filter's knobs (drone_dj_knob_spec). Layout 2 ended before it */
 } store_values_t;
 #define STORE_VALUES_V2 offsetof(store_values_t, dj)    /* layout 2's values: all of these before the DJ filter */
 
@@ -122,8 +122,8 @@ static void store_bytes(void *to, const void *from, uint32_t count)
 static void store_values_from_before(store_values_t *values)
 {
     uint32_t n;
-    for (n = 0; n < DRONE_DJ_NPARAM; n++)
-        values->dj[n] = drone_dj_spec[n].start;
+    for (n = 0; n < DRONE_DJ_NKNOB; n++)
+        values->dj[n] = drone_dj_knob_spec[n].start;
     for (n = 0; n < DRONE_BANK_LFOS; n++)
         values->bank[n][DRONE_BANK_RATIO] = drone_bank_ratio_of_12[values->bank[n][DRONE_BANK_RATIO] < 12u ? values->bank[n][DRONE_BANK_RATIO] : 11u];
 }

@@ -52,7 +52,9 @@ typedef struct {                        /* all that the screen shows */
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
-    uint8_t dj[DRONE_DJ_NPARAM];        /* the DJ filter's knobs (drone_dj_spec) */
+    uint8_t dj[DRONE_DJ_NKNOB];         /* the DJ filter's knobs (drone_dj_knob_spec) */
+    uint8_t saturated;                  /* the end of the chain: the voices' sum is bent now (the engine's mix_bent, held a moment) */
+    uint8_t clipped;                    /* and the output is cut at a full sample (out_cut) */
     uint8_t info;                       /* show the version and the load in place of the page */
     uint8_t load_percent;
     uint8_t faults;                     /* VIEW_CRASHED | VIEW_NO_AUDIO */
@@ -868,44 +870,62 @@ static void view_knee(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t 
         }
     }
 }
-/* the DJ filter's cut, in Hz, for its knob out of the middle: 20 Hz * 1000^(place / 127), as drone_dj_place */
-static uint32_t view_dj_hz(uint32_t filter)
+/* a cut's frequency in Hz for its place in 1/256 of a step: 20 Hz * 1000^(step / 127), as drone_band_g. From 100 Hz
+ * to the nearest 10: a knob's step is more than that */
+static uint32_t view_place_hz(int32_t place_q8)
 {
-    int32_t turn = (int32_t)(filter > 2u * DRONE_DJ_MIDDLE ? 2u * DRONE_DJ_MIDDLE : filter) - DRONE_DJ_MIDDLE;
-    /* 1000^(1 / 127) is 2^(321.4 / 4096): a step of the place is 321.4 of the log */
-    return (20u * (uint32_t)drone_exp_q12((8 << 12) + ((drone_dj_place(turn * 256) * 1286) >> 10))) >> 8;
+    /* 1000^(1 / 127) is 2^(321.5 / 4096): a step of the place is 321.5 of the log */
+    uint32_t hz = (20u * (uint32_t)drone_exp_q12((8 << 12) + ((drone_limited(place_q8 < 0 ? 0 : place_q8, DRONE_BAND_TOP) * 1286) >> 10))) >> 8;
+    return hz < 100u ? hz : (hz + 5u) / 10u * 10u;
 }
-/* its three lines: "LP 632" or "HP 1.2K" (the side the knob is on, and the cut in Hz; "OFF" in the middle), then each
- * side's resonance */
-static void view_dj_text(char *to, const uint8_t *dj, uint32_t param)
+/* its three lines, each what its knob sets and not the knob's place: "LP 630" or "HP 1.2K", the side FILTER is on and
+ * the cut in Hz ("OFF" in the middle); then each side's resonance as the height of its peak at the cut, in dB: "LPQ -3DB"
+ * (none: a Butterworth's 3 dB down) to "LPQ 22DB" */
+static void view_dj_text(char *to, const uint8_t *knob, uint32_t line)
 {
-    if (param != DRONE_DJ_FILTER)
-        view_put_number(view_put(to, param == DRONE_DJ_LOW_RES ? "LP Q " : "HP Q "), dj[param] & 127u);
-    else if (dj[DRONE_DJ_FILTER] == DRONE_DJ_MIDDLE)
+    uint16_t dj_cut[DRONE_DJ_CUTS];
+    uint8_t dj_res[DRONE_DJ_CUTS];
+    drone_dj_of_knobs(knob, dj_cut, dj_res);
+    if (line != DRONE_DJ_KNOB_FILTER) {
+        int32_t peak = (int32_t)dj_res[line == DRONE_DJ_KNOB_LOW_RES ? DRONE_DJ_LOW : DRONE_DJ_HIGH] * 25 / 127 - 3;
+        to = view_put(to, line == DRONE_DJ_KNOB_LOW_RES ? "LPQ " : "HPQ ");
+        if (peak < 0)
+            *to++ = '-';
+        view_put(view_put_number(to, (uint32_t)(peak < 0 ? -peak : peak)), "DB");
+    } else if (dj_cut[DRONE_DJ_LOW]) {
+        view_hz_text(view_put(to, "LP "), view_place_hz(DRONE_BAND_TOP - dj_cut[DRONE_DJ_LOW]));
+    } else if (dj_cut[DRONE_DJ_HIGH]) {
+        view_hz_text(view_put(to, "HP "), view_place_hz(dj_cut[DRONE_DJ_HIGH]));
+    } else {
         view_put(to, "OFF");
-    else
-        view_hz_text(view_put(to, dj[DRONE_DJ_FILTER] < DRONE_DJ_MIDDLE ? "LP " : "HP "), view_dj_hz(dj[DRONE_DJ_FILTER]));
+    }
 }
 /* the DJ filter: how loud each frequency comes out, 20 Hz at the left to 20 kHz at the right. As it goes in (0 dB) a
- * quarter of the way down, 88 dB from top to bottom. A straight line in the middle; else flat up to the cut, the
- * resonance's peak at it (3 dB down with none, 22 dB up with all), and 12 dB an octave down after it. With `guides`,
- * dim dashes at 100 Hz, 1 kHz and 10 kHz */
-static void view_dj_curve(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t *dj, uint8_t ink, int guides)
+ * quarter of the way down, 88 dB from top to bottom. A straight line with no cut; a cut is 24 dB an octave down from
+ * its place, with its resonance's peak there (3 dB down with none, 22 dB up with all, 10 steps wide each way). With
+ * `guides`, dim dashes at 100 Hz, 1 kHz and 10 kHz */
+static void view_dj_curve(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t *knob, uint8_t ink, int guides)
 {
-    int32_t turn = (int32_t)(dj[DRONE_DJ_FILTER] > 2u * DRONE_DJ_MIDDLE ? 2u * DRONE_DJ_MIDDLE : dj[DRONE_DJ_FILTER]) - DRONE_DJ_MIDDLE;
-    int32_t cut = turn ? drone_dj_place(turn * 256) : 0;
-    int32_t peak_db4 = (dj[turn < 0 ? DRONE_DJ_LOW_RES : DRONE_DJ_HIGH_RES] & 127) * 100 / 127 - 12;    /* in 1/4 dB */
-    int32_t col, before = 0;
+    uint16_t dj_cut[DRONE_DJ_CUTS];
+    uint8_t dj_res[DRONE_DJ_CUTS];
+    int32_t cut[2], col, n, before = 0;
+    drone_dj_of_knobs(knob, dj_cut, dj_res);
+    drone_dj_places(dj_cut, cut);
     for (col = 0; guides && col < 3; col++) {   /* 0.233, 0.566 and 0.9 of the way */
         int32_t dash;
         for (dash = y; dash < y + h; dash += 8)
             view_canvas_rect(x + (w - 1) * (233 + 333 * col) / 1000, dash, 1, 4, VIEW_INK_DIM);
     }
     for (col = 0; col < w; col++) {
-        int32_t past = turn < 0 ? col * DRONE_BAND_TOP / (w - 1) - cut : cut - col * DRONE_BAND_TOP / (w - 1);   /* into what it cuts, 1/256 of a step */
-        int32_t near = 6 * 256 - (past < 0 ? -past : past);                 /* the peak: 6 steps wide each way */
-        int32_t db4 = !turn ? 0 : (past > 0 ? -(past * 15 / 4) / 256 : 0) + (near > 0 ? peak_db4 * near / (6 * 256) : 0);
-        int32_t at = y + h / 4 - db4 * h / (4 * 88);
+        int32_t place = col * DRONE_BAND_TOP / (w - 1), db4 = 0, at;
+        for (n = 0; n < 2; n++) {
+            int32_t past = n ? place - cut[1] : cut[0] - place;         /* into what it cuts, 1/256 of a step */
+            int32_t near = 10 * 256 - (past < 0 ? -past : past);
+            if (n ? cut[1] == DRONE_BAND_TOP : !cut[0])
+                continue;
+            db4 += (past > 0 ? -(past * 15 / 2) / 256 : 0) + (near > 0 ? ((int32_t)dj_res[n] * 100 / 127 - 12) * near / (10 * 256) : 0);
+        }
+        at = y + h / 4 - db4 * h / (4 * 88);
         at = at < y ? y : at > y + h - 2 ? y + h - 2 : at;
         if (!col)
             before = at;
@@ -917,7 +937,7 @@ static void view_dj_curve(int32_t x, int32_t y, int32_t w, int32_t h, const uint
 static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t ink, int large)
 {
     static const uint8_t comp_in_row[DRONE_COMP_NPARAM] = { [DRONE_COMP_THRESHOLD] = 64, [DRONE_COMP_RATIO] = 100 };
-    static const uint8_t dj_in_row[DRONE_DJ_NPARAM] = { [DRONE_DJ_FILTER] = 36, [DRONE_DJ_LOW_RES] = 90 };
+    static const uint8_t dj_in_row[DRONE_DJ_NKNOB] = { [DRONE_DJ_KNOB_FILTER] = 36, [DRONE_DJ_KNOB_LOW_RES] = 90 };
     view_cell_t as = { 0 };
     if (cell == VIEW_EOC_MIX) {                 /* three small faders */
         static const int32_t knob[3] = { 4, 0, 8 };
@@ -944,6 +964,17 @@ static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, in
     }
 }
 
+/* a cell's name under it, the cursor's in amber. In its place while it is on, a light: under MIX an amber box with
+ * SAT, the voices' sum saturates (it is bent on its way to a full sample); under OUT a red box with CLIP, the output is
+ * cut flat at a full sample */
+static void view_eoc_name_draw(const view_model_t *m, uint32_t cell, uint32_t at)
+{
+    uint32_t x = VIEW_EOC_X(cell), y = VIEW_CELL_Y + VIEW_CELL_H + 3u;
+    int lit = cell == VIEW_EOC_MIX ? m->saturated : cell == VIEW_EOC_OUT ? m->clipped : 0;
+    const char *text = !lit ? view_eoc_name[cell] : cell == VIEW_EOC_MIX ? "SAT" : "CLIP";
+    FONT_RECT(x, y - 1u, VIEW_CELL_W, 9, !lit ? VIEW_BLACK : cell == VIEW_EOC_MIX ? VIEW_AMBER : VIEW_RED);
+    font_draw_text(x + (VIEW_CELL_W - font_text_width(text, 1)) / 2u, y, 1, text, lit ? VIEW_BLACK : cell == at ? VIEW_AMBER : VIEW_GREY);
+}
 static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, int page_new)
 {
     uint32_t cell, at = m->page == PANEL_MIXER ? VIEW_EOC_MIX : VIEW_EOC_DELAY + m->page - PANEL_DELAY, row, in_patch = m->reverb_holder < DRONE_VOICES;
@@ -965,10 +996,14 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
             view_canvas_start(VIEW_CELL_W, VIEW_CELL_H, cell == at ? 2 : 1, cell == at ? VIEW_INK_AMBER : VIEW_INK_DIM);
             view_eoc_picture(m, cell, 5, 5, VIEW_CELL_W - 10, VIEW_CELL_H - 10, cell == VIEW_EOC_REVERB && in_patch ? VIEW_INK_DIM : VIEW_INK_WHITE, 0);
             view_canvas_send(x, VIEW_CELL_Y);
-            FONT_RECT(x, VIEW_CELL_Y + VIEW_CELL_H + 3u, VIEW_CELL_W, 7, VIEW_BLACK);
-            font_draw_text(x + (VIEW_CELL_W - font_text_width(view_eoc_name[cell], 1)) / 2u, VIEW_CELL_Y + VIEW_CELL_H + 3u, 1, view_eoc_name[cell],
-                           cell == at ? VIEW_AMBER : VIEW_GREY);
+            view_eoc_name_draw(m, cell, at);
         }
+    else {                                      /* a light came on, or went off */
+        if (!m->saturated != !shown->saturated)
+            view_eoc_name_draw(m, VIEW_EOC_MIX, at);
+        if (!m->clipped != !shown->clipped)
+            view_eoc_name_draw(m, VIEW_EOC_OUT, at);
+    }
     if (at == VIEW_EOC_MIX) {                   /* the mixer's strips below the row */
         if (page_new)                           /* down to the load's line: the mixer has its own keys' boxes */
             FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, 236u - VIEW_PLACE_Y - 2u, VIEW_BLACK);
@@ -1002,7 +1037,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
         view_put_number(view_put(text[1u + DRONE_REVERB_TONE], "TONE "), m->reverb[DRONE_REVERB_TONE] & 127u);
         view_put_number(view_put(text[1u + DRONE_REVERB_RETURN], "RET "), m->reverb[DRONE_REVERB_RETURN] & 127u);
     } else if (at == VIEW_EOC_FILTER) {
-        for (row = 0; row < DRONE_DJ_NPARAM; row++)
+        for (row = 0; row < DRONE_DJ_NKNOB; row++)
             view_dj_text(text[row], m->dj, row);
         text[3][0] = 0;                         /* KNOB4 has none here */
     } else {
@@ -1300,10 +1335,11 @@ static void view_links(const view_model_t *m)
  * The LFO key held there: the top line is the path from the source LFO (cyan) to the shown one (amber), the dials
  * have in cyan the range the source alone moves each value over, its marks cyan, and the bottom row the twelve LFOs with the
  * source in the cyan frame. */
-#define VIEW_BANK_POINTS 56             /* a step of the picture: four fill the canvas */
+#define VIEW_BANK_POINTS 56             /* a step of a slow LFO's picture: four fill the canvas. A faster LFO's steps are
+                                         * narrower (view_bank_points): more of them, so the wave does not go by too fast to see */
 #define VIEW_BANK_NOW 56u               /* the amber mark, in the canvas: no more than a step before it, as the engine's
                                          * picture gives no more (view_bank_before) */
-#define VIEW_BANK_STEPS 6               /* the steps drawn: one off the left only for the slew, the one before, this one, three after */
+#define VIEW_BANK_STEPS 34              /* the most steps drawn, with the narrowest: 9 before the one it is in, it, 24 after */
 #define VIEW_BANK_Y 26u                 /* the picture: 64 high */
 #define VIEW_BANK_MID 32                /* its middle, in the canvas */
 #define VIEW_BANK_REACH 27              /* a full output, up or down from the middle */
@@ -1594,15 +1630,37 @@ static int32_t view_bank_y(int32_t out)        /* in the canvas */
 {
     return VIEW_BANK_MID - drone_limited(out, 32767) * VIEW_BANK_REACH / 32767;
 }
+/* how wide a step of the shown LFO's picture is: 56 pixels while a step takes half a second or more, then a half of
+ * that each time the LFO is twice as fast, down to 7: the wave goes left at 112 pixels a second at most, until a step
+ * is shorter than 1/8 s. A synced LFO's step from the tempo and its ratio, a free one's from its RATE */
+static int32_t view_bank_points(const view_model_t *m)
+{
+    uint8_t value[DRONE_BANK_NPARAM];
+    uint32_t frames, ratio;
+    int32_t points = VIEW_BANK_POINTS;
+    view_bank_values(m, value);
+    ratio = value[DRONE_BANK_RATIO] < DRONE_BANK_RATIOS ? value[DRONE_BANK_RATIO] : DRONE_BANK_RATIOS - 1u;
+    frames = value[DRONE_BANK_SYNC] ? 44118u * 60u / view_tempo(m) * drone_bank_beats[ratio] / drone_bank_times[ratio]
+                                    : view_bank_cycle_frames(value[DRONE_BANK_RATE]);
+    for (; points > 7 && frames < 22000u; frames *= 2u)     /* half a second, less what the divisions above lose */
+        points /= 2;
+    return points;
+}
+/* the steps of the picture before the one the LFO is in: enough to fill it from its left edge to the amber mark */
+static int32_t view_bank_steps_before(int32_t points)
+{
+    return ((int32_t)VIEW_BANK_NOW + points - 1) / points + 1;
+}
 typedef struct { uint8_t x, y; } view_bank_mark_t;     /* where the LFO is now: its column in its step, and its output */
 static view_bank_mark_t view_bank_mark(const view_model_t *m)
 {
-    view_bank_mark_t mark = { (uint8_t)(((m->bank_phase >> 16) * VIEW_BANK_POINTS) >> 16), (uint8_t)view_bank_y(m->bank_out[view_bank_lfo(m)]) };
+    view_bank_mark_t mark = { (uint8_t)(((m->bank_phase >> 16) * (uint32_t)view_bank_points(m)) >> 16), (uint8_t)view_bank_y(m->bank_out[view_bank_lfo(m)]) };
     return mark;
 }
 static int view_bank_wave_new(const view_model_t *m, const view_model_t *shown)     /* what the wave is drawn from has changed */
 {
     return view_bank_lfo(m) != view_bank_lfo(shown) || !view_same(m->bank_value, shown->bank_value, sizeof m->bank_value)
+        || view_bank_points(m) != view_bank_points(shown)
         || m->bank_step != shown->bank_step || m->bank_loop != shown->bank_loop || m->bank_held != shown->bank_held;
 }
 
@@ -1613,59 +1671,65 @@ typedef struct { int8_t y; uint8_t lines; } view_bank_col_t;
 #define VIEW_BANK_COLS (4 * VIEW_BANK_POINTS + 1)       /* the canvas's columns and one at its left: the wave's line comes from it */
 static view_bank_col_t view_bank_drawn[VIEW_BANK_COLS];  /* the picture on the screen: [0] is the column at its left */
 
-/* the picture as the engine plays it, from what it gave now, with its first step at column `start` */
+/* the picture as the engine plays it, from what it gave now. `start`: the column where the step two before the one it
+ * is in starts (so that one starts at `start` and two steps) */
 static void view_bank_ahead(const view_model_t *m, int32_t start, view_bank_col_t *col)
 {
     uint32_t lfo = view_bank_lfo(m);
     uint8_t value[DRONE_BANK_NPARAM];
     view_bank_at_t at[VIEW_BANK_STEPS];
+    int32_t points = view_bank_points(m), before = view_bank_steps_before(points);
+    int32_t steps = before + 1 + (4 * VIEW_BANK_POINTS - (int32_t)VIEW_BANK_NOW + points - 1) / points;
     int32_t i, k, x, height, most;
     view_bank_values(m, value);
-    most = drone_bank_slew_limit(0xFFFFFFFFu / VIEW_BANK_POINTS, value[DRONE_BANK_SLEW]);
-    at[2] = (view_bank_at_t){ m->bank_step, m->bank_loop, m->bank_held };
-    at[1] = view_bank_before(value, at[2]);
-    at[0] = view_bank_before(value, at[1]);
-    for (k = 3; k < VIEW_BANK_STEPS; k++)
+    steps = steps > VIEW_BANK_STEPS ? VIEW_BANK_STEPS : steps;
+    start -= (before - 2) * points;             /* the first step drawn */
+    most = drone_bank_slew_limit(0xFFFFFFFFu / (uint32_t)points, value[DRONE_BANK_SLEW]);
+    at[before] = (view_bank_at_t){ m->bank_step, m->bank_loop, m->bank_held };
+    for (k = before - 1; k >= 0; k--)
+        at[k] = view_bank_before(value, at[k + 1]);
+    for (k = before + 1; k < steps; k++)
         at[k] = view_bank_after(lfo, value, at[k - 1]);
     for (x = 0; x < VIEW_BANK_COLS; x++)
         col[x] = (view_bank_col_t){ 0, 0 };
-    for (k = 1; k < VIEW_BANK_STEPS; k++)
-        if ((x = start + k * VIEW_BANK_POINTS + 1) >= 0 && x < VIEW_BANK_COLS)
+    for (k = 1; k < steps; k++)
+        if ((x = start + k * points + 1) >= 0 && x < VIEW_BANK_COLS)
             col[x].lines |= VIEW_BANK_LINE;
     if (value[DRONE_BANK_SYNC] && drone_bank_beats[value[DRONE_BANK_RATIO]] > 1u) {   /* a tick for each beat; PHASE moves the step against them */
         int32_t per = drone_bank_beats[value[DRONE_BANK_RATIO]], times = drone_bank_times[value[DRONE_BANK_RATIO]];
-        /* its `times` cycles start on a beat: from the first of them, before the step it is in (the picture's third), and
-         * from two such rounds earlier, off the left */
-        int32_t offset = start + value[DRONE_BANK_PHASE] * VIEW_BANK_POINTS / 128
-                       + (2 - (int32_t)(at[2].step % (uint32_t)times) - 2 * times) * VIEW_BANK_POINTS;
-        for (k = 0; k < (VIEW_BANK_STEPS + 2 * times) * per; k++)
-            if ((x = offset + k * VIEW_BANK_POINTS * times / per + 1) >= 0 && x < VIEW_BANK_COLS)
+        /* its `times` cycles start on a beat: from the first of them, before the step it is in, and from as many such
+         * rounds earlier as go off the left */
+        int32_t rounds = (before + times - 1) / times;
+        int32_t offset = start + (int32_t)value[DRONE_BANK_PHASE] * points / 128
+                       + (before - (int32_t)(at[before].step % (uint32_t)times) - rounds * times) * points;
+        for (k = 0; k < (steps + rounds * times) * per; k++)
+            if ((x = offset + k * points * times / per + 1) >= 0 && x < VIEW_BANK_COLS)
                 col[x].lines |= VIEW_BANK_TICK;
     }
     /* from the start of the first step, off the left: the slew comes into the ones drawn from where it was */
     height = drone_bank_height(lfo, value, at[0].step, at[0].loop, 0, at[0].held);
-    for (i = 0; i < VIEW_BANK_STEPS * VIEW_BANK_POINTS && (x = start + i + 1) < VIEW_BANK_COLS; i++) {
-        const view_bank_at_t *in = &at[i / VIEW_BANK_POINTS];
-        uint32_t phase = (uint32_t)(i % VIEW_BANK_POINTS) * (0xFFFFFFFFu / VIEW_BANK_POINTS);
+    for (i = 0; i < steps * points && (x = start + i + 1) < VIEW_BANK_COLS; i++) {
+        const view_bank_at_t *in = &at[i / points];
+        uint32_t phase = (uint32_t)(i % points) * (0xFFFFFFFFu / (uint32_t)points);
         height += drone_limited(drone_bank_height(lfo, value, in->step, in->loop, phase, in->held) - height, most);
         if (x >= 0)
             col[x].y = (int8_t)view_bank_y(drone_bank_out(height, value));
     }
 }
 /* the columns the wave went left since it was drawn: by the steps from the one shown to this one. -1: not known (another
- * LFO, or more steps than the picture has gone by) */
+ * LFO, steps of another width, or more steps than the picture has gone by) */
 static int32_t view_bank_moved(const view_model_t *m, const view_model_t *shown, view_bank_mark_t mark, view_bank_mark_t was)
 {
     uint32_t lfo = view_bank_lfo(shown);
     uint8_t value[DRONE_BANK_NPARAM];
     view_bank_at_t at = { shown->bank_step, shown->bank_loop, shown->bank_held };
-    int32_t k, by;
-    if (view_bank_lfo(m) != lfo)
+    int32_t k, by, points = view_bank_points(m);
+    if (view_bank_lfo(m) != lfo || points != view_bank_points(shown))
         return -1;
     view_bank_values(shown, value);
     for (k = 0; k < VIEW_BANK_STEPS; k++) {
         if (at.step == m->bank_step && at.loop == m->bank_loop) {
-            by = k * VIEW_BANK_POINTS + mark.x - was.x;
+            by = k * points + mark.x - was.x;
             return by < 0 ? 0 : by;             /* PHASE turned back: the past stays where it is */
         }
         at = view_bank_after(lfo, value, at);
@@ -1679,7 +1743,7 @@ static void view_bank_picture(const view_model_t *m, const view_model_t *shown, 
 {
     view_bank_mark_t mark = view_bank_mark(m), was = view_bank_mark(shown);
     view_bank_col_t col[VIEW_BANK_COLS];
-    int32_t x, by, start = (int32_t)VIEW_BANK_NOW - mark.x - 2 * VIEW_BANK_POINTS;    /* the first step's first column */
+    int32_t x, by, start = (int32_t)VIEW_BANK_NOW - mark.x - 2 * view_bank_points(m);  /* the first column of the step two before the one it is in */
     int same;
     if (!all && !view_bank_wave_new(m, shown) && mark.x == was.x && mark.y == was.y)
         return;
@@ -2030,6 +2094,31 @@ static void view_amount_line_text(char *to, const view_model_t *m)
  * GAIN as the mixer has the level, in dB, "GAIN -12"; the STYLE that ALGORITHM is on, its name alone, "GROWL": the
  * line has no room for the two. The STYLE has no dial: this line alone shows where ALGORITHM is and, with the LFO
  * key held, an LFO's amount onto it; the top line has the style the voice sounds in now */
+static void view_band_cuts(const view_model_t *m, int lfos, int32_t *cut);
+/* a band knob's value: what it sets, not its place. LOW and HIGH: the cut's frequency, "170 HZ", "3.5 KHZ", or "OFF"
+ * with no cut; POSITION: the band it puts the two at, "170-3.5K" */
+static void view_band_text(char *to, const view_model_t *m, int32_t knob)
+{
+    int32_t cut[2];
+    char hz[2][8];
+    int n;
+    view_band_cuts(m, 0, cut);
+    for (n = 0; n < 2; n++)
+        if (n ? cut[1] == DRONE_BAND_TOP : !cut[0])
+            view_put(hz[n], "OFF");
+        else
+            view_hz_text(hz[n], view_place_hz(cut[n]));
+    if (knob == PLAY_POS) {
+        view_put(view_put(view_put(to, hz[0]), "-"), hz[1]);
+        return;
+    }
+    n = knob == PLAY_HIGH;
+    to = view_put(to, hz[n]);
+    if (to[-1] == 'K')                          /* "3.5K" is "3.5 KHZ" */
+        view_put(to - 1, " KHZ");
+    else if (to[-1] != 'F')
+        view_put(to, " HZ");
+}
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
     char *value = view_put(view_put(to, view_play_name(touched)), " ");
@@ -2042,6 +2131,8 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         *value = 0;
     } else if (touched == PANEL_PLAY_GAIN) {
         view_level_text(value, view_play_gain(m));
+    } else if (touched == PLAY_LOW || touched == PLAY_POS || touched == PLAY_HIGH) {
+        view_band_text(value, m, touched);
     } else if (touched >= 0) {
         view_put_number(value, m->knob[touched] & 127u);
     } else {
@@ -2164,7 +2255,7 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
     }
     if (all || held_new || m->layer != shown->layer || m->touched != shown->touched || through != was_through
         || value_new || (held && (amounts_new || m->amount_touched != shown->amount_touched))) {
-        char text[16] = "";
+        char text[24] = "";                     /* "POSITION 1.2K-12K" */
         if (held)
             view_amount_line_text(text, m);
         else

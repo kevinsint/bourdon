@@ -194,8 +194,8 @@ static view_model_t plain(void)
         m.delay[i] = drone_delay_spec[i].start;
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         m.comp[i] = drone_comp_spec[i].start;
-    for (i = 0; i < DRONE_DJ_NPARAM; i++)
-        m.dj[i] = drone_dj_spec[i].start;
+    for (i = 0; i < DRONE_DJ_NKNOB; i++)
+        m.dj[i] = drone_dj_knob_spec[i].start;
     m.reverb_holder = DRONE_VOICES;
     m.fx_place = DRONE_SLOTS;
     m.load_percent = 31;
@@ -504,6 +504,32 @@ int main(int argc, char **argv)
     check("the delay's time in ms", view_delay_ms(0) == 1 && view_delay_ms(152) == 353 && view_delay_ms(255) == 992);
     check("the threshold in dB below a full sample", view_threshold_db(127) == 0 && view_threshold_db(95) == 12 && view_threshold_db(0) == 47);
 
+    /* the mixer's lights: SAT under MIX, CLIP under OUT */
+    m = plain();
+    m.page = PANEL_MIXER;
+    view_show(&m);
+    i = (uint32_t)(pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) + pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9));
+    check("the mixer with nothing too loud: MIX in amber letters (the cursor's), OUT in grey; no box",
+          pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) < 60 && pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0
+          && pixels_of(VIEW_GREY, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 20);
+    m.saturated = 1;
+    view_show(&m);
+    check("the voices' sum saturates: an amber box with SAT under MIX; nothing under OUT", pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 28 * 9 - 60
+          && pixels_of(VIEW_BLACK, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 20 && pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0 && as_if_drawn_again(&m));
+    m.clipped = 1;
+    view_show(&m);
+    check("the output clips: a red box with CLIP under OUT", pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80
+          && pixels_of(VIEW_BLACK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 30 && as_if_drawn_again(&m));
+    save(directory, "10_mixer_sat_clip");
+    m.page = PANEL_COMP;
+    view_show(&m);
+    check("in the other modules of the end of the chain too", pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80
+          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 28 * 9 - 60);
+    m.saturated = m.clipped = 0;
+    view_show(&m);
+    check("they go off: the names again", pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) == 0
+          && pixels_of(VIEW_GREY, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 15 && as_if_drawn_again(&m) && i < 60);
+
     /* the DJ filter: its cell after the reverb's, its curve, its three lines */
     m = plain();
     m.page = PANEL_FILTER;
@@ -516,44 +542,52 @@ int main(int argc, char **argv)
     /* the large picture's inside: x 16 .. 111, y 110 .. 155; 0 dB is a quarter of the way down, at 121 */
     check("in the middle: a straight line all across at 0 dB", pixels_of(VIEW_WHITE, 16, 121, 96, 2) == 96 * 2
           && pixels_of(VIEW_WHITE, 16, 110, 96, 11) == 0 && pixels_of(VIEW_WHITE, 16, 123, 96, 33) == 0);
-    m.dj[DRONE_DJ_FILTER] = DRONE_DJ_MIDDLE;
-    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_FILTER);
     check("its first line in the middle: OFF", same(text, "OFF"));
-    m.dj[DRONE_DJ_FILTER] = 32;
-    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
-    check("turned down: LP and the cut in Hz (632.5, a Hz near)", same(text, "LP 633"));
-    m.dj[DRONE_DJ_FILTER] = 96;
-    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
-    check("turned up: HP and the cut", same(text, "HP 633"));
-    m.dj[DRONE_DJ_FILTER] = 0;
-    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
+    m.dj[DRONE_DJ_KNOB_FILTER] = 32;
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_FILTER);
+    check("turned down: LP and the cut in Hz, not the knob's place (632 Hz, to the nearest 10)", same(text, "LP 630"));
+    m.dj[DRONE_DJ_KNOB_FILTER] = 96;
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_FILTER);
+    check("turned up: HP and the cut", same(text, "HP 630"));
+    m.dj[DRONE_DJ_KNOB_FILTER] = DRONE_DJ_LOW_LIMIT;
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_FILTER);
+    check("at its limit down: 100 Hz", same(text, "LP 100"));
+    m.dj[DRONE_DJ_KNOB_FILTER] = DRONE_DJ_HIGH_LIMIT;
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_FILTER);
+    check("at its limit up: 4 kHz", same(text, "HP 4.0K"));
+    m.dj[DRONE_DJ_KNOB_FILTER] = 0;
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_FILTER);
     check("all the way down: 20 Hz", same(text, "LP 20"));
-    m.dj[DRONE_DJ_FILTER] = 128;
-    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
-    check("all the way up: 20 kHz", same(text, "HP 20K") && font_text_width("HP 12.3K", 2) <= 104u);
-    m.dj[DRONE_DJ_LOW_RES] = 127;
-    m.dj[DRONE_DJ_HIGH_RES] = 5;
-    view_dj_text(text, m.dj, DRONE_DJ_LOW_RES);
-    check("each side's resonance", same(text, "LP Q 127"));
-    view_dj_text(text, m.dj, DRONE_DJ_HIGH_RES);
-    check("and the other's", same(text, "HP Q 5"));
-    m.dj[DRONE_DJ_FILTER] = 32;                 /* a high cut at 632 Hz: the middle of the picture; no resonance */
-    m.dj[DRONE_DJ_LOW_RES] = m.dj[DRONE_DJ_HIGH_RES] = 0;
+    m.dj[DRONE_DJ_KNOB_FILTER] = 128;
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_FILTER);
+    check("all the way up: 20 kHz", same(text, "HP 20K") && font_text_width("HP 12.3K", 2) <= 104u && font_text_width("LPQ 22DB", 2) <= 104u);
+    m.dj[DRONE_DJ_KNOB_LOW_RES] = 127;
+    m.dj[DRONE_DJ_KNOB_HIGH_RES] = 0;
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_LOW_RES);
+    check("a resonance: its peak's height at the cut in dB, not the knob's place", same(text, "LPQ 22DB"));
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_HIGH_RES);
+    check("none: 3 dB down at the cut", same(text, "HPQ -3DB"));
+    m.dj[DRONE_DJ_KNOB_HIGH_RES] = 64;
+    view_dj_text(text, m.dj, DRONE_DJ_KNOB_HIGH_RES);
+    check("half of it", same(text, "HPQ 9DB"));
+    m.dj[DRONE_DJ_KNOB_FILTER] = 32;            /* a high cut at 632 Hz: the middle of the picture; no resonance */
+    m.dj[DRONE_DJ_KNOB_LOW_RES] = m.dj[DRONE_DJ_KNOB_HIGH_RES] = 0;
     view_show(&m);
     check("turned down: flat at the left, down at the right; nothing above 0 dB", pixels_of(VIEW_WHITE, 16, 121, 30, 2) == 30 * 2
           && pixels_of(VIEW_WHITE, 96, 110, 16, 20) == 0 && pixels_of(VIEW_WHITE, 96, 130, 16, 26) > 16 && pixels_of(VIEW_WHITE, 16, 110, 96, 11) == 0);
-    m.dj[DRONE_DJ_HIGH_RES] = 127;
+    m.dj[DRONE_DJ_KNOB_HIGH_RES] = 127;
     view_show(&m);
     check("the other side's resonance: no peak", pixels_of(VIEW_WHITE, 16, 110, 96, 11) == 0);
-    m.dj[DRONE_DJ_LOW_RES] = 127;
+    m.dj[DRONE_DJ_KNOB_LOW_RES] = 127;
     m.touched = PANEL_ENC_VALUES + 1;
     view_show(&m);
     check("its own: a peak at the cut, above 0 dB; its line in white", pixels_of(VIEW_WHITE, 56, 110, 16, 10) > 10 && pixels_of(VIEW_WHITE, 16, 110, 30, 11) == 0
           && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 14) > 50 && pixels_of(VIEW_WHITE, 128, 104, 104, 14) == 0);
     save(directory, "29_eoc_filter_low_pass");
-    m.dj[DRONE_DJ_FILTER] = 96;                 /* a low cut at 632 Hz, with half of its side's resonance */
-    m.dj[DRONE_DJ_LOW_RES] = 0;
-    m.dj[DRONE_DJ_HIGH_RES] = 64;
+    m.dj[DRONE_DJ_KNOB_FILTER] = 96;            /* a low cut at 632 Hz, with half of its side's resonance */
+    m.dj[DRONE_DJ_KNOB_LOW_RES] = 0;
+    m.dj[DRONE_DJ_KNOB_HIGH_RES] = 64;
     m.touched = PANEL_ENC_VALUES;
     view_show(&m);
     check("turned up: down at the left, flat at the right, a smaller peak", pixels_of(VIEW_WHITE, 82, 121, 30, 2) == 30 * 2
@@ -1172,11 +1206,28 @@ int main(int argc, char **argv)
               && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 5 && pixels_of(VIEW_WHITE, 62, 150, 4, 7) == 0 && pixels_of(VIEW_WHITE, 118, 150, 4, 7) == 0
               && pixels_of(VIEW_FAINT, 0, 166, 240, 2) == 3 * 12 * 6);
         view_play_value_text(text, &band, PLAY_POS);
-        check("the value line: POSITION 64, large; the link's kind is not at its right: the line has its whole width",
-              same(text, "POSITION 64") && pixels_of(VIEW_WHITE, 8, 172, 140, 14) > 150 && pixels_of(VIEW_GREY, 136, 172, 96, 14) == 0);
-        band.knob[PLAY_POS] = 127;
+        check("the value line: what the knob sets, not its place. The band open: POSITION OFF-OFF, large; the link's kind is not at its right: the line has its whole width",
+              same(text, "POSITION OFF-OFF") && pixels_of(VIEW_WHITE, 8, 172, 140, 14) > 150 && pixels_of(VIEW_GREY, 136, 172, 96, 14) == 0);
+        view_play_value_text(text, &band, PLAY_LOW);
+        check("LOW with no cut: OFF", same(text, "LOW OFF"));
+        view_play_value_text(text, &band, PLAY_HIGH);
+        check("HIGH with no cut: OFF", same(text, "HIGH OFF"));
+        band.knob[PLAY_LOW] = 40;                   /* 20 Hz * 1000^(40 / 127): 176 Hz */
+        band.knob[PLAY_HIGH] = 95;                  /* 3.5 kHz */
+        view_play_value_text(text, &band, PLAY_LOW);
+        check("LOW: the low cut's frequency", same(text, "LOW 180 HZ"));
+        view_play_value_text(text, &band, PLAY_HIGH);
+        check("HIGH: the high cut's", same(text, "HIGH 3.5 KHZ"));
+        view_play_value_text(text, &band, PLAY_POS);
+        check("POSITION: the band it puts them at", same(text, "POSITION 180-3.5K"));
+        band.knob[PLAY_POS] = PLAY_KNOB_MIDDLE + 20;
+        band.knob[PLAY_HIGH] = 110;
+        view_play_value_text(text, &band, PLAY_POS);
         view_show(&band);
-        check("POSITION 127: it fits", pixels_of(VIEW_WHITE, 140, 172, 12, 14) > 5 && as_if_drawn_again(&band));
+        check("POSITION up: the low cut higher, the high cut past the top and gone; its longest line fits", same(text, "POSITION 520-OFF") && font_text_width("POSITION 1.2K-12K", 2) <= 224u
+              && pixels_of(VIEW_WHITE, 140, 172, 12, 14) > 5 && as_if_drawn_again(&band));
+        band.knob[PLAY_LOW] = 0;
+        band.knob[PLAY_HIGH] = 127;
         band.knob[PLAY_POS] = PLAY_KNOB_MIDDLE;
         view_show(&band);
         save(directory, "9_play_band");
@@ -1766,6 +1817,48 @@ int main(int argc, char **argv)
           && pixels_of(VIEW_GREY, 13 + 2 * 19, VIEW_BANK_ROW_Y + 17, 7, 1) == 0);
     check("its RATE dial: the ratio, 7 of 25", near(knob_line(0), 52));
     save(directory, "10_bank_sync_gate");
+    {   /* a faster LFO: narrower steps, more of them, so the wave does not go by too fast to see */
+        view_model_t fast = bank_model();
+        int points[4], lines;
+        bank_value(&fast, DRONE_BANK_SHAPE, DRONE_BANK_GATE);
+        points[0] = view_bank_points(&fast);        /* 6.2 s a step */
+        bank_value(&fast, DRONE_BANK_RATE, 90);     /* 0.35 s */
+        points[1] = view_bank_points(&fast);
+        bank_value(&fast, DRONE_BANK_RATE, 100);    /* 0.2 s */
+        points[2] = view_bank_points(&fast);
+        bank_value(&fast, DRONE_BANK_RATE, 127);    /* 1/24 s */
+        points[3] = view_bank_points(&fast);
+        check("a free LFO's step in the picture: 56 pixels to half a second, then 28, 14, and 7 from 1/8 s",
+              points[0] == 56 && points[1] == 28 && points[2] == 14 && points[3] == 7);
+        fast.bank_phase = 0x80000000u;
+        view_reset();
+        view_show(&fast);
+        for (lines = 0, i = 0; i < 224u; i++)       /* a gate's edge: a white column over the picture's middle */
+            lines += pixels_of(VIEW_WHITE, 8 + (int)i, VIEW_BANK_Y + 20, 1, 24) == 24;
+        check("at its fastest: 32 gates in the picture, two edges each; the mark where it was, with the wave drawn at its left too",
+              lines >= 60 && lines <= 66 && pixels_of(VIEW_AMBER, 8 + VIEW_BANK_NOW, VIEW_BANK_Y, 1, 64) >= 60
+              && pixels_of(VIEW_WHITE, 8, VIEW_BANK_Y + 1, 40, 8) > 20 && pixels_of(VIEW_WHITE, 8, VIEW_BANK_Y + 54, 40, 8) > 20);
+        save(directory, "10_bank_fast");
+        memcpy(screen_was, screen, sizeof screen);
+        fast.bank_phase = 0xC0000000u;              /* a quarter of a step on: the wave goes left, the past as it was drawn */
+        view_show(&fast);
+        check("it goes left a quarter of its narrow step: 2 pixels", picture_moved(2) && !picture_moved(0));
+        bank_value(&fast, DRONE_BANK_SYNC, 1);
+        fast.tempo = 120;
+        bank_value(&fast, DRONE_BANK_RATIO, 13);    /* 1 beat: 0.5 s */
+        points[0] = view_bank_points(&fast);
+        bank_value(&fast, DRONE_BANK_RATIO, 17);    /* x2: 0.25 s */
+        points[1] = view_bank_points(&fast);
+        bank_value(&fast, DRONE_BANK_RATIO, 19);    /* x4: 1/8 s */
+        points[2] = view_bank_points(&fast);
+        bank_value(&fast, DRONE_BANK_RATIO, 25);    /* x16 */
+        points[3] = view_bank_points(&fast);
+        fast.tempo = 60;
+        bank_value(&fast, DRONE_BANK_RATIO, 23);    /* x8 at 60 BPM: 1/8 s */
+        check("a synced LFO's, from the tempo and its ratio: at 120 BPM, 56 at a beat, 28 at x2, 14 at x4, 7 at x16; at 60 BPM x8 is 14",
+              points[0] == 56 && points[1] == 28 && points[2] == 14 && points[3] == 7 && view_bank_points(&fast) == 14);
+        view_reset();
+    }
     bank_value(&m, DRONE_BANK_RATIO, 10);           /* 2 cycles in 3 beats: a beat every two thirds of a step */
     bank_value(&m, DRONE_BANK_SLEW, 0);
     view_reset();

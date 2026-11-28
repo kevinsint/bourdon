@@ -3112,11 +3112,39 @@ int main(void)
         check("the band all open: the sound as it was, to the bit", !memcmp(kept, mono, sizeof kept));
     }
 
-    /* ---- the DJ filter (V0.39): after the effects, before the compressor ---- */
+    /* ---- the mixer's lights: the voices' sum saturates, the output clips ---- */
+    {
+        drone_controls_t loud = plain();        /* one voice at the mixer's start: far below both */
+        loud.voice[0].on = 1;
+        loud.voice[0].param[DRONE_LEVEL] = 32;
+        drone_init(&engine);
+        render(&loud, SECOND);
+        check("a voice at a quarter: its sum is not bent, the output is not cut", !engine.mix_bent && !engine.out_cut && peak(SECOND) > 0);
+        loud.voice[0].param[DRONE_LEVEL] = 127; /* a full sample and more: bent to a full sample, not above it */
+        render(&loud, SECOND);
+        check("a voice all up: its sum saturates; nothing is above a full sample yet, so the output does not clip", engine.mix_bent && !engine.out_cut);
+        engine.mix_bent = 0;
+        loud.voice[0].param[DRONE_LEVEL] = 32;
+        render(&loud, SECOND);
+        check("put back to 0 and the voice down again: it stays 0", !engine.mix_bent && !engine.out_cut);
+        loud.comp[DRONE_COMP_GAIN] = 127;       /* 24 dB louder after the compressor: above a full sample, cut flat */
+        render(&loud, SECOND);
+        check("the compressor's gain all up on it: the output clips, the sum does not saturate", engine.out_cut && !engine.mix_bent
+              && peak(SECOND) == 32767 * 256);
+        loud.comp[DRONE_COMP_RATIO] = 127;      /* a limiter at 12 dB down, no gain: it holds the sound below a full sample */
+        loud.comp[DRONE_COMP_GAIN] = 0;
+        loud.voice[0].param[DRONE_LEVEL] = 127;
+        drone_init(&engine);
+        render(&loud, SECOND);
+        check("a new start puts the two back to 0; with the compressor as a limiter the loud voice saturates and does not clip",
+              engine.mix_bent && !engine.out_cut);
+    }
+
+    /* ---- the DJ filter (V0.39): after the effects, before the compressor. A low cut and a high cut of four poles ---- */
     {
         drone_controls_t dj = plain();          /* a saw at 174.6 Hz, quiet: a peak of the resonance has room */
         const double saw_f = 174.614;
-        double first, fourth, tenth;
+        double first, fourth, tenth, flat, peaked_at, beside;
         int32_t jump_turn = 0, jump_after = 0, jump_open = 0;
         dj.voice[0].on = 1;
         dj.voice[0].param[DRONE_LEVEL] = 16;
@@ -3127,104 +3155,148 @@ int main(void)
         fourth = part_at(SECOND, 4 * saw_f);
         tenth = part_at(SECOND, 10 * saw_f);
         memcpy(kept, mono, sizeof kept);
-        check("the DJ filter's knob starts in the middle, 64 of 128, and the two resonances at none",
-              drone_dj_spec[DRONE_DJ_FILTER].start == DRONE_DJ_MIDDLE && drone_dj_spec[DRONE_DJ_FILTER].top == 2 * DRONE_DJ_MIDDLE
-              && !drone_dj_spec[DRONE_DJ_LOW_RES].start && !drone_dj_spec[DRONE_DJ_HIGH_RES].start && first > 0 && tenth > 0);
+        check("the DJ filter's knob starts in its middle, 64 of 128, and the two resonances at none",
+              drone_dj_knob_spec[DRONE_DJ_KNOB_FILTER].start == DRONE_DJ_MIDDLE && drone_dj_knob_spec[DRONE_DJ_KNOB_FILTER].top == 2 * DRONE_DJ_MIDDLE
+              && !drone_dj_knob_spec[DRONE_DJ_KNOB_LOW_RES].start && !drone_dj_knob_spec[DRONE_DJ_KNOB_HIGH_RES].start && first > 0 && tenth > 0);
+        {
+            static const uint8_t middle[DRONE_DJ_NKNOB] = { DRONE_DJ_MIDDLE, 90, 80 }, down[DRONE_DJ_NKNOB] = { DRONE_DJ_LOW_LIMIT, 90, 80 };
+            static const uint8_t up[DRONE_DJ_NKNOB] = { DRONE_DJ_HIGH_LIMIT, 90, 80 }, ends[2][DRONE_DJ_NKNOB] = { { 0 }, { 255 } };
+            drone_controls_t of = plain();
+            int ok;
+            double hz;
+            drone_dj_of_knobs(middle, of.dj_cut, of.dj_res);
+            ok = !of.dj_cut[DRONE_DJ_HIGH] && !of.dj_cut[DRONE_DJ_LOW] && of.dj_res[DRONE_DJ_LOW] == 90 && of.dj_res[DRONE_DJ_HIGH] == 80;
+            check("the one knob in its middle: no cut; its two resonances, each its cut's", ok);
+            drone_dj_of_knobs(down, of.dj_cut, of.dj_res);
+            hz = 20.0 * pow(1000.0, (127.0 - of.dj_cut[DRONE_DJ_LOW] / 256.0) / 127.0);
+            ok = !of.dj_cut[DRONE_DJ_HIGH] && hz > 99.0 && hz < 102.0;
+            drone_dj_of_knobs(up, of.dj_cut, of.dj_res);
+            hz = 20.0 * pow(1000.0, of.dj_cut[DRONE_DJ_HIGH] / 256.0 / 127.0);
+            check("turned down to its limit: the low-pass alone, at 100 Hz; up to its limit: the high-pass alone, at 4 kHz",
+                  ok && !of.dj_cut[DRONE_DJ_LOW] && hz > 3950.0 && hz < 4050.0);
+            drone_dj_of_knobs(ends[0], of.dj_cut, of.dj_res);
+            ok = of.dj_cut[DRONE_DJ_LOW] == 127 * 256 && !of.dj_cut[DRONE_DJ_HIGH];
+            drone_dj_of_knobs(ends[1], of.dj_cut, of.dj_res);
+            check("at its ends: the low-pass at 20 Hz, the high-pass at 20 kHz; a value past the end is the end",
+                  ok && of.dj_cut[DRONE_DJ_HIGH] == 127 * 256 && !of.dj_cut[DRONE_DJ_LOW]);
+        }
 
-        dj.dj[DRONE_DJ_LOW_RES] = dj.dj[DRONE_DJ_HIGH_RES] = 127;
+        dj.dj_res[DRONE_DJ_LOW] = dj.dj_res[DRONE_DJ_HIGH] = 127;
         drone_init(&engine);
         render(&dj, SECOND);
-        check("in the middle it is not there, whatever the resonances: the sound as it was, to the bit", !memcmp(kept, mono, sizeof kept));
+        check("with no cut it is not there, whatever the resonances: the sound as it was, to the bit", !memcmp(kept, mono, sizeof kept));
 
-        dj.dj[DRONE_DJ_LOW_RES] = dj.dj[DRONE_DJ_HIGH_RES] = 0;
-        dj.dj[DRONE_DJ_FILTER] = -32;           /* half the way down: a high cut at 20 Hz * 1000^(63.5 / 127), 632 Hz */
+        dj.dj_res[DRONE_DJ_LOW] = dj.dj_res[DRONE_DJ_HIGH] = 0;
+        dj.dj_cut[DRONE_DJ_LOW] = (127 - 64) * 256;    /* the low-pass at 20 Hz * 1000^(64 / 127): 650 Hz; the harmonic at 1746 Hz is 1.43 octaves above */
         drone_init(&engine);
         render(&dj, SECOND);
-        check("turned down: a high cut of two poles. At 632 Hz, the harmonic at 1746 Hz is 18 dB down, the first as it was",
-              part_at(SECOND, 10 * saw_f) < tenth * 0.17 && part_at(SECOND, 10 * saw_f) > tenth * 0.10 && part_at(SECOND, saw_f) > first * 0.95);
+        check("the low-pass: a high cut of four poles, 24 dB an octave. At 650 Hz, the harmonic at 1746 Hz is 34 dB down, the first as it was",
+              part_at(SECOND, 10 * saw_f) < tenth * 0.03 && part_at(SECOND, 10 * saw_f) > tenth * 0.012 && part_at(SECOND, saw_f) > first * 0.95
+              && part_at(SECOND, saw_f) < first * 1.05);
         memcpy(kept, mono, sizeof kept);
-        dj.dj[DRONE_DJ_HIGH_RES] = 127;
+        dj.dj_res[DRONE_DJ_HIGH] = 127;
         drone_init(&engine);
         render(&dj, SECOND);
-        check("the other side's resonance does nothing to it, to the bit", !memcmp(kept, mono, sizeof kept));
-        dj.dj[DRONE_DJ_HIGH_RES] = 0;
-        dj.dj[DRONE_DJ_FILTER] = -31;           /* the cut at 706 Hz, by the saw's fourth harmonic (698 Hz) */
+        check("the high-pass's resonance does nothing to it, to the bit", !memcmp(kept, mono, sizeof kept));
+        dj.dj_res[DRONE_DJ_HIGH] = 0;
+        dj.dj_cut[DRONE_DJ_LOW] = (127 - 65) * 256;    /* the cut at 686 Hz, by the saw's fourth harmonic (698 Hz) */
         drone_init(&engine);
         render(&dj, SECOND);
-        x = (int32_t)(part_at(SECOND, 4 * saw_f) * 100.0 / fourth);
-        dj.dj[DRONE_DJ_LOW_RES] = 127;
+        flat = part_at(SECOND, 4 * saw_f) / fourth;
+        dj.dj_res[DRONE_DJ_LOW] = 127;
         drone_init(&engine);
         render(&dj, SECOND);
-        check("its own resonance: none, the harmonic at the cut is 3 dB down; all of it, a peak, 12 times as loud",
-              x > 62 && x < 80 && part_at(SECOND, 4 * saw_f) > fourth * 9 && part_at(SECOND, 4 * saw_f) < fourth * 14
-              && part_at(SECOND, 10 * saw_f) < tenth * 0.25);
-        dj.dj[DRONE_DJ_LOW_RES] = 64;
+        peaked_at = part_at(SECOND, 4 * saw_f) / fourth;
+        beside = part_at(SECOND, 3 * saw_f) / part_at(SECOND, saw_f) * first / (fourth * 4.0 / 3.0);  /* the third harmonic, 0.39 octave below the cut */
+        check("its own resonance: none, the harmonic at the cut is 3 dB down; all of it, a peak, near 12 times as loud",
+              flat > 0.6 && flat < 0.8 && peaked_at > 8 && peaked_at < 15 && part_at(SECOND, 10 * saw_f) < tenth * 0.06);
+        check("a wide peak: 0.4 octave below the cut the sound is still more than 2 times as loud (one filter of that peak: 1.7 times)",
+              beside > 2.0 && beside < 5.0);
+        dj.dj_res[DRONE_DJ_LOW] = 64;
         drone_init(&engine);
         render(&dj, SECOND);
-        check("half of it: a peak of 3 times", part_at(SECOND, 4 * saw_f) > fourth * 2.2 && part_at(SECOND, 4 * saw_f) < fourth * 3.6);
+        check("half of it: a peak of 3 times", part_at(SECOND, 4 * saw_f) > fourth * 2.2 && part_at(SECOND, 4 * saw_f) < fourth * 3.8);
 
-        dj.dj[DRONE_DJ_LOW_RES] = 127;          /* the low-pass side's: nothing to the other side */
-        dj.dj[DRONE_DJ_FILTER] = 32;            /* half the way up: a low cut at 632 Hz */
+        dj.dj_res[DRONE_DJ_LOW] = 127;          /* the low-pass's: nothing to the high-pass */
+        dj.dj_cut[DRONE_DJ_LOW] = (0) * 256;
+        dj.dj_cut[DRONE_DJ_HIGH] = (64) * 256;         /* the high-pass at 650 Hz: the first harmonic is 1.9 octaves below */
         drone_init(&engine);
         render(&dj, SECOND);
-        check("turned up: a low cut of two poles. At 632 Hz, the first harmonic is 22 dB down, the one at 1746 Hz as it was",
-              part_at(SECOND, saw_f) < first * 0.10 && part_at(SECOND, saw_f) > first * 0.055 && part_at(SECOND, 10 * saw_f) > tenth * 0.9
+        check("the high-pass: a low cut of four poles. At 650 Hz, the first harmonic is 46 dB down, the one at 1746 Hz as it was",
+              part_at(SECOND, saw_f) < first * 0.012 && part_at(SECOND, saw_f) > first * 0.002 && part_at(SECOND, 10 * saw_f) > tenth * 0.9
               && part_at(SECOND, 10 * saw_f) < tenth * 1.1);
-        dj.dj[DRONE_DJ_FILTER] = 33;            /* the cut at 706 Hz again */
-        dj.dj[DRONE_DJ_HIGH_RES] = 127;
+        dj.dj_cut[DRONE_DJ_HIGH] = (65) * 256;         /* the cut at 686 Hz again */
+        dj.dj_res[DRONE_DJ_HIGH] = 127;
         drone_init(&engine);
         render(&dj, SECOND);
-        check("and its own resonance: a peak at the cut, 12 times as loud", part_at(SECOND, 4 * saw_f) > fourth * 9
-              && part_at(SECOND, 4 * saw_f) < fourth * 14 && part_at(SECOND, saw_f) < first * 0.12);
+        check("and its own resonance: a peak at the cut, near 12 times as loud", part_at(SECOND, 4 * saw_f) > fourth * 8
+              && part_at(SECOND, 4 * saw_f) < fourth * 15 && part_at(SECOND, saw_f) < first * 0.03);
 
-        dj.dj[DRONE_DJ_HIGH_RES] = 0;
-        dj.dj[DRONE_DJ_FILTER] = -DRONE_DJ_MIDDLE;      /* a high cut at 20 Hz: the first harmonic (20 / 174.6)^2 of what it was */
+        dj.dj_res[DRONE_DJ_HIGH] = dj.dj_res[DRONE_DJ_LOW] = 0;
+        dj.dj_cut[DRONE_DJ_HIGH] = (50) * 256;         /* each its own frequency: 303 Hz .. 2.3 kHz, the fourth harmonic in, the first out */
+        dj.dj_cut[DRONE_DJ_LOW] = (127 - 87) * 256;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("the two together: a band, the harmonic in it as it was, the first one far down, the highs too",
+              part_at(SECOND, 4 * saw_f) > fourth * 0.9 && part_at(SECOND, 4 * saw_f) < fourth * 1.1 && part_at(SECOND, saw_f) < first * 0.2
+              && part_at(SECOND, 40 * saw_f) < part_at(SECOND, 4 * saw_f) / 300);
+        dj.dj_cut[DRONE_DJ_HIGH] = (100) * 256;        /* the high-pass above the low-pass: each still cuts */
+        dj.dj_cut[DRONE_DJ_LOW] = (127 - 40) * 256;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("the high-pass above the low-pass: next to nothing left", part_at(SECOND, saw_f) < first / 1000 && part_at(SECOND, 10 * saw_f) < tenth / 50
+              && peak_in(mono, SECOND / 2, SECOND / 2) < 100 * 256);
+
+        dj.dj_cut[DRONE_DJ_HIGH] = (0) * 256;
+        dj.dj_cut[DRONE_DJ_LOW] = (127) * 256;         /* the low-pass at 20 Hz */
         drone_init(&engine);
         render(&dj, SECOND);
         low = part_at(SECOND, saw_f);
         x = peak_in(mono, SECOND / 2, SECOND / 2);
-        dj.dj[DRONE_DJ_FILTER] = -128;
+        dj.dj_cut[DRONE_DJ_LOW] = 65535;
         drone_init(&engine);
         render(&dj, SECOND);
-        check("all the way down: next to nothing left, and it stands on zero; a value past the knob's end is as its end",
-              low < first / 50 && low > first / 110 && x < 100 * 256 && peak_in(mono, SECOND / 2, SECOND / 2) == x && part_at(SECOND, saw_f) == low);
-        dj.dj[DRONE_DJ_FILTER] = DRONE_DJ_MIDDLE;       /* a low cut at 20 kHz */
+        check("the low-pass all the way down: next to nothing left, and it stands on zero; a value past the knob's end is as its end",
+              low < first / 2000 && x < 100 * 256 && peak_in(mono, SECOND / 2, SECOND / 2) == x && part_at(SECOND, saw_f) == low);
+        dj.dj_cut[DRONE_DJ_LOW] = (0) * 256;
+        dj.dj_cut[DRONE_DJ_HIGH] = (127) * 256;        /* the high-pass at 20 kHz */
         drone_init(&engine);
         render(&dj, SECOND);
-        check("all the way up: next to nothing left", part_at(SECOND, saw_f) < first / 1000 && part_at(SECOND, 10 * saw_f) < tenth / 50
+        check("the high-pass all the way up: next to nothing left", part_at(SECOND, saw_f) < first / 1000 && part_at(SECOND, 10 * saw_f) < tenth / 50
               && peak_in(mono, SECOND / 2, SECOND / 2) < 100 * 256);
 
         dj = plain();                           /* all loud, the two resonances and the compressor's gain at the top */
         dj.voice[0].on = 1;
-        dj.dj[DRONE_DJ_LOW_RES] = dj.dj[DRONE_DJ_HIGH_RES] = 127;
+        dj.dj_res[DRONE_DJ_LOW] = dj.dj_res[DRONE_DJ_HIGH] = 127;
         dj.comp[DRONE_COMP_GAIN] = 127;
-        for (p = 0; p <= 128u; p += 8u) {       /* the knob turned over all its way, a place a block */
-            dj.dj[DRONE_DJ_FILTER] = (int8_t)((int32_t)p - DRONE_DJ_MIDDLE);
+        for (p = 0; p <= 127u; p += 8u) {       /* each knob turned over all its way, a place a block */
+            dj.dj_cut[DRONE_DJ_HIGH] = (uint16_t)(p * 256u);
+            dj.dj_cut[DRONE_DJ_LOW] = (uint16_t)(((p * 5u) & 127u) * 256u);
             render(&dj, DRONE_BLOCK_FRAMES * 16u);
         }
-        check("loud, with all the resonance, the knob turned over all its way: in the 24-bit range, the same left and right",
+        check("loud, with all the resonance, the knobs turned over all their way: in the 24-bit range, the same left and right",
               range_ok && stereo_same);
 
-        dj = plain();                           /* a turn is no click: from the middle to a step down, the sound goes there over the call */
+        dj = plain();                           /* a turn is no click: the low-pass from open to far down in one call */
         dj.voice[0].on = 1;
         dj.voice[0].param[DRONE_LEVEL] = 16;
         dj.voice[0].block[OSC].kind = DRONE_TRIANGLE;
         drone_init(&engine);
         render(&dj, SECOND);
-        dj.dj[DRONE_DJ_FILTER] = -40;
+        dj.dj_cut[DRONE_DJ_LOW] = (80) * 256;
         render_from(&dj, 0, 2 * DRONE_BLOCK_FRAMES);
         for (p = 1; p < 2u * DRONE_BLOCK_FRAMES; p++)
             jump_turn = abs(mono[p] - mono[p - 1]) > jump_turn ? abs(mono[p] - mono[p - 1]) : jump_turn;
         render(&dj, SECOND);
         for (p = 1; p < SECOND; p++)
             jump_after = abs(mono[p] - mono[p - 1]) > jump_after ? abs(mono[p] - mono[p - 1]) : jump_after;
-        dj.dj[DRONE_DJ_FILTER] = 0;
+        dj.dj_cut[DRONE_DJ_LOW] = 0;
         drone_init(&engine);
         render(&dj, SECOND);
         for (p = 1; p < SECOND; p++)
             jump_open = abs(mono[p] - mono[p - 1]) > jump_open ? abs(mono[p] - mono[p - 1]) : jump_open;
-        check("the knob turned far in one call: no frame jumps more than the open sound's steepest",
-              jump_turn <= jump_open + jump_open / 4 && jump_after <= jump_open && jump_open > 0);
+        check("the low-pass turned far in one call: no frame jumps more than the open sound's steepest and a quarter",
+              jump_turn <= jump_open + jump_open / 4 && jump_after <= jump_open + jump_open / 4 && jump_open > 0);
     }
 
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");

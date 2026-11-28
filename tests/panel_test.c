@@ -65,29 +65,35 @@ int main(void)
     check("the compressor's page: its four",
           panel_eoc_spec(PANEL_COMP, PANEL_ENC_VALUES) == &drone_comp_spec[DRONE_COMP_THRESHOLD]
           && panel_eoc_spec(PANEL_COMP, PANEL_ENC_VALUES + 3) == &drone_comp_spec[DRONE_COMP_GAIN]);
-    check("the DJ filter's page: FILTER, the low-pass side's resonance, the high-pass side's; KNOB4 holds nothing",
-          panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES) == &drone_dj_spec[DRONE_DJ_FILTER]
-          && panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 1) == &drone_dj_spec[DRONE_DJ_LOW_RES]
-          && panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 2) == &drone_dj_spec[DRONE_DJ_HIGH_RES]
+    check("the DJ filter's page: FILTER, one knob for the low-pass and the high-pass, then each one's resonance; KNOB4 holds nothing",
+          panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES) == &drone_dj_knob_spec[DRONE_DJ_KNOB_FILTER]
+          && panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 1) == &drone_dj_knob_spec[DRONE_DJ_KNOB_LOW_RES]
+          && panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 2) == &drone_dj_knob_spec[DRONE_DJ_KNOB_HIGH_RES]
           && !panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 3) && !panel_eoc_spec(PANEL_FILTER, PANEL_ENC_KIND));
-    check("FILTER stops in its middle when a turn goes over it, from each side; the next turn leaves it",
-          panel_dj_turned(DRONE_DJ_FILTER, 60, 71) == DRONE_DJ_MIDDLE && panel_dj_turned(DRONE_DJ_FILTER, 70, 3) == DRONE_DJ_MIDDLE
-          && panel_dj_turned(DRONE_DJ_FILTER, 64, 68) == 68 && panel_dj_turned(DRONE_DJ_FILTER, 64, 60) == 60
-          && panel_dj_turned(DRONE_DJ_FILTER, 20, 30) == 30 && panel_dj_turned(DRONE_DJ_FILTER, 60, 64) == 64);
-    check("a resonance has no such stop", panel_dj_turned(DRONE_DJ_LOW_RES, 60, 71) == 71 && panel_dj_turned(DRONE_DJ_HIGH_RES, 70, 3) == 3);
-    {
-        drone_controls_t engine_takes = { .master = 0 };
-        static const uint8_t knob[DRONE_DJ_NPARAM] = { [DRONE_DJ_FILTER] = 24, [DRONE_DJ_LOW_RES] = 90, [DRONE_DJ_HIGH_RES] = 127 };
-        static const uint8_t past[DRONE_DJ_NPARAM] = { 255, 255, 255 }, start[DRONE_DJ_NPARAM] = { [DRONE_DJ_FILTER] = DRONE_DJ_MIDDLE };
-        int ok;
-        panel_dj_apply(knob, engine_takes.dj);
-        ok = engine_takes.dj[DRONE_DJ_FILTER] == -40 && engine_takes.dj[DRONE_DJ_LOW_RES] == 90 && engine_takes.dj[DRONE_DJ_HIGH_RES] == 127;
-        panel_dj_apply(past, engine_takes.dj);
-        ok &= engine_takes.dj[DRONE_DJ_FILTER] == 64 && engine_takes.dj[DRONE_DJ_LOW_RES] == 127 && engine_takes.dj[DRONE_DJ_HIGH_RES] == 127;
-        panel_dj_apply(start, engine_takes.dj);
-        check("the engine takes the filter's knobs from their start: the middle is 0, a value past a knob's end is its end",
-              ok && !engine_takes.dj[DRONE_DJ_FILTER] && !engine_takes.dj[DRONE_DJ_LOW_RES] && !engine_takes.dj[DRONE_DJ_HIGH_RES]);
-    }
+    check("FILTER is fast: five for each of a knob's steps", PANEL_DJ_FAST == 5 && panel_dj_filter_turned(20, 2, 0, -1) == 30
+          && panel_dj_filter_turned(100, -3, 0, 1) == 85);
+    check("it stops in its middle when a turn goes over it, from each side; the next turn leaves it",
+          panel_dj_filter_turned(60, 2, 0, -1) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(70, -9, 0, 1) == DRONE_DJ_MIDDLE
+          && panel_dj_filter_turned(64, 1, 0, -1) == 69 && panel_dj_filter_turned(64, -1, 0, 1) == 59 && panel_dj_filter_turned(59, 1, 0, -1) == 64);
+    check("it stops at its limits: the low-pass at 100 Hz, the high-pass at 4 kHz",
+          DRONE_DJ_LOW_LIMIT == 15 && DRONE_DJ_HIGH_LIMIT == 113 && panel_dj_filter_turned(24, -2, 0, -1) == 15 && panel_dj_filter_turned(15, -9, 0, -1) == 15
+          && panel_dj_filter_turned(109, 1, 0, 1) == 113 && panel_dj_filter_turned(113, 20, 0, 1) == 113 && panel_dj_filter_turned(64, 100, 0, 0) == 113
+          && panel_dj_filter_turned(64, -100, 0, 0) == 15);
+    check("with OCT- held it goes past them, to its ends", panel_dj_filter_turned(15, -1, 1, -1) == 10 && panel_dj_filter_turned(15, -1000000, 1, -1) == 0
+          && panel_dj_filter_turned(113, 1, 1, 1) == 118 && panel_dj_filter_turned(120, 9, 1, 1) == 128);
+    check("past a limit with OCT- let go: it comes back, and goes no further out", panel_dj_filter_turned(5, -1, 0, -1) == 5
+          && panel_dj_filter_turned(5, 1, 0, -1) == 10 && panel_dj_filter_turned(5, 3, 0, -1) == 20 && panel_dj_filter_turned(125, 1, 0, 1) == 125
+          && panel_dj_filter_turned(125, -1, 0, 1) == 120 && panel_dj_filter_turned(200, -1, 0, 1) == 123);
+    check("with OCT- held it never goes over the middle: it stays on the side it is on, and turns as far as it is turned there",
+          panel_dj_filter_turned(60, 2, 1, -1) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(64, 1, 1, -1) == DRONE_DJ_MIDDLE
+          && panel_dj_filter_turned(64, 9, 1, -1) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(64, -1, 1, -1) == 59
+          && panel_dj_filter_turned(40, -2, 1, -1) == 30 && panel_dj_filter_turned(30, 3, 1, -1) == 45
+          && panel_dj_filter_turned(70, -9, 1, 1) == DRONE_DJ_MIDDLE && panel_dj_filter_turned(64, -1, 1, 1) == DRONE_DJ_MIDDLE
+          && panel_dj_filter_turned(64, 2, 1, 1) == 74);
+    check("in the middle with no side yet (it has not left the middle): OCT- held, it goes either way",
+          panel_dj_filter_turned(64, 1, 1, 0) == 69 && panel_dj_filter_turned(64, -1, 1, 0) == 59);
+    check("the side the filter is on: the low-pass's below the middle, the high-pass's above it; in the middle, the one it had",
+          panel_dj_side(10, 1) == -1 && panel_dj_side(100, -1) == 1 && panel_dj_side(64, -1) == -1 && panel_dj_side(64, 1) == 1 && panel_dj_side(64, 0) == 0);
     check("no value on the other encoders, or on a patch's page",
           !panel_eoc_spec(PANEL_DELAY, 0) && !panel_eoc_spec(PANEL_COMP, PANEL_ENC_KIND) && !panel_eoc_spec(PANEL_REVERB, PANEL_ENC_MOVE)
           && !panel_eoc_spec(PANEL_VOICE, PANEL_ENC_VALUES) && !panel_eoc_spec(PANEL_FEEDBACK, PANEL_ENC_VALUES));
@@ -747,6 +753,19 @@ int main(void)
           && panel_mute_lights(2u, 100) == (1u << 0 | 1u << 4) && panel_mute_lights(2u, 300) == (1u << 0 | 1u << 2 | 1u << 4)
           && panel_mute_lights(7u, 2047) == (1u << 0 | 1u << 2 | 1u << 4) && panel_mute_lights(7u, 2048 + 255) == 0
           && panel_mute_lights(7u, 2048 + 256) == (1u << 0 | 1u << 2 | 1u << 4));
+    /* ---- OCT- (the shift key) and an OP key: that voice's mute, on every page; the OP keys' lights ---- */
+    check("the OP keys are the first three black keys", panel_op_key[0] == 1 && panel_op_key[1] == 3 && panel_op_key[2] == 5);
+    check("an OP key pressed with OCT- held: its voice's mute changes; with no OCT-, or another key: none",
+          panel_op_mutes(1u << 1, 1) == 1u && panel_op_mutes(1u << 3 | 1u << 5, 1) == 6u && panel_op_mutes(1u << 1 | 1u << 3 | 1u << 5, 0) == 0
+          && panel_op_mutes(1u << 0 | 1u << 2 | 1u << 7, 1) == 0);
+    check("an OP key pressed alone selects its voice; with OCT- held it does not: -1",
+          panel_op_selects(1u << 3, 0) == 1 && panel_op_selects(1u << 5, 0) == 2 && panel_op_selects(1u << 3, 1) == -1 && panel_op_selects(1u << 0, 0) == -1
+          && panel_op_selects(1u << 1 | 1u << 5, 0) == 2);
+    check("the OP keys' lights: always on for a voice that is heard; a muted voice's blinks slowly, a second on and a second off",
+          panel_op_lights(0, 0) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(0, 1500) == (1u << 1 | 1u << 3 | 1u << 5)
+          && panel_op_lights(2u, 100) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(2u, 1023) == (1u << 1 | 1u << 3 | 1u << 5)
+          && panel_op_lights(2u, 1024) == (1u << 1 | 1u << 5) && panel_op_lights(2u, 2047) == (1u << 1 | 1u << 5)
+          && panel_op_lights(7u, 2048) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(7u, 2048 + 1024) == 0);
     check("the band's graph: from a band knob's turn to a second after it; never before one is turned",
           !panel_band_graph(0, 0) && !panel_band_graph(0, 500) && panel_band_graph(1, 1) && panel_band_graph(5000, 5999)
           && !panel_band_graph(5000, 6000) && panel_band_graph(0xFFFFFF00u, 100));

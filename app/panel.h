@@ -229,8 +229,8 @@ static const param_spec_t *panel_patch_spec(uint32_t at, uint32_t type, uint32_t
 
 /* the parameter an encoder holds on a page of the end of the chain, or 0: none. The four right encoders, in the
  * order of the engine's lists; the reverb's first one has none (it was a voice's send: the mixer's now), then the
- * reverb's own three; the DJ filter's three, and its last one has none */
-_Static_assert(DRONE_DELAY_NPARAM == 4 && DRONE_REVERB_NPARAM == 3 && DRONE_COMP_NPARAM == 4 && DRONE_DJ_NPARAM == 3,
+ * reverb's own three; the DJ filter's three knobs, and its last one has none */
+_Static_assert(DRONE_DELAY_NPARAM == 4 && DRONE_REVERB_NPARAM == 3 && DRONE_COMP_NPARAM == 4 && DRONE_DJ_NKNOB == 3,
                "an effect's page fits the four right encoders");
 static const param_spec_t *panel_eoc_spec(uint32_t page, uint32_t encoder)
 {
@@ -238,23 +238,30 @@ static const param_spec_t *panel_eoc_spec(uint32_t page, uint32_t encoder)
     if (encoder < PANEL_ENC_VALUES || n >= 4u)
         return 0;
     if (page == PANEL_FILTER)
-        return n < DRONE_DJ_NPARAM ? &drone_dj_spec[n] : 0;
+        return n < DRONE_DJ_NKNOB ? &drone_dj_knob_spec[n] : 0;
     return page == PANEL_DELAY ? &drone_delay_spec[n] : page == PANEL_COMP ? &drone_comp_spec[n]
          : page != PANEL_REVERB || !n ? 0 : &drone_reverb_spec[n - 1u];
 }
-/* a DJ filter's knob after a turn from `value` to `to`: FILTER stops in its middle when the turn goes over it, as the
- * mixer's pan, so the place where the filter is not there is found from any place; the next turn leaves it */
-static uint32_t panel_dj_turned(uint32_t param, uint32_t value, uint32_t to)
+/* the DJ filter's FILTER after its knob's `steps` (panel_knob_steps) from `value`. It is fast: PANEL_DJ_FAST for
+ * each step, so a sweep is a short turn. It stops in its middle when a turn goes over it, as the mixer's pan: no cut
+ * is found from any place, and the next turn leaves it. It stops at its limits too, the low-pass at 100 Hz and the
+ * high-pass at 4 kHz (DRONE_DJ_LOW_LIMIT, DRONE_DJ_HIGH_LIMIT); from past a limit it comes back, and goes no
+ * further out. With `hold` (OCT- held) it does not snap: it goes past the limits, to 20 Hz and 20 kHz, and never over
+ * the middle: it stays on `side`, the side it is on or was on last (panel_dj_side; 0: none yet, it goes either way) */
+#define PANEL_DJ_FAST 5
+static int32_t panel_dj_side(uint32_t value, int32_t side)     /* -1: the low-pass's side; 1: the high-pass's; the middle: as it was */
 {
-    return param == DRONE_DJ_FILTER && ((value < DRONE_DJ_MIDDLE && to > DRONE_DJ_MIDDLE) || (value > DRONE_DJ_MIDDLE && to < DRONE_DJ_MIDDLE))
-         ? DRONE_DJ_MIDDLE : to;
+    return value < DRONE_DJ_MIDDLE ? -1 : value > DRONE_DJ_MIDDLE ? 1 : side;
 }
-/* the DJ filter's knobs into the engine's controls: each as how far it is from its start (drone_controls_t's dj) */
-static void panel_dj_apply(const uint8_t *knob, volatile int8_t *dj)
+static uint32_t panel_dj_filter_turned(uint32_t value, int32_t steps, int hold, int32_t side)
 {
-    uint32_t n;
-    for (n = 0; n < DRONE_DJ_NPARAM; n++)
-        dj[n] = (int8_t)((int32_t)(knob[n] > drone_dj_spec[n].top ? drone_dj_spec[n].top : knob[n]) - (int32_t)drone_dj_spec[n].start);
+    int32_t from = (int32_t)(value > 2 * DRONE_DJ_MIDDLE ? 2 * DRONE_DJ_MIDDLE : value);
+    int32_t low = hold ? 0 : from < DRONE_DJ_LOW_LIMIT ? from : DRONE_DJ_LOW_LIMIT;
+    int32_t high = hold ? 2 * DRONE_DJ_MIDDLE : from > DRONE_DJ_HIGH_LIMIT ? from : DRONE_DJ_HIGH_LIMIT;
+    int32_t to = from + drone_limited(steps, 2 * DRONE_DJ_MIDDLE) * PANEL_DJ_FAST;
+    to = to < low ? low : to > high ? high : to;
+    side = panel_dj_side((uint32_t)from, hold ? side : 0);
+    return (side < 0 && to > DRONE_DJ_MIDDLE) || (side > 0 && to < DRONE_DJ_MIDDLE) ? DRONE_DJ_MIDDLE : (uint32_t)to;
 }
 
 /* which of an LFO's parameters an encoder holds on a patch's LFO page, or -1: its wave, its speed and its depth,
@@ -389,6 +396,33 @@ static uint32_t panel_mute_lights(uint32_t muted, uint32_t now_ms)     /* `muted
     uint32_t v, lit = 0, black = (now_ms & 2047u) < 256u;   /* the first 256 ms of each 2048 */
     for (v = 0; v < DRONE_VOICES; v++)
         lit |= (uint32_t)!(black && muted >> v & 1u) << panel_mute_key[v];
+    return lit;
+}
+/* ---- the OP keys ----
+ * Each voice's key, as felucca-bsp numbers the 27 note keys from the left: 0 is F, so these are the first three black
+ * keys, the ones the panel labels OP1 to OP3 (F sharp, G sharp, A sharp). A press selects its voice. With OCT- held
+ * (the shift key) it changes the voice's mute, on every page, and selects nothing. Its light is always on; a muted
+ * voice's blinks slowly: on for 1024 ms, off for 1024 ms */
+static const uint8_t panel_op_key[DRONE_VOICES] = { 1, 3, 5 };
+static uint32_t panel_op_mutes(uint32_t notes, int shift)      /* bit n: voice n's mute changes */
+{
+    uint32_t v, mutes = 0;
+    for (v = 0; v < DRONE_VOICES && shift; v++)
+        mutes |= (notes >> panel_op_key[v] & 1u) << v;
+    return mutes;
+}
+static int32_t panel_op_selects(uint32_t notes, int shift)     /* the voice a press selects (the highest of several), or -1 */
+{
+    int32_t v, selects = -1;
+    for (v = 0; v < (int32_t)DRONE_VOICES && !shift; v++)
+        selects = notes >> panel_op_key[v] & 1u ? v : selects;
+    return selects;
+}
+static uint32_t panel_op_lights(uint32_t muted, uint32_t now_ms)       /* `muted`: bit n, voice n is muted */
+{
+    uint32_t v, lit = 0, off = (now_ms & 2047u) >= 1024u;
+    for (v = 0; v < DRONE_VOICES; v++)
+        lit |= (uint32_t)!(off && muted >> v & 1u) << panel_op_key[v];
     return lit;
 }
 

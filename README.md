@@ -175,17 +175,24 @@ While you hold the key, the arc is cyan and shows the range of the chosen LFO al
 the LFOs that move that knob.
 
 **The end of the chain (EOC).** Its modules are in a row: the mixer (MIX), the delay, the reverb, the DJ filter, the compressor.
-`SELECT` moves along eight stops: MIX, MIX OP1, MIX OP2, MIX OP3, DLY, REV, FILT, COMP. On MIX with no channel, `KNOB1` to
+`SELECT` moves along eight stops: MIX, MIX OP1, MIX OP2, MIX OP3, DLY, REV, FILT, COMP. Two lights are in the row:
+under MIX, an amber SAT while the voices together are so loud that their sum saturates; under OUT, a red CLIP while
+the output is cut at a full sample. On MIX with no channel, `KNOB1` to
 `KNOB3` are the three levels. On a channel, the knobs are its LEVEL, PAN, SEND 1 (to the delay) and SEND 2 (to the
 reverb), and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP4 to OP6 are kept for later
 voices. An OP key selects its channel. The white key at the left of each OP key (F, G, A) mutes its channel, or not:
 the channel and its two sends fade out in about 0.3 s, and the voice still runs, so its links still hear it. A mute key is lit;
 a muted voice's goes black for a moment every 2 s; on the screen, a muted channel's box under its number is red. At power-on all three are
-muted. The mute keys work in all the modules of the end of the chain, not only in the mixer. Any button with no use mutes all three. On an effect, the four right knobs are its values. The delay
-is silent until you turn its LVL up. The DJ filter (FILT) is on all the sound, before the compressor. `KNOB1` is the
-filter: in its middle (OFF, at power-on) there is no filter; turned down, it cuts the highs (LP), down to 20 Hz;
-turned up, it cuts the lows (HP), up to 20 kHz. The knob stops in the middle when a turn goes over it. `KNOB2` is the
-resonance of the LP side and `KNOB3` the resonance of the HP side: each side keeps its own.
+muted. The mute keys work in all the modules of the end of the chain, not only in the mixer. On every page, an OP key with `OCT-` held mutes its voice, or not, and selects nothing. An OP key's light is always on; it blinks slowly (a second on, a second off) while its voice is muted. Any button with no use mutes all three. On an effect, the four right knobs are its values. The delay
+is silent until you turn its LVL up. The DJ filter (FILT) is on all the sound, in stereo, before the compressor: a
+low-pass and a high-pass of 24 dB an octave on one knob. `KNOB1` in its middle (OFF, at power-on) is no filter; turned
+left it is the low-pass (LP), down to 100 Hz; turned right it is the high-pass (HP), up to 4 kHz. With `OCT-` held it
+goes past these limits, to 20 Hz and 20 kHz, and it never goes over the middle. The knob is fast, and stops in the
+middle when a turn goes over it. `KNOB2` is the resonance of the low-pass and `KNOB3` the resonance of the high-pass:
+a wide peak at the cut. The screen shows what a knob sets, not its place: the cut in Hz, the peak in dB.
+
+On the LFO page, the picture of a faster LFO has more steps in it, each narrower, so the wave does not go by too fast
+to see. On play layer 3, LOW and HIGH show their frequency and POSITION shows the band, in Hz.
 
 ## Build from source
 

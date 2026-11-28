@@ -59,8 +59,8 @@
  * a voice with its level down can sound in the effects alone. The sends go into the delay (one line, up to a second,
  * with repeats and a tone), and the sends with the delay's echoes go into the one reverb. The echoes and the
  * reverb's sound (through RETURN, not the same left and right) come on top of the voices' own sum, and all of it
- * goes through the DJ filter (one knob: a high cut below its middle, a low cut above it, each with its own
- * resonance), then the compressor, then the master's level.
+ * goes through the DJ filter (a low cut and a high cut of four poles, each with its own resonance; the panel has
+ * one knob for the two), then the compressor, then the master's level.
  *
  * The filters are in the style of four old ones, not copies of their circuits:
  *   ladder    four poles (24 dB an octave), soft distortion at its input, resonance that sings by itself
@@ -110,9 +110,14 @@ enum { DRONE_FB_FROM, DRONE_FB_TO, DRONE_FB_LEVEL, DRONE_FB_TIME, DRONE_FB_NPARA
  * the two into the compressor */
 enum { DRONE_DELAY_TIME, DRONE_DELAY_REPEATS, DRONE_DELAY_TONE, DRONE_DELAY_LEVEL, DRONE_DELAY_NPARAM };
 enum { DRONE_COMP_THRESHOLD, DRONE_COMP_RATIO, DRONE_COMP_RELEASE, DRONE_COMP_GAIN, DRONE_COMP_NPARAM };
-/* the DJ filter's: its knob, the resonance of its low-pass side (the knob below the middle), and of its high-pass side */
-enum { DRONE_DJ_FILTER, DRONE_DJ_LOW_RES, DRONE_DJ_HIGH_RES, DRONE_DJ_NPARAM };
-#define DRONE_DJ_MIDDLE 64              /* the knob's place where the filter is not there */
+/* the DJ filter's two cuts: the low cut (a high-pass) and the high cut (a low-pass) */
+enum { DRONE_DJ_HIGH, DRONE_DJ_LOW, DRONE_DJ_CUTS };
+/* and its knobs on the panel: FILTER, one knob for the two cuts, then the resonance of the low-pass and of the high-pass */
+enum { DRONE_DJ_KNOB_FILTER, DRONE_DJ_KNOB_LOW_RES, DRONE_DJ_KNOB_HIGH_RES, DRONE_DJ_NKNOB };
+#define DRONE_DJ_MIDDLE 64              /* FILTER's place where no cut is there */
+#define DRONE_DJ_LOW_LIMIT 15           /* FILTER stops here on its way down: the low-pass at 100 Hz (the panel's OCT- lets it past) */
+#define DRONE_DJ_HIGH_LIMIT 113         /* and here on its way up: the high-pass at 4 kHz */
+#define DRONE_BENT_FROM 24576           /* three quarters of a full sample: from there drone_soft takes more than 8 % off the voices' sum */
 #define DRONE_DJ_TOP (1 << 18)          /* what comes out of it stops here: what the compressor takes at most */
 enum { DRONE_DIS_NOISE, DRONE_DIS_CHOP, DRONE_DIS_RING, DRONE_DISRUPTORS };
 #define DRONE_DIS_NPARAM 3u             /* each disruptor has three values of its own */
@@ -234,11 +239,10 @@ static const param_spec_t drone_comp_spec[DRONE_COMP_NPARAM] = {
     [DRONE_COMP_RELEASE] = { 127, 4, 64 },      /* 20 ms .. 2 s for the gain to come back up 20 dB; 64: 0.2 s */
     [DRONE_COMP_GAIN] = { 127, 4, 0 },          /* louder after it: 0 .. 24 dB */
 };
-/* the DJ filter's knobs. The engine takes each as how far it is from its start (drone_controls_t's dj) */
-static const param_spec_t drone_dj_spec[DRONE_DJ_NPARAM] = {
-    [DRONE_DJ_FILTER] = { 2 * DRONE_DJ_MIDDLE, 4, DRONE_DJ_MIDDLE },    /* 0: a high cut at 20 Hz; the middle: none; 128: a low cut at 20 kHz */
-    [DRONE_DJ_LOW_RES] = { 127, 4, 0 },         /* the high cut's resonance: flat (Q 0.7) .. a peak of 22 dB (Q 12.6) */
-    [DRONE_DJ_HIGH_RES] = { 127, 4, 0 },        /* the low cut's */
+static const param_spec_t drone_dj_knob_spec[DRONE_DJ_NKNOB] = {
+    [DRONE_DJ_KNOB_FILTER] = { 2 * DRONE_DJ_MIDDLE, 4, DRONE_DJ_MIDDLE },   /* 0: the low-pass at 20 Hz; the middle: no cut; 128: the high-pass at 20 kHz */
+    [DRONE_DJ_KNOB_LOW_RES] = { 127, 4, 0 },    /* the low-pass's resonance: flat (a Butterworth's) .. a wide peak of 22 dB at the cut */
+    [DRONE_DJ_KNOB_HIGH_RES] = { 127, 4, 0 },   /* the high-pass's */
 };
 
 /* A bank LFO's values. Each is one byte, which the audio interrupt reads at once. TRIGS and WAKE are 1 or more: the
@@ -350,8 +354,10 @@ typedef struct {
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
-    int8_t dj[DRONE_DJ_NPARAM];         /* the DJ filter: its knob from its middle, -64 .. 64, and its two resonances, 0 .. 127.
-                                         * All 0, it is not there */
+    /* the DJ filter (drone_dj): all 0, it is not there */
+    uint16_t dj_cut[DRONE_DJ_CUTS];     /* the low cut's place, 1/256 of a step: 0 none, 127 * 256 at 20 kHz (20 Hz * 1000^(step / 127));
+                                         * the high cut's, that much below 20 kHz: 0 none, 127 * 256 at 20 Hz */
+    uint8_t dj_res[DRONE_DJ_CUTS];      /* each cut's resonance, 0 .. 127 */
     uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];
     uint8_t bank[DRONE_BANK_LFOS][DRONE_BANK_NPARAM];
     int8_t bank_amount[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][DRONE_BANK_LFOS];   /* the bank's cables onto its own LFOs: [to][what][from] */
@@ -416,10 +422,10 @@ typedef struct {
 } drone_comp_t;
 
 typedef struct {
-    int32_t state[2][2];                /* left and right: the filter's two integrators, 16 times a sample */
-    int32_t was;                        /* the knob from its middle at the end of the last call, 1/256 of a step */
-    uint8_t moving;                     /* it has run: the knob glides from where it was */
-    uint8_t on;                         /* the last piece went through it: its states are of the sound now */
+    int32_t state[2][2][4];             /* [left, right][the low cut, the high cut]: its two filters' integrators, 16 times a sample */
+    int32_t was[2];                     /* the two cuts' places at the end of the last call, 1/256 of a step */
+    uint8_t on[2];                      /* the last piece went through that cut: its states are of the sound now */
+    uint8_t moving;                     /* it has run: the cuts glide from where they were */
 } drone_dj_t;
 
 typedef struct {
@@ -485,6 +491,9 @@ typedef struct {
     drone_delay_t delay;
     drone_comp_t comp;
     drone_dj_t dj;
+    /* the render sets them, the main loop reads them and puts them back to 0: the mixer's lights */
+    volatile uint8_t mix_bent;                  /* the voices together went above DRONE_BENT_FROM: their sum is bent, it saturates */
+    volatile uint8_t out_cut;                   /* the sound out of the compressor went above a full sample: it is cut flat, it clips */
     drone_noise_t noise;
     drone_chop_t chop;
     drone_ring_t ring;
@@ -898,9 +907,10 @@ static const uint16_t drone_release_ms[128] = {
 
 /* out: the voices and the effects together, left and right, before the limit; then the same through the
  * compressor, cut at a full sample and at the master's level: the 24-bit range. A piece at a time: the loudest
- * frame of the piece sets where the gain is at the piece's end */
-static void drone_compress(drone_comp_t *k, const uint8_t *param, int32_t *out, uint32_t frames, int32_t master)
+ * frame of the piece sets where the gain is at the piece's end. Returns not 0 when a frame was cut at a full sample */
+static int drone_compress(drone_comp_t *k, const uint8_t *param, int32_t *out, uint32_t frames, int32_t master)
 {
+    int32_t most = 0;
     int32_t threshold = (15 << 12) - (127 - (param[DRONE_COMP_THRESHOLD] & 127)) * 256;
     int32_t ratio = (param[DRONE_COMP_RATIO] & 127) * 129, louder = (param[DRONE_COMP_GAIN] & 127) * 129;   /* 16383 at the top */
     /* 20 dB in a log of 65536 for each 6 dB is 217700; a piece is 0.7253 ms */
@@ -920,11 +930,13 @@ static void drone_compress(drone_comp_t *k, const uint8_t *param, int32_t *out, 
         drone_glide_to(&k->gain, drone_exp_q12((8 << 12) + louder - above), piece, !k->moving);
         k->moving = 1;
         for (i = 0; i < piece; i++) {           /* a sum of 2^18 times a gain of 2^12: below 2^31 */
-            int32_t gain = DRONE_GLIDE(k->gain);
-            sound[2u * i] = drone_limited((sound[2u * i] * gain) >> 8, 32767) * master;
-            sound[2u * i + 1u] = drone_limited((sound[2u * i + 1u] * gain) >> 8, 32767) * master;
+            int32_t gain = DRONE_GLIDE(k->gain), left = (sound[2u * i] * gain) >> 8, right = (sound[2u * i + 1u] * gain) >> 8;
+            most |= (left < 0 ? -left : left) | (right < 0 ? -right : right);      /* any bit above a full sample */
+            sound[2u * i] = drone_limited(left, 32767) * master;
+            sound[2u * i + 1u] = drone_limited(right, 32767) * master;
         }
     }
+    return most > 32767;
 }
 
 /* ---- the noise ---- */
@@ -1101,6 +1113,7 @@ static void drone_init(drone_t *d)
     d->comp.loud_q16 = 0;
     d->comp.moving = 0;
     d->dj = (drone_dj_t){ .moving = 0 };
+    d->mix_bent = d->out_cut = 0;
     d->noise.seed = 1u;
     d->noise.phase = 0;
     d->noise.held = 0;
@@ -1272,50 +1285,78 @@ static void drone_band(drone_voice_t *v, const drone_voice_controls_t *c, const 
         was[k] = now[k];
 }
 
-/* ---- the DJ filter (V0.39), after the effects and before the compressor: one knob. In its middle the filter is not
- * there, and the sound goes through as it was, to the bit. Turned down from there it is a high cut (a low-pass) that
- * comes down from 20 kHz to 20 Hz; turned up, a low cut (a high-pass) that goes up from 20 Hz to 20 kHz. Two poles
- * (12 dB an octave): one of the band's filters (drone_band_cut), for the left and for the right. Each side of the
- * knob has its own resonance: none is flat (Q 0.7), all of it a peak of 22 dB at the cut (Q 12.6). The knob glides
- * along the call, 32 frames a step, and through the middle: the filter's two outputs come from the same states. Out
- * of the middle it starts with the states of a sound that stands where the sound is now: no click ---- */
-static int32_t drone_dj_k(int32_t resonance)    /* 1 / Q times 65536: 1.414, a half of it every 30.6 steps */
+/* ---- the DJ filter (V0.39), after the effects and before the compressor: a low cut (a high-pass) and a high cut (a
+ * low-pass), each with its own frequency, 20 Hz .. 20 kHz, and its own resonance; for the left and for the right. The
+ * panel has one knob for the two (drone_dj_of_knobs): in its middle no cut, down from there the high cut, up the low cut. Each
+ * cut has four poles (24 dB an octave): two of the band's filters (drone_band_cut), one after the other. With no
+ * resonance they are a Butterworth's: flat, 3 dB down at the cut. The resonance makes the two of them ring together,
+ * each a little: a peak of up to 22 dB at the cut that is wider than one filter's of that height. A cut at its end
+ * is not there; with both, the sound goes through as it was, to the bit. The cuts' places glide along the call, 32
+ * frames a step. A cut that comes in starts with the states of a sound that stands where the sound is now: no click ---- */
+/* 1 / Q of a cut's filter `k` (drone_band_k), times 65536, for its resonance: a half of it every 61 steps, so the two
+ * together are up to 17.8 times as loud at the cut as with none */
+static int32_t drone_dj_k(uint32_t k, uint32_t resonance)
 {
-    return (92682 * 256) / drone_exp_q12((8 << 12) + drone_limited(resonance < 0 ? 0 : resonance, 127) * 134);
+    return (int32_t)((uint32_t)drone_band_k[k] * 256u / (uint32_t)drone_exp_q12((8 << 12) + (int32_t)(resonance & 127u) * 67));
 }
-/* the cut's place, as drone_band_g_at takes it, for the knob so far from its middle (1/256 of a step, not 0) */
-static int32_t drone_dj_place(int32_t turn_q8)
+/* the two cuts' places as drone_band_g_at takes them, from the controls: cut[0] 0: no low cut; cut[1] DRONE_BAND_TOP: no
+ * high cut. Each has its own: the low cut can be above the high cut */
+static void drone_dj_places(const volatile uint16_t *dj_cut, int32_t *cut)
 {
-    return (turn_q8 < 0 ? DRONE_BAND_TOP : 0) + turn_q8 * 127 / DRONE_DJ_MIDDLE;
+    cut[0] = dj_cut[DRONE_DJ_HIGH] > DRONE_BAND_TOP ? DRONE_BAND_TOP : dj_cut[DRONE_DJ_HIGH];
+    cut[1] = DRONE_BAND_TOP - (dj_cut[DRONE_DJ_LOW] > DRONE_BAND_TOP ? DRONE_BAND_TOP : dj_cut[DRONE_DJ_LOW]);
+}
+/* the panel's three knobs as the engine's controls: FILTER's turn from its middle is the high cut's way down from 20 kHz
+ * (to the left) or the low cut's way up from 20 Hz (to the right), all the 127 steps over the knob's 64 */
+static void drone_dj_of_knobs(const uint8_t *knob, volatile uint16_t *dj_cut, volatile uint8_t *dj_res)
+{
+    int32_t turn = (int32_t)(knob[DRONE_DJ_KNOB_FILTER] > 2 * DRONE_DJ_MIDDLE ? 2 * DRONE_DJ_MIDDLE : knob[DRONE_DJ_KNOB_FILTER]) - DRONE_DJ_MIDDLE;
+    dj_cut[DRONE_DJ_HIGH] = (uint16_t)(turn > 0 ? turn * DRONE_BAND_TOP / DRONE_DJ_MIDDLE : 0);
+    dj_cut[DRONE_DJ_LOW] = (uint16_t)(turn < 0 ? -turn * DRONE_BAND_TOP / DRONE_DJ_MIDDLE : 0);
+    dj_res[DRONE_DJ_HIGH] = knob[DRONE_DJ_KNOB_HIGH_RES] & 127u;
+    dj_res[DRONE_DJ_LOW] = knob[DRONE_DJ_KNOB_LOW_RES] & 127u;
 }
 /* out: left and right, one after the other; `side`: room for a piece of one of them */
-static void drone_dj(drone_dj_t *f, const int8_t *param, int32_t *out, int32_t *side, uint32_t frames)
+static void drone_dj(drone_dj_t *f, const uint16_t *dj_cut, const uint8_t *dj_res, int32_t *out, int32_t *side, uint32_t frames)
 {
-    int32_t now = drone_limited(param[DRONE_DJ_FILTER], DRONE_DJ_MIDDLE) * 256;
-    int32_t k[2] = { drone_dj_k(param[DRONE_DJ_LOW_RES]), drone_dj_k(param[DRONE_DJ_HIGH_RES]) };
-    uint32_t at, s, i;
-    if (!f->moving)
-        f->was = now;
+    int32_t now[2], k[2][2];
+    uint32_t at, s, n, i, j;
+    drone_dj_places(dj_cut, now);
+    for (n = 0; n < 2u; n++) {
+        if (!f->moving)
+            f->was[n] = now[n];
+        for (j = 0; j < 2u; j++)
+            k[n][j] = drone_dj_k(j, dj_res[n]);
+    }
     f->moving = 1;
-    if (!now && !f->was)                        /* not there */
+    if (!now[0] && !f->was[0] && now[1] == DRONE_BAND_TOP && f->was[1] == DRONE_BAND_TOP)      /* not there */
         return;
     for (at = 0; at < frames; at += DRONE_BAND_PIECE) {
         uint32_t piece = frames - at < DRONE_BAND_PIECE ? frames - at : DRONE_BAND_PIECE;
-        int32_t on = f->was + (now - f->was) * (int32_t)(at + piece) / (int32_t)frames;     /* 128 * 256 * 256 at most */
-        for (s = 0; s < 2u && on; s++) {
-            if (!f->on) {                       /* a high cut's output is then the sound itself; a low cut's, from rest, too */
-                f->state[s][0] = 0;
-                f->state[s][1] = on < 0 ? drone_limited(out[2u * at + s], DRONE_DJ_TOP) * 16 : 0;
-            }
+        int32_t place[2];
+        for (n = 0; n < 2u; n++)                /* 32512 * 256 at most */
+            place[n] = f->was[n] + (now[n] - f->was[n]) * (int32_t)(at + piece) / (int32_t)frames;
+        for (s = 0; s < 2u; s++) {
             for (i = 0; i < piece; i++)
                 side[i] = out[2u * (at + i) + s];
-            drone_band_cut(f->state[s], drone_band_g_at(drone_dj_place(on)), k[on > 0], on > 0, side, piece);
+            for (n = 0; n < 2u; n++) {          /* the low cut, then the high cut: each one's two filters */
+                int32_t *state = f->state[s][n];
+                if (n ? place[1] == DRONE_BAND_TOP : !place[0])
+                    continue;
+                if (!f->on[n])                  /* a low cut's output is then the sound itself; a high cut's, from rest, too */
+                    for (j = 0; j < 4u; j++)
+                        state[j] = n && (j & 1u) ? drone_limited(side[0], DRONE_DJ_TOP) * 16 : 0;
+                for (j = 0; j < 2u; j++)
+                    drone_band_cut(state + 2u * j, drone_band_g_at(place[n]), k[n][j], !n, side, piece);
+            }
             for (i = 0; i < piece; i++)
                 out[2u * (at + i) + s] = drone_limited(side[i], DRONE_DJ_TOP);
         }
-        f->on = on != 0;
+        f->on[0] = place[0] != 0;
+        f->on[1] = place[1] != DRONE_BAND_TOP;
     }
-    f->was = now;
+    for (n = 0; n < 2u; n++)
+        f->was[n] = now[n];
 }
 
 static uint32_t drone_bank_whole(int32_t value_q8)     /* a value in 1/256 of a step, 0 or more, to the nearest step */
@@ -1970,9 +2011,13 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
     for (i = 0; i < frames; i++) {
         /* the voices together go above a full sample: bent, not cut. 16 bits times 0..256: the 24-bit range */
         int32_t back = DRONE_GLIDE(d->reverb.back);
+        if (d->mix[2u * i] > DRONE_BENT_FROM || d->mix[2u * i] < -DRONE_BENT_FROM || d->mix[2u * i + 1u] > DRONE_BENT_FROM
+            || d->mix[2u * i + 1u] < -DRONE_BENT_FROM)
+            d->mix_bent = 1;
         out[2u * i] = drone_soft(d->mix[2u * i]) + d->echo[i] + ((d->wet[2u * i] * back) >> 15);
         out[2u * i + 1u] = drone_soft(d->mix[2u * i + 1u]) + d->echo[i] + ((d->wet[2u * i + 1u] * back) >> 15);
     }
-    drone_dj(&d->dj, c->dj, out, d->one_voice, frames);
-    drone_compress(&d->comp, c->comp, out, frames, master);
+    drone_dj(&d->dj, c->dj_cut, c->dj_res, out, d->one_voice, frames);
+    if (drone_compress(&d->comp, c->comp, out, frames, master))
+        d->out_cut = 1;
 }

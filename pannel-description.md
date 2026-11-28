@@ -153,7 +153,7 @@ when a turn goes over the centre; the next turn leaves it.
 | Control | Alone | With OCT- held (snap) |
 |---|---|---|
 | SELECT (encoder 0) | the end of the chain's stops: MIX (no channel, at power-on), MIX OP1, MIX OP2, MIX OP3, then the delay, the reverb, the DJ filter, the compressor. A selected channel's voice is the selected voice; leaving the mixer keeps its channel | the same |
-| OP1, OP2, OP3 keys | as on the play page; the voice it selects is the selected channel too | the same |
+| OP1, OP2, OP3 keys | as on the play page; the voice it selects is the selected channel too. Its light is always on, and blinks slowly (1024 ms on, 1024 ms off) while its voice is muted (`panel_op_lights` in `app/panel.h`) | on every page: the voice's mute, or not; it selects nothing (`panel_op_mutes`) |
 | White keys F, G, A (keys 0, 2, 4), the one at the left of each OP key (V0.39) | the voice's mute: a press mutes its channel, the next one does not. The channel and its two sends fade to nothing, and back, at the voice's FADE rate (about 0.3 s), as the voices' on and off did until V0.38; the voice still runs, so its links still hear it. The key is lit; a muted voice's goes black for a moment (256 ms) every 2 s. At power-on the three are muted; the mutes are not saved. From V0.39 the mute keys work, and are lit, in all the modules of the end of the chain (MIX, DLY, REV, COMP), not in the mixer only. The keys at the left of OP4 to OP6 (C, D, F: keys 7, 9, 12) are kept for those voices and do nothing | the same |
 | KNOB1 to KNOB3, no channel selected | the levels of OP1, OP2, OP3 | each click to the next of the value's places |
 | KNOB4, no channel selected | none | none |
@@ -367,14 +367,27 @@ with OCT- held they move in the smallest steps. The LFO key does nothing there.
 |---|---|---|---|---|
 | DELAY | TIME, 1 ms to 0.99 s (small steps at the short end; a new time bends the echoes, as a tape) | RPT, the repeats: 0 one echo, 127 they go on | TONE, the echoes' highs | LVL, the echoes heard and into the reverb; 0 at power-on: no delay |
 | REVERB | none from V0.24 (a voice's sends are the mixer's) | the DECAY's time | TONE | RET, the return |
-| FILTER (V0.39) | the filter, 0 to 128: 64, the middle, is OFF (at power-on); below it a low-pass (LP) from 20 kHz down to 20 Hz, above it a high-pass (HP) from 20 Hz up to 20 kHz; the screen says the side and the cut in Hz. It stops in the middle when a turn goes over it | LP Q, the low-pass side's resonance, 0 (flat) to 127 (a peak of 22 dB) | HP Q, the high-pass side's resonance, the same | none |
+| FILTER (V0.39) | the filter, one knob for a low-pass and a high-pass, 0 to 128: 64, the middle, is OFF (at power-on); below it the low-pass (LP) from 20 kHz down, above it the high-pass (HP) from 20 Hz up. It stops at its limits: LP at 100 Hz (15), HP at 4 kHz (113). Fast: 5 for each of a knob's steps (`PANEL_DJ_FAST`). It stops in the middle when a turn goes over it. With OCT- held it does not snap: it goes past the limits, to 20 Hz and 20 kHz, and never over the middle (`panel_dj_filter_turned`, `panel_dj_side` in `app/panel.h`). The screen says the side and the cut in Hz | LPQ, the low-pass's resonance, 0 to 127; the screen says its peak's height at the cut, -3 dB (none) to 22 dB | HPQ, the high-pass's, the same | none |
 | COMP | THR, the threshold in dB below a full sample, 0 to -47 | the ratio, 1.0 TO 1 (nothing, at power-on) to LIMIT | the release: 20 ms to 2 s for 20 dB | GAIN, 0 to 24 dB louder |
 
 The DJ filter and then the compressor are on everything: the voices, the echoes and the reverb together, before the
-MASTER knob. The DJ filter has two poles (12 dB an octave), for the left and for the right; no LFO moves it. Code:
-`drone_dj` and `drone_dj_spec` in `app/drone.h`, `panel_dj_turned` and `panel_dj_apply` in `app/panel.h`, `view_dj_curve`
-in `app/view.h`. The saved values have it from layout 3 (`app/store.h`); a record of before is still loaded, with the
-filter OFF and each synced LFO at the ratio it had.
+MASTER knob. The DJ filter is a high-pass and a low-pass of four poles each (24 dB an octave), for the left and for the
+right. A cut's resonance makes its two filters ring together: a peak that is wider than one filter's of the same
+height. No LFO moves it. Code: `drone_dj` and `drone_dj_of_knobs` in `app/drone.h`, `panel_dj_filter_turned` in
+`app/panel.h`, `view_dj_curve` in `app/view.h`. The saved values have its three knobs from layout 3 (`app/store.h`); a
+record of before is still loaded, with the filter OFF and each synced LFO at the ratio it had.
+
+The row has two lights (V0.39): under MIX an amber box with SAT while the voices' sum is above three quarters of a
+full sample, where it is bent (`mix_bent` in `app/drone.h`); under OUT a red box with CLIP while the output of the
+compressor is cut at a full sample (`out_cut`). Each stays 300 ms (`MIX_LIGHT_MS` in `app/main.c`).
+
+A value on the screen is what the knob sets, not the knob's place (Kevin's rule, 2026-11-27): the DJ filter's cut in Hz
+and its resonance's peak in dB; on play layer 3, LOW and HIGH in Hz and POSITION as the band, "180-3.5K"
+(`view_band_text` in `app/view.h`). The older pages still show places for some values (TONE, GRIT, RPT, ...).
+
+The LFO page's picture (V0.39): a step is 56 pixels while it takes half a second or more, then 28, 14 and 7 pixels as
+the LFO gets twice as fast each time, so the wave goes left at 112 pixels a second at most (`view_bank_points` in
+`app/view.h`).
 
 Code: `panel_patch_value`, `panel_patch_spec`, `panel_patch_cable`, `panel_patch_put` and `panel_patch_move` in
 `app/panel.h`; `patch_controls` in `app/main.c`.
