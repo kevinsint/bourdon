@@ -52,6 +52,7 @@ typedef struct {                        /* all that the screen shows */
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
+    uint8_t dj[DRONE_DJ_NPARAM];        /* the DJ filter's knobs (drone_dj_spec) */
     uint8_t info;                       /* show the version and the load in place of the page */
     uint8_t load_percent;
     uint8_t faults;                     /* VIEW_CRASHED | VIEW_NO_AUDIO */
@@ -800,10 +801,14 @@ static void view_patch(const view_model_t *m, const view_model_t *shown, int all
 
 /* ---- the end of the chain ----
  * A row of its modules, the mixer first, the cursor's in the amber frame; below it the module's own page. The
- * mixer's dry sound goes over the effects into the compressor */
-enum { VIEW_EOC_MIX, VIEW_EOC_DELAY, VIEW_EOC_REVERB, VIEW_EOC_COMP, VIEW_EOC_OUT, VIEW_EOC_CELLS };
-#define VIEW_EOC_X(cell) (8u + (cell) * 46u)
-static const char *const view_eoc_name[VIEW_EOC_CELLS] = { "MIX", "DLY", "REV", "COMP", "OUT" };
+ * mixer's dry sound goes over the effects into the DJ filter, then the compressor */
+enum { VIEW_EOC_MIX, VIEW_EOC_DELAY, VIEW_EOC_REVERB, VIEW_EOC_FILTER, VIEW_EOC_COMP, VIEW_EOC_OUT, VIEW_EOC_CELLS };
+#define VIEW_EOC_STEP 39u               /* six cells of 28 and the gaps between them: 8 .. 231 */
+#define VIEW_EOC_X(cell) (8u + (cell) * VIEW_EOC_STEP)
+#define VIEW_EOC_GAP (VIEW_EOC_STEP - VIEW_CELL_W)
+static const char *const view_eoc_name[VIEW_EOC_CELLS] = { "MIX", "DLY", "REV", "FILT", "COMP", "OUT" };
+_Static_assert(VIEW_EOC_FILTER - VIEW_EOC_DELAY == PANEL_FILTER - PANEL_DELAY && VIEW_EOC_COMP - VIEW_EOC_DELAY == PANEL_COMP - PANEL_DELAY,
+               "the effects' cells in the order of their pages");
 static void view_mixer(const view_model_t *m, const view_model_t *shown, int all);
 
 static uint32_t view_delay_ms(uint32_t time)
@@ -863,10 +868,56 @@ static void view_knee(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t 
         }
     }
 }
+/* the DJ filter's cut, in Hz, for its knob out of the middle: 20 Hz * 1000^(place / 127), as drone_dj_place */
+static uint32_t view_dj_hz(uint32_t filter)
+{
+    int32_t turn = (int32_t)(filter > 2u * DRONE_DJ_MIDDLE ? 2u * DRONE_DJ_MIDDLE : filter) - DRONE_DJ_MIDDLE;
+    /* 1000^(1 / 127) is 2^(321.4 / 4096): a step of the place is 321.4 of the log */
+    return (20u * (uint32_t)drone_exp_q12((8 << 12) + ((drone_dj_place(turn * 256) * 1286) >> 10))) >> 8;
+}
+/* its three lines: "LP 632" or "HP 1.2K" (the side the knob is on, and the cut in Hz; "OFF" in the middle), then each
+ * side's resonance */
+static void view_dj_text(char *to, const uint8_t *dj, uint32_t param)
+{
+    if (param != DRONE_DJ_FILTER)
+        view_put_number(view_put(to, param == DRONE_DJ_LOW_RES ? "LP Q " : "HP Q "), dj[param] & 127u);
+    else if (dj[DRONE_DJ_FILTER] == DRONE_DJ_MIDDLE)
+        view_put(to, "OFF");
+    else
+        view_hz_text(view_put(to, dj[DRONE_DJ_FILTER] < DRONE_DJ_MIDDLE ? "LP " : "HP "), view_dj_hz(dj[DRONE_DJ_FILTER]));
+}
+/* the DJ filter: how loud each frequency comes out, 20 Hz at the left to 20 kHz at the right. As it goes in (0 dB) a
+ * quarter of the way down, 88 dB from top to bottom. A straight line in the middle; else flat up to the cut, the
+ * resonance's peak at it (3 dB down with none, 22 dB up with all), and 12 dB an octave down after it. With `guides`,
+ * dim dashes at 100 Hz, 1 kHz and 10 kHz */
+static void view_dj_curve(int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t *dj, uint8_t ink, int guides)
+{
+    int32_t turn = (int32_t)(dj[DRONE_DJ_FILTER] > 2u * DRONE_DJ_MIDDLE ? 2u * DRONE_DJ_MIDDLE : dj[DRONE_DJ_FILTER]) - DRONE_DJ_MIDDLE;
+    int32_t cut = turn ? drone_dj_place(turn * 256) : 0;
+    int32_t peak_db4 = (dj[turn < 0 ? DRONE_DJ_LOW_RES : DRONE_DJ_HIGH_RES] & 127) * 100 / 127 - 12;    /* in 1/4 dB */
+    int32_t col, before = 0;
+    for (col = 0; guides && col < 3; col++) {   /* 0.233, 0.566 and 0.9 of the way */
+        int32_t dash;
+        for (dash = y; dash < y + h; dash += 8)
+            view_canvas_rect(x + (w - 1) * (233 + 333 * col) / 1000, dash, 1, 4, VIEW_INK_DIM);
+    }
+    for (col = 0; col < w; col++) {
+        int32_t past = turn < 0 ? col * DRONE_BAND_TOP / (w - 1) - cut : cut - col * DRONE_BAND_TOP / (w - 1);   /* into what it cuts, 1/256 of a step */
+        int32_t near = 6 * 256 - (past < 0 ? -past : past);                 /* the peak: 6 steps wide each way */
+        int32_t db4 = !turn ? 0 : (past > 0 ? -(past * 15 / 4) / 256 : 0) + (near > 0 ? peak_db4 * near / (6 * 256) : 0);
+        int32_t at = y + h / 4 - db4 * h / (4 * 88);
+        at = at < y ? y : at > y + h - 2 ? y + h - 2 : at;
+        if (!col)
+            before = at;
+        view_canvas_rect(x + col, at < before ? at : before, 1, (at < before ? before - at : at - before) + 2, ink);
+        before = at;
+    }
+}
 /* an effect's picture: in the row with values that show what it is, below the row with its own */
 static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t ink, int large)
 {
     static const uint8_t comp_in_row[DRONE_COMP_NPARAM] = { [DRONE_COMP_THRESHOLD] = 64, [DRONE_COMP_RATIO] = 100 };
+    static const uint8_t dj_in_row[DRONE_DJ_NPARAM] = { [DRONE_DJ_FILTER] = 36, [DRONE_DJ_LOW_RES] = 90 };
     view_cell_t as = { 0 };
     if (cell == VIEW_EOC_MIX) {                 /* three small faders */
         static const int32_t knob[3] = { 4, 0, 8 };
@@ -879,6 +930,8 @@ static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, in
         view_echoes(x, y, w, h, large ? 5 + (int32_t)drone_delay_length(m->delay[DRONE_DELAY_TIME]) * (w / 2) / 43773 : 5,
                     large ? (m->delay[DRONE_DELAY_REPEATS] & 127) + ((m->delay[DRONE_DELAY_REPEATS] & 127) >> 5) : 90,
                     !large || (m->delay[DRONE_DELAY_TONE] & 127) >= 64 ? ink : VIEW_INK_GREY);
+    } else if (cell == VIEW_EOC_FILTER) {
+        view_dj_curve(x, y, w, h, large ? m->dj : dj_in_row, ink, large);
     } else if (cell == VIEW_EOC_COMP) {
         view_knee(x, y, w, h, large ? m->comp : comp_in_row, ink, large);
     } else {                                    /* the reverb's tail, as an FX block's; OUT as a voice's */
@@ -894,9 +947,9 @@ static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, in
 static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, int page_new)
 {
     uint32_t cell, at = m->page == PANEL_MIXER ? VIEW_EOC_MIX : VIEW_EOC_DELAY + m->page - PANEL_DELAY, row, in_patch = m->reverb_holder < DRONE_VOICES;
-    uint32_t up = VIEW_EOC_X(VIEW_EOC_MIX) + VIEW_CELL_W / 2u, dry = VIEW_EOC_X(VIEW_EOC_DELAY) + 3u, down = VIEW_EOC_X(VIEW_EOC_COMP) - 10u;
+    uint32_t up = VIEW_EOC_X(VIEW_EOC_MIX) + VIEW_CELL_W / 2u, dry = VIEW_EOC_X(VIEW_EOC_DELAY) + 3u, down = VIEW_EOC_X(VIEW_EOC_FILTER) - 7u;
     char text[4][16];
-    if (all) {                                  /* the mixer's dry sound: up from it, over the row with its name in the line, down before COMP */
+    if (all) {                                  /* the mixer's dry sound: up from it, over the row with its name in the line, down before FILT */
         FONT_RECT(up, VIEW_CELL_Y - 8u, 2, 8, VIEW_GREY);
         FONT_RECT(up, VIEW_CELL_Y - 8u, dry - 3u - up, 2, VIEW_GREY);
         font_draw_text(dry, VIEW_CELL_Y - 11u, 1, "DRY", VIEW_GREY);
@@ -908,7 +961,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
         for (cell = 0; cell < VIEW_EOC_CELLS; cell++) {
             uint32_t x = VIEW_EOC_X(cell);
             if (cell)
-                FONT_RECT(x - 18u, VIEW_CELL_Y + 12u, 18, 2, VIEW_GREY);
+                FONT_RECT(x - VIEW_EOC_GAP, VIEW_CELL_Y + 12u, VIEW_EOC_GAP, 2, VIEW_GREY);
             view_canvas_start(VIEW_CELL_W, VIEW_CELL_H, cell == at ? 2 : 1, cell == at ? VIEW_INK_AMBER : VIEW_INK_DIM);
             view_eoc_picture(m, cell, 5, 5, VIEW_CELL_W - 10, VIEW_CELL_H - 10, cell == VIEW_EOC_REVERB && in_patch ? VIEW_INK_DIM : VIEW_INK_WHITE, 0);
             view_canvas_send(x, VIEW_CELL_Y);
@@ -923,7 +976,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
         return;
     }
     if (!page_new && view_same(m->delay, shown->delay, sizeof m->delay) && view_same(m->comp, shown->comp, sizeof m->comp)
-        && view_same(m->reverb, shown->reverb, sizeof m->reverb) && m->send == shown->send && m->reverb_holder == shown->reverb_holder
+        && view_same(m->dj, shown->dj, sizeof m->dj) && view_same(m->reverb, shown->reverb, sizeof m->reverb) && m->send == shown->send && m->reverb_holder == shown->reverb_holder
         && m->touched == shown->touched)
         return;
     if (page_new) {
@@ -948,6 +1001,10 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
         view_time_text(text[1u + DRONE_REVERB_DECAY], view_decay_ms[m->reverb[DRONE_REVERB_DECAY] & 127u]);
         view_put_number(view_put(text[1u + DRONE_REVERB_TONE], "TONE "), m->reverb[DRONE_REVERB_TONE] & 127u);
         view_put_number(view_put(text[1u + DRONE_REVERB_RETURN], "RET "), m->reverb[DRONE_REVERB_RETURN] & 127u);
+    } else if (at == VIEW_EOC_FILTER) {
+        for (row = 0; row < DRONE_DJ_NPARAM; row++)
+            view_dj_text(text[row], m->dj, row);
+        text[3][0] = 0;                         /* KNOB4 has none here */
     } else {
         uint32_t below = view_threshold_db(m->comp[DRONE_COMP_THRESHOLD]);
         view_put_number(view_put(text[DRONE_COMP_THRESHOLD], below ? "THR -" : "THR "), below);
@@ -1367,16 +1424,20 @@ static void view_bank_rate_text(char *to, uint32_t rate)
     *to++ = '.';
     view_put(view_put_number(to, tenths % 10u), seconds ? " S" : " HZ");
 }
-static void view_bank_ratio_text(char *to, uint32_t ratio)     /* a synced LFO's: "32 BEATS" .. "1 BEAT", then "X2" .. "X16" */
+/* a synced LFO's: "32 BEATS" .. "1 BEAT" a cycle, "X2" .. "X16" cycles a beat, "2 IN 3 BEATS": 2 cycles in 3 beats */
+static void view_bank_ratio_text(char *to, uint32_t ratio)
 {
     uint32_t per, times;
     ratio = ratio < DRONE_BANK_RATIOS ? ratio : DRONE_BANK_RATIOS - 1u;
     per = drone_bank_beats[ratio];
     times = drone_bank_times[ratio];
-    if (times > 1u)
+    if (per == 1u && times > 1u) {
         view_put_number(view_put(to, "X"), times);
-    else
-        view_put(view_put_number(to, per), per > 1u ? " BEATS" : " BEAT");
+        return;
+    }
+    if (times > 1u)
+        to = view_put(view_put_number(to, times), " IN ");
+    view_put(view_put_number(to, per), per > 1u ? " BEATS" : " BEAT");
 }
 static char *view_bank_counted(char *to, uint32_t count, const char *unit)     /* "1 LOOP", "4 LOOPS" */
 {
@@ -1572,9 +1633,13 @@ static void view_bank_ahead(const view_model_t *m, int32_t start, view_bank_col_
         if ((x = start + k * VIEW_BANK_POINTS + 1) >= 0 && x < VIEW_BANK_COLS)
             col[x].lines |= VIEW_BANK_LINE;
     if (value[DRONE_BANK_SYNC] && drone_bank_beats[value[DRONE_BANK_RATIO]] > 1u) {   /* a tick for each beat; PHASE moves the step against them */
-        int32_t per = drone_bank_beats[value[DRONE_BANK_RATIO]], offset = start + value[DRONE_BANK_PHASE] * VIEW_BANK_POINTS / 128;
-        for (k = 0; k < VIEW_BANK_STEPS * per; k++)
-            if ((x = offset + k * VIEW_BANK_POINTS / per + 1) >= 0 && x < VIEW_BANK_COLS)
+        int32_t per = drone_bank_beats[value[DRONE_BANK_RATIO]], times = drone_bank_times[value[DRONE_BANK_RATIO]];
+        /* its `times` cycles start on a beat: from the first of them, before the step it is in (the picture's third), and
+         * from two such rounds earlier, off the left */
+        int32_t offset = start + value[DRONE_BANK_PHASE] * VIEW_BANK_POINTS / 128
+                       + (2 - (int32_t)(at[2].step % (uint32_t)times) - 2 * times) * VIEW_BANK_POINTS;
+        for (k = 0; k < (VIEW_BANK_STEPS + 2 * times) * per; k++)
+            if ((x = offset + k * VIEW_BANK_POINTS * times / per + 1) >= 0 && x < VIEW_BANK_COLS)
                 col[x].lines |= VIEW_BANK_TICK;
     }
     /* from the start of the first step, off the left: the slew comes into the ones drawn from where it was */

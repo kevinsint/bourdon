@@ -194,6 +194,8 @@ static view_model_t plain(void)
         m.delay[i] = drone_delay_spec[i].start;
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         m.comp[i] = drone_comp_spec[i].start;
+    for (i = 0; i < DRONE_DJ_NPARAM; i++)
+        m.dj[i] = drone_dj_spec[i].start;
     m.reverb_holder = DRONE_VOICES;
     m.fx_place = DRONE_SLOTS;
     m.load_percent = 31;
@@ -435,7 +437,7 @@ int main(int argc, char **argv)
     m.page = PANEL_REVERB;
     m.touched = PANEL_ENC_VALUES + 1;
     view_show(&m);
-    check("the end of the chain: its three effects and OUT in a row, the cursor on the open one",
+    check("the end of the chain: its effects and OUT in a row, the cursor on the open one",
           pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_REVERB), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 26) == 0
           && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_COMP), 35, 28, 26) == 0 && pixels_of(VIEW_WHITE, eoc_x(VIEW_EOC_OUT), 35, 28, 26) > 10);
     check("EOC in the voice's place", pixels_of(VIEW_BLACK, 8, 4, 40, 18) > 60 && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 400);
@@ -501,6 +503,63 @@ int main(int argc, char **argv)
     check("the ratio at the top is a limiter", same(text, "LIMIT"));
     check("the delay's time in ms", view_delay_ms(0) == 1 && view_delay_ms(152) == 353 && view_delay_ms(255) == 992);
     check("the threshold in dB below a full sample", view_threshold_db(127) == 0 && view_threshold_db(95) == 12 && view_threshold_db(0) == 47);
+
+    /* the DJ filter: its cell after the reverb's, its curve, its three lines */
+    m = plain();
+    m.page = PANEL_FILTER;
+    m.touched = PANEL_ENC_VALUES;
+    view_show(&m);
+    check("the DJ filter's page: the cursor on its cell, between the reverb's and the compressor's; all six cells on the screen",
+          pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_FILTER), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_COMP), 35, 28, 26) == 0
+          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_REVERB), 35, 28, 26) == 0 && eoc_x(VIEW_EOC_REVERB) < eoc_x(VIEW_EOC_FILTER)
+          && eoc_x(VIEW_EOC_FILTER) < eoc_x(VIEW_EOC_COMP) && eoc_x(VIEW_EOC_OUT) + 28 <= 232 && VIEW_EOC_CELLS == 6);
+    /* the large picture's inside: x 16 .. 111, y 110 .. 155; 0 dB is a quarter of the way down, at 121 */
+    check("in the middle: a straight line all across at 0 dB", pixels_of(VIEW_WHITE, 16, 121, 96, 2) == 96 * 2
+          && pixels_of(VIEW_WHITE, 16, 110, 96, 11) == 0 && pixels_of(VIEW_WHITE, 16, 123, 96, 33) == 0);
+    m.dj[DRONE_DJ_FILTER] = DRONE_DJ_MIDDLE;
+    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
+    check("its first line in the middle: OFF", same(text, "OFF"));
+    m.dj[DRONE_DJ_FILTER] = 32;
+    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
+    check("turned down: LP and the cut in Hz (632.5, a Hz near)", same(text, "LP 633"));
+    m.dj[DRONE_DJ_FILTER] = 96;
+    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
+    check("turned up: HP and the cut", same(text, "HP 633"));
+    m.dj[DRONE_DJ_FILTER] = 0;
+    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
+    check("all the way down: 20 Hz", same(text, "LP 20"));
+    m.dj[DRONE_DJ_FILTER] = 128;
+    view_dj_text(text, m.dj, DRONE_DJ_FILTER);
+    check("all the way up: 20 kHz", same(text, "HP 20K") && font_text_width("HP 12.3K", 2) <= 104u);
+    m.dj[DRONE_DJ_LOW_RES] = 127;
+    m.dj[DRONE_DJ_HIGH_RES] = 5;
+    view_dj_text(text, m.dj, DRONE_DJ_LOW_RES);
+    check("each side's resonance", same(text, "LP Q 127"));
+    view_dj_text(text, m.dj, DRONE_DJ_HIGH_RES);
+    check("and the other's", same(text, "HP Q 5"));
+    m.dj[DRONE_DJ_FILTER] = 32;                 /* a high cut at 632 Hz: the middle of the picture; no resonance */
+    m.dj[DRONE_DJ_LOW_RES] = m.dj[DRONE_DJ_HIGH_RES] = 0;
+    view_show(&m);
+    check("turned down: flat at the left, down at the right; nothing above 0 dB", pixels_of(VIEW_WHITE, 16, 121, 30, 2) == 30 * 2
+          && pixels_of(VIEW_WHITE, 96, 110, 16, 20) == 0 && pixels_of(VIEW_WHITE, 96, 130, 16, 26) > 16 && pixels_of(VIEW_WHITE, 16, 110, 96, 11) == 0);
+    m.dj[DRONE_DJ_HIGH_RES] = 127;
+    view_show(&m);
+    check("the other side's resonance: no peak", pixels_of(VIEW_WHITE, 16, 110, 96, 11) == 0);
+    m.dj[DRONE_DJ_LOW_RES] = 127;
+    m.touched = PANEL_ENC_VALUES + 1;
+    view_show(&m);
+    check("its own: a peak at the cut, above 0 dB; its line in white", pixels_of(VIEW_WHITE, 56, 110, 16, 10) > 10 && pixels_of(VIEW_WHITE, 16, 110, 30, 11) == 0
+          && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 14) > 50 && pixels_of(VIEW_WHITE, 128, 104, 104, 14) == 0);
+    save(directory, "29_eoc_filter_low_pass");
+    m.dj[DRONE_DJ_FILTER] = 96;                 /* a low cut at 632 Hz, with half of its side's resonance */
+    m.dj[DRONE_DJ_LOW_RES] = 0;
+    m.dj[DRONE_DJ_HIGH_RES] = 64;
+    m.touched = PANEL_ENC_VALUES;
+    view_show(&m);
+    check("turned up: down at the left, flat at the right, a smaller peak", pixels_of(VIEW_WHITE, 82, 121, 30, 2) == 30 * 2
+          && pixels_of(VIEW_WHITE, 16, 110, 16, 20) == 0 && pixels_of(VIEW_WHITE, 16, 130, 16, 26) > 16 && pixels_of(VIEW_WHITE, 56, 110, 16, 10) > 0
+          && pixels_of(VIEW_WHITE, 56, 110, 16, 5) == 0);
+    save(directory, "29_eoc_filter_high_pass");
 
     m = plain();
     m.info = 1;
@@ -1515,12 +1574,22 @@ int main(int argc, char **argv)
     check("below a second a cycle: cycles a second", same(text, "1.1 HZ"));
     view_bank_ratio_text(text, 0);
     check("a synced LFO's ratio: 32 beats a cycle", same(text, "32 BEATS"));
-    view_bank_ratio_text(text, 5);
+    view_bank_ratio_text(text, 1);
+    check("24 beats", same(text, "24 BEATS"));
+    view_bank_ratio_text(text, 9);
     check("2 beats", same(text, "2 BEATS"));
-    view_bank_ratio_text(text, 6);
+    view_bank_ratio_text(text, 10);
+    check("more than one cycle in more than one beat: 2 in 3 beats", same(text, "2 IN 3 BEATS"));
+    view_bank_ratio_text(text, 11);
+    check("5 in 7 beats", same(text, "5 IN 7 BEATS"));
+    view_bank_ratio_text(text, 13);
     check("1 beat", same(text, "1 BEAT"));
-    view_bank_ratio_text(text, 7);
+    view_bank_ratio_text(text, 15);
+    check("faster than the beat: 7 in 5 beats", same(text, "7 IN 5 BEATS"));
+    view_bank_ratio_text(text, 17);
     check("then cycles a beat", same(text, "X2"));
+    view_bank_ratio_text(text, 22);
+    check("7 a beat", same(text, "X7"));
     view_bank_ratio_text(text, DRONE_BANK_RATIOS - 1u);
     check("16 a beat", same(text, "X16"));
     m = bank_model();
@@ -1677,7 +1746,7 @@ int main(int argc, char **argv)
 
     m = bank_model();                           /* a synced GATE with a slew: soft edges */
     bank_value(&m, DRONE_BANK_SYNC, 1);
-    bank_value(&m, DRONE_BANK_RATIO, 3);            /* 4 beats a cycle */
+    bank_value(&m, DRONE_BANK_RATIO, 7);            /* 4 beats a cycle */
     bank_value(&m, DRONE_BANK_SHAPE, DRONE_BANK_GATE);
     bank_value(&m, DRONE_BANK_SLEW, 60);
     m.bank_synced = 1u << 0 | 1u << 2;
@@ -1695,8 +1764,32 @@ int main(int argc, char **argv)
           && pixels_of(VIEW_WHITE, 14 + 2 * 19, VIEW_BANK_ROW_Y + 18, 5, 2) == 10 && pixels_of(VIEW_WHITE, 14 + 19, VIEW_BANK_ROW_Y + 18, 5, 2) == 0);
     check("an output all down: its bar below the middle", pixels_of(VIEW_GREY, 13 + 2 * 19, VIEW_BANK_ROW_Y + 13, 7, 4) == 28
           && pixels_of(VIEW_GREY, 13 + 2 * 19, VIEW_BANK_ROW_Y + 17, 7, 1) == 0);
-    check("its RATE dial: the ratio, 3 of 11", near(knob_line(0), 52));
+    check("its RATE dial: the ratio, 7 of 25", near(knob_line(0), 52));
     save(directory, "10_bank_sync_gate");
+    bank_value(&m, DRONE_BANK_RATIO, 10);           /* 2 cycles in 3 beats: a beat every two thirds of a step */
+    bank_value(&m, DRONE_BANK_SLEW, 0);
+    view_reset();
+    view_show(&m);
+    view_bank_value_text(text, &m);
+    check("2 in 3 beats: a tick for each beat, six in the picture's four steps", pixels_of(VIEW_GREY, 8, VIEW_BANK_Y + 61, 224, 3) >= 5 * 3
+          && pixels_of(VIEW_GREY, 8, VIEW_BANK_Y + 61, 224, 3) <= 7 * 3);
+    check("its value line fits", same(text, "RATE 2 IN 3 BEATS") && font_text_width(text, 2) <= 224u);
+    {
+        view_bank_col_t even[VIEW_BANK_COLS], odd[VIEW_BANK_COLS];
+        int x, first[2] = { -1, -1 };
+        view_bank_ahead(&m, 0, even);
+        m.bank_step = 1;                            /* its second cycle starts half a beat after a beat */
+        view_bank_ahead(&m, 0, odd);
+        for (x = VIEW_BANK_COLS - 1; x >= 2 * VIEW_BANK_POINTS + 1; x--) {     /* from the step it is in */
+            first[0] = even[x].lines & VIEW_BANK_TICK ? x - 2 * VIEW_BANK_POINTS - 1 : first[0];
+            first[1] = odd[x].lines & VIEW_BANK_TICK ? x - 2 * VIEW_BANK_POINTS - 1 : first[1];
+        }
+        check("its first cycle starts on a beat; its second one a third of the way to the next beat's tick", first[0] == 0
+              && first[1] == VIEW_BANK_POINTS / 3);
+        m.bank_step = 0;
+    }
+    bank_value(&m, DRONE_BANK_RATIO, 7);
+    bank_value(&m, DRONE_BANK_SLEW, 60);
     bank_value(&m, DRONE_BANK_SLEW, 0);
     view_show(&m);
     check("no slew: the rise is at once", pixels_of(VIEW_WHITE, bank_col(&m, 1, 0) + 2, VIEW_BANK_Y + 48, 1, 8) == 0
@@ -1848,7 +1941,7 @@ int main(int argc, char **argv)
     /* ---- the STEPS set: an 8-step pattern of 3 trigs with a pad and a random trig, on a GATE (V0.33) ---- */
     engine_start();
     engine_controls.bank[2][DRONE_BANK_SYNC] = 1;
-    engine_controls.bank[2][DRONE_BANK_RATIO] = 7;  /* two steps a beat */
+    engine_controls.bank[2][DRONE_BANK_RATIO] = 17; /* two steps a beat */
     engine_controls.bank[2][DRONE_BANK_SHAPE] = DRONE_BANK_GATE;
     engine_controls.bank[2][DRONE_BANK_RANGE] = 0;
     engine_controls.bank[2][DRONE_BANK_STEPS] = 8;
@@ -1974,7 +2067,7 @@ int main(int argc, char **argv)
     save(directory, "10_bank_soft_random");
     engine_start();
     engine_controls.bank[7][DRONE_BANK_SYNC] = 1;
-    engine_controls.bank[7][DRONE_BANK_RATIO] = 7;
+    engine_controls.bank[7][DRONE_BANK_RATIO] = 17;
     engine_controls.bank[7][DRONE_BANK_SHAPE] = DRONE_BANK_EXP;
     engine_controls.bank[7][DRONE_BANK_RANGE] = 1;
     engine_controls.bank[7][DRONE_BANK_WIDTH] = 30;

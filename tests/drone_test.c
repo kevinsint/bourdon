@@ -280,6 +280,16 @@ static void bank_steady(drone_controls_t *c)
     c->bank[BANK_UP][DRONE_BANK_OFFSET] = 200;
     c->bank[BANK_DOWN][DRONE_BANK_OFFSET] = 0;
 }
+static uint8_t ratio_of(uint32_t times, uint32_t beats)      /* a synced LFO's RATIO: so many cycles in so many beats */
+{
+    uint32_t r;
+    for (r = 0; r < DRONE_BANK_RATIOS; r++)
+        if (drone_bank_times[r] == times && drone_bank_beats[r] == beats)
+            return (uint8_t)r;
+    printf("FAIL: no ratio of %u in %u beats\n", (unsigned)times, (unsigned)beats);
+    failed = 1;
+    return 0;
+}
 static void bank_start(uint8_t *value)          /* a bank LFO's values at their start */
 {
     uint32_t p;
@@ -2173,11 +2183,20 @@ int main(void)
             drone_bank_step_after(value, &n, &l);
             check("a free loop of 3 cycles: 3 steps, then the first of the next loop", k && n == 2 && l == 8 && drone_bank_loop_steps(value) == 3);
             value[DRONE_BANK_SYNC] = 1;
-            value[DRONE_BANK_RATIO] = 5;                /* 2 beats */
+            value[DRONE_BANK_RATIO] = ratio_of(1, 2);
             value[DRONE_BANK_LOOP] = 5;
             k = drone_bank_loop_steps(value) == 3;
-            value[DRONE_BANK_RATIO] = 9;                /* x4 */
+            value[DRONE_BANK_RATIO] = ratio_of(4, 1);
             check("synced: 5 beats of 2-beat cycles are 3 steps, the last one half; of x4 20", k && drone_bank_loop_steps(value) == 20);
+            value[DRONE_BANK_RATIO] = ratio_of(2, 3);
+            value[DRONE_BANK_LOOP] = 4;
+            k = drone_bank_loop_steps(value) == 3;
+            value[DRONE_BANK_LOOP] = 6;
+            k &= drone_bank_loop_steps(value) == 4;
+            value[DRONE_BANK_RATIO] = ratio_of(7, 5);
+            value[DRONE_BANK_LOOP] = 32;
+            check("synced, 2 cycles in 3 beats: 4 beats are 3 steps, the last one cut short, 6 beats 4; 7 in 5: 32 beats are 45",
+                  k && drone_bank_loop_steps(value) == 45);
             value[DRONE_BANK_LOOP] = 0;
             n = 4000000000u;
             drone_bank_step_after(value, &n, &l);
@@ -2277,7 +2296,8 @@ int main(void)
         /* a synced LFO is locked to the clock: its phase from the beats, never on its own */
         bank = banked();
         {
-            static const uint8_t ratio[8] = { 6, 7, 8, 11, 5, 4, 3, 0 };     /* 1 beat, x2, x3, x16, 2 beats, 3 beats, 4, 32 */
+            const uint8_t ratio[8] = { ratio_of(1, 1), ratio_of(2, 1), ratio_of(3, 1), ratio_of(16, 1),
+                                       ratio_of(1, 2), ratio_of(1, 3), ratio_of(1, 4), ratio_of(1, 32) };
             for (l = 0; l < 8u; l++) {
                 bank.bank[l][DRONE_BANK_SYNC] = 1;
                 bank.bank[l][DRONE_BANK_RATIO] = ratio[l];
@@ -2285,10 +2305,10 @@ int main(void)
             }
         }
         bank.bank[8][DRONE_BANK_SYNC] = 1;      /* 1 beat, a quarter of a cycle on */
-        bank.bank[8][DRONE_BANK_RATIO] = 6;
+        bank.bank[8][DRONE_BANK_RATIO] = ratio_of(1, 1);
         bank.bank[8][DRONE_BANK_PHASE] = 32;
         bank.bank[9][DRONE_BANK_SYNC] = 1;      /* x3 in loops of 7 beats: as x3 with no loop */
-        bank.bank[9][DRONE_BANK_RATIO] = 8;
+        bank.bank[9][DRONE_BANK_RATIO] = ratio_of(3, 1);
         bank.bank[9][DRONE_BANK_LOOP] = 7;
         bank.tempo = 290;
         bank.tempo_amount[BANK_UP] = 37;        /* the tempo moved on the way: the lock holds */
@@ -2312,6 +2332,47 @@ int main(void)
         check("synced at 2, 3, 4 and 32 beats: the clock's phase and beats over the ratio, a few units of 2^32 apart at most, past 96 beats", near);
         check("PHASE: a synced LFO's place against the clock, PHASE / 128 of a cycle on", ok);
         check("two synced LFOs at x3, one in loops of 7 beats: never apart", ok);
+
+        /* V0.39's ratios: so many cycles in so many beats, the two more than one; more beats a cycle, more cycles a beat */
+        bank = banked();
+        {
+            static const uint8_t cycles_in[8][2] = { { 2, 3 }, { 5, 7 }, { 3, 4 }, { 4, 3 }, { 7, 5 }, { 3, 2 }, { 1, 24 }, { 7, 1 } };
+            uint32_t round[8] = { 0 }, was[8] = { 0 };
+            for (l = 0; l < 8u; l++) {
+                bank.bank[l][DRONE_BANK_SYNC] = 1;
+                bank.bank[l][DRONE_BANK_RATIO] = ratio_of(cycles_in[l][0], cycles_in[l][1]);
+            }
+            bank.tempo = 290;
+            bank.tempo_amount[BANK_UP] = 37;
+            bank.bank[BANK_UP][DRONE_BANK_RATE] = 90;
+            drone_init(&engine);
+            for (n = 0, ok = 1, near = 1; n < 12000u; n++) {
+                const drone_bank_lfo_t *lfo = engine.bank.lfo;
+                bank_calls(&bank, 1);
+                for (l = 0; l < 8u; l++) {      /* where the clock puts it: all its beats times the ratio, in cycles */
+                    double at = (engine.bank.beats + engine.bank.clock_phase / 4294967296.0) * cycles_in[l][0] / cycles_in[l][1];
+                    double part = at - floor(at);
+                    round[l] += lfo[l].phase < was[l];
+                    was[l] = lfo[l].phase;
+                    near &= apart(lfo[l].phase, (uint32_t)(part * 4294967296.0)) <= 4096u;
+                    /* its step is the cycle it is in; at a cycle's very edge the two may be a cycle apart for a call */
+                    ok &= lfo[l].step == (uint32_t)at || part < 0.000001 || part > 0.999999;
+                    ok &= lfo[l].step == round[l];
+                }
+            }
+            check("synced at 2 in 3, 5 in 7, 3 in 4, 4 in 3, 7 in 5, 3 in 2, 24 beats, x7: the clock's place times the ratio, a millionth of a cycle near, past 200 beats",
+                  near && engine.bank.beats > 200u);
+            check("and each one's step counts its cycles", ok);
+        }
+        ok = drone_bank_spec[DRONE_BANK_RATIO].start == ratio_of(1, 1) && drone_bank_spec[DRONE_BANK_RATIO].top == DRONE_BANK_RATIOS - 1u;
+        for (l = 1; l < DRONE_BANK_RATIOS; l++)
+            ok &= drone_bank_times[l - 1u] * drone_bank_beats[l] < drone_bank_times[l] * drone_bank_beats[l - 1u];
+        check("the ratios go from slow to fast, each one a different speed; 1 beat a cycle at the start", ok);
+        {
+            static const uint8_t asked[][2] = { { 2, 3 }, { 5, 7 }, { 3, 1 }, { 5, 1 }, { 7, 1 }, { 1, 2 }, { 1, 3 }, { 1, 4 }, { 1, 5 }, { 1, 7 }, { 1, 12 }, { 1, 24 } };
+            for (l = 0; l < sizeof asked / sizeof asked[0]; l++)
+                ratio_of(asked[l][0], asked[l][1]);
+        }
 
         /* PHASE on a free LFO: turning it moves the LFO by as much, at once; the panel only changes the value */
         bank = banked();
@@ -2443,10 +2504,10 @@ int main(void)
         bank = banked();
         bank.tempo = 300;
         bank.bank[5][DRONE_BANK_SYNC] = 1;
-        bank.bank[5][DRONE_BANK_RATIO] = 5;
+        bank.bank[5][DRONE_BANK_RATIO] = ratio_of(1, 2);
         bank.bank[5][DRONE_BANK_LOOP] = 5;
         bank.bank[6][DRONE_BANK_SYNC] = 1;
-        bank.bank[6][DRONE_BANK_RATIO] = 5;
+        bank.bank[6][DRONE_BANK_RATIO] = ratio_of(1, 2);
         bank.bank[6][DRONE_BANK_LOOP] = 5;
         bank.bank[6][DRONE_BANK_PHASE] = 64;    /* half a cycle on */
         drone_init(&engine);
@@ -3049,6 +3110,121 @@ int main(void)
         drone_init(&engine);
         render(&band, SECOND);
         check("the band all open: the sound as it was, to the bit", !memcmp(kept, mono, sizeof kept));
+    }
+
+    /* ---- the DJ filter (V0.39): after the effects, before the compressor ---- */
+    {
+        drone_controls_t dj = plain();          /* a saw at 174.6 Hz, quiet: a peak of the resonance has room */
+        const double saw_f = 174.614;
+        double first, fourth, tenth;
+        int32_t jump_turn = 0, jump_after = 0, jump_open = 0;
+        dj.voice[0].on = 1;
+        dj.voice[0].param[DRONE_LEVEL] = 16;
+        drone_init(&engine);
+        range_ok = stereo_same = 1;
+        render(&dj, SECOND);
+        first = part_at(SECOND, saw_f);
+        fourth = part_at(SECOND, 4 * saw_f);
+        tenth = part_at(SECOND, 10 * saw_f);
+        memcpy(kept, mono, sizeof kept);
+        check("the DJ filter's knob starts in the middle, 64 of 128, and the two resonances at none",
+              drone_dj_spec[DRONE_DJ_FILTER].start == DRONE_DJ_MIDDLE && drone_dj_spec[DRONE_DJ_FILTER].top == 2 * DRONE_DJ_MIDDLE
+              && !drone_dj_spec[DRONE_DJ_LOW_RES].start && !drone_dj_spec[DRONE_DJ_HIGH_RES].start && first > 0 && tenth > 0);
+
+        dj.dj[DRONE_DJ_LOW_RES] = dj.dj[DRONE_DJ_HIGH_RES] = 127;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("in the middle it is not there, whatever the resonances: the sound as it was, to the bit", !memcmp(kept, mono, sizeof kept));
+
+        dj.dj[DRONE_DJ_LOW_RES] = dj.dj[DRONE_DJ_HIGH_RES] = 0;
+        dj.dj[DRONE_DJ_FILTER] = -32;           /* half the way down: a high cut at 20 Hz * 1000^(63.5 / 127), 632 Hz */
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("turned down: a high cut of two poles. At 632 Hz, the harmonic at 1746 Hz is 18 dB down, the first as it was",
+              part_at(SECOND, 10 * saw_f) < tenth * 0.17 && part_at(SECOND, 10 * saw_f) > tenth * 0.10 && part_at(SECOND, saw_f) > first * 0.95);
+        memcpy(kept, mono, sizeof kept);
+        dj.dj[DRONE_DJ_HIGH_RES] = 127;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("the other side's resonance does nothing to it, to the bit", !memcmp(kept, mono, sizeof kept));
+        dj.dj[DRONE_DJ_HIGH_RES] = 0;
+        dj.dj[DRONE_DJ_FILTER] = -31;           /* the cut at 706 Hz, by the saw's fourth harmonic (698 Hz) */
+        drone_init(&engine);
+        render(&dj, SECOND);
+        x = (int32_t)(part_at(SECOND, 4 * saw_f) * 100.0 / fourth);
+        dj.dj[DRONE_DJ_LOW_RES] = 127;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("its own resonance: none, the harmonic at the cut is 3 dB down; all of it, a peak, 12 times as loud",
+              x > 62 && x < 80 && part_at(SECOND, 4 * saw_f) > fourth * 9 && part_at(SECOND, 4 * saw_f) < fourth * 14
+              && part_at(SECOND, 10 * saw_f) < tenth * 0.25);
+        dj.dj[DRONE_DJ_LOW_RES] = 64;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("half of it: a peak of 3 times", part_at(SECOND, 4 * saw_f) > fourth * 2.2 && part_at(SECOND, 4 * saw_f) < fourth * 3.6);
+
+        dj.dj[DRONE_DJ_LOW_RES] = 127;          /* the low-pass side's: nothing to the other side */
+        dj.dj[DRONE_DJ_FILTER] = 32;            /* half the way up: a low cut at 632 Hz */
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("turned up: a low cut of two poles. At 632 Hz, the first harmonic is 22 dB down, the one at 1746 Hz as it was",
+              part_at(SECOND, saw_f) < first * 0.10 && part_at(SECOND, saw_f) > first * 0.055 && part_at(SECOND, 10 * saw_f) > tenth * 0.9
+              && part_at(SECOND, 10 * saw_f) < tenth * 1.1);
+        dj.dj[DRONE_DJ_FILTER] = 33;            /* the cut at 706 Hz again */
+        dj.dj[DRONE_DJ_HIGH_RES] = 127;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("and its own resonance: a peak at the cut, 12 times as loud", part_at(SECOND, 4 * saw_f) > fourth * 9
+              && part_at(SECOND, 4 * saw_f) < fourth * 14 && part_at(SECOND, saw_f) < first * 0.12);
+
+        dj.dj[DRONE_DJ_HIGH_RES] = 0;
+        dj.dj[DRONE_DJ_FILTER] = -DRONE_DJ_MIDDLE;      /* a high cut at 20 Hz: the first harmonic (20 / 174.6)^2 of what it was */
+        drone_init(&engine);
+        render(&dj, SECOND);
+        low = part_at(SECOND, saw_f);
+        x = peak_in(mono, SECOND / 2, SECOND / 2);
+        dj.dj[DRONE_DJ_FILTER] = -128;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("all the way down: next to nothing left, and it stands on zero; a value past the knob's end is as its end",
+              low < first / 50 && low > first / 110 && x < 100 * 256 && peak_in(mono, SECOND / 2, SECOND / 2) == x && part_at(SECOND, saw_f) == low);
+        dj.dj[DRONE_DJ_FILTER] = DRONE_DJ_MIDDLE;       /* a low cut at 20 kHz */
+        drone_init(&engine);
+        render(&dj, SECOND);
+        check("all the way up: next to nothing left", part_at(SECOND, saw_f) < first / 1000 && part_at(SECOND, 10 * saw_f) < tenth / 50
+              && peak_in(mono, SECOND / 2, SECOND / 2) < 100 * 256);
+
+        dj = plain();                           /* all loud, the two resonances and the compressor's gain at the top */
+        dj.voice[0].on = 1;
+        dj.dj[DRONE_DJ_LOW_RES] = dj.dj[DRONE_DJ_HIGH_RES] = 127;
+        dj.comp[DRONE_COMP_GAIN] = 127;
+        for (p = 0; p <= 128u; p += 8u) {       /* the knob turned over all its way, a place a block */
+            dj.dj[DRONE_DJ_FILTER] = (int8_t)((int32_t)p - DRONE_DJ_MIDDLE);
+            render(&dj, DRONE_BLOCK_FRAMES * 16u);
+        }
+        check("loud, with all the resonance, the knob turned over all its way: in the 24-bit range, the same left and right",
+              range_ok && stereo_same);
+
+        dj = plain();                           /* a turn is no click: from the middle to a step down, the sound goes there over the call */
+        dj.voice[0].on = 1;
+        dj.voice[0].param[DRONE_LEVEL] = 16;
+        dj.voice[0].block[OSC].kind = DRONE_TRIANGLE;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        dj.dj[DRONE_DJ_FILTER] = -40;
+        render_from(&dj, 0, 2 * DRONE_BLOCK_FRAMES);
+        for (p = 1; p < 2u * DRONE_BLOCK_FRAMES; p++)
+            jump_turn = abs(mono[p] - mono[p - 1]) > jump_turn ? abs(mono[p] - mono[p - 1]) : jump_turn;
+        render(&dj, SECOND);
+        for (p = 1; p < SECOND; p++)
+            jump_after = abs(mono[p] - mono[p - 1]) > jump_after ? abs(mono[p] - mono[p - 1]) : jump_after;
+        dj.dj[DRONE_DJ_FILTER] = 0;
+        drone_init(&engine);
+        render(&dj, SECOND);
+        for (p = 1; p < SECOND; p++)
+            jump_open = abs(mono[p] - mono[p - 1]) > jump_open ? abs(mono[p] - mono[p - 1]) : jump_open;
+        check("the knob turned far in one call: no frame jumps more than the open sound's steepest",
+              jump_turn <= jump_open + jump_open / 4 && jump_after <= jump_open && jump_open > 0);
     }
 
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");

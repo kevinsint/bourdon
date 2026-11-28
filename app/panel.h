@@ -4,8 +4,8 @@
  * each one's values, V0.33) from any page, and from there goes back to the page that was open before. Held on the
  * bank's page, it is the amounts of one bank LFO onto the shown one's values and onto the tempo; held on the play
  * page, the amounts of the bank's LFOs onto the selected voice.
- * The GLO key opens the end of the chain (EOC), what is after the voices: the delay, the reverb and the compressor,
- * each a page. SELECT goes from one to the next, the four right encoders are the open one's values, and the GLO key
+ * The GLO key opens the end of the chain (EOC), what is after the voices: the delay, the reverb, the DJ filter and
+ * the compressor, each a page. SELECT goes from one to the next, the four right encoders are the open one's values, and the GLO key
  * again goes back to the patch.
  * The FX key opens the disruptors (drone.h), each a page: the noise, the pulse (CHOP), the sine (RING), then the
  * play page again.
@@ -31,10 +31,10 @@
 /* a patch's pages (between the first two: that LFO of the voice), then the end of the chain's, then the page the
  * instrument is played on, the mixer's, the disruptors' and the bank's (from V0.20 the patch's pages have no key:
  * they wait for the EDIT key) */
-enum { PANEL_VOICE, PANEL_FEEDBACK = 1 + DRONE_LFOS, PANEL_NPATCH, PANEL_DELAY = PANEL_NPATCH, PANEL_REVERB, PANEL_COMP, PANEL_PLAY, PANEL_MIXER, PANEL_NOISE, PANEL_CHOP, PANEL_RING,
+enum { PANEL_VOICE, PANEL_FEEDBACK = 1 + DRONE_LFOS, PANEL_NPATCH, PANEL_DELAY = PANEL_NPATCH, PANEL_REVERB, PANEL_FILTER, PANEL_COMP, PANEL_PLAY, PANEL_MIXER, PANEL_NOISE, PANEL_CHOP, PANEL_RING,
        PANEL_BANK, PANEL_NPAGE };
 _Static_assert(PANEL_RING - PANEL_NOISE + 1 == DRONE_DISRUPTORS, "a page for each disruptor, in the engine's order");
-static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DELAY", "REVERB", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK" };
+static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK" };
 
 static int32_t panel_page_lfo(uint32_t page)    /* the LFO a page is of, or -1 */
 {
@@ -104,9 +104,9 @@ static void panel_fx_key(panel_t *panel)        /* the FX key: the first disrupt
     panel->page = (uint8_t)(panel_page_dis(panel->page) < 0 ? PANEL_NOISE : panel->page == PANEL_RING ? PANEL_PLAY : panel->page + 1u);
 }
 /* SELECT in the end of the chain: a stop for the mixer with no channel, one for each of its channels (`channel`: 0
- * none, 1 .. the voices'), then the delay, the reverb, the compressor; it stops at the ends. Leaving the mixer keeps
- * its channel */
-#define PANEL_EOC_STOPS (DRONE_VOICES + 4u)
+ * none, 1 .. the voices'), then the delay, the reverb, the DJ filter, the compressor; it stops at the ends. Leaving
+ * the mixer keeps its channel */
+#define PANEL_EOC_STOPS (DRONE_VOICES + 5u)
 static void panel_eoc_select(panel_t *panel, uint32_t *channel, int32_t clicks)
 {
     int32_t stop;
@@ -229,15 +229,32 @@ static const param_spec_t *panel_patch_spec(uint32_t at, uint32_t type, uint32_t
 
 /* the parameter an encoder holds on a page of the end of the chain, or 0: none. The four right encoders, in the
  * order of the engine's lists; the reverb's first one has none (it was a voice's send: the mixer's now), then the
- * reverb's own three */
-_Static_assert(DRONE_DELAY_NPARAM == 4 && DRONE_REVERB_NPARAM == 3 && DRONE_COMP_NPARAM == 4, "an effect's page fits the four right encoders");
+ * reverb's own three; the DJ filter's three, and its last one has none */
+_Static_assert(DRONE_DELAY_NPARAM == 4 && DRONE_REVERB_NPARAM == 3 && DRONE_COMP_NPARAM == 4 && DRONE_DJ_NPARAM == 3,
+               "an effect's page fits the four right encoders");
 static const param_spec_t *panel_eoc_spec(uint32_t page, uint32_t encoder)
 {
     uint32_t n = encoder - PANEL_ENC_VALUES;
     if (encoder < PANEL_ENC_VALUES || n >= 4u)
         return 0;
+    if (page == PANEL_FILTER)
+        return n < DRONE_DJ_NPARAM ? &drone_dj_spec[n] : 0;
     return page == PANEL_DELAY ? &drone_delay_spec[n] : page == PANEL_COMP ? &drone_comp_spec[n]
          : page != PANEL_REVERB || !n ? 0 : &drone_reverb_spec[n - 1u];
+}
+/* a DJ filter's knob after a turn from `value` to `to`: FILTER stops in its middle when the turn goes over it, as the
+ * mixer's pan, so the place where the filter is not there is found from any place; the next turn leaves it */
+static uint32_t panel_dj_turned(uint32_t param, uint32_t value, uint32_t to)
+{
+    return param == DRONE_DJ_FILTER && ((value < DRONE_DJ_MIDDLE && to > DRONE_DJ_MIDDLE) || (value > DRONE_DJ_MIDDLE && to < DRONE_DJ_MIDDLE))
+         ? DRONE_DJ_MIDDLE : to;
+}
+/* the DJ filter's knobs into the engine's controls: each as how far it is from its start (drone_controls_t's dj) */
+static void panel_dj_apply(const uint8_t *knob, volatile int8_t *dj)
+{
+    uint32_t n;
+    for (n = 0; n < DRONE_DJ_NPARAM; n++)
+        dj[n] = (int8_t)((int32_t)(knob[n] > drone_dj_spec[n].top ? drone_dj_spec[n].top : knob[n]) - (int32_t)drone_dj_spec[n].start);
 }
 
 /* which of an LFO's parameters an encoder holds on a patch's LFO page, or -1: its wave, its speed and its depth,

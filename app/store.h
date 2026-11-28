@@ -7,8 +7,9 @@
  * The flash has two slots, the two sectors of the board's autosave area (bsp/docs/FLASH.md). A save goes into the
  * slot that does not hold the newest record, so a save that the power cuts leaves the one before it whole. A record
  * is taken only when its check is right: erased flash, a write cut short or a record of another layout are left, and
- * the instrument starts with its own values. A record of V0.38 (layout 1, its voices with no band) is taken too:
- * store_values_take gives its values, with each voice's band open.
+ * the instrument starts with its own values. A record of before is taken too: of V0.38 (layout 1, its voices with no
+ * band), and of layout 2 (no DJ filter; a synced LFO's RATIO was one of twelve). store_values_take gives its values,
+ * with each voice's band open, the DJ filter in its middle and each LFO's ratio the one it was.
  * A record stays below byte 0xF00 of its sector: the update loader looks for its own records above that. */
 #pragma once
 #include <stddef.h>
@@ -20,7 +21,7 @@
 #define STORE_SLOT_AT(slot) (0xE5000u + (slot) * 0x1000u)      /* the flash offset of a slot */
 #define STORE_SLOT_ROOM 0xF00u
 #define STORE_MAGIC 0x4E445242u         /* "BRDN" */
-#define STORE_LAYOUT 2u                 /* a change to store_values_t, or to what one of its values means: the next
+#define STORE_LAYOUT 3u                 /* a change to store_values_t, or to what one of its values means: the next
                                          * number, and a record of the old layout is left, or taken by store_values_take */
 typedef struct {
     play_voice_t play[DRONE_VOICES];
@@ -33,7 +34,9 @@ typedef struct {
     int8_t bank_amount[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][DRONE_BANK_LFOS];
     int8_t tempo_amount[DRONE_BANK_LFOS];
     uint16_t tempo;
+    uint8_t dj[DRONE_DJ_NPARAM];                /* the DJ filter's knobs (drone_dj_spec). Layout 2 ended before it */
 } store_values_t;
+#define STORE_VALUES_V2 offsetof(store_values_t, dj)    /* layout 2's values: all of these before the DJ filter */
 
 typedef struct {
     uint32_t magic, check;              /* the check is of all that follows it */
@@ -68,8 +71,10 @@ typedef struct {
     uint32_t magic, check, layout, count;
     store_values_v1_t values;
 } store_record_v1_t;
-_Static_assert(sizeof(store_values_v1_t) - offsetof(store_values_v1_t, mixer) == sizeof(store_values_t) - offsetof(store_values_t, mixer),
-               "all after the voices is as layout 1 has it");
+_Static_assert(sizeof(store_values_v1_t) - offsetof(store_values_v1_t, mixer) == STORE_VALUES_V2 - offsetof(store_values_t, mixer),
+               "all after the voices, up to the DJ filter, is as layout 1 has it");
+/* layout 2's record: the header and its values, 3068 bytes */
+#define STORE_RECORD_V2 ((offsetof(store_record_t, values) + STORE_VALUES_V2 + 3u) & ~3u)
 
 /* CRC-32 (0xEDB88320) of a record of `size` bytes: of its layout, its count and its values */
 static uint32_t store_crc(const void *record, uint32_t size)
@@ -83,7 +88,7 @@ static uint32_t store_crc(const void *record, uint32_t size)
 }
 static uint32_t store_size(uint32_t layout)     /* a record's bytes in a layout; 0: a layout not known */
 {
-    return layout == STORE_LAYOUT ? sizeof(store_record_t) : layout == 1u ? sizeof(store_record_v1_t) : 0u;
+    return layout == STORE_LAYOUT ? sizeof(store_record_t) : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
 }
 static uint32_t store_check(const store_record_t *record)
 {
@@ -99,7 +104,7 @@ static void store_seal(store_record_t *record, uint32_t count)
     record->check = store_check(record);
 }
 
-static int store_valid(const store_record_t *record)    /* of this layout, or of layout 1 */
+static int store_valid(const store_record_t *record)    /* of this layout, or of layout 1 or 2 */
 {
     uint32_t size = store_size(record->layout);
     return record->magic == STORE_MAGIC && size && record->check == store_crc(record, size);
@@ -112,6 +117,16 @@ static void store_bytes(void *to, const void *from, uint32_t count)
     while (count--)
         *t++ = *f++;
 }
+/* what layouts 1 and 2 did not have, after their values are in: the DJ filter's knobs at their start, and each bank
+ * LFO's RATIO, then one of twelve, at the same ratio's place in the list now */
+static void store_values_from_before(store_values_t *values)
+{
+    uint32_t n;
+    for (n = 0; n < DRONE_DJ_NPARAM; n++)
+        values->dj[n] = drone_dj_spec[n].start;
+    for (n = 0; n < DRONE_BANK_LFOS; n++)
+        values->bank[n][DRONE_BANK_RATIO] = drone_bank_ratio_of_12[values->bank[n][DRONE_BANK_RATIO] < 12u ? values->bank[n][DRONE_BANK_RATIO] : 11u];
+}
 /* the values of a valid record into `values` (not in the record): of layout 1, each voice as it was, its band open
  * (its knobs at their start) with no LFO on it */
 static void store_values_take(const store_record_t *record, store_values_t *values)
@@ -120,6 +135,11 @@ static void store_values_take(const store_record_t *record, store_values_t *valu
     uint32_t v, k, l;
     if (record->layout == STORE_LAYOUT) {
         store_bytes(values, from, sizeof *values);
+        return;
+    }
+    if (record->layout == 2u) {
+        store_bytes(values, from, STORE_VALUES_V2);
+        store_values_from_before(values);
         return;
     }
     for (v = 0; v < DRONE_VOICES; v++) {
@@ -137,7 +157,8 @@ static void store_values_take(const store_record_t *record, store_values_t *valu
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 play->bank_amount[k][l] = k <= PLAY_BANKED_OWN ? old.bank_amount[k][l] : 0;
     }
-    store_bytes(values->mixer, from + offsetof(store_values_v1_t, mixer), sizeof *values - offsetof(store_values_t, mixer));
+    store_bytes(values->mixer, from + offsetof(store_values_v1_t, mixer), STORE_VALUES_V2 - offsetof(store_values_t, mixer));
+    store_values_from_before(values);
 }
 
 /* the slot of the record saved last, or -1: no slot has a saved record */

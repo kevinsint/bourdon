@@ -59,7 +59,8 @@
  * a voice with its level down can sound in the effects alone. The sends go into the delay (one line, up to a second,
  * with repeats and a tone), and the sends with the delay's echoes go into the one reverb. The echoes and the
  * reverb's sound (through RETURN, not the same left and right) come on top of the voices' own sum, and all of it
- * goes through the compressor, then the master's level.
+ * goes through the DJ filter (one knob: a high cut below its middle, a low cut above it, each with its own
+ * resonance), then the compressor, then the master's level.
  *
  * The filters are in the style of four old ones, not copies of their circuits:
  *   ladder    four poles (24 dB an octave), soft distortion at its input, resonance that sings by itself
@@ -109,6 +110,10 @@ enum { DRONE_FB_FROM, DRONE_FB_TO, DRONE_FB_LEVEL, DRONE_FB_TIME, DRONE_FB_NPARA
  * the two into the compressor */
 enum { DRONE_DELAY_TIME, DRONE_DELAY_REPEATS, DRONE_DELAY_TONE, DRONE_DELAY_LEVEL, DRONE_DELAY_NPARAM };
 enum { DRONE_COMP_THRESHOLD, DRONE_COMP_RATIO, DRONE_COMP_RELEASE, DRONE_COMP_GAIN, DRONE_COMP_NPARAM };
+/* the DJ filter's: its knob, the resonance of its low-pass side (the knob below the middle), and of its high-pass side */
+enum { DRONE_DJ_FILTER, DRONE_DJ_LOW_RES, DRONE_DJ_HIGH_RES, DRONE_DJ_NPARAM };
+#define DRONE_DJ_MIDDLE 64              /* the knob's place where the filter is not there */
+#define DRONE_DJ_TOP (1 << 18)          /* what comes out of it stops here: what the compressor takes at most */
 enum { DRONE_DIS_NOISE, DRONE_DIS_CHOP, DRONE_DIS_RING, DRONE_DISRUPTORS };
 #define DRONE_DIS_NPARAM 3u             /* each disruptor has three values of its own */
 enum { DRONE_NOISE_RATE, DRONE_NOISE_BITS, DRONE_NOISE_DUST };
@@ -132,7 +137,7 @@ enum { DRONE_BANK_TO_RATE, DRONE_BANK_TO_WIDTH, DRONE_BANK_TO_LEVEL, DRONE_BANK_
        DRONE_BANK_TO_PHASE, DRONE_BANK_TO_SLEW, DRONE_BANK_TO_PAD, DRONE_BANK_TO_RAND, DRONE_BANK_NCABLED };
 enum { DRONE_BANK_EMPTY, DRONE_BANK_TRIG, DRONE_BANK_RANDOM_TRIG };    /* a cell of the pattern */
 enum { DRONE_BANK_USE_HEIGHT = 1, DRONE_BANK_USE_CHANCE = 3, DRONE_BANK_USE_ORDER = 7 };  /* what a random number is for */
-#define DRONE_BANK_RATIOS 12u
+#define DRONE_BANK_RATIOS 26u
 #define DRONE_BANK_OFFSET_ZERO 100u     /* OFFSET's value for none: 0 .. 200 is -100 % .. +100 % of a full output */
 #define DRONE_TEMPO_LOW 10u             /* BPM */
 #define DRONE_TEMPO_HIGH 300u
@@ -229,12 +234,18 @@ static const param_spec_t drone_comp_spec[DRONE_COMP_NPARAM] = {
     [DRONE_COMP_RELEASE] = { 127, 4, 64 },      /* 20 ms .. 2 s for the gain to come back up 20 dB; 64: 0.2 s */
     [DRONE_COMP_GAIN] = { 127, 4, 0 },          /* louder after it: 0 .. 24 dB */
 };
+/* the DJ filter's knobs. The engine takes each as how far it is from its start (drone_controls_t's dj) */
+static const param_spec_t drone_dj_spec[DRONE_DJ_NPARAM] = {
+    [DRONE_DJ_FILTER] = { 2 * DRONE_DJ_MIDDLE, 4, DRONE_DJ_MIDDLE },    /* 0: a high cut at 20 Hz; the middle: none; 128: a low cut at 20 kHz */
+    [DRONE_DJ_LOW_RES] = { 127, 4, 0 },         /* the high cut's resonance: flat (Q 0.7) .. a peak of 22 dB (Q 12.6) */
+    [DRONE_DJ_HIGH_RES] = { 127, 4, 0 },        /* the low cut's */
+};
 
 /* A bank LFO's values. Each is one byte, which the audio interrupt reads at once. TRIGS and WAKE are 1 or more: the
  * engine takes 0 as 1 */
 static const param_spec_t drone_bank_spec[DRONE_BANK_NPARAM] = {
     [DRONE_BANK_RATE] = { 127, 2, 40 },         /* free: as an LFO's speed, one cycle in 63 s .. 1/24 s; 40: 6 s */
-    [DRONE_BANK_RATIO] = { DRONE_BANK_RATIOS - 1, 1, 6 },   /* synced: one cycle in 32 .. 2 beats, 1 beat (6), then 2 .. 16 cycles a beat */
+    [DRONE_BANK_RATIO] = { DRONE_BANK_RATIOS - 1, 1, 13 },  /* synced: drone_bank_times cycles in drone_bank_beats beats; 13: 1 beat */
     [DRONE_BANK_SHAPE] = { DRONE_BANK_NSHAPE - 1, 1, DRONE_BANK_SINE },
     [DRONE_BANK_WIDTH] = { 100, 5, 50 },        /* the shape's own: see drone_bank_shape */
     [DRONE_BANK_LEVEL] = { 100, 5, 100 },       /* the output: the height times LEVEL %, */
@@ -280,9 +291,13 @@ static const uint8_t drone_banked_reach[DRONE_BANKED_ROUTE] = {
     [DRONE_BANKED_LEVEL] = 127, [DRONE_BANKED_OWN] = 127, [DRONE_BANKED_BAND_LOW] = 127, [DRONE_BANKED_BAND_SHIFT] = 127,
     [DRONE_BANKED_BAND_HIGH] = 127,
 };
-/* a synced LFO's ratio: one cycle in so many beats, or so many cycles in a beat */
-static const uint8_t drone_bank_beats[DRONE_BANK_RATIOS] = { 32, 16, 8, 4, 3, 2, 1, 1, 1, 1, 1, 1 };
-static const uint8_t drone_bank_times[DRONE_BANK_RATIOS] = { 1, 1, 1, 1, 1, 1, 1, 2, 3, 4, 8, 16 };
+/* a synced LFO's ratio: so many cycles (times) in so many beats, from slow to fast. One cycle in 32 .. 2 beats; 2 in
+ * 3, 5 in 7, 3 in 4; 1 beat; 4 in 3, 7 in 5, 3 in 2; then 2 .. 16 cycles a beat */
+static const uint8_t drone_bank_beats[DRONE_BANK_RATIOS] = { 32, 24, 16, 12, 8, 7, 5, 4, 3, 2, 3, 7, 4, 1, 3, 5, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+static const uint8_t drone_bank_times[DRONE_BANK_RATIOS] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 5, 3, 1, 4, 7, 3, 2, 3, 4, 5, 6, 7, 8, 12, 16 };
+/* V0.38's twelve ratios (32, 16, 8, 4, 3, 2 beats, 1 beat, x2, x3, x4, x8, x16), each one's place in the list now:
+ * for a saved record of before */
+static const uint8_t drone_bank_ratio_of_12[12] = { 0, 2, 4, 7, 8, 9, 13, 17, 18, 19, 23, 25 };
 
 typedef struct {
     uint8_t type;                       /* DRONE_BLOCK_NONE: the chain ends here */
@@ -335,6 +350,8 @@ typedef struct {
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
+    int8_t dj[DRONE_DJ_NPARAM];         /* the DJ filter: its knob from its middle, -64 .. 64, and its two resonances, 0 .. 127.
+                                         * All 0, it is not there */
     uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];
     uint8_t bank[DRONE_BANK_LFOS][DRONE_BANK_NPARAM];
     int8_t bank_amount[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][DRONE_BANK_LFOS];   /* the bank's cables onto its own LFOs: [to][what][from] */
@@ -399,6 +416,13 @@ typedef struct {
 } drone_comp_t;
 
 typedef struct {
+    int32_t state[2][2];                /* left and right: the filter's two integrators, 16 times a sample */
+    int32_t was;                        /* the knob from its middle at the end of the last call, 1/256 of a step */
+    uint8_t moving;                     /* it has run: the knob glides from where it was */
+    uint8_t on;                         /* the last piece went through it: its states are of the sound now */
+} drone_dj_t;
+
+typedef struct {
     uint32_t seed;                      /* the random numbers' */
     uint32_t phase;                     /* a new value when it goes round */
     int16_t held;                       /* the value now */
@@ -460,6 +484,7 @@ typedef struct {
     drone_reverb_t reverb;
     drone_delay_t delay;
     drone_comp_t comp;
+    drone_dj_t dj;
     drone_noise_t noise;
     drone_chop_t chop;
     drone_ring_t ring;
@@ -1075,6 +1100,7 @@ static void drone_init(drone_t *d)
     d->delay.moving = 0;
     d->comp.loud_q16 = 0;
     d->comp.moving = 0;
+    d->dj = (drone_dj_t){ .moving = 0 };
     d->noise.seed = 1u;
     d->noise.phase = 0;
     d->noise.held = 0;
@@ -1193,8 +1219,10 @@ static void drone_band_cut(int32_t *state, int32_t g, int32_t k, int high, int32
     uint32_t i;
     for (i = 0; i < frames; i++) {
         int32_t hp = (int32_t)((((int64_t)wave[i] * 16 - (((int64_t)kg * state[0]) >> 16) - state[1]) * inv) >> 16);
-        int32_t v1 = (int32_t)(((int64_t)g * hp) >> 16), bp = v1 + state[0];
-        int32_t v2 = (int32_t)(((int64_t)g * bp) >> 16), lp = v2 + state[1];
+        /* to the nearest: cut off, each of the two would be half a unit down every frame, and a low cut's or a high
+         * cut's output would stand off zero by 1 / g of that (2 % of a full sample at 20 Hz) */
+        int32_t v1 = (int32_t)(((int64_t)g * hp + 32768) >> 16), bp = v1 + state[0];
+        int32_t v2 = (int32_t)(((int64_t)g * bp + 32768) >> 16), lp = v2 + state[1];
         state[0] = bp + v1;
         state[1] = lp + v2;
         wave[i] = (high ? hp : lp) / 16;
@@ -1242,6 +1270,52 @@ static void drone_band(drone_voice_t *v, const drone_voice_controls_t *c, const 
                 v->band[4u * n + (uint32_t)k] = 0;
     for (k = 0; k < 2; k++)
         was[k] = now[k];
+}
+
+/* ---- the DJ filter (V0.39), after the effects and before the compressor: one knob. In its middle the filter is not
+ * there, and the sound goes through as it was, to the bit. Turned down from there it is a high cut (a low-pass) that
+ * comes down from 20 kHz to 20 Hz; turned up, a low cut (a high-pass) that goes up from 20 Hz to 20 kHz. Two poles
+ * (12 dB an octave): one of the band's filters (drone_band_cut), for the left and for the right. Each side of the
+ * knob has its own resonance: none is flat (Q 0.7), all of it a peak of 22 dB at the cut (Q 12.6). The knob glides
+ * along the call, 32 frames a step, and through the middle: the filter's two outputs come from the same states. Out
+ * of the middle it starts with the states of a sound that stands where the sound is now: no click ---- */
+static int32_t drone_dj_k(int32_t resonance)    /* 1 / Q times 65536: 1.414, a half of it every 30.6 steps */
+{
+    return (92682 * 256) / drone_exp_q12((8 << 12) + drone_limited(resonance < 0 ? 0 : resonance, 127) * 134);
+}
+/* the cut's place, as drone_band_g_at takes it, for the knob so far from its middle (1/256 of a step, not 0) */
+static int32_t drone_dj_place(int32_t turn_q8)
+{
+    return (turn_q8 < 0 ? DRONE_BAND_TOP : 0) + turn_q8 * 127 / DRONE_DJ_MIDDLE;
+}
+/* out: left and right, one after the other; `side`: room for a piece of one of them */
+static void drone_dj(drone_dj_t *f, const int8_t *param, int32_t *out, int32_t *side, uint32_t frames)
+{
+    int32_t now = drone_limited(param[DRONE_DJ_FILTER], DRONE_DJ_MIDDLE) * 256;
+    int32_t k[2] = { drone_dj_k(param[DRONE_DJ_LOW_RES]), drone_dj_k(param[DRONE_DJ_HIGH_RES]) };
+    uint32_t at, s, i;
+    if (!f->moving)
+        f->was = now;
+    f->moving = 1;
+    if (!now && !f->was)                        /* not there */
+        return;
+    for (at = 0; at < frames; at += DRONE_BAND_PIECE) {
+        uint32_t piece = frames - at < DRONE_BAND_PIECE ? frames - at : DRONE_BAND_PIECE;
+        int32_t on = f->was + (now - f->was) * (int32_t)(at + piece) / (int32_t)frames;     /* 128 * 256 * 256 at most */
+        for (s = 0; s < 2u && on; s++) {
+            if (!f->on) {                       /* a high cut's output is then the sound itself; a low cut's, from rest, too */
+                f->state[s][0] = 0;
+                f->state[s][1] = on < 0 ? drone_limited(out[2u * at + s], DRONE_DJ_TOP) * 16 : 0;
+            }
+            for (i = 0; i < piece; i++)
+                side[i] = out[2u * (at + i) + s];
+            drone_band_cut(f->state[s], drone_band_g_at(drone_dj_place(on)), k[on > 0], on > 0, side, piece);
+            for (i = 0; i < piece; i++)
+                out[2u * (at + i) + s] = drone_limited(side[i], DRONE_DJ_TOP);
+        }
+        f->on = on != 0;
+    }
+    f->was = now;
 }
 
 static uint32_t drone_bank_whole(int32_t value_q8)     /* a value in 1/256 of a step, 0 or more, to the nearest step */
@@ -1300,7 +1374,7 @@ static uint32_t drone_bank_loop_steps(const uint8_t *value)
     uint32_t loop = value[DRONE_BANK_LOOP], per = drone_bank_beats[value[DRONE_BANK_RATIO]];
     if (!loop || !value[DRONE_BANK_SYNC])
         return loop;
-    return per > 1u ? (loop + per - 1u) / per : loop * drone_bank_times[value[DRONE_BANK_RATIO]];
+    return (loop * drone_bank_times[value[DRONE_BANK_RATIO]] + per - 1u) / per;
 }
 
 static void drone_bank_step_after(const uint8_t *value, uint32_t *step, uint32_t *loop)  /* the next step: a loop starts again */
@@ -1435,16 +1509,15 @@ static int32_t drone_bank_slew_limit(uint32_t step, uint32_t slew)
     return most ? (int32_t)most : 1;
 }
 
-/* a synced LFO's phase: the clock's beats and phase through its ratio; `cycle`: which of its cycles that is */
+/* a synced LFO's phase: the clock's beats and phase through its ratio; `cycle`: which of its cycles that is. Its
+ * `times` cycles take `per` beats: `round` is where the clock is in those beats, of 2^32 (exact with one beat, or
+ * but for a few units of 2^32), and the cycles go round `times` times in it */
 static uint32_t drone_bank_locked(uint32_t beats, uint32_t clock_phase, uint32_t ratio, uint32_t *cycle)
 {
     uint32_t per = drone_bank_beats[ratio], times = drone_bank_times[ratio];
-    if (per > 1u) {                             /* exact but for a few units of 2^32 */
-        *cycle = beats / per;
-        return beats % per * (0xFFFFFFFFu / per) + clock_phase / per;
-    }
-    *cycle = beats * times + (((clock_phase >> 16) * times + (((clock_phase & 0xFFFFu) * times) >> 16)) >> 16);
-    return clock_phase * times;
+    uint32_t round = beats % per * (0xFFFFFFFFu / per) + clock_phase / per;
+    *cycle = beats / per * times + (((round >> 16) * times + (((round & 0xFFFFu) * times) >> 16)) >> 16);
+    return round * times;
 }
 
 /* the clock: the tempo, with what the bank's cables do to it (an exponent: 256 is as it is), as a phase a call. A beat
@@ -1493,7 +1566,7 @@ static void drone_bank_lfo(drone_bank_t *bank, uint32_t n, const drone_controls_
         uint32_t beat = loop_length ? bank->beats % loop_length : bank->beats;
         loop = loop_length ? bank->beats / loop_length : 0u;
         phase = drone_bank_locked(beat, bank->clock_phase, ratio, &step);
-        move = per > 1u ? clock_step / per : clock_step * drone_bank_times[ratio];
+        move = clock_step / per * drone_bank_times[ratio];
         lfo->turn = phase;                      /* free again, it goes on from here */
         lfo->loop_at = loop_length ? (beat << 16) + (bank->clock_phase >> 16) : 0u;
     } else {                                    /* free: its own rate */
@@ -1900,5 +1973,6 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
         out[2u * i] = drone_soft(d->mix[2u * i]) + d->echo[i] + ((d->wet[2u * i] * back) >> 15);
         out[2u * i + 1u] = drone_soft(d->mix[2u * i + 1u]) + d->echo[i] + ((d->wet[2u * i + 1u] * back) >> 15);
     }
+    drone_dj(&d->dj, c->dj, out, d->one_voice, frames);
     drone_compress(&d->comp, c->comp, out, frames, master);
 }

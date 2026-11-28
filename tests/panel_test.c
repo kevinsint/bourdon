@@ -22,7 +22,7 @@ int main(void)
     uint32_t block = DRONE_BLOCK_VCO, i, channel = 0;
     drone_block_controls_t chain[DRONE_SLOTS] = { { 0 } };
 
-    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 9);
+    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 10);
     for (i = 1; i <= DRONE_LFOS; i++)           /* the patch's pages have no key: they wait for the EDIT key */
         check("a patch's LFO page for each of its LFOs", panel_page_lfo(i) == (int32_t)i - 1);
     panel.page = PANEL_FEEDBACK;
@@ -38,10 +38,12 @@ int main(void)
     check("then the delay; the mixer's channel stays", panel.page == PANEL_DELAY && channel == 3 && panel_in_eoc(&panel));
     panel_eoc_select(&panel, &channel, 1);
     check("the reverb", panel.page == PANEL_REVERB);
+    panel_eoc_select(&panel, &channel, 1);
+    check("the DJ filter, after the effects and before the compressor", panel.page == PANEL_FILTER && panel_in_eoc(&panel) && PANEL_EOC_STOPS == DRONE_VOICES + 5u);
     panel_eoc_select(&panel, &channel, 5);
     check("then the compressor, and it stops there", panel.page == PANEL_COMP);
-    panel_eoc_select(&panel, &channel, -3);
-    check("back three: the mixer on its third channel", panel.page == PANEL_MIXER && channel == 3);
+    panel_eoc_select(&panel, &channel, -4);
+    check("back four: the mixer on its third channel", panel.page == PANEL_MIXER && channel == 3);
     panel_eoc_select(&panel, &channel, -9);
     check("SELECT stops at the mixer with no channel", panel.page == PANEL_MIXER && channel == 0);
     panel_eoc_select(&panel, &channel, 5);
@@ -63,6 +65,29 @@ int main(void)
     check("the compressor's page: its four",
           panel_eoc_spec(PANEL_COMP, PANEL_ENC_VALUES) == &drone_comp_spec[DRONE_COMP_THRESHOLD]
           && panel_eoc_spec(PANEL_COMP, PANEL_ENC_VALUES + 3) == &drone_comp_spec[DRONE_COMP_GAIN]);
+    check("the DJ filter's page: FILTER, the low-pass side's resonance, the high-pass side's; KNOB4 holds nothing",
+          panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES) == &drone_dj_spec[DRONE_DJ_FILTER]
+          && panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 1) == &drone_dj_spec[DRONE_DJ_LOW_RES]
+          && panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 2) == &drone_dj_spec[DRONE_DJ_HIGH_RES]
+          && !panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 3) && !panel_eoc_spec(PANEL_FILTER, PANEL_ENC_KIND));
+    check("FILTER stops in its middle when a turn goes over it, from each side; the next turn leaves it",
+          panel_dj_turned(DRONE_DJ_FILTER, 60, 71) == DRONE_DJ_MIDDLE && panel_dj_turned(DRONE_DJ_FILTER, 70, 3) == DRONE_DJ_MIDDLE
+          && panel_dj_turned(DRONE_DJ_FILTER, 64, 68) == 68 && panel_dj_turned(DRONE_DJ_FILTER, 64, 60) == 60
+          && panel_dj_turned(DRONE_DJ_FILTER, 20, 30) == 30 && panel_dj_turned(DRONE_DJ_FILTER, 60, 64) == 64);
+    check("a resonance has no such stop", panel_dj_turned(DRONE_DJ_LOW_RES, 60, 71) == 71 && panel_dj_turned(DRONE_DJ_HIGH_RES, 70, 3) == 3);
+    {
+        drone_controls_t engine_takes = { .master = 0 };
+        static const uint8_t knob[DRONE_DJ_NPARAM] = { [DRONE_DJ_FILTER] = 24, [DRONE_DJ_LOW_RES] = 90, [DRONE_DJ_HIGH_RES] = 127 };
+        static const uint8_t past[DRONE_DJ_NPARAM] = { 255, 255, 255 }, start[DRONE_DJ_NPARAM] = { [DRONE_DJ_FILTER] = DRONE_DJ_MIDDLE };
+        int ok;
+        panel_dj_apply(knob, engine_takes.dj);
+        ok = engine_takes.dj[DRONE_DJ_FILTER] == -40 && engine_takes.dj[DRONE_DJ_LOW_RES] == 90 && engine_takes.dj[DRONE_DJ_HIGH_RES] == 127;
+        panel_dj_apply(past, engine_takes.dj);
+        ok &= engine_takes.dj[DRONE_DJ_FILTER] == 64 && engine_takes.dj[DRONE_DJ_LOW_RES] == 127 && engine_takes.dj[DRONE_DJ_HIGH_RES] == 127;
+        panel_dj_apply(start, engine_takes.dj);
+        check("the engine takes the filter's knobs from their start: the middle is 0, a value past a knob's end is its end",
+              ok && !engine_takes.dj[DRONE_DJ_FILTER] && !engine_takes.dj[DRONE_DJ_LOW_RES] && !engine_takes.dj[DRONE_DJ_HIGH_RES]);
+    }
     check("no value on the other encoders, or on a patch's page",
           !panel_eoc_spec(PANEL_DELAY, 0) && !panel_eoc_spec(PANEL_COMP, PANEL_ENC_KIND) && !panel_eoc_spec(PANEL_REVERB, PANEL_ENC_MOVE)
           && !panel_eoc_spec(PANEL_VOICE, PANEL_ENC_VALUES) && !panel_eoc_spec(PANEL_FEEDBACK, PANEL_ENC_VALUES));
@@ -555,8 +580,9 @@ int main(void)
         check("the RATE after its knob's steps; it stops at 0 and 127", panel_bank_turned(DRONE_BANK_RATE, 40, 2, 0) == 42
               && panel_bank_turned(DRONE_BANK_RATE, 40, -1, 0) == 39 && panel_bank_turned(DRONE_BANK_RATE, 126, 10, 0) == 127
               && panel_bank_turned(DRONE_BANK_RATE, 1, -10, 0) == 0 && drone_bank_spec[DRONE_BANK_RATE].start == 40);
-        check("the RATIO: one of its twelve a click, it stops at the ends", panel_bank_turned(DRONE_BANK_RATIO, 6, 1, 0) == 7
-              && panel_bank_turned(DRONE_BANK_RATIO, 10, 5, 0) == DRONE_BANK_RATIOS - 1 && panel_bank_turned(DRONE_BANK_RATIO, 0, -1, 0) == 0
+        check("the RATIO: one of its 26 a click, it stops at the ends", panel_bank_turned(DRONE_BANK_RATIO, 6, 1, 0) == 7
+              && panel_bank_turned(DRONE_BANK_RATIO, 23, 5, 0) == DRONE_BANK_RATIOS - 1 && panel_bank_turned(DRONE_BANK_RATIO, 0, -1, 0) == 0
+              && DRONE_BANK_RATIOS == 26
               && drone_bank_spec[DRONE_BANK_RATIO].per_click == 1);
         check("the WIDTH", panel_bank_turned(DRONE_BANK_WIDTH, 50, 5, 0) == 55 && panel_bank_turned(DRONE_BANK_WIDTH, 50, -500, 0) == 0);
         check("the PHASE: round the cycle at both ends, 1 a step (2.8 degrees)", panel_bank_turned(DRONE_BANK_PHASE, 0, 4, 0) == 4

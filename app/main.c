@@ -27,7 +27,7 @@
  *     right encoder its speed and the second its depth. On the feedback's page the four right encoders are its two
  *     blocks, its level and its time
  *   - the GLO key opens the end of the chain (EOC), what all the voices go through: the delay, then the reverb,
- *     then the compressor. SELECT goes from one to the next and the four right encoders are its values (the
+ *     then the DJ filter, then the compressor. SELECT goes from one to the next and the four right encoders are its values (the
  *     reverb's first one is the selected voice's send); OCT- held: they snap. GLO again: back to the patch
  *   - the LFO key held: an encoder is the amount of a cable from the LFO (the open page's, or the last one open).
  *     On the chain's page: to the encoder's value. On an LFO's page: to the speed and the depth of the two other
@@ -208,11 +208,12 @@ static uint8_t amount_touched = PANEL_ENC_VALUES;       /* the encoder turned la
 static drone_bank_view_t bank_now, bank_shown;  /* the bank as the engine gave it last: the key lights follow it, the screen
                                                  * takes it ten times a second */
 static uint32_t bank_shown_at;                  /* ms */
+static uint8_t dj_knob[DRONE_DJ_NPARAM];        /* the DJ filter's knobs (drone_dj_spec); panel_dj_apply puts them into the engine's controls */
 static uint32_t band_turned_at;                 /* ms: a band knob's last click (panel_band_graph); 0: none since the start */
 _Static_assert(PANEL_ENC_VALUES + 4u <= FM1_NENC && 0u < PANEL_ENC_KIND && PANEL_ENC_KIND < PANEL_ENC_VALUES,
                "a patch's page fits the encoders");
 static panel_t panel = { .page = PANEL_PLAY, .before_bank = PANEL_PLAY };     /* the open page, and the choice of a block while OCT- is down */
-static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [PANEL_DELAY] = PANEL_ENC_VALUES + 3u, [PANEL_PLAY] = PANEL_ENC_VALUES,
+static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [PANEL_DELAY] = PANEL_ENC_VALUES + 3u, [PANEL_FILTER] = PANEL_ENC_VALUES, [PANEL_PLAY] = PANEL_ENC_VALUES,
                                         [PANEL_NOISE] = PANEL_ENC_VALUES + 3u, [PANEL_CHOP] = PANEL_ENC_VALUES + 3u, [PANEL_RING] = PANEL_ENC_VALUES + 3u,
                                         [PANEL_BANK] = DRONE_BANK_RATE };      /* the encoder turned last on each page; the bank's: its value */
 static uint32_t load_percent;                   /* the processor's time on the sound; 100: it breaks up */
@@ -552,12 +553,14 @@ static void values_move(store_values_t *values, int give)
                    && sizeof values->comp == sizeof drone_controls.comp && sizeof values->dis == sizeof drone_controls.dis
                    && sizeof values->bank == sizeof drone_controls.bank && sizeof values->bank_amount == sizeof drone_controls.bank_amount
                    && sizeof values->tempo_amount == sizeof drone_controls.tempo_amount && sizeof values->play == sizeof play_voice
-                   && sizeof values->mixer == sizeof mixer_channels, "the saved values are as the instrument has them");
+                   && sizeof values->mixer == sizeof mixer_channels && sizeof values->dj == sizeof dj_knob,
+                   "the saved values are as the instrument has them");
     STORE_BOTH_WAYS(values->play, play_voice);
     STORE_BOTH_WAYS(values->mixer, mixer_channels);
     STORE_BOTH_WAYS(values->reverb, drone_controls.reverb);
     STORE_BOTH_WAYS(values->delay, drone_controls.delay);
     STORE_BOTH_WAYS(values->comp, drone_controls.comp);
+    STORE_BOTH_WAYS(values->dj, dj_knob);
     STORE_BOTH_WAYS(values->dis, drone_controls.dis);
     STORE_BOTH_WAYS(values->bank, drone_controls.bank);
     STORE_BOTH_WAYS(values->bank_amount, drone_controls.bank_amount);
@@ -567,6 +570,7 @@ static void values_move(store_values_t *values, int give)
         return;
     }
     drone_controls.tempo = values->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : values->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : values->tempo;
+    panel_dj_apply(dj_knob, drone_controls.dj);
     for (v = 0; v < DRONE_VOICES; v++) {
         play_voice[v].style_push = 0;           /* what the bank added then: bank_take has what it adds now */
         play_apply(v);
@@ -731,14 +735,18 @@ static void controls_show(uint32_t now_ms)
     model.place = patch_place[selected_voice];
     model.lfo_held = (uint8_t)lfo_down;
     model.lfo_current = patch_lfo;
-    if (panel_in_eoc(&panel))                   /* SELECT: the mixer, each of its channels, the delay, the reverb, the compressor */
+    if (panel_in_eoc(&panel))                   /* SELECT: the mixer, each of its channels, the delay, the reverb, the DJ filter, the compressor */
         panel_eoc_select(&panel, &mixer_selected, fm1_enc_take(ENC_SELECT));
     for (i = 0; i < FM1_NENC && panel_in_eoc(&panel); i++) {
         /* the encoder's parameter on the open effect's page, and where its value is; the left encoders have none */
         const param_spec_t *spec = panel_eoc_spec(panel.page, i);
         uint32_t n = i - PANEL_ENC_VALUES;
         int32_t clicks = fm1_enc_take(i);
-        if (spec && clicks) {
+        if (spec && clicks && panel.page == PANEL_FILTER) {
+            dj_knob[n] = (uint8_t)panel_dj_turned(n, dj_knob[n], knob_turned(i, spec, dj_knob[n], clicks, (int)snap));
+            panel_dj_apply(dj_knob, drone_controls.dj);
+            touched[panel.page] = (uint8_t)i;
+        } else if (spec && clicks) {
             volatile uint8_t *value = panel.page == PANEL_DELAY ? &drone_controls.delay[n] : panel.page == PANEL_COMP ? &drone_controls.comp[n]
                                     : &drone_controls.reverb[n - 1u];       /* the reverb's first encoder has no spec */
             *value = knob_turned(i, spec, *value, clicks, (int)snap);
@@ -786,6 +794,8 @@ static void controls_show(uint32_t now_ms)
         model.delay[i] = drone_controls.delay[i];
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         model.comp[i] = drone_controls.comp[i];
+    for (i = 0; i < DRONE_DJ_NPARAM; i++)
+        model.dj[i] = dj_knob[i];
     bank_take(now_ms);                          /* the bank: the shown LFO as the engine gave it, its cables, the selected voice's amounts */
     view_bank_take(&model, &drone_controls, &bank_shown, bank_lfo, bank_source, panel.bank_set);
     model.amount_touched = amount_touched;
@@ -959,6 +969,9 @@ static void app_main(void)
         drone_controls.delay[i] = drone_delay_spec[i].start;
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         drone_controls.comp[i] = drone_comp_spec[i].start;
+    for (i = 0; i < DRONE_DJ_NPARAM; i++)
+        dj_knob[i] = drone_dj_spec[i].start;
+    panel_dj_apply(dj_knob, drone_controls.dj);
     for (i = 0; i < DRONE_DISRUPTORS * DRONE_DIS_NPARAM; i++)
         drone_controls.dis[i / DRONE_DIS_NPARAM][i % DRONE_DIS_NPARAM] = drone_dis_spec[i / DRONE_DIS_NPARAM][i % DRONE_DIS_NPARAM].start;
     for (i = 0; i < DRONE_BANK_LFOS * DRONE_BANK_NPARAM; i++)

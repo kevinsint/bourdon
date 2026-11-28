@@ -10,7 +10,7 @@ BOURDON is on [The Firmware Hub](https://thefirmwarehub.com/firmware/bourdon/), 
 guide, with the screens, is at [kevinsint.live/apps/bourdon](https://kevinsint.live/apps/bourdon/).
 
 It has three voices. Each voice has a style that you choose, a free frequency (no notes, no keyboard), a few knobs
-that you play, and a link to the voice before it. A mixer and a chain of effects (delay, reverb, compressor) come
+that you play, and a link to the voice before it. A mixer and a chain of effects (delay, reverb, DJ filter, compressor) come
 after the voices.
 
 BOURDON is not a product of M-VAVE, and M-VAVE does not support it.
@@ -150,7 +150,8 @@ RATCHET 2, RATCHET 4, SOFT GATE, TRIANGLE, TRAPEZOID, SINE, HUMP, EXP, SOFT EXP,
 The white keys 1 to 4 (the four leftmost) choose the layer: what the four right knobs hold. They are lit, and the one in hand blinks. At the left of the knobs, the screen has a small square for each layer; the amber one is the layer in hand.
 
 - WAVE: RATE, WIDTH, LEVEL and OFFSET. RATE is free, one cycle in 63 seconds up to 24.5 cycles a second; with SYNC,
-  a ratio to the clock, 32 beats a cycle up to 16 cycles a beat. WIDTH is the shape's own value: how long a gate is
+  a ratio to the clock, one of 26: one cycle in 32, 24, 16, 12, 8, 7, 5, 4, 3 or 2 beats; 2 cycles in 3 beats,
+  5 in 7, 3 in 4; 1 beat; 4 in 3, 7 in 5, 3 in 2; then 2, 3, 4, 5, 6, 7, 8, 12 or 16 cycles a beat. WIDTH is the shape's own value: how long a gate is
   up, where a triangle's top is, how long an envelope falls, how far the random heights go.
 - STEPS: one cycle of the shape is one step. PROB is how often a step plays. STEPS, TRIGS and SHIFT make a Euclidean
   pattern: TRIGS of the STEPS play, as far from each other as possible. A step that does not play keeps the
@@ -173,15 +174,18 @@ real range: an LFO that goes up only moves the value to one side of the line, an
 While you hold the key, the arc is cyan and shows the range of the chosen LFO alone. Under each dial, small marks show
 the LFOs that move that knob.
 
-**The end of the chain (EOC).** Its modules are in a row: the mixer (MIX), the delay, the reverb, the compressor.
-`SELECT` moves along seven stops: MIX, MIX OP1, MIX OP2, MIX OP3, DLY, REV, COMP. On MIX with no channel, `KNOB1` to
+**The end of the chain (EOC).** Its modules are in a row: the mixer (MIX), the delay, the reverb, the DJ filter, the compressor.
+`SELECT` moves along eight stops: MIX, MIX OP1, MIX OP2, MIX OP3, DLY, REV, FILT, COMP. On MIX with no channel, `KNOB1` to
 `KNOB3` are the three levels. On a channel, the knobs are its LEVEL, PAN, SEND 1 (to the delay) and SEND 2 (to the
 reverb), and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP4 to OP6 are kept for later
 voices. An OP key selects its channel. The white key at the left of each OP key (F, G, A) mutes its channel, or not:
 the channel and its two sends fade out in about 0.3 s, and the voice still runs, so its links still hear it. A mute key is lit;
 a muted voice's goes black for a moment every 2 s; on the screen, a muted channel's box under its number is red. At power-on all three are
 muted. The mute keys work in all the modules of the end of the chain, not only in the mixer. Any button with no use mutes all three. On an effect, the four right knobs are its values. The delay
-is silent until you turn its LVL up.
+is silent until you turn its LVL up. The DJ filter (FILT) is on all the sound, before the compressor. `KNOB1` is the
+filter: in its middle (OFF, at power-on) there is no filter; turned down, it cuts the highs (LP), down to 20 Hz;
+turned up, it cuts the lows (HP), up to 20 kHz. The knob stops in the middle when a turn goes over it. `KNOB2` is the
+resonance of the LP side and `KNOB3` the resonance of the HP side: each side keeps its own.
 
 ## Build from source
 

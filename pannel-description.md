@@ -152,7 +152,7 @@ when a turn goes over the centre; the next turn leaves it.
 
 | Control | Alone | With OCT- held (snap) |
 |---|---|---|
-| SELECT (encoder 0) | the end of the chain's stops: MIX (no channel, at power-on), MIX OP1, MIX OP2, MIX OP3, then the delay, the reverb, the compressor. A selected channel's voice is the selected voice; leaving the mixer keeps its channel | the same |
+| SELECT (encoder 0) | the end of the chain's stops: MIX (no channel, at power-on), MIX OP1, MIX OP2, MIX OP3, then the delay, the reverb, the DJ filter, the compressor. A selected channel's voice is the selected voice; leaving the mixer keeps its channel | the same |
 | OP1, OP2, OP3 keys | as on the play page; the voice it selects is the selected channel too | the same |
 | White keys F, G, A (keys 0, 2, 4), the one at the left of each OP key (V0.39) | the voice's mute: a press mutes its channel, the next one does not. The channel and its two sends fade to nothing, and back, at the voice's FADE rate (about 0.3 s), as the voices' on and off did until V0.38; the voice still runs, so its links still hear it. The key is lit; a muted voice's goes black for a moment (256 ms) every 2 s. At power-on the three are muted; the mutes are not saved. From V0.39 the mute keys work, and are lit, in all the modules of the end of the chain (MIX, DLY, REV, COMP), not in the mixer only. The keys at the left of OP4 to OP6 (C, D, F: keys 7, 9, 12) are kept for those voices and do nothing | the same |
 | KNOB1 to KNOB3, no channel selected | the levels of OP1, OP2, OP3 | each click to the next of the value's places |
@@ -246,7 +246,7 @@ The four right knobs, by layer:
 
 | Set | KNOB1 | KNOB2 | KNOB3 | KNOB4 |
 |---|---|---|---|---|
-| WAVE | free: RATE, one cycle in 62.6 s to 24.5 cycles a second (2 a click). Synced: the RATIO, one cycle in 32, 16, 8, 4, 3, 2 beats, 1 beat, then 2, 3, 4, 8, 16 cycles a beat | WIDTH, 0 to 100 %: the shape's own | LEVEL, 0 to 100 %: how far it goes; all its amounts share it | OFFSET, -100 to +100 %: a fixed height that is added |
+| WAVE | free: RATE, one cycle in 62.6 s to 24.5 cycles a second (2 a click). Synced: the RATIO, one of 26 (V0.39; 12 before): one cycle in 32, 24, 16, 12, 8, 7, 5, 4, 3, 2 beats; 2 cycles in 3 beats, 5 in 7, 3 in 4; 1 beat; 4 in 3, 7 in 5, 3 in 2; then 2, 3, 4, 5, 6, 7, 8, 12, 16 cycles a beat. The screen says "4 BEATS", "2 IN 3 BEATS", "X5" | WIDTH, 0 to 100 %: the shape's own | LEVEL, 0 to 100 %: how far it goes; all its amounts share it | OFFSET, -100 to +100 %: a fixed height that is added |
 | STEPS | PROB, 0 to 100 %: how often a step plays | STEPS, OFF or 1 to 16: the Euclidean pattern's length | TRIGS, 1 to 16: how many of the steps play, as far from each other as possible | SHIFT, 0 to 15: turns the pattern |
 | LOOP | LOOP, OFF or 1 to 32: the beats (a free LFO: the cycles) before it starts again | NAP, OFF or 1 to 8: the loops it sleeps | WAKE, 1 to 8: the loops it plays before it sleeps | L SHIFT, 0 to 8: moves the start of the wake and the nap |
 | Layer 4 | PHASE: where the LFO is in its cycle, 2.8 degrees a step; it goes round. A synced LFO: its place against the clock | SLEW: 0 none; 127: a full swing takes a whole cycle | PAD, 0 to 8: empty steps at the pattern's end | RAND, 0 to 8: random trigs in the empty steps |
@@ -359,17 +359,22 @@ power-on).
 The GLO button goes from the play page to the end of the chain, on the module open last (the mixer the first time);
 its light blinks there. GLO again goes back to the play page. The screen shows EOC in the place of OP1, and the path as
 a row (V0.38): the mixer (MIX), whose sends go into the delay (DLY), the delay into the reverb (REV); the mixer's dry
-sound (DRY) joins them before the compressor (COMP), then OUT. SELECT moves the cursor over seven stops: MIX, MIX OP1,
-MIX OP2, MIX OP3 (see the mixer above), DLY, REV, COMP; it stops at the ends. KNOB1 to KNOB4 are the open effect's values;
+sound (DRY) joins them before the DJ filter (FILT, V0.39), then the compressor (COMP), then OUT. SELECT moves the cursor
+over eight stops: MIX, MIX OP1, MIX OP2, MIX OP3 (see the mixer above), DLY, REV, FILT, COMP; it stops at the ends. KNOB1 to KNOB4 are the open effect's values;
 with OCT- held they move in the smallest steps. The LFO key does nothing there.
 
 | Effect | KNOB1 | KNOB2 | KNOB3 | KNOB4 |
 |---|---|---|---|---|
 | DELAY | TIME, 1 ms to 0.99 s (small steps at the short end; a new time bends the echoes, as a tape) | RPT, the repeats: 0 one echo, 127 they go on | TONE, the echoes' highs | LVL, the echoes heard and into the reverb; 0 at power-on: no delay |
 | REVERB | none from V0.24 (a voice's sends are the mixer's) | the DECAY's time | TONE | RET, the return |
+| FILTER (V0.39) | the filter, 0 to 128: 64, the middle, is OFF (at power-on); below it a low-pass (LP) from 20 kHz down to 20 Hz, above it a high-pass (HP) from 20 Hz up to 20 kHz; the screen says the side and the cut in Hz. It stops in the middle when a turn goes over it | LP Q, the low-pass side's resonance, 0 (flat) to 127 (a peak of 22 dB) | HP Q, the high-pass side's resonance, the same | none |
 | COMP | THR, the threshold in dB below a full sample, 0 to -47 | the ratio, 1.0 TO 1 (nothing, at power-on) to LIMIT | the release: 20 ms to 2 s for 20 dB | GAIN, 0 to 24 dB louder |
 
-The compressor is on everything: the voices, the echoes and the reverb together, before the MASTER knob.
+The DJ filter and then the compressor are on everything: the voices, the echoes and the reverb together, before the
+MASTER knob. The DJ filter has two poles (12 dB an octave), for the left and for the right; no LFO moves it. Code:
+`drone_dj` and `drone_dj_spec` in `app/drone.h`, `panel_dj_turned` and `panel_dj_apply` in `app/panel.h`, `view_dj_curve`
+in `app/view.h`. The saved values have it from layout 3 (`app/store.h`); a record of before is still loaded, with the
+filter OFF and each synced LFO at the ratio it had.
 
 Code: `panel_patch_value`, `panel_patch_spec`, `panel_patch_cable`, `panel_patch_put` and `panel_patch_move` in
 `app/panel.h`; `patch_controls` in `app/main.c`.
