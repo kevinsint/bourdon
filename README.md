@@ -21,7 +21,8 @@ Version V0.38. This is early work. Until V0.33 its name was DR1.
 
 - The seven styles and the ranges of the knobs are a first estimate.
 - The firmware saves the values only when you press `SAVE`. At power-on it starts with the values saved last, and
-  all the voices muted: unmute them in the mixer (`GLO`). A save can be heard: the sound stops for a moment while the flash is written.
+  the same voices muted (one voice is always heard at a start: if all three were muted, `OP1` is not). The DJ filter's
+  `FILTER` knob always starts in its middle (no filter). A save can be heard: the sound stops for a moment while the flash is written.
 - It is tested on one FM-1 only, with the Puya P25Q80 flash.
 
 ## Before you install
@@ -76,7 +77,7 @@ packages for Python 3.12 and older only.)
    .venv/bin/python bsp/tools/fm1_install.py sint_fm1_bourdon.fwsc
    ```
 
-After the restart the screen shows `OP1 FLOOR` and a frequency. The three voices are off: press the `OP1` key.
+After the restart the screen shows `OP1 FLOOR` and a frequency. The first start has `OP1` heard and `OP2` and `OP3` muted: mute and unmute with an OP key and `OCT-`.
 
 ### Install a newer BOURDON over BOURDON
 
@@ -122,8 +123,8 @@ The full list of the controls is in [pannel-description.md](pannel-description.m
 | `LFO` | Pressed and let go: the LFO bank's page; again: back. Held on the play page: the amounts of the bank's LFOs on the selected voice. |
 | `MASTER` | The output level. |
 | `SEL` | Held: the version and the processor's load. |
-| `SAVE` | Saves all the values: the voices, the mixer, the effects, the disruptors, the LFOs and the tempo. The FM-1 starts with them at the next power-on, all the voices muted. Its light flickers for a second after a good save, and stays dark after a save that failed. |
-| `EDIT` | Random: the selected voice gets a new STYLE, TONE, SPEED, GRIT and LINK, and new LFO amounts onto these five (two LFOs at most on each). Its frequency, its GAIN, its band and the twelve LFOs stay. There is no way back but the values saved last. |
+| `SAVE` | Saves all the values: the voices, the mixer, the effects, the disruptors, the LFOs and the tempo. The FM-1 starts with them at the next power-on; the mutes are saved too, and the DJ filter's `FILTER` knob starts in its middle. Its light flickers for a second after a good save, and stays dark after a save that failed. |
+| `EDIT` | Opens a menu of four actions on the selected voice (`EDIT OP1`). `SELECT` chooses one, `EDIT` again does it, and any other button or an OP key closes the menu and does nothing. `RANDOM VOICE`: a new STYLE, TONE, SPEED, GRIT and LINK, and new LFO amounts onto these five (two LFOs at most on each); its frequency, its GAIN, its band and the twelve LFOs stay. `RANDOM LFO`: only the LFO amounts onto these five are made again; the knobs stay. `RESET LFO`: every LFO amount onto the voice goes to 0. `SET VOICE`: TONE, GRIT, LINK, SPEED, OWN and the band go back to their values at power-on; the STYLE and the frequency stay. There is no way back but the values saved last. |
 
 **The links.** Each voice listens to the voice before it: OP2 to OP1, OP3 to OP2, OP1 to OP3. LINK sets how much.
 With FOLLOW, the other voice's loudness opens this voice's filter. With THROUGH, the other voice's sound goes through
@@ -178,11 +179,11 @@ the LFOs that move that knob.
 `SELECT` moves along eight stops: MIX, MIX OP1, MIX OP2, MIX OP3, DLY, REV, FILT, COMP. Two lights are in the row:
 under MIX, an amber SAT while the voices together are so loud that their sum saturates; under OUT, a red CLIP while
 the output is cut at a full sample. On MIX with no channel, `KNOB1` to
-`KNOB3` are the three levels. On a channel, the knobs are its LEVEL, PAN, SEND 1 (to the delay) and SEND 2 (to the
-reverb; both in dB below the top), and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP4 to OP6 are kept for later
+`KNOB3` are the three levels. On a channel, the knobs are its LEVEL, SEND 1 (to the delay), SEND 2 (to the
+reverb; both in dB below the top) and PAN, and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP4 to OP6 are kept for later
 voices. An OP key selects its channel. An OP key with `OCT-` held mutes its voice, or not, on every page; it then selects nothing. This is the one way to mute a voice.
-The channel and its two sends fade out in about 0.3 s, and the voice still runs, so its links still hear it. An OP key's light is always on; it goes off for a tenth of a second every 2 s while its voice is muted. On the screen, a muted channel's OP box and its strip's marks are red. At power-on all three are
-muted. Any button with no use mutes all three. On an effect, the four right knobs are its values. The delay
+The channel and its two sends fade out in about 0.3 s, and the voice still runs, so its links still hear it. An OP key's light is always on; it goes off for a tenth of a second every 2 s while its voice is muted. On the screen, a muted channel's OP box and its strip's marks are red. At power-on the voices
+muted are the ones that were muted when you pressed `SAVE` (at the first start, `OP2` and `OP3`; never all three). Any button with no use mutes all three. On an effect, the four right knobs are its values. The delay
 is silent until you turn its LVL up. The DJ filter (FILT) is on all the sound, in stereo, before the compressor: a
 low-pass and a high-pass of 24 dB an octave on one knob. `KNOB1` in its middle (OFF, at power-on) is no filter; turned
 left it is the low-pass (LP), down to 100 Hz; turned right it is the high-pass (HP), up to 4 kHz. With `OCT-` held it

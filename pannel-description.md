@@ -141,7 +141,7 @@ Code: `style_list` and `style_patch` in `app/style.h`; `panel_freq_turned`, `pan
 ### The mixer (V0.24; the end of the chain's first module from V0.38)
 
 The mixer is after the voices, the first module of the end of the chain (V0.38; until V0.37 it had a page of its own
-between the play page and EOC): a channel for each voice, with its level, its pan and two sends. SEND 1 goes into the
+between the play page and EOC): a channel for each voice, with its level, two sends and its pan (the order of the four right knobs). SEND 1 goes into the
 delay and SEND 2 into the reverb; the delay's echoes still go into the reverb. A channel's two sends are taken before
 its level (PRE, at power-on) or after it (POST). At power-on: the level 12 dB down (place 96), the pan in the centre,
 the two sends 32. The screen shows a send in dB below its top (0, -12, OFF), as the engine's gain is the place / 128.
@@ -156,7 +156,7 @@ when a turn goes over the centre; the next turn leaves it.
 | OP1, OP2, OP3 keys | as on the play page; the voice it selects is the selected channel too. Its light is always on, and goes off for 0.1 s every 2 s (1.9 s on) while its voice is muted (`panel_op_lights` in `app/panel.h`) | on every page: the voice's mute, or not; it selects nothing (`panel_op_mutes`) |
 | KNOB1 to KNOB3, no channel selected | the levels of OP1, OP2, OP3 | each click to the next of the value's places |
 | KNOB4, no channel selected | none | none |
-| KNOB1 to KNOB4, a channel selected | its LEVEL, its PAN, its SEND 1, its SEND 2 | each click to the next of the value's places |
+| KNOB1 to KNOB4, a channel selected | its LEVEL, its SEND 1, its SEND 2, its PAN (`panel_mixer_knob` in `app/panel.h`; the saved record keeps `mixer_channel_t`'s order: level, pan, send 1, send 2) | each click to the next of the value's places |
 | OCT+ | the selected channel's sends: PRE or POST | the same |
 
 The pan in the centre has all of the voice at both sides; to one side, the other side goes down to nothing. The
@@ -170,7 +170,8 @@ making: no more).
 
 Code: `app/mixer.h`; `panel_mixer_value`, `panel_eoc_select` and `panel_glo_key` in `app/panel.h`; `mixer_controls` in
 `app/main.c`; `view_mixer` in `app/view.h`; `pan`, `send`, `send_reverb`, `post` and `muted` in `drone_voice_controls_t`;
-`panel_op_mutes` and `panel_op_lights` in `app/panel.h`; `mixer_muted` in `app/main.c`.
+`panel_op_mutes` and `panel_op_lights` in `app/panel.h`; `mixer_muted` in `app/main.c`. `mixer_muted` is saved (layout 4,
+`store_values_t.muted`); at a start `mixer_muted_at_start` in `app/mixer.h` unmutes voice 1 when all the voices are muted.
 
 ### The disruptors (the noise V0.29; the pulse and the sine V0.30)
 
@@ -376,7 +377,8 @@ MASTER knob. The DJ filter is a high-pass and a low-pass of four poles each (24 
 right. A cut's resonance makes its two filters ring together: a peak that is wider than one filter's of the same
 height. No LFO moves it. Code: `drone_dj` and `drone_dj_of_knobs` in `app/drone.h`, `panel_dj_filter_turned` in
 `app/panel.h`, `view_dj_curve` in `app/view.h`. The saved values have its three knobs from layout 3 (`app/store.h`); a
-record of before is still loaded, with the filter OFF and each synced LFO at the ratio it had.
+record of before is still loaded, with the filter OFF and each synced LFO at the ratio it had. At every start FILTER is
+in its middle (OFF), also after a record is read; the two resonances stay as saved (`store_values_at_start`).
 
 The row has two lights (V0.39): under MIX an amber box with SAT while the voices' sum is above three quarters of a
 full sample, where it is bent (`mix_bent` in `app/drone.h`); under OUT a red box with CLIP while the output of the
@@ -413,7 +415,7 @@ Top row:
 | SEL | button 3: `PANEL_BTN_SEL` in `app/panel.h` | measured | held: the version and the load on the screen |
 | ENV | button 4 | assumed | mutes all the voices |
 | LFO | button 5: `PANEL_BTN_LFO` in `app/panel.h` | measured | pressed and let go: the bank's page, and back (V0.32); held on the play page: the bank's amounts on the selected voice; its light blinks in the bank's page |
-| EDIT | button 6: `PANEL_BTN_EDIT` in `app/panel.h` | measured (in use) | random (V0.38): the selected voice's TONE, STYLE, GRIT, LINK and SPEED get any value, and the bank's amounts onto these five are made again, two LFOs at most on each (`play_randomize` in `app/style.h`). Its frequency, its link's kind, its OWN, its GAIN, its band, its disruptors, the amounts onto FREQ, GAIN, OWN and the band, and the bank's LFOs stay |
+| EDIT | button 6: `PANEL_BTN_EDIT` in `app/panel.h` | measured (in use) | a menu of four actions on the selected voice, drawn over the page (`view_edit_menu` in `app/view.h`; the logic is `panel_edit_press`, `panel_edit_click` and `panel_edit_do` in `app/panel.h`). EDIT opens it on the action used last (RANDOM VOICE at power-on) and does nothing yet; its light blinks while it is open. SELECT's clicks choose (a click each, it stops at the ends) and do not do SELECT's own work; EDIT again does the action and closes the menu; any other button or an OP key closes it and does nothing. RANDOM VOICE (V0.38): the selected voice's TONE, STYLE, GRIT, LINK and SPEED get any value, and the bank's amounts onto these five are made again, two LFOs at most on each (`play_randomize` in `app/style.h`); its frequency, its link's kind, its OWN, its GAIN, its band, its disruptors, the amounts onto FREQ, GAIN, OWN and the band, and the bank's LFOs stay. RANDOM LFO: only these amounts are made again, by the same law (`play_random_lfo`); the knobs stay. RESET LFO: every bank amount onto the voice goes to 0, the FREQ's, GAIN's, OWN's and the band's too (`play_reset_lfo`). SET VOICE: TONE, GRIT, LINK, SPEED, OWN, LOW, POSITION and HIGH go to their power-on values; its STYLE, frequency, link's kind, disruptors and bank amounts stay (`play_set_voice`) |
 | GLO | button 7: `PANEL_BTN_GLO` in `app/panel.h` | assumed | the end of the chain (EOC, the mixer its first module), then play; its light blinks in EOC |
 
 Bottom row:
@@ -421,7 +423,7 @@ Bottom row:
 | Label | Code reference | Sure? | Use in BOURDON today |
 |---|---|---|---|
 | HOME | button 8: `PANEL_BTN_HOME` in `app/panel.h` | assumed | back to the play page, the selected OP's, from any page (V0.39). GLO then opens the module that was open (`panel_home_key`) |
-| SAVE | button 9: `PANEL_BTN_SAVE` in `app/panel.h` | measured (in use) | saves all the values the player sets (V0.38): `app/store.h`, two slots in the flash at `0xE5000` and `0xE6000`. A start reads the newest one back; all the voices start off. Its light flickers for a second after a good save and stays dark after one that failed; the serial port's line has `save=` and the erase's time |
+| SAVE | button 9: `PANEL_BTN_SAVE` in `app/panel.h` | measured (in use) | saves all the values the player sets (V0.38): `app/store.h`, two slots in the flash at `0xE5000` and `0xE6000`. A start reads the newest one back, with the mutes (layout 4; a record of an older layout has all the voices muted); if all the voices are muted, voice 1 is heard. Its light flickers for a second after a good save and stays dark after one that failed; the serial port's line has `save=` and the erase's time |
 | ARP | button 10 | assumed | mutes all the voices |
 | SEQ | button 11 | assumed | mutes all the voices |
 | PLAY/STOP | button 12 | assumed | mutes all the voices |
@@ -432,7 +434,7 @@ pattern only.
 
 Each button has a light: `fm1_led_key(n, on)`, n = the button's number. From V0.38 the buttons that have a use
 (OCT-, OCT+, FX, SEL, LFO, EDIT, GLO, SAVE; HOME from V0.39) are lit on every page, and the one of the open page blinks with the layers' keys: FX on a
-disruptor's page, LFO on the bank's page, GLO in the end of the chain (`panel_button_lights` in
+disruptor's page, LFO on the bank's page, GLO in the end of the chain, EDIT while its menu is open (`panel_button_lights` in
 `app/panel.h`). SAVE's light also says how the last save went (`panel_save_light`). The five others are dark; a button held is lit. Until V0.37 a button was lit only while held, and
 FX, LFO and GLO stayed on while their page was open.
 

@@ -54,6 +54,8 @@ typedef struct {
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
     uint8_t play_layer;             /* the play page's: 0 TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; 1 FREQ, -, GAIN, OWN;
                                      * 2 the band: LOW, POSITION, -, HIGH */
+    uint8_t edit_open;              /* EDIT's menu is open */
+    uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
 } panel_t;
 
 static int panel_page_eoc(uint32_t page)        /* a page of the end of the chain: the mixer, its first module, then the effects */
@@ -425,15 +427,66 @@ static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t n
     return lit;
 }
 /* the function buttons' lights: each button that has a use is lit, and the one of the open page blinks with the
- * layers' keys: FX on a disruptor's page, LFO on the bank's, GLO in the mixer and the end of the chain. The others
+ * layers' keys: FX on a disruptor's page, LFO on the bank's, GLO in the mixer and the end of the chain. EDIT blinks
+ * while its menu is open (`edit_open`), on any page: then the page's own stays lit. The others
  * stay dark (they only mute all the voices). HOME goes back to the play page */
-static uint32_t panel_button_lights(uint32_t page, uint32_t now_ms)
+static uint32_t panel_button_lights(uint32_t page, uint32_t now_ms, int edit_open)
 {
     uint32_t lit = 1u << PANEL_BTN_OCT_DOWN | 1u << PANEL_BTN_OCT_UP | 1u << PANEL_BTN_FX | 1u << PANEL_BTN_SEL | 1u << PANEL_BTN_LFO
                  | 1u << PANEL_BTN_GLO | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE;
-    int32_t open = panel_page_dis(page) >= 0 ? PANEL_BTN_FX : page == PANEL_BANK ? PANEL_BTN_LFO
+    int32_t open = edit_open ? PANEL_BTN_EDIT : panel_page_dis(page) >= 0 ? PANEL_BTN_FX : page == PANEL_BANK ? PANEL_BTN_LFO
                  : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
     return open >= 0 && now_ms >> 8 & 1u ? lit & ~(1u << open) : lit;
+}
+
+/* ---- EDIT's menu ----
+ * EDIT opens it, on the action used last, and does nothing yet. Then SELECT's clicks choose the action, a click each,
+ * and EDIT again does it on the selected voice and closes the menu. Another button or an OP key closes it and nothing
+ * is done. The actions on a voice are in style.h (play_randomize ... play_set_voice) */
+enum { PANEL_EDIT_RANDOM_VOICE, PANEL_EDIT_RANDOM_LFO, PANEL_EDIT_RESET_LFO, PANEL_EDIT_SET_VOICE, PANEL_EDIT_NACTION };
+static const char *const panel_edit_name[PANEL_EDIT_NACTION] = {
+    [PANEL_EDIT_RANDOM_VOICE] = "RANDOM VOICE", [PANEL_EDIT_RANDOM_LFO] = "RANDOM LFO", [PANEL_EDIT_RESET_LFO] = "RESET LFO", [PANEL_EDIT_SET_VOICE] = "SET VOICE",
+};
+#define PANEL_EDIT_HINT "SELECT: CHOOSE   EDIT: DO"    /* the menu's last line, for the screen */
+/* a press of EDIT (`edit`) and of any other button or OP key (`other`), at once or not: the action to do, or -1: none.
+ * `other` wins: the menu closes and nothing is done */
+static int32_t panel_edit_press(panel_t *panel, int edit, int other)
+{
+    if (other) {
+        panel->edit_open = 0;
+        return -1;
+    }
+    if (!edit)
+        return -1;
+    if (!panel->edit_open) {
+        panel->edit_open = 1;
+        return -1;
+    }
+    panel->edit_open = 0;
+    return panel->edit_choice;
+}
+static void panel_edit_click(panel_t *panel, int32_t clicks)    /* SELECT's clicks: only while the menu is open; it stops at the ends */
+{
+    if (panel->edit_open)
+        panel->edit_choice = (uint8_t)param_turned(&(param_spec_t){ PANEL_EDIT_NACTION - 1u, 1, 0 }, panel->edit_choice, clicks);
+}
+static void panel_edit_do(play_voice_t *play, uint32_t action, uint32_t *seed)     /* `seed`: the random numbers', kept between calls */
+{
+    if (action == PANEL_EDIT_RANDOM_VOICE)
+        play_randomize(play, seed);
+    else if (action == PANEL_EDIT_RANDOM_LFO)
+        play_random_lfo(play, seed);
+    else if (action == PANEL_EDIT_RESET_LFO)
+        play_reset_lfo(play);
+    else if (action == PANEL_EDIT_SET_VOICE)
+        play_set_voice(play);
+}
+static int panel_op_pressed(uint32_t notes)     /* an OP key is pressed (`notes`: the keys pressed now, as panel_op_mutes has them) */
+{
+    uint32_t v, pressed = 0;
+    for (v = 0; v < DRONE_VOICES; v++)
+        pressed |= notes >> panel_op_key[v] & 1u;
+    return (int)pressed;
 }
 /* SAVE's own light says how the last save went: dark after one that failed (`failed`: the values are not in the
  * flash), a fast flicker for a moment after a good one (`just_saved`), lit as the others if not */
@@ -470,7 +523,12 @@ static int32_t panel_play_knob(uint32_t encoder, int layer, int through)
 /* ---- the mixer: the end of the chain's first module ----
  * The end of the chain's first module. SELECT's stops there are its channels: 0 none, then 1 .. for each voice
  * (panel_eoc_select). With none, KNOB1 to KNOB3 are the three voices' levels. With a channel, the four right encoders
- * are its level, its pan, its send 1 and its send 2, and OCT+ changes its sends from PRE to POST and back. */
+ * are its level, its send 1, its send 2 and its pan, and OCT+ changes its sends from PRE to POST and back. */
+
+/* the value (MIXER_...) each of the four right encoders holds, not in the order of mixer_channel_t's values: that is
+ * the saved record's. The panel, main.c and the screen all go by this table */
+static const uint8_t panel_mixer_knob[4] = { MIXER_LEVEL, MIXER_SEND_DELAY, MIXER_SEND_REVERB, MIXER_PAN };
+_Static_assert(sizeof panel_mixer_knob == MIXER_NVALUE, "a knob for each value of a channel");
 
 /* the value an encoder holds on the mixer's page: whose channel and which of its values; 0: the encoder has none */
 static int panel_mixer_value(uint32_t channel, uint32_t encoder, uint32_t *voice, uint32_t *value)
@@ -479,7 +537,7 @@ static int panel_mixer_value(uint32_t channel, uint32_t encoder, uint32_t *voice
     if (encoder < PANEL_ENC_VALUES || n >= MIXER_NVALUE || channel > DRONE_VOICES || (!channel && n >= DRONE_VOICES))
         return 0;
     *voice = channel ? channel - 1u : n;
-    *value = channel ? n : MIXER_LEVEL;
+    *value = channel ? panel_mixer_knob[n] : MIXER_LEVEL;
     return 1;
 }
 

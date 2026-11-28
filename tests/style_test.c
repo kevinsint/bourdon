@@ -417,6 +417,84 @@ int main(void)
         check("the next random voice is another one", !same);
     }
 
+    /* ---- EDIT's other actions: RANDOM LFO, RESET LFO, SET VOICE ---- */
+    {
+        static const uint8_t random_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_LINK, PLAY_BANKED_SPEED };
+        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH };
+        play_voice_t before = plain(STYLE_REED), after;
+        uint32_t seed, k, l, cabled = 0;
+        int knobs_stay = 1, kept = 1, few = 1, ranged = 1, again = 0;
+        before.link_kind = DRONE_LINK_FM;
+        before.style_push = 2;
+        before.knob[PLAY_TONE] = 11;
+        before.knob[PLAY_GRIT] = 22;
+        before.knob[PLAY_LINK] = 33;
+        before.knob[PLAY_SPEED] = 44;
+        before.knob[PLAY_OWN] = 55;
+        before.knob[PLAY_LOW] = 66;
+        before.knob[PLAY_POS] = 77;
+        before.knob[PLAY_HIGH] = 88;
+        before.dis[1] = 50;
+        before.dis_to[1] = DRONE_TO_PITCH;
+        for (k = 0; k < PLAY_NBANKED; k++)
+            before.bank_amount[k][k] = (int8_t)(k + 1);       /* an amount of each kind */
+        before.bank_amount[PLAY_BANKED_TONE][5] = 100;
+        for (seed = 1; seed <= 200u; seed++) {
+            uint32_t state = seed * 2654435761u;
+            after = before;
+            play_random_lfo(&after, &state);
+            knobs_stay &= !memcmp(after.knob, before.knob, sizeof after.knob) && after.freq == before.freq && after.link_kind == before.link_kind
+                       && after.style_push == before.style_push && !memcmp(after.dis, before.dis, sizeof after.dis)
+                       && !memcmp(after.dis_to, before.dis_to, sizeof after.dis_to);
+            for (k = 0; k < sizeof kept_banked; k++)
+                kept &= !memcmp(after.bank_amount[kept_banked[k]], before.bank_amount[kept_banked[k]], DRONE_BANK_LFOS);
+            for (k = 0; k < sizeof random_banked; k++) {
+                uint32_t on_it = 0;
+                for (l = 0; l < DRONE_BANK_LFOS; l++) {
+                    ranged &= after.bank_amount[random_banked[k]][l] >= -100 && after.bank_amount[random_banked[k]][l] <= 100;
+                    on_it += after.bank_amount[random_banked[k]][l] != 0;
+                }
+                few &= on_it <= PLAY_RANDOM_LFOS;
+                cabled += on_it;
+            }
+            again |= memcmp(after.bank_amount[PLAY_BANKED_TONE], before.bank_amount[PLAY_BANKED_TONE], DRONE_BANK_LFOS) != 0;
+        }
+        check("RANDOM LFO leaves every knob, the frequency, the link's kind, the push and the disruptors", knobs_stay);
+        check("and the amounts onto FREQ, GAIN, OWN and the band", kept);
+        check("the five values' amounts are made again: -100 to 100, two LFOs at most on each, and some do come", ranged && few && again
+              && cabled > 200u && cabled < 200u * sizeof random_banked * PLAY_RANDOM_LFOS);
+        {   /* RANDOM VOICE draws the same numbers for the five amounts as it did: the split is the same law */
+            play_voice_t one = before, two = before;
+            uint32_t a = 7, b = 7;
+            play_randomize(&one, &a);
+            play_randomize(&two, &b);
+            check("RANDOM VOICE is still one law with one seed", !memcmp(&one, &two, sizeof one) && a == b);
+        }
+
+        after = before;
+        play_reset_lfo(&after);
+        kept = 1;
+        for (k = 0; k < PLAY_NBANKED; k++)
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                kept &= after.bank_amount[k][l] == 0;
+        check("RESET LFO: every amount onto the voice is 0, the band's and the FREQ's too, and the style's push", kept && after.style_push == 0);
+        check("it leaves the knobs, the frequency, the link's kind and the disruptors", !memcmp(after.knob, before.knob, sizeof after.knob)
+              && after.freq == before.freq && after.link_kind == before.link_kind && !memcmp(after.dis, before.dis, sizeof after.dis)
+              && !memcmp(after.dis_to, before.dis_to, sizeof after.dis_to));
+
+        after = before;
+        play_set_voice(&after);
+        kept = 1;
+        for (k = 0; k < PLAY_NKNOB; k++)
+            kept &= k == PLAY_STYLE ? after.knob[k] == before.knob[k] : after.knob[k] == play_knob_spec[k].start;
+        check("SET VOICE: every knob at its power-on value (TONE, GRIT, LINK, SPEED, OWN, LOW, POS, HIGH), the STYLE as it was", kept
+              && after.knob[PLAY_TONE] == PLAY_KNOB_MIDDLE && after.knob[PLAY_OWN] == 127 && after.knob[PLAY_LOW] == 0);
+        check("it leaves the frequency, the link's kind, the disruptors, the bank's amounts and the push", after.freq == before.freq
+              && after.link_kind == before.link_kind && !memcmp(after.dis, before.dis, sizeof after.dis)
+              && !memcmp(after.dis_to, before.dis_to, sizeof after.dis_to) && !memcmp(after.bank_amount, before.bank_amount, sizeof after.bank_amount)
+              && after.style_push == before.style_push);
+    }
+
     play = plain(200);
     style_patch(&play, &patch);
     check("a style number that does not exist: the last style, in range", in_range(&patch) && patch.block[0].type == DRONE_BLOCK_VCO

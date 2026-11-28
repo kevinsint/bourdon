@@ -52,6 +52,12 @@ int main(void)
             printf("FAIL: no glyph for '%c'\n", *c);
             failed = 1;
         }
+    for (i = 0; i < (int)PANEL_EDIT_NACTION + 1; i++)       /* EDIT's menu: its actions and its last line */
+        for (c = i < (int)PANEL_EDIT_NACTION ? panel_edit_name[i] : PANEL_EDIT_HINT; *c; c++)
+            if (!font_rows(*c)) {
+                printf("FAIL: no glyph for '%c' of the EDIT menu\n", *c);
+                failed = 1;
+            }
     for (i = 'A'; i <= 'Z'; i++)
         if (!font_rows((char)i)) {
             printf("FAIL: no glyph for '%c'\n", i);

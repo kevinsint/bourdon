@@ -7,11 +7,11 @@
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), three voices, OP1 to OP3, on the first three black keys:
  *   - a press of the voice's key selects it, on every page (in the mixer its channel too); the voices always run
- *   - at a start all the voices are muted
+ *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks slowly while its voice is muted
  *   - any button but OCT-, OCT+, SEL, the LFO key, FX, GLO, EDIT and SAVE mutes all the voices; the MASTER knob is the level
- *   - SAVE writes all the values the player sets into the flash, and a start reads them back (store.h); EDIT makes
- *     the selected voice's knobs and amounts at random (play_randomize, style.h)
+ *   - SAVE writes all the values the player sets into the flash, and a start reads them back (store.h); EDIT opens a menu
+ *     of four actions on the selected voice: random voice, random LFO amounts, reset LFO amounts, set the knobs (panel.h, style.h)
  * Each voice is a patch (drone.h): a chain of blocks that the player makes, on its own page (panel.h):
  *   - the SELECT encoder moves the cursor along the chain; the four right encoders are the values of the block
  *     under it, or on OUT the voice's level, fade and send; the ALGORITHM encoder is the block's kind
@@ -163,7 +163,7 @@ static void boot_guard_pass(void)               /* this start is good, or the re
 static play_voice_t play_voice[DRONE_VOICES];   /* what each voice is played with: its style, its frequency, its knobs */
 static mixer_channel_t mixer_channels[DRONE_VOICES];    /* and its channel in the mixer */
 static uint32_t mixer_selected;                 /* the channel selected on the mixer's page: 0 none, 1 .. the voices' */
-static uint32_t mixer_muted = (1u << DRONE_VOICES) - 1u;       /* bit n: voice n's channel is muted. Not saved: the FM-1 starts silent */
+static uint32_t mixer_muted = MIXER_ALL_MUTED;  /* bit n: voice n's channel is muted. SAVE keeps it; a start has voice 1 heard at least (mixer_muted_at_start) */
 static uint32_t enc_turned_ms[FM1_NENC];        /* when each encoder gave its last click: a fast turn moves a value further */
 static uint32_t loop_ms;                        /* the time of this turn of the main loop */
 
@@ -554,7 +554,7 @@ static void values_move(store_values_t *values, int give)
                    && sizeof values->comp == sizeof drone_controls.comp && sizeof values->dis == sizeof drone_controls.dis
                    && sizeof values->bank == sizeof drone_controls.bank && sizeof values->bank_amount == sizeof drone_controls.bank_amount
                    && sizeof values->tempo_amount == sizeof drone_controls.tempo_amount && sizeof values->play == sizeof play_voice
-                   && sizeof values->mixer == sizeof mixer_channels && sizeof values->dj == sizeof dj_knob,
+                   && sizeof values->mixer == sizeof mixer_channels && sizeof values->dj == sizeof dj_knob && sizeof values->muted * 8u >= DRONE_VOICES,
                    "the saved values are as the instrument has them");
     STORE_BOTH_WAYS(values->play, play_voice);
     STORE_BOTH_WAYS(values->mixer, mixer_channels);
@@ -568,8 +568,10 @@ static void values_move(store_values_t *values, int give)
     STORE_BOTH_WAYS(values->tempo_amount, drone_controls.tempo_amount);
     if (!give) {
         values->tempo = drone_controls.tempo;
+        values->muted = (uint8_t)mixer_muted;
         return;
     }
+    mixer_muted = values->muted;                /* before play_apply below: it puts a voice's mute into the engine */
     drone_controls.tempo = values->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : values->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : values->tempo;
     drone_dj_of_knobs(dj_knob, drone_controls.dj_cut, drone_controls.dj_res);
     for (v = 0; v < DRONE_VOICES; v++) {
@@ -593,6 +595,7 @@ static void store_load(void)
     store_count = store_record[store_slot].count;
     /* its values, of this layout or V0.38's, into the other slot's room: a save reads and writes both again */
     store_values_take(&store_record[store_slot], &store_record[store_slot ^ 1].values);
+    store_values_at_start(&store_record[store_slot ^ 1].values);
     values_move(&store_record[store_slot ^ 1].values, 1);
 }
 
@@ -668,11 +671,16 @@ static void controls_show(uint32_t now_ms)
         panel_home_key(&panel);
     if (pressed >> BTN_FX & 1u)                /* the disruptors: the noise, the pulse, the sine, and the play page again */
         panel_fx_key(&panel);
-    if (pressed >> BTN_EDIT & 1u) {            /* the selected voice at random: its knobs and its amounts, not its frequency */
+    {   /* EDIT: a menu of what to do on the selected voice; another button or an OP key closes it, and nothing is done */
         static uint32_t random_seed;
-        random_seed += now_ms;                  /* when the button is pressed: no two starts give the same voices */
-        play_randomize(&play_voice[selected_voice], &random_seed);
-        play_apply(selected_voice);
+        int32_t action = panel_edit_press(&panel, (int)(pressed >> BTN_EDIT & 1u), (pressed & ~(1u << BTN_EDIT)) != 0 || panel_op_pressed(notes_pressed));
+        if (action >= 0) {
+            random_seed += now_ms;              /* when the button is pressed: no two starts give the same voices */
+            panel_edit_do(&play_voice[selected_voice], (uint32_t)action, &random_seed);
+            play_apply(selected_voice);
+        }
+        if (panel.edit_open)                    /* SELECT chooses the action, and does not do its own work while it is open */
+            panel_edit_click(&panel, fm1_enc_take(ENC_SELECT));
     }
     if (pressed >> BTN_SAVE & 1u)
         store_save(now_ms);
@@ -769,6 +777,9 @@ static void controls_show(uint32_t now_ms)
         for (i = 0; i < MIXER_NVALUE; i++)
             model.mixer[v][i] = mixer_channels[v].value[i];
     }
+    model.edit_open = panel.edit_open;
+    model.edit_choice = panel.edit_choice;
+    model.edit_voice = (uint8_t)selected_voice;
     model.page = panel.page;
     model.choosing = panel.choosing;
     model.touched = touched[panel.page];
@@ -825,7 +836,7 @@ static void controls_show(uint32_t now_ms)
     model.faults = (uint8_t)((fm1_crash.magic == FM1_CRASH_MAGIC ? VIEW_CRASHED : 0) | (audio_start_error ? VIEW_NO_AUDIO : 0));
     view_show(&model);
 
-    buttons |= panel_button_lights(panel.page, now_ms);         /* a button held is lit; the ones with a use too, the open page's blinking */
+    buttons |= panel_button_lights(panel.page, now_ms, panel.edit_open);         /* a button held is lit; the ones with a use too, the open page's blinking */
     if (!panel_save_light(store_error, saved_at && now_ms - saved_at < SAVED_LIGHT_MS, now_ms))
         buttons &= ~(1u << BTN_SAVE);           /* SAVE's says how the last save went */
     if (panel.page == PANEL_BANK && !lfo_down)  /* the layers' keys; the one in hand's blinks */
@@ -969,6 +980,7 @@ static void app_main(void)
     update_allowed = flash_id == 0x856014u || flash_id == 0xB36014u;
     if (update_allowed)
         ota_boot_cleanup();                     /* what a stopped update left in the staging area */
+    mixer_muted = mixer_muted_at_start(mixer_muted);    /* a record read below has its own mutes, with the same rule */
     for (v = 0; v < DRONE_VOICES; v++) {        /* each voice starts with its own style, at its own frequency: 92, 159 and 228 Hz, no chord */
         static const uint16_t freq_at_start[DRONE_VOICES] = { 5376, 6577, 7377 };
         play_voice[v].freq = freq_at_start[v];

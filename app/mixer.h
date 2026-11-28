@@ -33,6 +33,15 @@ static mixer_channel_t mixer_channel_new(void)
     return channel;
 }
 
+#define MIXER_ALL_MUTED ((1u << DRONE_VOICES) - 1u)     /* the mutes' bits: bit n is voice n */
+/* the mutes at a start (`saved`: bit n, voice n is muted; the bits above the voices are dropped): the FM-1 never starts
+ * with every voice muted, so then voice 1 is heard */
+static uint32_t mixer_muted_at_start(uint32_t saved)
+{
+    saved &= MIXER_ALL_MUTED;
+    return saved == MIXER_ALL_MUTED ? saved & ~1u : saved;
+}
+
 /* a value after its knob's steps (its smallest ones: panel_knob_steps), or with `snap` after its clicks to the next
  * of its places (param_snapped). The pan stops in the centre when a turn goes over it, so the centre is there from
  * any place; the next turn leaves it */

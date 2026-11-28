@@ -85,6 +85,15 @@ static int last_column_of(uint16_t colour, int x, int y, int w, int h)   /* the 
             return i;
     return -1;
 }
+static uint32_t glyph_pixels(const char *text)     /* the pixels a text has at scale 1 */
+{
+    uint32_t n = 0, row, col;
+    for (; *text; text++)
+        for (row = 0; row < 7u; row++)
+            for (col = 0; col < 5u; col++)
+                n += font_rows(*text)[row] >> col & 1u;
+    return n;
+}
 static void save(const char *directory, const char *name)
 {
     char path[512];
@@ -1396,6 +1405,12 @@ int main(int argc, char **argv)
           && pixels_of(VIEW_AMBER, 8, 195, 34, 16) == 0 && as_if_drawn_again(&m));
     check("its four values in the row below: LEVEL, PAN, SEND 1, SEND 2", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
           && pixels_of(VIEW_WHITE, 66, 177, 56, 14) > 20 && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30);
+    check("the names above them, in the knobs' order: LEVEL, SEND 1, SEND 2, PAN",
+          pixels_of(VIEW_GREY, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(VIEW_GREY, 66, 166, 56, 7) == (int)glyph_pixels("SEND 1")
+          && pixels_of(VIEW_GREY, 124, 166, 56, 7) == (int)glyph_pixels("SEND 2") && pixels_of(VIEW_GREY, 182, 166, 56, 7) == (int)glyph_pixels("PAN"));
+    check("and the values under them: SEND 1 (the delay's, at the top: 0) in the second place, the pan (in the centre: 0) in the last",
+          pixels_of(VIEW_WHITE, 66, 177, 56, 14) > 0 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 0
+          && last_column_of(VIEW_WHITE, 182, 177, 56, 14) - 182 + 1 == (int)font_text_width("0", 2));
     check("the top line says MIX, which channel, and that its sends are taken after the level", pixels_of(VIEW_GREY, 88, 4, 144, 18) > 120);
     save(directory, "11_mixer_channel");
     m.voices_heard |= 1u << 1;
@@ -2556,6 +2571,87 @@ int main(int argc, char **argv)
     m.lfo_held = 0;
     view_show(&m);
 
+    /* ---- EDIT's menu: a box over the play page, four actions, the chosen one in amber with a marker ---- */
+    {
+        view_model_t e = bank_model();
+        static uint16_t page_before[240][240];
+        uint32_t row;
+        e.page = PANEL_PLAY;
+        e.touched = PANEL_ENC_VALUES;
+        e.style = STYLE_GLASS;
+        e.freq = 50u * 128u + 40u;
+        e.selected = 1;
+        view_reset();
+        view_show(&e);
+        memcpy(page_before, screen, sizeof screen);
+        e.edit_open = 1;
+        e.edit_voice = 1;
+        e.edit_choice = PANEL_EDIT_RANDOM_VOICE;
+        view_show(&e);
+        check("the menu: a black box in the middle with a thin grey frame",
+              pixels_of(VIEW_GREY, VIEW_EDIT_X, VIEW_EDIT_Y, VIEW_EDIT_W, 1) == VIEW_EDIT_W
+              && pixels_of(VIEW_GREY, VIEW_EDIT_X, VIEW_EDIT_Y + VIEW_EDIT_H - 1u, VIEW_EDIT_W, 1) == VIEW_EDIT_W
+              && pixels_of(VIEW_GREY, VIEW_EDIT_X, VIEW_EDIT_Y, 1, VIEW_EDIT_H) == VIEW_EDIT_H
+              && pixels_of(VIEW_GREY, VIEW_EDIT_X + VIEW_EDIT_W - 1u, VIEW_EDIT_Y, 1, VIEW_EDIT_H) == VIEW_EDIT_H
+              && VIEW_EDIT_X + VIEW_EDIT_W / 2u == 120u && VIEW_EDIT_Y + VIEW_EDIT_H / 2u == 120u);
+        check("the title in white: EDIT OP2, the selected voice's", pixels_of(VIEW_WHITE, VIEW_EDIT_X + 2, VIEW_EDIT_Y + 2, VIEW_EDIT_W - 4, 26) > 60
+              && pixels_of(VIEW_WHITE, VIEW_EDIT_X + 2, VIEW_EDIT_Y + 30, VIEW_EDIT_W - 4, VIEW_EDIT_H - 32) == 0);
+        {   /* the title says the voice: another voice, another picture, in the same place */
+            static uint16_t title_op2[26][VIEW_EDIT_W];
+            uint32_t y;
+            int same_title = 1;
+            for (y = 0; y < 26; y++)
+                memcpy(title_op2[y], &screen[VIEW_EDIT_Y + 2 + y][VIEW_EDIT_X + 2], sizeof title_op2[y]);
+            e.edit_voice = 2;
+            view_show(&e);
+            for (y = 0; y < 26; y++)
+                same_title &= !memcmp(title_op2[y], &screen[VIEW_EDIT_Y + 2 + y][VIEW_EDIT_X + 2], sizeof title_op2[y]);
+            check("the title is of the voice: OP3's is not OP2's", !same_title && pixels_of(VIEW_WHITE, VIEW_EDIT_X + 2, VIEW_EDIT_Y + 2, VIEW_EDIT_W - 4, 26) > 60);
+            e.edit_voice = 1;
+            view_show(&e);
+        }
+        for (row = 0; row < PANEL_EDIT_NACTION; row++) {
+            uint32_t y = VIEW_EDIT_ROWS_Y + row * VIEW_EDIT_ROW_STEP;
+            check("the chosen action: a filled amber marker at its left and its name in amber; the others: no marker, grey names",
+                  (row == PANEL_EDIT_RANDOM_VOICE) == (pixels_of(VIEW_AMBER, VIEW_EDIT_X + 8, y + 3, 8, 8) == 64)
+                  && (row == PANEL_EDIT_RANDOM_VOICE) == (pixels_of(VIEW_AMBER, VIEW_EDIT_X + 24, y, 140, 14) > 30)
+                  && (row != PANEL_EDIT_RANDOM_VOICE) == (pixels_of(VIEW_GREY, VIEW_EDIT_X + 24, y, 140, 14) > 30)
+                  && pixels_of(VIEW_GREY, VIEW_EDIT_X + 24, y, 140, 14) * (row == PANEL_EDIT_RANDOM_VOICE) == 0);
+        }
+        check("the last line: small and grey", pixels_of(VIEW_GREY, VIEW_EDIT_X + 8, VIEW_EDIT_HINT_Y, VIEW_EDIT_W - 16, 7) > 40
+              && font_text_width(PANEL_EDIT_HINT, 1) <= VIEW_EDIT_W - 16u);
+        save(directory, "12_edit_menu");
+        e.edit_choice = PANEL_EDIT_RESET_LFO;
+        view_show(&e);
+        check("the choice moves: the marker and the amber name are on the third line, none on the first",
+              pixels_of(VIEW_AMBER, VIEW_EDIT_X + 8, VIEW_EDIT_ROWS_Y + 2u * VIEW_EDIT_ROW_STEP + 3u, 8, 8) == 64
+              && pixels_of(VIEW_AMBER, VIEW_EDIT_X + 6, VIEW_EDIT_ROWS_Y, VIEW_EDIT_W - 12, 14) == 0
+              && pixels_of(VIEW_AMBER, VIEW_EDIT_X + 24, VIEW_EDIT_ROWS_Y + 2u * VIEW_EDIT_ROW_STEP, 140, 14) > 30);
+        e.edit_choice = PANEL_EDIT_SET_VOICE;
+        view_show(&e);
+        check("the last action is chosen on the last line", pixels_of(VIEW_AMBER, VIEW_EDIT_X + 8, VIEW_EDIT_ROWS_Y + 3u * VIEW_EDIT_ROW_STEP + 3u, 8, 8) == 64
+              && pixels_of(VIEW_AMBER, VIEW_EDIT_X + 2, VIEW_EDIT_ROWS_Y + 2u * VIEW_EDIT_ROW_STEP, VIEW_EDIT_W - 4, 14) == 0);
+        watch();
+        view_show(&e);
+        check("nothing changed: nothing is drawn", draws == 0);
+        e.knob[PLAY_TONE] = 120;                /* the page behind is not drawn while the menu is open */
+        e.freq = 70u * 128u;
+        watch();
+        view_show(&e);
+        check("the page under the menu changes: nothing is drawn over the menu", draws == 0);
+        e.edit_open = 0;
+        e.knob[PLAY_TONE] = play_knob_spec[PLAY_TONE].start;
+        e.freq = 50u * 128u + 40u;
+        view_show(&e);
+        check("the menu closed: the page is whole again, as it was", !memcmp(page_before, screen, sizeof screen) && as_if_drawn_again(&e));
+        e.freq = 70u * 128u;
+        e.edit_open = 1;
+        view_show(&e);
+        e.edit_open = 0;
+        view_show(&e);
+        check("and with the page changed while the menu was open: the page as it is now", as_if_drawn_again(&e));
+    }
+
     outside = 0;
     r = 23;
     for (i = 0; i < 4000; i++) {                /* any values on the bank's page and the play page: nothing outside the screen */
@@ -2582,6 +2678,9 @@ int main(int argc, char **argv)
         m.bank_held = (int16_t)(r >> 9);
         m.bank_tempo_amount = (int8_t)(r >> 3);
         m.clock_phase = r * 40503u;
+        m.edit_open = (r >> 25 & 3u) == 0;      /* EDIT's menu too, with any choice and voice */
+        m.edit_choice = (uint8_t)(r >> 27 & 7u);
+        m.edit_voice = (uint8_t)(r >> 24);
         for (p = 0; p < DRONE_BANK_LFOS; p++)
             m.bank_out[p] = (int16_t)(r >> (p % 16u));
         for (p = 0; p < DRONE_BANK_NPARAM; p++) {     /* any values, also out of their ranges: the screen keeps them in */

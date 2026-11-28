@@ -324,15 +324,75 @@ int main(void)
         check("SAVE's light: lit; dark after a save that failed; it flickers after a good one", panel_save_light(0, 0, 0) && panel_save_light(0, 0, 64)
               && !panel_save_light(1, 0, 0) && !panel_save_light(1, 1, 64) && panel_save_light(0, 1, 0) != panel_save_light(0, 1, 64));
         check("on the play page: the nine buttons that have a use are lit, none blinks; the five others are dark",
-              panel_button_lights(PANEL_PLAY, 0) == used && panel_button_lights(PANEL_PLAY, 256) == used);
-        check("on a disruptor's page FX blinks, as a layer's key: off in every other quarter of a second", panel_button_lights(PANEL_NOISE, 0) == used
-              && panel_button_lights(PANEL_CHOP, 256) == (used & ~(1u << PANEL_BTN_FX)) && panel_button_lights(PANEL_RING, 512) == used);
-        check("on the bank's page LFO blinks", panel_button_lights(PANEL_BANK, 256) == (used & ~(1u << PANEL_BTN_LFO))
-              && panel_button_lights(PANEL_BANK, 0) == used);
-        check("in the mixer and the end of the chain GLO blinks", panel_button_lights(PANEL_MIXER, 256) == (used & ~(1u << PANEL_BTN_GLO))
-              && panel_button_lights(PANEL_DELAY, 256 + 1024) == (used & ~(1u << PANEL_BTN_GLO)) && panel_button_lights(PANEL_COMP, 256) == (used & ~(1u << PANEL_BTN_GLO)));
-        check("they blink together with the layers' keys", (panel_button_lights(PANEL_BANK, 300) >> PANEL_BTN_LFO & 1u)
+              panel_button_lights(PANEL_PLAY, 0, 0) == used && panel_button_lights(PANEL_PLAY, 256, 0) == used);
+        check("on a disruptor's page FX blinks, as a layer's key: off in every other quarter of a second", panel_button_lights(PANEL_NOISE, 0, 0) == used
+              && panel_button_lights(PANEL_CHOP, 256, 0) == (used & ~(1u << PANEL_BTN_FX)) && panel_button_lights(PANEL_RING, 512, 0) == used);
+        check("on the bank's page LFO blinks", panel_button_lights(PANEL_BANK, 256, 0) == (used & ~(1u << PANEL_BTN_LFO))
+              && panel_button_lights(PANEL_BANK, 0, 0) == used);
+        check("in the mixer and the end of the chain GLO blinks", panel_button_lights(PANEL_MIXER, 256, 0) == (used & ~(1u << PANEL_BTN_GLO))
+              && panel_button_lights(PANEL_DELAY, 256 + 1024, 0) == (used & ~(1u << PANEL_BTN_GLO)) && panel_button_lights(PANEL_COMP, 256, 0) == (used & ~(1u << PANEL_BTN_GLO)));
+        check("they blink together with the layers' keys", (panel_button_lights(PANEL_BANK, 300, 0) >> PANEL_BTN_LFO & 1u)
               == (panel_layer_lights(PANEL_BANK_NSET, 0, 300) & 1u));
+        check("EDIT blinks while its menu is open, on any page, and the page's own button too then is lit",
+              panel_button_lights(PANEL_PLAY, 256, 1) == (used & ~(1u << PANEL_BTN_EDIT)) && panel_button_lights(PANEL_PLAY, 0, 1) == used
+              && panel_button_lights(PANEL_MIXER, 256, 1) == (used & ~(1u << PANEL_BTN_EDIT)));
+    }
+    /* ---- the EDIT menu: four actions on the selected voice ---- */
+    {
+        panel_t menu = { 0 };
+        check("four actions: RANDOM VOICE, RANDOM LFO, RESET LFO, SET VOICE", PANEL_EDIT_NACTION == 4 && PANEL_EDIT_RANDOM_VOICE == 0
+              && !strcmp(panel_edit_name[PANEL_EDIT_RANDOM_VOICE], "RANDOM VOICE") && !strcmp(panel_edit_name[PANEL_EDIT_RANDOM_LFO], "RANDOM LFO")
+              && !strcmp(panel_edit_name[PANEL_EDIT_RESET_LFO], "RESET LFO") && !strcmp(panel_edit_name[PANEL_EDIT_SET_VOICE], "SET VOICE"));
+        check("the menu starts closed, on RANDOM VOICE", !menu.edit_open && menu.edit_choice == PANEL_EDIT_RANDOM_VOICE);
+        check("a click with the menu closed moves nothing", (panel_edit_click(&menu, 2), menu.edit_choice == PANEL_EDIT_RANDOM_VOICE));
+        check("EDIT with the menu closed opens it and does nothing yet", panel_edit_press(&menu, 1, 0) < 0 && menu.edit_open
+              && menu.edit_choice == PANEL_EDIT_RANDOM_VOICE);
+        panel_edit_click(&menu, 1);
+        check("a click is one action", menu.edit_choice == PANEL_EDIT_RANDOM_LFO);
+        panel_edit_click(&menu, 5);
+        check("it stops at the last action", menu.edit_choice == PANEL_EDIT_SET_VOICE);
+        panel_edit_click(&menu, -1);
+        check("and goes back a click", menu.edit_choice == PANEL_EDIT_RESET_LFO);
+        panel_edit_click(&menu, -9);
+        check("it stops at the first", menu.edit_choice == PANEL_EDIT_RANDOM_VOICE);
+        panel_edit_click(&menu, 2);
+        check("a press of nothing changes nothing", panel_edit_press(&menu, 0, 0) < 0 && menu.edit_open && menu.edit_choice == PANEL_EDIT_RESET_LFO);
+        check("EDIT again: the chosen action, and the menu closes", panel_edit_press(&menu, 1, 0) == PANEL_EDIT_RESET_LFO && !menu.edit_open);
+        panel_edit_click(&menu, -1);
+        check("closed: the clicks are not the menu's", menu.edit_choice == PANEL_EDIT_RESET_LFO);
+        check("it opens on the action used last", panel_edit_press(&menu, 1, 0) < 0 && menu.edit_open && menu.edit_choice == PANEL_EDIT_RESET_LFO);
+        check("another button or an OP key: the menu closes and nothing is done", panel_edit_press(&menu, 0, 1) < 0 && !menu.edit_open
+              && menu.edit_choice == PANEL_EDIT_RESET_LFO);
+        check("another button with the menu closed: it stays closed", panel_edit_press(&menu, 0, 1) < 0 && !menu.edit_open);
+        panel_edit_press(&menu, 1, 0);
+        check("EDIT with another button at once: closed, nothing done", panel_edit_press(&menu, 1, 1) < 0 && !menu.edit_open);
+        check("the OP keys: a press of one is seen, the white keys' are not",
+              panel_op_pressed(1u << panel_op_key[0]) && panel_op_pressed(1u << panel_op_key[2]) && !panel_op_pressed(0)
+              && !panel_op_pressed(1u << 0) && !panel_op_pressed(1u << 2));
+    }
+    {   /* the action on the voice: what is done, by its number */
+        play_voice_t voice = { .freq = 6000 };
+        uint32_t seed = 1, k, l, amounts = 0;
+        for (k = 0; k < PLAY_NKNOB; k++)
+            voice.knob[k] = 5;
+        for (k = 0; k < PLAY_NBANKED; k++)
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                voice.bank_amount[k][l] = 9;
+        voice.style_push = 3;
+        panel_edit_do(&voice, PANEL_EDIT_RESET_LFO, &seed);
+        for (k = 0; k < PLAY_NBANKED; k++)
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                amounts += voice.bank_amount[k][l] != 0;
+        check("RESET LFO is done", !amounts && !voice.style_push && voice.knob[PLAY_TONE] == 5);
+        panel_edit_do(&voice, PANEL_EDIT_SET_VOICE, &seed);
+        check("SET VOICE is done", voice.knob[PLAY_TONE] == play_knob_spec[PLAY_TONE].start && voice.knob[PLAY_STYLE] == 5);
+        panel_edit_do(&voice, PANEL_EDIT_RANDOM_LFO, &seed);
+        check("RANDOM LFO is done: the knobs stay", voice.knob[PLAY_TONE] == play_knob_spec[PLAY_TONE].start && voice.knob[PLAY_STYLE] == 5);
+        voice.knob[PLAY_TONE] = 77;
+        panel_edit_do(&voice, PANEL_EDIT_RANDOM_VOICE, &seed);
+        check("RANDOM VOICE is done: the seed moved", seed != 1u && voice.freq == 6000);
+        panel_edit_do(&voice, 99, &seed);
+        check("an action that does not exist does nothing", voice.freq == 6000);
     }
     /* ---- the mixer ---- */
     {
@@ -378,11 +438,22 @@ int main(void)
               panel_mixer_value(0, PANEL_ENC_VALUES, &voice, &value) && voice == 0 && value == MIXER_LEVEL
               && panel_mixer_value(0, PANEL_ENC_VALUES + 2, &voice, &value) && voice == 2 && value == MIXER_LEVEL
               && !panel_mixer_value(0, PANEL_ENC_VALUES + 3, &voice, &value));
-        check("a channel selected: KNOB1 its level, KNOB2 its pan, KNOB3 its send 1, KNOB4 its send 2",
+        check("a channel selected: KNOB1 its level, KNOB2 its send 1, KNOB3 its send 2, KNOB4 its pan",
               panel_mixer_value(2, PANEL_ENC_VALUES, &voice, &value) && voice == 1 && value == MIXER_LEVEL
-              && panel_mixer_value(2, PANEL_ENC_VALUES + 1, &voice, &value) && voice == 1 && value == MIXER_PAN
-              && panel_mixer_value(2, PANEL_ENC_VALUES + 2, &voice, &value) && value == MIXER_SEND_DELAY
-              && panel_mixer_value(3, PANEL_ENC_VALUES + 3, &voice, &value) && voice == 2 && value == MIXER_SEND_REVERB);
+              && panel_mixer_value(2, PANEL_ENC_VALUES + 1, &voice, &value) && voice == 1 && value == MIXER_SEND_DELAY
+              && panel_mixer_value(2, PANEL_ENC_VALUES + 2, &voice, &value) && value == MIXER_SEND_REVERB
+              && panel_mixer_value(3, PANEL_ENC_VALUES + 3, &voice, &value) && voice == 2 && value == MIXER_PAN);
+        check("the saved record's order is not the knobs': the enum stays level, pan, send 1, send 2",
+              MIXER_LEVEL == 0 && MIXER_PAN == 1 && MIXER_SEND_DELAY == 2 && MIXER_SEND_REVERB == 3);
+        {   /* the pan's centre stop and the snap work on the pan's own knob, KNOB4 */
+            uint32_t knob;
+            panel_mixer_value(1, PANEL_ENC_VALUES + 3, &voice, &knob);
+            check("KNOB4's value turned over the centre stops there", mixer_turned(knob, 61, 4, 0) == MIXER_PAN_CENTRE
+                  && mixer_turned(knob, MIXER_PAN_CENTRE, 1, 1) == 2 * MIXER_PAN_CENTRE);
+        }
+        check("the mutes at a start: all muted, voice 1 is heard; the bits above the voices are dropped; some heard, as they are",
+              mixer_muted_at_start(MIXER_ALL_MUTED) == (MIXER_ALL_MUTED & ~1u) && mixer_muted_at_start(0xFF) == (MIXER_ALL_MUTED & ~1u)
+              && mixer_muted_at_start(0x06) == 0x06 && mixer_muted_at_start(0xF8 | 0x05) == 0x05 && mixer_muted_at_start(0) == 0);
         check("the left encoders hold no value of the mixer", !panel_mixer_value(1, 0, &voice, &value) && !panel_mixer_value(1, PANEL_ENC_KIND, &voice, &value)
               && !panel_mixer_value(1, PANEL_ENC_MOVE, &voice, &value));
     }

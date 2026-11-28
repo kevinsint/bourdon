@@ -103,6 +103,9 @@ typedef struct {                        /* all that the screen shows */
     int16_t bank_out[DRONE_BANK_LFOS];  /* the engine's bank as it was last taken (drone_bank_view_t): each LFO's output */
     int16_t bank_low[DRONE_BANK_LFOS], bank_high[DRONE_BANK_LFOS];     /* the least and the most each LFO gives, as its RANGE, LEVEL and OFFSET are set */
     uint32_t clock_phase;               /* where the clock is in its beat: as the engine gave it last, not ten times a second */
+    uint8_t edit_open;                  /* EDIT's menu is open, over the page */
+    uint8_t edit_choice;                /* its action chosen: PANEL_EDIT_... */
+    uint8_t edit_voice;                 /* the voice it acts on: its title */
 } view_model_t;
 enum { VIEW_CRASHED = 1, VIEW_NO_AUDIO = 2 };
 
@@ -2608,6 +2611,34 @@ static void view_dis(const view_model_t *m, const view_model_t *shown, int all, 
     }
 }
 
+/* ---- EDIT's menu ----
+ * A box in the middle of the screen over the page: the title, the actions one to a line (the chosen one amber with a
+ * marker, the others grey) and a last line for the two keys. The page is not drawn while it is open (nothing could
+ * draw over it), and the whole page is drawn when it closes (view_show) */
+#define VIEW_EDIT_W 192u
+#define VIEW_EDIT_H 144u
+#define VIEW_EDIT_X ((240u - VIEW_EDIT_W) / 2u)
+#define VIEW_EDIT_Y ((240u - VIEW_EDIT_H) / 2u)
+#define VIEW_EDIT_ROWS_Y (VIEW_EDIT_Y + 34u)
+#define VIEW_EDIT_ROW_STEP 20u
+#define VIEW_EDIT_HINT_Y (VIEW_EDIT_Y + VIEW_EDIT_H - 16u)
+static void view_edit_menu(const view_model_t *m)
+{
+    char title[9] = "EDIT OP1";
+    uint32_t row;
+    title[7] = (char)('1' + m->edit_voice % DRONE_VOICES);
+    FONT_RECT(VIEW_EDIT_X, VIEW_EDIT_Y, VIEW_EDIT_W, VIEW_EDIT_H, VIEW_BLACK);
+    view_frame(VIEW_EDIT_X, VIEW_EDIT_Y, VIEW_EDIT_W, VIEW_EDIT_H, 1, VIEW_GREY);
+    font_draw_text(VIEW_EDIT_X + 8u, VIEW_EDIT_Y + 8u, 2, title, VIEW_WHITE);
+    for (row = 0; row < PANEL_EDIT_NACTION; row++) {
+        uint32_t y = VIEW_EDIT_ROWS_Y + row * VIEW_EDIT_ROW_STEP, chosen = row == m->edit_choice;
+        if (chosen)
+            FONT_RECT(VIEW_EDIT_X + 8u, y + 3u, 8, 8, VIEW_AMBER);
+        font_draw_text(VIEW_EDIT_X + 24u, y, 2, panel_edit_name[row], chosen ? VIEW_AMBER : VIEW_GREY);
+    }
+    font_draw_text(VIEW_EDIT_X + 8u, VIEW_EDIT_HINT_Y, 1, PANEL_EDIT_HINT, VIEW_GREY);
+}
+
 /* ---- all of it ---- */
 static view_model_t view_shown;
 static uint8_t view_all = 1;
@@ -2620,7 +2651,7 @@ static void view_reset(void)                    /* the next view_show draws ever
 static void view_show(const view_model_t *m)
 {
     const view_model_t *shown = &view_shown;
-    int all = view_all, page_new = all || m->page != shown->page;
+    int all = view_all || (shown->edit_open && !m->edit_open), page_new = all || m->page != shown->page;
     int eoc = panel_page_eoc(m->page), play = m->page == PANEL_PLAY, mixer = m->page == PANEL_MIXER, dis = panel_page_dis(m->page);
     int bank = m->page == PANEL_BANK;
     int row_new = all || eoc != panel_page_eoc(shown->page) || play != (shown->page == PANEL_PLAY)
@@ -2634,6 +2665,13 @@ static void view_show(const view_model_t *m)
                || (bank && view_bank_top_new(m, shown));
     uint32_t i;
 
+    if (m->edit_open) {                         /* the menu over the page as it is: only the menu changes */
+        if (!shown->edit_open || m->edit_choice != shown->edit_choice || m->edit_voice != shown->edit_voice || view_all)
+            view_edit_menu(m);
+        view_shown = *m;
+        view_all = 0;
+        return;
+    }
     if (all)
         FONT_RECT(0, 0, 240, 240, VIEW_BLACK);
     if (all || m->faults != shown->faults) {    /* a crash before this start; the audio hardware did not start */
