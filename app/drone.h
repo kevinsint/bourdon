@@ -3,13 +3,19 @@
 /* The sound engine. It has three voices, and each one is a patch: a chain of up to six blocks, in the order its
  * player gave them, then the voice's fade, send and level. A changed value glides to its new place over one block.
  * The blocks:
- *   VCO   adds its wave to what comes in, so the first one starts the sound and a second one is a second oscillator
+ *   VCO   adds its wave (a saw, a square, a triangle or a bowed string) to what comes in, so the first one starts the sound
+ *         and a second one is a second oscillator
  *   VCF   one of the four filters
  *   VCA   a level
  *   FX    the reverb, with its own decay and tone, and a mix of the sound as it came and the reverb's
  * There is one reverb. While a patch has an FX block, the reverb is that block's: the first FX block of the first
  * such patch. The voices' sends then go nowhere, and the reverb is in the chain, one sound and not left and right.
  * A second FX block lets the sound through as it is.
+ * The STRING wave is a bowed string that sounds by itself: a loop of two delay lines (the voice's own, 4096 frames in all)
+ * with a bow that never lets go, a friction that falls as the string slips, and a low-pass at the bridge. What comes
+ * in also pushes the string. A voice has one string, the chain's first STRING oscillator's: a second one lets the sound
+ * through. A pitch below 11 Hz (pitch 6) sounds an octave or more up (the lines are full), and above pitch 90 (1.5 kHz)
+ * the string is weak and not tuned (it is too short). It starts from rest when its block is new or changes its kind.
  * A patch's three LFOs have a speed and a wave, and a cable to each value they move: an amount, -100 .. 100, for
  * each LFO on each value of each block and on the voice's level and send. A negative amount is the LFO upside down;
  * 0 is no cable. The cables are the block's own, so they go with it when it moves along the chain. An LFO also has
@@ -19,7 +25,8 @@
  * its own (up to twice: with enough of it the loop sings by itself) and bent softly to a full sample, so a loop
  * does not grow without end. What goes back is late by the cable's time, 16 to 271 frames (0.4 to 6.1 ms), as the
  * chain is done a piece at a time and a piece gets what the pieces before it left. So a loop also rings at
- * 1 / time and its multiples. An LFO's cable can move the feedback's level.
+ * 1 / time and its multiples. An LFO's cable can move the feedback's level. The cable can have a filter of its own
+ * (fb_cut): a band-pass of two poles, Q 2, so the loop sings where the filter is, and an LFO's cable moves that place.
  * The scope (drone_scope_t) takes, when it is asked, a short picture of the two sounds that meet where the cable
  * goes back in: what comes down the chain and what the cable brings. It starts where the first one comes up
  * through zero, so that pictures of a steady sound are the same.
@@ -83,7 +90,7 @@
 #define DRONE_BLOCK_FRAMES 256u         /* the most frames a call renders */
 #define DRONE_MASTER_MAX 256u
 enum { DRONE_LEVEL, DRONE_FADE, DRONE_NPARAM };     /* a voice's own, after its chain */
-enum { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE, DRONE_NWAVE };
+enum { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE, DRONE_STRING, DRONE_NWAVE };
 enum { DRONE_LADDER, DRONE_MS20, DRONE_POLIVOKS, DRONE_WASP, DRONE_NFILTER };
 enum { DRONE_LFO_SPEED, DRONE_LFO_WAVE, DRONE_LFO_DEPTH, DRONE_LFO_NPARAM };
 enum { DRONE_LFO_SINE, DRONE_LFO_TRIANGLE, DRONE_LFO_SAW, DRONE_LFO_SQUARE, DRONE_LFO_NWAVE };
@@ -104,6 +111,11 @@ enum { DRONE_FB_FROM, DRONE_FB_TO, DRONE_FB_LEVEL, DRONE_FB_TIME, DRONE_FB_NPARA
 #define DRONE_FB_RING 512u              /* what the cable remembers: more than the longest time and a piece */
 #define DRONE_SCOPE_POINTS 104u
 #define DRONE_SCOPE_EVERY 4u            /* a point every 4 frames: the picture is 9.4 ms */
+#define DRONE_STRING_FRAMES 4096u       /* a voice's string: the two lines together, 8 KiB */
+#define DRONE_STRING_BRIDGE 512u        /* the bow's place is 1/8 of the string from the bridge, so this line is 1/8 of the room */
+#define DRONE_STRING_NECK (DRONE_STRING_FRAMES - DRONE_STRING_BRIDGE)
+#define DRONE_STRING_MIN (16u << 8)     /* the shortest period, q8: a higher pitch sounds an octave or more down */
+#define DRONE_STRING_MAX ((DRONE_STRING_BRIDGE * 8u - 16u) << 8)    /* the longest, q8: a lower pitch sounds an octave or more up */
 #define DRONE_REVERB_LINES 8u
 #define DRONE_REVERB_FRAMES 23012u      /* all the lines together: 45 KiB */
 /* the end of the chain, after the voices: the sends go into the delay, the delay into the reverb, and the voices with
@@ -324,6 +336,8 @@ typedef struct {
     int8_t lfo_amount[DRONE_LFOS][DRONE_LFO_NCABLED][DRONE_LFOS];   /* and to an LFO's speed and depth: [to][what][from] */
     uint8_t fb[DRONE_FB_NPARAM];        /* a patch's feedback cable */
     int8_t fb_amount[DRONE_LFOS];       /* the LFOs' cables to the feedback's level */
+    uint8_t fb_cut;                     /* the cable's own filter, a band-pass: 0 none; or its place, as the band's (20 Hz * 1000^(value / 127)) */
+    int8_t fb_cut_amount[DRONE_LFOS];   /* the LFOs' cables to that place */
     uint8_t param[DRONE_NPARAM];
     uint8_t lfo[DRONE_LFOS][DRONE_LFO_NPARAM];
     uint8_t send;                       /* to the delay (whose echoes go into the reverb) */
@@ -380,13 +394,25 @@ typedef struct {                        /* what one block keeps from a render to
     uint8_t moving;                     /* it ran in the last block: its values glide from where they are */
 } drone_block_t;
 
+typedef struct {                        /* a bowed string, as a waveguide: what a voice's STRING oscillator keeps */
+    int16_t neck[DRONE_STRING_NECK];    /* the wave on its way from the bow to the nut and back, then to the bridge line */
+    int16_t bridge[DRONE_STRING_BRIDGE];/* and from the bow to the bridge */
+    uint16_t neck_at, bridge_at;        /* where the next frame goes in each ring */
+    int32_t low;                        /* the bridge's low-pass: its last output */
+    int32_t mean;                       /* the wave's mean times 1024, which the output leaves out: the bow pushes one way, so the string has some */
+    int32_t period;                     /* the string's, in 1/65536 frame; 0: the string is at rest */
+    uint8_t slot;                       /* the place of the block that has the string; DRONE_SLOTS: none */
+} drone_string_t;
+
 typedef struct {
     drone_block_t block[DRONE_SLOTS];   /* a patch's blocks */
+    drone_string_t string;
     uint32_t lfo_phase[DRONE_LFOS];
     int32_t lfo_was[DRONE_LFOS];        /* a patch's LFOs in the block before: what their cables to each other carry */
     int16_t fb[DRONE_FB_RING];          /* a patch's feedback: the last frames from after the cable's block, in a ring */
     uint16_t fb_at;                     /* where the next frame goes in the ring */
     drone_glide_t fb_level;
+    int32_t fb_band[2];                 /* the cable's own filter's states */
     drone_glide_t level, send, send_reverb;     /* 256 a step */
     drone_glide_t left, right;          /* the pan: how much of it at each side, 32768 is all */
     uint32_t level_q16;                 /* the fade: 0 .. DRONE_LEVEL_TOP */
@@ -681,6 +707,106 @@ static void drone_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_to, 
         } else {                                        /* the saw falls at the half cycle */
             sample = ((int32_t)phase >> 16) + drone_edge(phase - 0x80000000u, step);
         }
+        out[i] += gain == 128 ? sample : (sample * gain) >> 7;
+    }
+}
+
+/* ---- the string: a bowed string as a waveguide (as STK's Bowed), a loop of two delay lines. The bow, fixed 1/8 of the
+ * way from the bridge, pushes the string at its own speed; how hard it grips is the bow table's friction. The wave goes
+ * from the bow down the neck, comes back inverted at the nut into the bridge line, and from the bridge, inverted and
+ * with its highs cut by a one-pole low-pass, back to the bow. The string sounds by itself and keeps going ---- */
+#define DRONE_STRING_BOW 4096           /* the bow's speed: 1/8 of a full sample */
+#define DRONE_STRING_SLOPE 2            /* the bow's pressure: how fast the friction falls as the string slips (3 or 4 starts the low notes an octave up, for seconds) */
+#define DRONE_STRING_POLE 102           /* the low-pass's pole, of 256: 0.4, a delay of 1.5 frames at the low harmonics */
+#define DRONE_STRING_LOSS 254           /* what the bridge keeps of each round, of 256 */
+#define DRONE_STRING_LOOP (5u << 14)    /* the loop's own delay in 1/65536 frame, taken from the neck: the low-pass's, and the lines' (1.25 frames, as measured) */
+#define DRONE_STRING_DRIVE 2            /* what comes in is added to the bow's push, divided by 2^this */
+#define DRONE_STRING_OUT 350            /* the bridge line's wave times this / 256 is the voice's */
+
+/* the friction, 16384 for none lost .. 0, for a slip velocity of |v| * DRONE_STRING_SLOPE / 32768 of 0 .. 4 in 16 steps:
+ * (|v| + 0.75) ^ -4, at most 1 */
+static const uint16_t drone_string_friction[65] = {
+    16384, 16384, 16384, 16384, 16384, 12856, 10228, 8239, 6711, 5521, 4584, 3837, 3236, 2749, 2350, 2020, 1747,
+    1518, 1326, 1163, 1024, 905, 803, 716, 639, 573, 515, 464, 419, 380, 345, 314, 286, 262, 240, 220, 202, 186,
+    172, 159, 147, 136, 126, 117, 109, 102, 95, 89, 83, 78, 73, 68, 64, 60, 57, 53, 50, 47, 45, 42, 40, 38, 36, 34, 32,
+};
+
+/* the string's period for a phase step, in 1/65536 frame: the pitch folded by octaves into the room the lines have */
+static int32_t drone_string_period(uint32_t step)
+{
+    uint32_t period = 0xFFFFFFFFu / ((step >> 8) | 1u);    /* 2^32 / step, 1/256 frame */
+    while (period > DRONE_STRING_MAX)
+        period >>= 1;
+    while (period < DRONE_STRING_MIN)
+        period <<= 1;
+    return (int32_t)(period << 8);
+}
+
+/* the sample that went into the ring `delay` (1/65536 frame, 2 frames and more) frames ago, between its two nearest */
+static inline int32_t drone_string_read(const int16_t *ring, uint32_t size, uint32_t at, uint32_t delay)
+{
+    uint32_t newer = at + size - (delay >> 16), older;
+    if (newer >= size)
+        newer -= size;
+    older = newer ? newer - 1u : size - 1u;
+    return ring[newer] + (((ring[older] - ring[newer]) * (int32_t)((delay >> 8) & 255u)) >> 8);
+}
+
+static inline int32_t drone_string_saturated(int32_t value)
+{
+    return value > 32767 ? 32767 : value < -32768 ? -32768 : value;
+}
+
+/* the string's wave, added to what `out` has; what is in `out` also pushes the string. Its pitch goes on its way to
+ * step_to over the call, as the other waves': the period glides in a straight line.
+ * `bend` and `bend_depth` as in drone_oscillator: the step times (1 + x) is the period over (1 + x), here the period
+ * times 1 - x + x * x, a frame at a time (a second-order series: no division in the loop), and kept inside the room.
+ * `gain`: how much of the wave is added, of 128 */
+static void drone_string(drone_string_t *s, uint32_t step_to, int32_t *out, uint32_t frames,
+                         const int16_t *bend, int32_t bend_depth, int32_t gain)
+{
+    int32_t to = drone_string_period(step_to), change;
+    uint32_t i;
+    if (!s->period)                                     /* from rest: at its pitch at once */
+        s->period = to;
+    change = (to - s->period) / (int32_t)frames;
+    for (i = 0; i < frames; i++) {
+        int32_t period = s->period += change, bridge_out, neck_out, bridge_refl, nut_refl, diff, slip, push, sample;
+        uint32_t bridge_length, hit, part;
+        if (bend) {
+            int32_t x = (bend[i] * bend_depth) >> 7;    /* 15 bits */
+            period += ((period >> 14) * (((x * x) >> 15) - x)) >> 1;
+            period = period < (int32_t)(DRONE_STRING_MIN << 8) ? (int32_t)(DRONE_STRING_MIN << 8)
+                     : period > (int32_t)(DRONE_STRING_MAX << 8) ? (int32_t)(DRONE_STRING_MAX << 8) : period;
+        }
+        bridge_length = (uint32_t)period >> 3;
+        bridge_out = drone_string_read(s->bridge, DRONE_STRING_BRIDGE, s->bridge_at, bridge_length);
+        neck_out = drone_string_read(s->neck, DRONE_STRING_NECK, s->neck_at,
+                                     (uint32_t)period - bridge_length - DRONE_STRING_LOOP);
+        s->low += (((bridge_out * DRONE_STRING_LOSS) >> 8) - s->low) * DRONE_STRING_POLE >> 8;
+        bridge_refl = -s->low;
+        nut_refl = -neck_out;
+        diff = DRONE_STRING_BOW - (bridge_refl + nut_refl);     /* the bow's speed less the string's */
+        diff = diff > 65535 ? 65535 : diff < -65535 ? -65535 : diff;
+        slip = (diff < 0 ? -diff : diff) * DRONE_STRING_SLOPE;      /* 17 bits */
+        hit = (uint32_t)slip >> 11;                     /* the table's place, in sixteenths */
+        if (hit >= 64u) {
+            part = 0;
+            hit = 64u;
+        } else {
+            part = ((uint32_t)slip >> 3) & 255u;
+        }
+        push = (int32_t)drone_string_friction[hit];
+        if (part)
+            push += (((int32_t)drone_string_friction[hit + 1u] - push) * (int32_t)part) >> 8;
+        push = ((diff * push) >> 14) + (drone_limited(out[i], 32767) >> DRONE_STRING_DRIVE);
+        s->neck[s->neck_at] = (int16_t)drone_string_saturated(bridge_refl + push);
+        s->bridge[s->bridge_at] = (int16_t)drone_string_saturated(nut_refl + push);
+        s->neck_at = s->neck_at + 1u == DRONE_STRING_NECK ? 0u : s->neck_at + 1u;
+        s->bridge_at = s->bridge_at + 1u == DRONE_STRING_BRIDGE ? 0u : s->bridge_at + 1u;
+        sample = (bridge_out * DRONE_STRING_OUT) >> 8;
+        s->mean += sample - (s->mean >> 10);
+        sample -= s->mean >> 10;
         out[i] += gain == 128 ? sample : (sample * gain) >> 7;
     }
 }
@@ -1048,13 +1174,37 @@ static void drone_block_rest(drone_block_t *b)      /* the next start is from re
     b->moving = 0;
 }
 
+/* the place of the chain's first STRING oscillator, which has the voice's string, or DRONE_SLOTS */
+static uint32_t drone_string_slot(const drone_block_controls_t *blocks)
+{
+    uint32_t s;
+    for (s = 0; s < DRONE_SLOTS; s++)
+        if (blocks[s].type == DRONE_BLOCK_VCO && blocks[s].kind == DRONE_STRING)
+            return s;
+    return DRONE_SLOTS;
+}
+
+static void drone_string_rest(drone_string_t *string, uint32_t slot)     /* the string is still, and the block `slot` has it */
+{
+    uint32_t n;
+    for (n = 0; n < DRONE_STRING_NECK; n++)
+        string->neck[n] = 0;
+    for (n = 0; n < DRONE_STRING_BRIDGE; n++)
+        string->bridge[n] = 0;
+    string->neck_at = string->bridge_at = 0;
+    string->low = string->mean = string->period = 0;
+    string->slot = (uint8_t)slot;
+}
+
 static void drone_voice_rest(drone_voice_t *v)
 {
     uint32_t s;
+    v->string.slot = DRONE_SLOTS;               /* its lines are cleared when a block takes them again: this runs every call of a silent voice */
     for (s = 0; s < DRONE_SLOTS; s++)
         drone_block_rest(&v->block[s]);
     for (s = 0; s < DRONE_FB_RING; s++)
         v->fb[s] = 0;
+    v->fb_band[0] = v->fb_band[1] = 0;
     for (s = 0; s < DRONE_BLOCK_FRAMES; s++)
         v->sent[s] = 0;
     v->loud = 0;
@@ -1102,6 +1252,7 @@ static void drone_init(drone_t *d)
         for (l = 0; l < DRONE_LFOS; l++)
             d->voice[n].lfo_phase[l] = 0, d->voice[n].lfo_was[l] = 0;
         drone_voice_rest(&d->voice[n]);
+        drone_string_rest(&d->voice[n].string, DRONE_SLOTS);
     }
     d->scope.wanted = d->scope.running = 0;
     d->scope.waited = 0;
@@ -1205,6 +1356,9 @@ static int32_t drone_banked_q8(const drone_voice_controls_t *controls, const int
 /* 1 / Q of the two filters of a cut, times 65536: Q 0.54 then Q 1.31 (2 cos(pi/8), 2 cos(3 pi/8)). The low Q first:
  * it is already down at the cut where the other one rises */
 static const int32_t drone_band_k[2] = { 121095, 50159 };
+#define DRONE_CUT_BAND 2                /* drone_band_cut's `high`: not a cut, the filter's band-pass output */
+#define DRONE_FB_CUT_K 32768            /* the feedback cable's own filter: 1 / Q times 65536, Q 2 */
+#define DRONE_FB_CUT_REACH 32           /* an LFO's cable at 100 moves it this many steps each way: 2.5 octaves */
 static const param_spec_t drone_band_spec = { 127, 4, 0 };
 /* tan(pi f / rate) * 65536 for each step: f = 20 Hz * 1000^(step / 127), 20 Hz .. 20 kHz */
 static const int32_t drone_band_g[128] = {
@@ -1226,7 +1380,7 @@ static int32_t drone_band_g_at(int32_t at_q8)  /* between two steps: on the line
     return step >= 127 ? drone_band_g[127] : drone_band_g[step] + (((drone_band_g[step + 1] - drone_band_g[step]) * part) >> 8);
 }
 /* one cut over `frames` of the wave: `high` the low cut (the filter's high-pass output), or the high cut (its low-pass
- * one). `g` its place (drone_band_g), times 65536; `k` its 1 / Q (drone_band_k); `state` its two integrators */
+ * one), or DRONE_CUT_BAND: its band-pass one, as loud as it came at the filter's place. `g` its place (drone_band_g), times 65536; `k` its 1 / Q (drone_band_k); `state` its two integrators */
 static void drone_band_cut(int32_t *state, int32_t g, int32_t k, int high, int32_t *wave, uint32_t frames)
 {
     /* 1 / (1 + k g + g g), times 65536; the firmware has no 64-bit division: den is 65536 .. 3.9 million */
@@ -1241,7 +1395,7 @@ static void drone_band_cut(int32_t *state, int32_t g, int32_t k, int high, int32
         int32_t v2 = (int32_t)(((int64_t)g * bp + 32768) >> 16), lp = v2 + state[1];
         state[0] = bp + v1;
         state[1] = lp + v2;
-        wave[i] = (high ? hp : lp) / 16;
+        wave[i] = (high == DRONE_CUT_BAND ? (int32_t)(((int64_t)k * bp) >> 16) : high ? hp : lp) / 16;
     }
 }
 /* the places of the two cuts, in 1/256 of a step: `low` and `high` (LOW and HIGH) both moved by `shift` (POSITION);
@@ -1773,6 +1927,9 @@ static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls
     uint32_t fb_from = controls->fb[DRONE_FB_FROM] < DRONE_SLOTS ? controls->fb[DRONE_FB_FROM] : DRONE_SLOTS - 1u;
     uint32_t fb_to = controls->fb[DRONE_FB_TO] < DRONE_SLOTS ? controls->fb[DRONE_FB_TO] : DRONE_SLOTS - 1u;
     uint32_t fb_from_at = v->fb_at + DRONE_FB_RING - DRONE_FB_FRAMES(controls->fb[DRONE_FB_TIME]);
+    uint32_t string_slot = drone_string_slot(blocks);
+    if (v->string.slot != string_slot)                  /* a string that is new, or moved along the chain: from rest */
+        drone_string_rest(&v->string, string_slot);
     if (fb_on)
         drone_glide_to(&v->fb_level, drone_moved_q8(&drone_fb_spec[DRONE_FB_LEVEL], controls->fb[DRONE_FB_LEVEL],
                                                     drone_cabled_q8(lfo_now, controls->fb_amount, 127)
@@ -1806,7 +1963,13 @@ static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls
             uint32_t step = drone_step_q8(value_q8[DRONE_VCO_PITCH] + ((int32_t)(param[DRONE_VCO_FINE] & 127) - 64) * 2);
             if (at_once)
                 b->phase_step = step;
-            drone_oscillator(b, kind, step, wave, frames, bend, bend_depth, own);
+            if (kind == DRONE_STRING) {         /* a second one lets the sound through */
+                if (s == string_slot)
+                    drone_string(&v->string, step, wave, frames, bend, bend_depth, own);
+                b->phase_step = step;           /* so that a wave after it starts at the pitch */
+            } else {
+                drone_oscillator(b, kind, step, wave, frames, bend, bend_depth, own);
+            }
         } else if (type == DRONE_BLOCK_VCF) {
             drone_filter(b, kind, drone_moved_q8(&spec[DRONE_VCF_CUTOFF], 0, value_q8[DRONE_VCF_CUTOFF] + link_q8),
                          value_q8[DRONE_VCF_RESONANCE], wave, frames, at_once);
@@ -1829,9 +1992,21 @@ static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls
             }
         }
         b->moving = type != DRONE_BLOCK_NONE;
-        if (fb_on && s == fb_from)
-            for (i = 0; i < frames; i++)
-                v->fb[(v->fb_at + i) % DRONE_FB_RING] = (int16_t)drone_soft(wave[i]);
+        if (fb_on && s == fb_from) {
+            int32_t cut_q8 = (controls->fb_cut & 127) * 256 + drone_cabled_q8(lfo_now, controls->fb_cut_amount, DRONE_FB_CUT_REACH);
+            int32_t g = drone_band_g_at(drone_limited(cut_q8 - DRONE_BAND_TOP / 2, DRONE_BAND_TOP / 2) + DRONE_BAND_TOP / 2);
+            uint32_t at, n;
+            for (at = 0; at < frames; at += n) {        /* through the cable's own filter, if it has one; the wave stays as it is */
+                int32_t back[DRONE_FB_PIECE];
+                n = frames - at < DRONE_FB_PIECE ? frames - at : DRONE_FB_PIECE;
+                for (i = 0; i < n; i++)
+                    back[i] = drone_soft(wave[at + i]);
+                if (controls->fb_cut & 127)
+                    drone_band_cut(v->fb_band, g, DRONE_FB_CUT_K, DRONE_CUT_BAND, back, n);
+                for (i = 0; i < n; i++)
+                    v->fb[(v->fb_at + at + i) % DRONE_FB_RING] = (int16_t)drone_limited(back[i], 32767);
+            }
+        }
     }
     v->fb_at = (uint16_t)((v->fb_at + frames) % DRONE_FB_RING);
 }

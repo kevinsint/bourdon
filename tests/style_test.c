@@ -79,7 +79,7 @@ int main(void)
     drone_voice_controls_t patch, other;
     play_voice_t play;
 
-    check("six styles, each with a name the screen has room for", STYLE_NSTYLE == 6);
+    check("seven styles, each with a name the screen has room for", STYLE_NSTYLE == 7);
     for (style = 0; style < STYLE_NSTYLE; style++) {
         uint32_t letters = 0, fx = 0;
         while (style_list[style].name[letters])
@@ -92,8 +92,19 @@ int main(void)
         check("with the knobs at their start, every value is in its range", in_range(&patch));
         for (s = 0; s < DRONE_SLOTS; s++)
             fx |= patch.block[s].type == DRONE_BLOCK_FX;
-        check("no style takes the one reverb from the end of the chain", !fx);
+        check("BOW only takes the one reverb from the end of the chain", fx == (style == STYLE_BOW));
         check("the engine plays it: there is sound", loudest(&patch) > 1000u);
+        if (style == STYLE_BOW) {               /* a bowed string; TONE is its reverb, GRIT its feedback, each from none to all */
+            check("BOW starts with the string", patch.block[0].kind == DRONE_STRING);
+            check("its feedback goes from the reverb back to the string, through a filter that an LFO moves",
+                  patch.block[patch.fb[DRONE_FB_FROM]].type == DRONE_BLOCK_FX && patch.fb[DRONE_FB_TO] == 0 && patch.fb_cut && patch.fb_cut_amount[0]);
+            play.knob[PLAY_TONE] = 0, play.knob[PLAY_GRIT] = 0;
+            style_patch(&play, &patch);
+            check("TONE and GRIT down: no reverb, no feedback", patch.block[patch.fb[DRONE_FB_FROM]].param[DRONE_FX_MIX] == 0 && patch.fb[DRONE_FB_LEVEL] == 0);
+            play.knob[PLAY_TONE] = 127, play.knob[PLAY_GRIT] = 127;
+            style_patch(&play, &patch);
+            check("up: all reverb, the feedback at its top", patch.block[patch.fb[DRONE_FB_FROM]].param[DRONE_FX_MIX] >= 126 && patch.fb[DRONE_FB_LEVEL] >= 126);
+        }
 
         for (k = 0; k < PLAY_NKNOB; k++) {      /* each knob at its two ends, and all of them together */
             play = plain(style);
@@ -115,14 +126,14 @@ int main(void)
         style_patch(&play, &patch);
         check("all at 0: in range", in_range(&patch));
 
-        play = plain(style);                    /* TONE is brighter on every style: its first filter opens */
+        play = plain(style);                    /* TONE is brighter on every style but BOW (there it is the reverb): its first filter opens */
         style_patch(&play, &patch);
         play.knob[PLAY_TONE] = 127;
         style_patch(&play, &other);
         for (s = 0; s < DRONE_SLOTS && patch.block[s].type != DRONE_BLOCK_VCF; s++)
             ;
         check("a style has a filter, and TONE opens it", s < DRONE_SLOTS
-              && other.block[s].param[DRONE_VCF_CUTOFF] > patch.block[s].param[DRONE_VCF_CUTOFF]);
+              && (style == STYLE_BOW || other.block[s].param[DRONE_VCF_CUTOFF] > patch.block[s].param[DRONE_VCF_CUTOFF]));
     }
 
     /* the frequency is free: 1/128 of a semitone, the first oscillator's pitch and fine tuning together */
@@ -208,19 +219,19 @@ int main(void)
         check("an amount of 100 and the LFO at its top: the whole list up", style_pushed(&play, lfo_out) == STYLE_NSTYLE - 1);
         lfo_out[4] = -32767;
         check("at its bottom: the whole list down", style_pushed(&play, lfo_out) == -(STYLE_NSTYLE - 1));
-        lfo_out[4] = 32767 / 5 + 10;
-        check("a fifth of the way up: one style", style_pushed(&play, lfo_out) == 1);
-        lfo_out[4] = 32767 / 10 - 300;
+        lfo_out[4] = 32767 / (STYLE_NSTYLE - 1) + 10;
+        check("one part of the list up: one style", style_pushed(&play, lfo_out) == 1);
+        lfo_out[4] = 32767 / (2 * (STYLE_NSTYLE - 1)) - 300;
         check("less than half a style: none", style_pushed(&play, lfo_out) == 0);
-        lfo_out[4] = 32767 / 10 + 300;
+        lfo_out[4] = 32767 / (2 * (STYLE_NSTYLE - 1)) + 300;
         check("more than half a style: to the nearest, one", style_pushed(&play, lfo_out) == 1);
         play.bank_amount[PLAY_BANKED_STYLE][4] = -40;
         lfo_out[4] = 32767;
         check("an amount below 0: the LFO upside down, -40 is two styles down", style_pushed(&play, lfo_out) == -2);
         play.bank_amount[PLAY_BANKED_STYLE][4] = 100;
         play.bank_amount[PLAY_BANKED_STYLE][9] = 100;
-        lfo_out[4] = 32767 / 5;
-        lfo_out[9] = 2 * 32767 / 5;
+        lfo_out[4] = 32767 / (STYLE_NSTYLE - 1) + 10;
+        lfo_out[9] = 2 * 32767 / (STYLE_NSTYLE - 1) + 10;
         check("two LFOs add up: one style and two styles are three", style_pushed(&play, lfo_out) == 3);
         play.style_push = 2;
         style_patch(&play, &other);

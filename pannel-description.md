@@ -59,7 +59,7 @@ KNOB2 3, KNOB3 4, KNOB4 5, PRESETS 6.
 ### The play page (V0.20)
 
 From V0.20 the instrument is played, not built. There are three voices, OP1 to OP3. Each voice has a style: a patch
-made in advance (`app/style.h`: FLOOR, REED, GLASS, GROWL, TIDE, PULSE). There are no notes: a voice's frequency is
+made in advance (`app/style.h`: FLOOR, REED, GLASS, GROWL, TIDE, PULSE, BOW). There are no notes: a voice's frequency is
 free, in steps of 1/128 of a semitone, and the screen shows it in Hz.
 
 | Control | Layer 1 (white key 1; at power-on) | Layer 2 (white key 2) |
@@ -67,7 +67,7 @@ free, in steps of 1/128 of a semitone, and the screen shows it in Hz.
 | White keys 1 to 3, the three leftmost (keys 0, 2, 4; until V0.38 only 1 and 2; until V0.36: white keys 13 and 14) | the layer in hand: what the four right knobs and ALGORITHM hold. The keys are lit; the one in hand blinks. On the screen, at the left of the dials: a small square for each layer, layer 1 at the top, the layer in hand's in amber (V0.37) | the same |
 | OP1, OP2, OP3 keys | a press selects the voice (from V0.39; until V0.38 a short press turned it on or off, and a hold of 1 s selected it). The voices always run: a voice is silenced by its mute in the mixer | the same |
 | SELECT (encoder 0) | none: it held the FREQ until V0.35; the FREQ is on KNOB1 of layer 2 now. (With the LFO key held: the LFO, see the bank's page) | the same |
-| ALGORITHM (encoder 1) | STYLE: the voice's style, one a click (FLOOR, REED, GLASS, GROWL, TIDE, PULSE); it stops at the ends. It has no dial: the value line shows the style's name ("GROWL"), and the top line the style the voice sounds in now. An LFO can move it: with the LFO key held, ALGORITHM is the amount ("STYLE +40") | the kind of the voice's link (V0.22): FOLLOW, THROUGH, FM (V0.28) |
+| ALGORITHM (encoder 1) | STYLE: the voice's style, one a click (FLOOR, REED, GLASS, GROWL, TIDE, PULSE, BOW); it stops at the ends. It has no dial: the value line shows the style's name ("GROWL"), and the top line the style the voice sounds in now. An LFO can move it: with the LFO key held, ALGORITHM is the amount ("STYLE +40") | the kind of the voice's link (V0.22): FOLLOW, THROUGH, FM (V0.28) |
 | KNOB1 (encoder 2) | TONE: dark to bright (the screen: 0 to 100 %, as the style moves a cutoff, a resonance or a cable with it) | FREQ: the voice's frequency (V0.31's steps): a very slow click (250 ms or more) is 1/128 semitone; turned faster, a click is 1/64, 1/16, 1/4, 1, then 2 semitones (a click in less than 15 ms): a quarter of a turn, 6 clicks, is then an octave. With OCT+ held: an octave a click. With OCT- held: by notes, the first click to the nearest note that way, then a semitone a click. An LFO can move it (its dial shows the range) |
 | KNOB2 (encoder 3) | SPEED: the speed of the style's own LFOs, four times slower to four times faster; the screen shows the factor, X0.3 to X3.8, X1.0 in the middle. An LFO of the bank can move it (its dial shows the range), no further than the knob's two ends (V0.37). Until V0.35 this knob was MOVE, the depth of the style's own LFOs: they go as deep as the style has them now | none: it held the SPEED until V0.35; the SPEED is in layer 1 now, with the knobs to play |
 | KNOB3 (encoder 4) | GRIT: clean to rough (the resonance, the feedback cable's level; the screen: 0 to 100 %) | GAIN: the voice's level, the same value as its channel's LEVEL in the mixer (the value line has it in dB, as the mixer). An LFO can move it (V0.37): its dial shows the range; the fader in the mixer stays where the knob is |

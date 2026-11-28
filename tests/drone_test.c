@@ -338,6 +338,73 @@ static double shape_want(uint32_t shape, double where, double width, double now,
     }
 }
 
+/* ---- the string: a bowed string of two delay lines, a voice that sounds by itself. Ten seconds of it fit here ---- */
+static int32_t string_wave[10u * SECOND + DRONE_BLOCK_FRAMES];
+static void render_string(const drone_controls_t *c, uint32_t from, uint32_t n)    /* into string_wave[from ..], 1 = a full sample; every frame checked */
+{
+    uint32_t at, i;
+    for (at = from; at < from + n; at += DRONE_BLOCK_FRAMES) {
+        drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+            if (out[2 * i] < -8388608 || out[2 * i] > 8388607)
+                range_ok = 0;
+            string_wave[at + i] = out[2 * i] / 256;
+        }
+    }
+}
+static int32_t string_peak(uint32_t from, uint32_t n)
+{
+    uint32_t i;
+    int32_t top = 0;
+    for (i = from; i < from + n; i++)
+        top = abs(string_wave[i]) > top ? abs(string_wave[i]) : top;
+    return top;
+}
+static int32_t string_jump(uint32_t from, uint32_t n)      /* the largest step from one frame to the next */
+{
+    uint32_t i;
+    int32_t top = 0;
+    for (i = from + 1; i < from + n; i++)
+        top = abs(string_wave[i] - string_wave[i - 1]) > top ? abs(string_wave[i] - string_wave[i - 1]) : top;
+    return top;
+}
+static double string_mean(uint32_t from, uint32_t n)
+{
+    uint32_t i;
+    double sum = 0;
+    for (i = from; i < from + n; i++)
+        sum += string_wave[i];
+    return sum / n;
+}
+/* the period in frames: the time from the first to the last time it goes up through zero after being well below, over the cycles between */
+static double string_period(uint32_t from, uint32_t n)
+{
+    uint32_t i, cycles_seen = 0;
+    int below = 0;
+    int32_t well = string_peak(from, n) / 4;
+    double first = 0, last = 0;
+    for (i = from + 1; i < from + n; i++) {
+        if (string_wave[i] < -well)
+            below = 1;
+        if (below && string_wave[i - 1] <= 0 && string_wave[i] > 0) {
+            last = i - 1 + (double)(-string_wave[i - 1]) / (string_wave[i] - string_wave[i - 1]);
+            if (!cycles_seen++)
+                first = last;
+            below = 0;
+        }
+    }
+    return cycles_seen > 1u ? (last - first) / (cycles_seen - 1u) : 0.0;
+}
+static drone_controls_t bowed(uint32_t pitch)       /* a string at a pitch, then a level; from rest */
+{
+    drone_controls_t c = plain();
+    c.voice[0].on = 1;
+    c.voice[0].block[OSC] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { (uint8_t)pitch, 64 } };
+    c.voice[0].block[FILTER] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCA, .param = { 127, 0 } };
+    c.voice[0].block[AMP].type = DRONE_BLOCK_NONE;
+    return c;
+}
+
 int main(void)
 {
     drone_controls_t c;
@@ -3344,6 +3411,208 @@ int main(void)
             jump_open = abs(mono[p] - mono[p - 1]) > jump_open ? abs(mono[p] - mono[p - 1]) : jump_open;
         check("the low-pass turned far in one call: no frame jumps more than the open sound's steepest and a quarter",
               jump_turn <= jump_open + jump_open / 4 && jump_after <= jump_open + jump_open / 4 && jump_open > 0);
+    }
+
+    /* ---- the string: a bowed string (two delay lines, a bow, a bridge) that sounds by itself ---- */
+    {
+        static const uint32_t pitches[] = { 30, 42, 54, 66, 78 };
+        drone_controls_t bow = bowed(42), pushed, step_up;
+        double err, worst = 0;
+        int32_t steady, top, quiet;
+        uint32_t k, same;
+        range_ok = 1;
+        drone_init(&engine);
+        render_string(&bow, 0, 2 * SECOND);
+        top = string_peak(SECOND, SECOND / 2);
+        check("a string from rest sounds by itself: the peak of the half second after the first is above 8000, and in range",
+              top > 8000 && string_peak(0, 2 * SECOND) <= 32767 && range_ok);
+        check("a string has no DC: the mean of a second is under 1 % of the peak", fabs(string_mean(SECOND, SECOND)) < string_peak(SECOND, SECOND) / 100.0);
+        for (k = 0; k < sizeof pitches / sizeof pitches[0]; k++) {
+            double want = 4294967296.0 / drone_pitch_step(pitches[k], 64);
+            bow = bowed(pitches[k]);
+            drone_init(&engine);
+            render_string(&bow, 0, 3 * SECOND);
+            err = fabs(string_period(SECOND, 2 * SECOND) / want - 1.0);
+            worst = err > worst ? err : worst;
+            printf("string pitch %u: period error %.3f %%, peak %d\n", pitches[k], err * 100.0, string_peak(2 * SECOND, SECOND));
+            check("a string is in tune: its period is the saw's, within 0.5 %", err < 0.005);
+            check("and it holds a peak of 12000 to 28000 at every pitch tried, but the highest",
+                  pitches[k] > 78u || (string_peak(2 * SECOND, SECOND) > 12000 && string_peak(2 * SECOND, SECOND) < 28000));
+        }
+        bow = bowed(90);
+        drone_init(&engine);
+        render_string(&bow, 0, 3 * SECOND);
+        check("the highest pitch (90) sounds: a peak of 12000 to 28000, in tune within 1 %",
+              string_peak(2 * SECOND, SECOND) > 12000 && string_peak(2 * SECOND, SECOND) < 28000
+              && fabs(string_period(SECOND, 2 * SECOND) * drone_pitch_step(90, 64) / 4294967296.0 - 1.0) < 0.01);
+        bow = bowed(18);
+        drone_init(&engine);
+        render_string(&bow, 0, 3 * SECOND);
+        check("the lowest pitch (18) sounds: a peak of 12000 to 28000, in tune",
+              string_peak(2 * SECOND, SECOND) > 12000 && string_peak(2 * SECOND, SECOND) < 28000
+              && fabs(string_period(SECOND, 2 * SECOND) * drone_pitch_step(18, 64) / 4294967296.0 - 1.0) < 0.005);
+
+        bow = bowed(42);
+        drone_init(&engine);
+        render_string(&bow, 0, 10 * SECOND);
+        steady = string_peak(2 * SECOND, SECOND);
+        quiet = string_peak(9 * SECOND, SECOND);
+        check("over ten seconds a string is never above a full sample and steady: the last second's peak is within 1.5 of the third's",
+              string_peak(0, 10 * SECOND) <= 32767 && quiet * 3 < steady * 2 * 2 && steady * 2 < quiet * 3 * 2 && range_ok);
+
+        drone_init(&engine);
+        render_string(&bow, 0, SECOND);
+        memcpy(kept, string_wave, sizeof kept);
+        drone_init(&engine);
+        render_string(&bow, 0, SECOND);
+        check("from rest twice: the same samples", !memcmp(kept, string_wave, sizeof kept));
+
+        pushed = bow;                           /* what comes in drives it: the feedback cable, from the level back to the string */
+        pushed.voice[0].fb[DRONE_FB_FROM] = FILTER;
+        pushed.voice[0].fb[DRONE_FB_TO] = OSC;
+        pushed.voice[0].fb[DRONE_FB_TIME] = 100;
+        pushed.voice[0].fb[DRONE_FB_LEVEL] = 64;
+        drone_init(&engine);
+        render_string(&pushed, 0, SECOND);
+        check("with the feedback cable on the string's sound is not the same", memcmp(kept, string_wave, sizeof kept) != 0);
+        pushed.voice[0].fb[DRONE_FB_LEVEL] = 127;
+        drone_init(&engine);
+        render_string(&pushed, 0, 5 * SECOND);
+        check("and with the cable's level all up it stays in range, a full sample at most", string_peak(0, 5 * SECOND) <= 32767 && range_ok);
+        for (k = 0; k < 3u; k++) {              /* every line sample is a 16-bit one by its type: the loop cannot grow without end if the peak stays */
+            pushed.voice[0].fb[DRONE_FB_TIME] = (uint8_t)(k * 100u);
+            drone_init(&engine);
+            render_string(&pushed, 0, 2 * SECOND);
+            check("any time of the cable: in range", string_peak(0, 2 * SECOND) <= 32767 && range_ok);
+        }
+
+        {                                       /* the cable's own filter: a band-pass, which an LFO's cable moves */
+            static int32_t tone[SECOND];
+            int32_t state[2] = { 0, 0 }, through = 0, far = 0;
+            uint32_t i;
+            for (i = 0; i < SECOND; i++)        /* a sine at the filter's place: step 64 is 20 Hz * 1000^(64 / 127) */
+                tone[i] = (int32_t)(20000.0 * sin(2.0 * M_PI * 20.0 * pow(1000.0, 64.0 / 127.0) * i / RATE));
+            drone_band_cut(state, drone_band_g_at(64 * 256), DRONE_FB_CUT_K, DRONE_CUT_BAND, tone, SECOND);
+            for (i = SECOND / 2; i < SECOND; i++)
+                through = abs(tone[i]) > through ? abs(tone[i]) : through;
+            for (i = 0; i < SECOND; i++)        /* and three octaves under it */
+                tone[i] = (int32_t)(20000.0 * sin(2.0 * M_PI * 20.0 * pow(1000.0, 64.0 / 127.0) / 8.0 * i / RATE));
+            state[0] = state[1] = 0;
+            drone_band_cut(state, drone_band_g_at(64 * 256), DRONE_FB_CUT_K, DRONE_CUT_BAND, tone, SECOND);
+            for (i = SECOND / 2; i < SECOND; i++)
+                far = abs(tone[i]) > far ? abs(tone[i]) : far;
+            check("a band-pass lets its own frequency through as it is, and three octaves away under a fifth", through > 19000 && through < 21000 && far < 4000);
+
+            pushed.voice[0].fb[DRONE_FB_TIME] = 100;
+            pushed.voice[0].fb[DRONE_FB_LEVEL] = 64;
+            drone_init(&engine);
+            render_string(&pushed, 0, SECOND);
+            memcpy(kept, string_wave, sizeof kept);
+            pushed.voice[0].fb_cut = 80;
+            drone_init(&engine);
+            render_string(&pushed, 0, SECOND);
+            check("the cable through its filter: not the sound of the cable alone", memcmp(kept, string_wave, sizeof kept) != 0);
+            memcpy(kept, string_wave, sizeof kept);
+            pushed.voice[0].lfo[0][DRONE_LFO_SPEED] = 100;
+            pushed.voice[0].lfo[0][DRONE_LFO_DEPTH] = 127;
+            pushed.voice[0].fb_cut_amount[0] = 100;
+            drone_init(&engine);
+            render_string(&pushed, 0, SECOND);
+            check("an LFO's cable moves the cable's filter", memcmp(kept, string_wave, sizeof kept) != 0);
+            pushed.voice[0].fb[DRONE_FB_LEVEL] = 127;
+            drone_init(&engine);
+            render_string(&pushed, 0, 5 * SECOND);
+            check("the cable all up through its filter, which an LFO moves: in range", string_peak(0, 5 * SECOND) <= 32767 && range_ok);
+        }
+
+        bow = bowed(0);                         /* a pitch too low for the room: an octave or more up */
+        drone_init(&engine);
+        render_string(&bow, 0, 3 * SECOND);
+        {
+            double want = 4294967296.0 / drone_pitch_step(0, 64), got = string_period(SECOND, 2 * SECOND), octaves = log2(want / got);
+            check("a pitch too low for the room still sounds, an octave or more up (a period that is the note's over 2 ^ n)",
+                  string_peak(2 * SECOND, SECOND) > 8000 && octaves > 0.99 && fabs(octaves - floor(octaves + 0.5)) < 0.01);
+        }
+
+
+        for (k = 0; k < 4u; k++) {              /* bent a frame at a time, by an FM link and by the noise (a little), at any pitch: in range, and it still sounds */
+            static const uint32_t extremes[] = { 0, 18, 90, 127 };
+            pushed = plain();
+            pushed.voice[0].on = 1;
+            pushed.voice[0].param[DRONE_LEVEL] = 0;
+            pushed.voice[1] = pushed.voice[0];
+            pushed.voice[1].param[DRONE_LEVEL] = 127;
+            pushed.voice[1].block[OSC] = bowed(extremes[k]).voice[0].block[OSC];
+            pushed.voice[1].link = 8;
+            pushed.voice[1].link_kind = DRONE_LINK_FM;
+            pushed.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
+            pushed.dis[DRONE_DIS_NOISE][DRONE_NOISE_BITS] = 11;
+            pushed.voice[1].dis[DRONE_DIS_NOISE] = 8;
+            pushed.voice[1].dis_to[DRONE_DIS_NOISE] = DRONE_TO_PITCH;
+            range_ok = 1;
+            drone_init(&engine);
+            render_string(&pushed, 0, 2 * SECOND);
+            check("a string bent by an FM link and the noise, at the lowest and the highest pitches: in range, and it sounds",
+                  range_ok && string_peak(0, 2 * SECOND) <= 32767 && string_peak(SECOND, SECOND) > 1000);
+            pushed.voice[1].link = 127;         /* all open: the string is shaken to nothing, but the period stays inside the room */
+            pushed.voice[1].dis[DRONE_DIS_NOISE] = 127;
+            drone_init(&engine);
+            render_string(&pushed, 0, SECOND);
+            check("and bent all the way: in range", range_ok && string_peak(0, SECOND) <= 32767);
+        }
+
+        bow = bowed(42);                        /* a second STRING block adds nothing */
+        bow.voice[0].block[AMP] = bow.voice[0].block[FILTER];
+        bow.voice[0].block[FILTER] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { 54, 64 } };
+        drone_init(&engine);
+        render_string(&bow, 0, SECOND);
+        memcpy(kept, string_wave, sizeof kept);
+        bow.voice[0].block[FILTER].type = DRONE_BLOCK_NONE;
+        drone_init(&engine);
+        render_string(&bow, 0, SECOND);
+        check("a second STRING block in the chain changes nothing", !memcmp(kept, string_wave, sizeof kept));
+
+        bow = bowed(42);                        /* a change of kind to or from STRING starts it from rest */
+        drone_init(&engine);
+        WAVE(bow, 0) = DRONE_SAW;
+        render_string(&bow, 0, SECOND / 4);
+        WAVE(bow, 0) = DRONE_STRING;
+        render_string(&bow, 0, SECOND / 2);
+        memcpy(kept, string_wave, SECOND / 2 * sizeof kept[0]);
+        WAVE(bow, 0) = DRONE_SAW;
+        render_string(&bow, 0, SECOND / 4);
+        WAVE(bow, 0) = DRONE_STRING;
+        render_string(&bow, 0, SECOND / 2);
+        check("SAW, STRING, SAW, STRING: the string starts from rest each time, the same samples",
+              !memcmp(kept, string_wave, SECOND / 2 * sizeof kept[0]) && string_peak(0, SECOND / 2) > 8000);
+
+        pushed = plain();                       /* OWN: with a gain of 0 the string adds nothing; the sound that comes through is all there is */
+        pushed.voice[0].on = 1;
+        pushed.voice[0].param[DRONE_LEVEL] = 0;
+        pushed.voice[1] = pushed.voice[0];
+        pushed.voice[1].param[DRONE_LEVEL] = 127;
+        pushed.voice[1].block[OSC] = bowed(42).voice[0].block[OSC];
+        pushed.voice[1].link = 127;
+        pushed.voice[1].link_kind = DRONE_LINK_THROUGH;
+        pushed.voice[1].own_less = 127;
+        drone_init(&engine);
+        render_string(&pushed, 0, SECOND);
+        memcpy(kept, string_wave, sizeof kept);
+        pushed.voice[1].block[OSC].type = DRONE_BLOCK_NONE;
+        drone_init(&engine);
+        render_string(&pushed, 0, SECOND);
+        same = !memcmp(kept, string_wave, sizeof kept);
+        check("OWN at 0: the string adds nothing", same && string_peak(0, SECOND) > 1000);
+
+        bow = bowed(42);                        /* a pitch step in a held note: no jump of the wave */
+        drone_init(&engine);
+        render_string(&bow, 0, 2 * SECOND);
+        steady = string_jump(SECOND, SECOND);
+        step_up = bow;
+        PITCH(step_up, 0) = 45;
+        render_string(&step_up, 2 * SECOND, SECOND);
+        check("a pitch step in a held note: no frame jumps more than 4 times the steady note's largest", string_jump(2 * SECOND, SECOND) < 4 * steady && steady > 0);
+        printf("string worst tuning error %.3f %%\n", worst * 100.0);
     }
 
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");

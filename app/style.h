@@ -7,6 +7,7 @@
  * and at its end, the band (the engine's drone_band): LOW the low cut, HIGH the high cut (its width is HIGH less
  * LOW), POSITION moves the two. At power-on it is open: LOW 0, HIGH at the top, POSITION in the middle.
  * The voice's level, pan and sends are the mixer's (mixer.h): a style leaves them at 0.
+ * (BOW is not as the others: its TONE is its reverb and its GRIT its feedback, as its player asked.)
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
  * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
  * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way), LINK,
@@ -18,7 +19,7 @@
 #include <stdint.h>
 #include "drone.h"
 
-enum { STYLE_FLOOR, STYLE_REED, STYLE_GLASS, STYLE_GROWL, STYLE_TIDE, STYLE_PULSE, STYLE_NSTYLE };
+enum { STYLE_FLOOR, STYLE_REED, STYLE_GLASS, STYLE_GROWL, STYLE_TIDE, STYLE_PULSE, STYLE_BOW, STYLE_NSTYLE };
 enum { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_LINK, PLAY_SPEED, PLAY_OWN, PLAY_LOW, PLAY_POS, PLAY_HIGH, PLAY_NKNOB };
 #define PLAY_KNOB_MIDDLE 64
 static const param_spec_t play_knob_spec[PLAY_NKNOB] = {
@@ -53,7 +54,7 @@ typedef struct {                        /* a knob to a value: at an end of the k
 } style_route_t;
 typedef struct {
     const char *name;
-    drone_voice_controls_t patch;       /* the first block is an oscillator; no FX block: the one reverb stays at the end of the chain */
+    drone_voice_controls_t patch;       /* the first block is an oscillator; an FX block (BOW only) takes the one reverb from the end of the chain */
     style_route_t route[STYLE_ROUTES];
 } style_t;
 _Static_assert(STYLE_ROUTES == DRONE_BANK_ROUTES && STYLE_TO_FB == DRONE_SLOTS, "each route of a style is a route of the bank's cables");
@@ -113,6 +114,19 @@ static const style_t style_list[STYLE_NSTYLE] = {
         .lfo = { STYLE_LFO(96, DRONE_LFO_SQUARE, 64), STYLE_LFO(60, DRONE_LFO_SAW, 64) },
         .param = STYLE_FADE,
     }, { { PLAY_TONE, 1, DRONE_VCF_CUTOFF, 40 }, { PLAY_GRIT, 1, DRONE_VCF_RESONANCE, 60 } } },
+    /* a bowed string (the engine's physical model), a filter, the reverb; the out goes back into the string through
+     * a band-pass that an LFO moves, so SPEED is that filter's. TONE: the reverb, none to all; GRIT: the feedback,
+     * none to twice what came (the loop sings) */
+    [STYLE_BOW] = { "BOW", {
+        .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_STRING, { 42, 64 } ),
+                   STYLE_BLOCK(DRONE_BLOCK_VCF, DRONE_MS20, { 96, 20 } ),
+                   STYLE_BLOCK(DRONE_BLOCK_VCA, 0, { 127 } ),
+                   STYLE_BLOCK(DRONE_BLOCK_FX, 0, { 64, 80, 64 } ) },
+        .lfo = { STYLE_LFO(60, DRONE_LFO_SINE, 64) },
+        .fb = { [DRONE_FB_FROM] = 3, [DRONE_FB_TO] = 0, [DRONE_FB_LEVEL] = 64, [DRONE_FB_TIME] = 16 },
+        .fb_cut = 64, .fb_cut_amount = { 70 },
+        .param = STYLE_FADE,
+    }, { { PLAY_TONE, 3, DRONE_FX_MIX, 64 }, { PLAY_GRIT, STYLE_TO_FB, 0, 64 } } },
 };
 
 static int32_t style_kept(int32_t value, int32_t top)

@@ -247,7 +247,7 @@ static void view_speed_text(char *to, uint32_t speed)
     view_put_number(to, tenths % 10u);
 }
 
-static const char *const view_wave_name[DRONE_NWAVE] = { [DRONE_SAW] = "SAW", [DRONE_SQUARE] = "SQUARE", [DRONE_TRIANGLE] = "TRIANGLE" };
+static const char *const view_wave_name[DRONE_NWAVE] = { [DRONE_SAW] = "SAW", [DRONE_SQUARE] = "SQUARE", [DRONE_TRIANGLE] = "TRIANGLE", [DRONE_STRING] = "STRING" };
 static const char *const view_lfo_wave_name[DRONE_LFO_NWAVE] = {
     [DRONE_LFO_SINE] = "SINE", [DRONE_LFO_TRIANGLE] = "TRIANGLE", [DRONE_LFO_SAW] = "SAW", [DRONE_LFO_SQUARE] = "SQUARE",
 };
