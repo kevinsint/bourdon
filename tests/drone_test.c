@@ -3265,6 +3265,26 @@ int main(void)
         check("the high-pass all the way up: next to nothing left", part_at(SECOND, saw_f) < first / 1000 && part_at(SECOND, 10 * saw_f) < tenth / 50
               && peak_in(mono, SECOND / 2, SECOND / 2) < 100 * 256);
 
+        dj = plain();                           /* a new place while it runs: the cut goes there softly, and gets there */
+        dj.voice[0].on = 1;
+        dj.voice[0].param[DRONE_LEVEL] = 16;
+        dj.dj_cut[DRONE_DJ_LOW] = 20 * 256;     /* the high cut 20 steps below the top */
+        drone_init(&engine);
+        render(&dj, DRONE_BLOCK_FRAMES);
+        x = engine.dj.was[1];
+        dj.dj_cut[DRONE_DJ_LOW] = 84 * 256;     /* 64 steps down at once: several of the knob's clicks */
+        render(&dj, DRONE_BLOCK_FRAMES);        /* 5.8 ms */
+        low = (double)(x - engine.dj.was[1]) / (64.0 * 256.0);
+        render(&dj, 8 * DRONE_BLOCK_FRAMES);    /* 52 ms */
+        peaked = (double)(x - engine.dj.was[1]) / (64.0 * 256.0);
+        render(&dj, SECOND / 2);
+        check("from a start the cut is at its place at once; a new place: a tenth of the way after 6 ms, most of it after 50 ms, all of it in half a second",
+              x == (127 - 20) * 256 && low > 0.08 && low < 0.16 && peaked > 0.6 && peaked < 0.75 && engine.dj.was[1] == (127 - 84) * 256);
+        dj.dj_cut[DRONE_DJ_LOW] = 0;
+        render(&dj, SECOND);
+        memcpy(kept, mono, sizeof kept);
+        check("back to no cut: it gets all the way there, and the filter is not there again", engine.dj.was[1] == 127 * 256 && !engine.dj.on[1]);
+
         dj = plain();                           /* all loud, the two resonances and the compressor's gain at the top */
         dj.voice[0].on = 1;
         dj.dj_res[DRONE_DJ_LOW] = dj.dj_res[DRONE_DJ_HIGH] = 127;

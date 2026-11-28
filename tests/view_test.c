@@ -3,6 +3,7 @@
 /* The screen on this computer: what it writes for each value, that it draws only what changed, that nothing goes
  * outside the 240 by 240 pixels, that the pictures follow the controls, and the three voices' boxes.
  *   build/host/view_test [directory]     with a directory: also writes the screens there as .ppm pictures, to look at */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1541,6 +1542,157 @@ int main(int argc, char **argv)
     check("at the bottom: tenths", same(text, "8.2 HZ"));
     view_dis_text(text, DRONE_DIS_NOISE, DRONE_NOISE_BITS, 11);
     check("the noise's BITS count from 1", same(text, "12"));
+    {   /* what a knob sets, in its unit: not its place (V0.39) */
+        static const struct { uint8_t dis, param, value; const char *text; } dis_line[] = {
+            { DRONE_DIS_NOISE, DRONE_NOISE_DUST, 0, "0%" }, { DRONE_DIS_NOISE, DRONE_NOISE_DUST, 64, "50%" }, { DRONE_DIS_NOISE, DRONE_NOISE_DUST, 127, "99%" },
+            { DRONE_DIS_CHOP, DRONE_CHOP_SKIP, 0, "0%" }, { DRONE_DIS_CHOP, DRONE_CHOP_SKIP, 32, "25%" }, { DRONE_DIS_CHOP, DRONE_CHOP_SKIP, 127, "99%" },
+            { DRONE_DIS_RING, DRONE_RING_FOLD, 0, "X1.0" }, { DRONE_DIS_RING, DRONE_RING_FOLD, 43, "X2.0" }, { DRONE_DIS_RING, DRONE_RING_FOLD, 127, "X4.0" },
+            { DRONE_DIS_RING, DRONE_RING_DRIFT, 0, "0 ST" }, { DRONE_DIS_RING, DRONE_RING_DRIFT, 64, "6 ST" }, { DRONE_DIS_RING, DRONE_RING_DRIFT, 127, "12 ST" },
+        };
+        uint32_t k, p, ok = 1;
+        view_model_t tone = plain();
+        for (k = 0; k < sizeof dis_line / sizeof dis_line[0]; k++) {
+            view_dis_text(text, dis_line[k].dis, dis_line[k].param, dis_line[k].value);
+            if (!same(text, dis_line[k].text))
+                printf("  got \"%s\" for dis %u param %u value %u, want \"%s\"\n", text, dis_line[k].dis, dis_line[k].param, dis_line[k].value, dis_line[k].text);
+            ok &= same(text, dis_line[k].text);
+        }
+        check("the disruptors' DUST and SKIP in percent, FOLD as a factor, DRIFT in semitones each way", ok);
+        ok = 1;
+        for (k = 0; k < 128; k++) {             /* the ring's FOLD makes the sine (128 + 3 FOLD) / 128 times higher */
+            view_dis_text(text, DRONE_DIS_RING, DRONE_RING_FOLD, k);
+            ok &= fabs(atof(text + 1) - (128.0 + 3.0 * k) / 128.0) <= 0.051;
+            view_dis_text(text, DRONE_DIS_RING, DRONE_RING_DRIFT, k);
+            ok &= abs(atoi(text) - (int)floor(k * 12.0 / 127.0 + 0.5)) == 0;
+        }
+        check("FOLD and DRIFT at every place: within a tenth of what the engine does", ok);
+        /* the mixer's sends: the gain the engine gives them is the place / 128 (a linear glide), in dB below the top */
+        ok = 1;
+        for (k = 1; k < 128; k++) {
+            view_gain_text(text, k);
+            p = (uint32_t)abs((int)(strtol(text, 0, 10) + floor(20.0 * log10(127.0 / k) + 0.5)));
+            if (p > 1u)
+                printf("  gain %u: \"%s\"\n", k, text);
+            ok &= p <= 1u && font_text_width(text, 2) <= 56u;
+        }
+        check("a linear gain in dB below its top, at every place, within 1 dB", ok);
+        view_gain_text(text, 127);
+        check("the gain at its top: 0", same(text, "0"));
+        view_gain_text(text, 64);
+        check("half of it: -6", same(text, "-6"));
+        view_gain_text(text, 0);
+        check("none: OFF", same(text, "OFF"));
+        view_percent_text(text, 127, 127);
+        check("all of it: 100%", same(text, "100%"));
+        view_percent_text(text, 64, 127);
+        check("the middle knob: 50%", same(text, "50%"));
+        m = plain();
+        m.page = PANEL_MIXER;
+        m.selected = 0;
+        m.channel = 1;
+        m.mixer[0][MIXER_SEND_DELAY] = 127;
+        m.mixer[0][MIXER_SEND_REVERB] = 32;
+        m.mixer[0][MIXER_LEVEL] = 96;
+        view_mixer_text(text, &m, 0, MIXER_SEND_DELAY);
+        check("SEND 1 at the top: 0", same(text, "0"));
+        view_mixer_text(text, &m, 0, MIXER_SEND_REVERB);
+        check("SEND 2 at its start: 12 dB down", same(text, "-12"));
+        m.mixer[0][MIXER_SEND_REVERB] = 0;
+        view_mixer_text(text, &m, 0, MIXER_SEND_REVERB);
+        check("a send at nothing: OFF", same(text, "OFF") && font_text_width(text, 2) <= 56u);
+        view_mixer_text(text, &m, 0, MIXER_LEVEL);
+        check("the mixer's LEVEL is as it was: -12", same(text, "-12"));
+        /* the end of the chain: each line at its longest fits the 104 pixels */
+        m = plain();
+        for (k = 0; k < 2; k++) {               /* the lowest places, then the highest */
+            uint32_t v = k ? 127u : 0u;
+            char lines[4][16];
+            for (p = 0; p < DRONE_DELAY_NPARAM; p++)
+                m.delay[p] = (uint8_t)(p == DRONE_DELAY_TIME ? 255u : v);
+            for (p = 0; p < DRONE_REVERB_NPARAM; p++)
+                m.reverb[p] = (uint8_t)v;
+            view_eoc_texts(lines, &m, VIEW_EOC_DELAY);
+            ok = font_text_width(lines[0], 2) <= 104u && font_text_width(lines[1], 2) <= 104u && font_text_width(lines[2], 2) <= 104u
+                 && font_text_width(lines[3], 2) <= 104u;
+            check("the delay's four lines fit their cell", ok);
+            if (k)
+                check("the delay at the top: the repeats a little over all, the tone open, the level 0", same(lines[1], "RPT 102%") && same(lines[2], "LP OPEN")
+                      && same(lines[3], "LVL 0"));
+            else
+                check("the delay at the bottom: no repeats, the tone's lowest cut, no level", same(lines[1], "RPT 0%") && same(lines[2], "LP 938") && same(lines[3], "LVL OFF"));
+            view_eoc_texts(lines, &m, VIEW_EOC_REVERB);
+            ok = font_text_width(lines[1], 2) <= 104u && font_text_width(lines[2], 2) <= 104u && font_text_width(lines[3], 2) <= 104u;
+            check("the reverb's lines fit their cell", ok);
+            if (k)
+                check("the reverb at the top: the tone open, the return 0", same(lines[2], "LP OPEN") && same(lines[3], "RET 0"));
+            else
+                check("the reverb at the bottom: the lowest cut, no return", same(lines[2], "LP 938") && same(lines[3], "RET OFF"));
+        }
+        for (k = 0; k < 127; k++) {             /* the one-pole low-pass of drone_delay and drone_reverb: a of 256 a frame at 44118 Hz */
+            double a = (32.0 + floor(k * 224.0 / 127.0)) / 256.0;
+            if (fabs((double)view_tone_hz[k] - -log(1.0 - a) * 44118.0 / (2.0 * 3.14159265358979))> 0.51) {
+                printf("FAIL: the tone table at %u\n", k);
+                failed = 1;
+            }
+        }
+        view_tone_text(text, 127);
+        check("the tone filter all open: OPEN", same(text, "OPEN"));
+        view_tone_text(text, 100);
+        check("a tone's cut in hertz, as the band's: 11K", same(text, "11K") && font_text_width("LP 34K", 2) <= 104u);
+        /* the play page: TONE and GRIT move more than one thing, so they are percents; LINK is a different thing in each kind of link, a percent too */
+        tone.knob[PLAY_TONE] = 64;
+        tone.knob[PLAY_GRIT] = 127;
+        tone.knob[PLAY_LINK] = 0;
+        tone.knob[PLAY_SPEED] = 64;
+        tone.knob[PLAY_OWN] = 127;
+        view_play_value_text(text, &tone, PLAY_TONE);
+        check("TONE in the middle: 50%", same(text, "TONE 50%"));
+        view_play_value_text(text, &tone, PLAY_GRIT);
+        check("GRIT at the top: 100%", same(text, "GRIT 100%"));
+        view_play_value_text(text, &tone, PLAY_LINK);
+        check("LINK shut: 0%", same(text, "LINK 0%"));
+        view_play_value_text(text, &tone, PLAY_SPEED);
+        check("SPEED in the middle: the style's own speed, X1.0", same(text, "SPEED X1.0"));
+        view_play_value_text(text, &tone, PLAY_OWN);
+        check("OWN at the top: all of it, 0", same(text, "OWN 0"));
+        tone.knob[PLAY_OWN] = 96;
+        view_play_value_text(text, &tone, PLAY_OWN);
+        check("OWN as the mixer's level: -2", same(text, "OWN -2"));
+        tone.knob[PLAY_OWN] = 0;
+        view_play_value_text(text, &tone, PLAY_OWN);
+        check("OWN at nothing: only the other voice's sound, OFF", same(text, "OWN OFF"));
+        ok = 1;
+        for (k = 0; k < 128; k++) {             /* each LFO's speed moves (SPEED - 64) * 24 / 64 steps, 12 steps an octave (style_patch) */
+            double factor = pow(2.0, (double)(((int)k - 64) * 24 / 64) / 12.0);
+            view_speed_text(text, k);
+            if (fabs(atof(text + 1) - factor) > 0.051 || text[0] != 'X')
+                ok = 0;
+            ok &= font_text_width("SPEED ", 2) + font_text_width(text, 2) <= 120u;
+        }
+        check("SPEED at every place: the factor of the style's LFO speed, within a tenth", ok);
+        view_speed_text(text, 0);
+        check("SPEED all down: four times slower, X0.3", same(text, "X0.3"));
+        view_speed_text(text, 127);
+        check("SPEED all up: X3.8", same(text, "X3.8"));
+        for (k = 0; k < 2; k++) {
+            tone.knob[PLAY_SPEED] = (uint8_t)(k ? 127 : 0);
+            tone.knob[PLAY_GRIT] = (uint8_t)(k ? 127 : 0);
+            view_play_value_text(text, &tone, PLAY_SPEED);
+            ok = font_text_width(text, 2) <= 120u;
+            view_play_value_text(text, &tone, PLAY_GRIT);
+            ok &= font_text_width(text, 2) <= 120u;
+            check("the play page's longest lines fit its 120 pixels", ok);
+        }
+        m = plain();
+        m.page = PANEL_NOISE;
+        m.selected = 2;
+        m.dis_send[DRONE_DIS_NOISE][2] = 127;
+        view_dis_line_text(text, &m, DRONE_DIS_NOISE, DRONE_DIS_NPARAM, "TO OP3");
+        check("a voice's amount of a disruptor: a percent, and its longest line fits", same(text, "TO OP3 100%") && font_text_width(text, 2) <= 136u);
+        m.dis[DRONE_DIS_RING][DRONE_RING_DRIFT] = 127;
+        view_dis_line_text(text, &m, DRONE_DIS_RING, DRONE_RING_DRIFT, "TO OP3");
+        check("DRIFT's line fits too", same(text, "DRIFT 12 ST") && font_text_width(text, 2) <= 136u);
+    }
     m = plain();
     m.page = PANEL_CHOP;
     m.selected = 1;
@@ -1915,7 +2067,7 @@ int main(int argc, char **argv)
                                                                "SINE", "HUMP", "EXP", "SOFT EXP", "LOG", "SOFT LOG", "RANDOM", "SOFT RANDOM" };
         static const struct { uint8_t param, value, sync; const char *text; } line[] = {
             { DRONE_BANK_OFFSET, 120, 0, "OFFSET +20%" }, { DRONE_BANK_OFFSET, 100, 0, "OFFSET 0%" }, { DRONE_BANK_OFFSET, 70, 0, "OFFSET -30%" },
-            { DRONE_BANK_OFFSET, 255, 0, "OFFSET +100%" }, { DRONE_BANK_PROB, 60, 0, "PROB 60%" }, { DRONE_BANK_SLEW, 40, 0, "SLEW 40" },
+            { DRONE_BANK_OFFSET, 255, 0, "OFFSET +100%" }, { DRONE_BANK_PROB, 60, 0, "PROB 60%" }, { DRONE_BANK_SLEW, 40, 0, "SLEW 31%" }, { DRONE_BANK_SLEW, 127, 0, "SLEW 100%" }, { DRONE_BANK_SLEW, 0, 0, "SLEW 0%" },
             { DRONE_BANK_STEPS, 0, 0, "STEPS OFF" }, { DRONE_BANK_STEPS, 8, 0, "STEPS 8" }, { DRONE_BANK_TRIGS, 3, 0, "TRIGS 3" },
             { DRONE_BANK_TRIGS, 0, 0, "TRIGS 1" }, { DRONE_BANK_PAD, 1, 0, "PAD 1" }, { DRONE_BANK_RAND, 2, 0, "RAND 2" },
             { DRONE_BANK_SHIFT, 5, 0, "SHIFT 5" }, { DRONE_BANK_LOOP, 0, 1, "LOOP OFF" }, { DRONE_BANK_LOOP, 4, 1, "LOOP 4 BEATS" },

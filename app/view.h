@@ -197,6 +197,55 @@ static const uint16_t view_decay_ms[128] = {
     9748, 10108, 10482, 10869, 11270, 11686, 12118, 12565, 13029, 13510, 14009, 14526, 15063, 15619, 16196, 16794,
     17414, 18057, 18724, 19415, 20132, 20876, 21647, 22446, 23275, 24134, 25025, 25950, 26908, 27901, 28932, 30000,
 };
+static void view_percent_text(char *to, uint32_t value, uint32_t of)    /* "50%": `value` of `of`, to the nearest */
+{
+    view_put(view_put_number(to, (value * 100u + of / 2u) / of), "%");
+}
+/* a linear gain in dB below its top (127), "0", "-12", "OFF" with none: the engine's gain is the place / 128, not a
+ * fader's log curve. 6.02 dB is 4096 of the log: 6165 / 2^10 */
+static void view_gain_text(char *to, uint32_t value)
+{
+    uint32_t down;
+    value = value > 127u ? 127u : value;
+    if (!value) {
+        view_put(to, "OFF");
+        return;
+    }
+    down = (uint32_t)(((drone_log_q12(127u << 12) - drone_log_q12(value << 12)) * 6165 + (1 << 21)) >> 22);
+    view_put_number(view_put(to, down ? "-" : ""), down);
+}
+/* the cut of the delay's and the reverb's tone filter, a one-pole low-pass: a = (32 + TONE * 224 / 127) / 256 of the
+ * way to its input each frame, at 44118 Hz: -ln(1 - a) * 44118 / 2 pi. At the top a is 1: all of it is open (0) */
+static const uint16_t view_tone_hz[128] = {
+    938, 969, 1032, 1096, 1161, 1193, 1258, 1324, 1391, 1424, 1492, 1560, 1629, 1663, 1733, 1804,
+    1875, 1911, 1984, 2057, 2131, 2205, 2243, 2319, 2396, 2473, 2512, 2591, 2671, 2752, 2792, 2874,
+    2958, 3042, 3084, 3170, 3256, 3344, 3433, 3478, 3569, 3660, 3753, 3800, 3895, 3991, 4089, 4138,
+    4238, 4339, 4441, 4493, 4598, 4704, 4812, 4922, 4978, 5090, 5204, 5320, 5379, 5498, 5619, 5742,
+    5805, 5931, 6060, 6191, 6258, 6393, 6530, 6671, 6742, 6887, 7035, 7186, 7340, 7419, 7578, 7741,
+    7909, 7994, 8167, 8345, 8527, 8620, 8810, 9005, 9206, 9308, 9518, 9734, 9957, 10187, 10305, 10547,
+    10798, 11058, 11192, 11467, 11754, 12053, 12207, 12526, 12861, 13212, 13394, 13774, 14175, 14601, 15054, 15292,
+    15794, 16334, 16920, 17232, 17901, 18641, 19468, 19921, 20926, 22099, 23508, 24335, 26355, 29202, 34069, 0,
+};
+static void view_tone_text(char *to, uint32_t tone)
+{
+    tone = tone > 127u ? 127u : tone;
+    if (tone == 127u)
+        view_put(to, "OPEN");
+    else
+        view_hz_text(to, view_tone_hz[tone]);
+}
+/* "X1.0": how much faster the style's LFOs go. style_patch adds (SPEED - 64) * 24 / 64 steps to each one's speed, 12
+ * steps to an octave; it is the same for every style and every LFO */
+static void view_speed_text(char *to, uint32_t speed)
+{
+    static const uint16_t part_q10[12] = { 1024, 1085, 1149, 1218, 1290, 1367, 1448, 1534, 1625, 1722, 1825, 1933 };   /* 2^(n / 12) */
+    uint32_t steps = (uint32_t)(((int32_t)(speed > 127u ? 127u : speed) - PLAY_KNOB_MIDDLE) * PLAY_SPEED_REACH / PLAY_KNOB_MIDDLE + PLAY_SPEED_REACH);
+    uint32_t tenths = ((((uint32_t)part_q10[steps % 12u] << (steps / 12u)) >> 2) * 10u + 512u) >> 10;      /* 24 steps down is a quarter */
+    *to++ = 'X';
+    to = view_put_number(to, tenths / 10u);
+    *to++ = '.';
+    view_put_number(to, tenths % 10u);
+}
 
 static const char *const view_wave_name[DRONE_NWAVE] = { [DRONE_SAW] = "SAW", [DRONE_SQUARE] = "SQUARE", [DRONE_TRIANGLE] = "TRIANGLE" };
 static const char *const view_lfo_wave_name[DRONE_LFO_NWAVE] = {
@@ -975,6 +1024,33 @@ static void view_eoc_name_draw(const view_model_t *m, uint32_t cell, uint32_t at
     FONT_RECT(x, y - 1u, VIEW_CELL_W, 9, !lit ? VIEW_BLACK : cell == VIEW_EOC_MIX ? VIEW_AMBER : VIEW_RED);
     font_draw_text(x + (VIEW_CELL_W - font_text_width(text, 1)) / 2u, y, 1, text, lit ? VIEW_BLACK : cell == at ? VIEW_AMBER : VIEW_GREY);
 }
+/* an effect's four lines: what each knob sets, in its unit. `text` has 16 characters a line; the cell has room for 8,
+ * so the TONE is "LP", the low-pass it sets, as the DJ filter's: "LP OPEN" */
+static void view_eoc_texts(char (*text)[16], const view_model_t *m, uint32_t at)
+{
+    uint32_t n;
+    if (at == VIEW_EOC_DELAY) {
+        view_put(view_put_number(text[DRONE_DELAY_TIME], view_delay_ms(m->delay[DRONE_DELAY_TIME])), " MS");
+        view_percent_text(view_put(text[DRONE_DELAY_REPEATS], "RPT "), (m->delay[DRONE_DELAY_REPEATS] & 127u) * 33u / 32u, 128u);   /* + 1/32, as the engine */
+        view_tone_text(view_put(text[DRONE_DELAY_TONE], "LP "), m->delay[DRONE_DELAY_TONE] & 127u);
+        view_gain_text(view_put(text[DRONE_DELAY_LEVEL], "LVL "), m->delay[DRONE_DELAY_LEVEL] & 127u);
+    } else if (at == VIEW_EOC_REVERB) {         /* the selected voice's send, then the reverb's own */
+        text[0][0] = 0;                         /* KNOB1 has none here: a voice's send is the mixer's */
+        view_time_text(text[1u + DRONE_REVERB_DECAY], view_decay_ms[m->reverb[DRONE_REVERB_DECAY] & 127u]);
+        view_tone_text(view_put(text[1u + DRONE_REVERB_TONE], "LP "), m->reverb[DRONE_REVERB_TONE] & 127u);
+        view_gain_text(view_put(text[1u + DRONE_REVERB_RETURN], "RET "), m->reverb[DRONE_REVERB_RETURN] & 127u);
+    } else if (at == VIEW_EOC_FILTER) {
+        for (n = 0; n < DRONE_DJ_NKNOB; n++)
+            view_dj_text(text[n], m->dj, n);
+        text[3][0] = 0;                         /* KNOB4 has none here */
+    } else {
+        uint32_t below = view_threshold_db(m->comp[DRONE_COMP_THRESHOLD]);
+        view_put_number(view_put(text[DRONE_COMP_THRESHOLD], below ? "THR -" : "THR "), below);
+        view_ratio_text(text[DRONE_COMP_RATIO], m->comp[DRONE_COMP_RATIO]);
+        view_time_text(text[DRONE_COMP_RELEASE], drone_release_ms[m->comp[DRONE_COMP_RELEASE] & 127u]);
+        view_put_number(view_put(text[DRONE_COMP_GAIN], "GAIN "), (m->comp[DRONE_COMP_GAIN] & 127u) * 24u / 127u);
+    }
+}
 static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, int page_new)
 {
     uint32_t cell, at = m->page == PANEL_MIXER ? VIEW_EOC_MIX : VIEW_EOC_DELAY + m->page - PANEL_DELAY, row, in_patch = m->reverb_holder < DRONE_VOICES;
@@ -1026,27 +1102,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
     view_canvas_start(112, 62, 1, VIEW_INK_DIM);
     view_eoc_picture(m, at, 8, 8, 96, 46, at == VIEW_EOC_REVERB && in_patch ? VIEW_INK_DIM : VIEW_INK_WHITE, 1);
     view_canvas_send(8, VIEW_PLACE_Y + 30u);
-    if (at == VIEW_EOC_DELAY) {
-        view_put(view_put_number(text[DRONE_DELAY_TIME], view_delay_ms(m->delay[DRONE_DELAY_TIME])), " MS");
-        view_put_number(view_put(text[DRONE_DELAY_REPEATS], "RPT "), m->delay[DRONE_DELAY_REPEATS] & 127u);
-        view_put_number(view_put(text[DRONE_DELAY_TONE], "TONE "), m->delay[DRONE_DELAY_TONE] & 127u);
-        view_put_number(view_put(text[DRONE_DELAY_LEVEL], "LVL "), m->delay[DRONE_DELAY_LEVEL] & 127u);
-    } else if (at == VIEW_EOC_REVERB) {         /* the selected voice's send, then the reverb's own */
-        text[0][0] = 0;                         /* KNOB1 has none here: a voice's send is the mixer's */
-        view_time_text(text[1u + DRONE_REVERB_DECAY], view_decay_ms[m->reverb[DRONE_REVERB_DECAY] & 127u]);
-        view_put_number(view_put(text[1u + DRONE_REVERB_TONE], "TONE "), m->reverb[DRONE_REVERB_TONE] & 127u);
-        view_put_number(view_put(text[1u + DRONE_REVERB_RETURN], "RET "), m->reverb[DRONE_REVERB_RETURN] & 127u);
-    } else if (at == VIEW_EOC_FILTER) {
-        for (row = 0; row < DRONE_DJ_NKNOB; row++)
-            view_dj_text(text[row], m->dj, row);
-        text[3][0] = 0;                         /* KNOB4 has none here */
-    } else {
-        uint32_t below = view_threshold_db(m->comp[DRONE_COMP_THRESHOLD]);
-        view_put_number(view_put(text[DRONE_COMP_THRESHOLD], below ? "THR -" : "THR "), below);
-        view_ratio_text(text[DRONE_COMP_RATIO], m->comp[DRONE_COMP_RATIO]);
-        view_time_text(text[DRONE_COMP_RELEASE], drone_release_ms[m->comp[DRONE_COMP_RELEASE] & 127u]);
-        view_put_number(view_put(text[DRONE_COMP_GAIN], "GAIN "), (m->comp[DRONE_COMP_GAIN] & 127u) * 24u / 127u);
-    }
+    view_eoc_texts(text, m, at);
     for (row = 0; row < 4u; row++)
         view_text(128, VIEW_PLACE_Y + 32u + row * 18u, 104, 2, text[row],
                   at == VIEW_EOC_REVERB && in_patch && row ? VIEW_DIM : row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_GREY, 0);
@@ -1504,6 +1560,9 @@ static void view_bank_param_text(char *to, const view_model_t *m, uint32_t param
         if (value != DRONE_BANK_OFFSET_ZERO)
             *to++ = value < DRONE_BANK_OFFSET_ZERO ? '-' : '+';
         view_put(view_put_number(to, value < DRONE_BANK_OFFSET_ZERO ? DRONE_BANK_OFFSET_ZERO - value : value - DRONE_BANK_OFFSET_ZERO), "%");
+        break;
+    case DRONE_BANK_SLEW:                       /* a full swing takes SLEW / 127 of a cycle (drone_bank_slew_limit) */
+        view_percent_text(to, value, 127u);
         break;
     case DRONE_BANK_PHASE:                      /* in degrees: PHASE / 128 of a cycle */
         view_put_number(to, value * 45u / 16u);
@@ -2090,7 +2149,7 @@ static void view_amount_line_text(char *to, const view_model_t *m)
     if (banked >= 0)
         view_amount_text(to, view_banked_name[banked], drone_limited(m->bank_amount[banked][view_bank_lfo(m)], DRONE_AMOUNT_TOP));
 }
-/* the value line: the name and the value of the knob turned last, "TONE 64"; the FREQ in hertz, "FREQ 92.5"; the
+/* the value line: the name and the value of the knob turned last, "TONE 50%", "SPEED X1.5", "OWN -6"; the FREQ in hertz, "FREQ 92.5"; the
  * GAIN as the mixer has the level, in dB, "GAIN -12"; the STYLE that ALGORITHM is on, its name alone, "GROWL": the
  * line has no room for the two. The STYLE has no dial: this line alone shows where ALGORITHM is and, with the LFO
  * key held, an LFO's amount onto it; the top line has the style the voice sounds in now */
@@ -2133,8 +2192,12 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_level_text(value, view_play_gain(m));
     } else if (touched == PLAY_LOW || touched == PLAY_POS || touched == PLAY_HIGH) {
         view_band_text(value, m, touched);
-    } else if (touched >= 0) {
-        view_put_number(value, m->knob[touched] & 127u);
+    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || touched == PLAY_LINK) {
+        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob */
+    } else if (touched == PLAY_SPEED) {
+        view_speed_text(value, m->knob[PLAY_SPEED]);
+    } else if (touched == PLAY_OWN) {
+        view_gain_text(value, m->knob[PLAY_OWN]);   /* of 128, as the engine's own_left: 127 is all of it */
     } else {
         *to = 0;
     }
@@ -2342,6 +2405,16 @@ static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes, an
     }
 }
 
+static void view_mixer_text(char *to, const view_model_t *m, uint32_t voice, uint32_t value)
+{
+    uint32_t at = m->mixer[voice][value];
+    if (value == MIXER_PAN)
+        view_pan_text(to, at > mixer_spec[MIXER_PAN].top ? mixer_spec[MIXER_PAN].top : at);
+    else if (value == MIXER_LEVEL)
+        view_level_text(to, at & 127u);
+    else
+        view_gain_text(to, at & 127u);          /* a send is a linear gain, not the fader's curve */
+}
 static void view_mixer(const view_model_t *m, const view_model_t *shown, int all)
 {
     static const char *const value_name[MIXER_NVALUE] = { "LEVEL", "PAN", "SEND 1", "SEND 2" };
@@ -2359,12 +2432,8 @@ static void view_mixer(const view_model_t *m, const view_model_t *shown, int all
         uint32_t voice, value, x = 8u + n * 58u;
         int held = panel_mixer_value(channel, PANEL_ENC_VALUES + n, &voice, &value);
         name[2] = (char)('1' + n);
-        if (held && value == MIXER_PAN)
-            view_pan_text(text, m->mixer[voice][value] > mixer_spec[MIXER_PAN].top ? mixer_spec[MIXER_PAN].top : m->mixer[voice][value]);
-        else if (held && value == MIXER_LEVEL)
-            view_level_text(text, m->mixer[voice][value] & 127u);
-        else if (held)
-            view_put_number(text, m->mixer[voice][value] & 127u);
+        if (held)
+            view_mixer_text(text, m, voice, value);
         view_text(x, VIEW_MIXER_ROW_Y, 56, 1, !held ? "" : channel ? value_name[value] : name, VIEW_GREY, 0);
         view_text(x, VIEW_MIXER_ROW_Y + 11u, 56, 2, text, VIEW_WHITE, 0);
     }
@@ -2398,7 +2467,16 @@ static void view_noise_rate_text(char *to, uint32_t rate)       /* new values a 
     view_hz10_text(to, step >> 22 ? (((step >> 16) * 44118u + 32768u) >> 16) * 10u : (((step * 1000u) >> 16) * 441u + 32768u) >> 16);
 }
 /* a disruptor's value as the screen says it: a rate or a frequency in hertz, the noise's bits, the pulse's width in
- * percent of its cycle, the others as they are. 9735 of a phase step is a tenth of a hertz */
+ * percent of its cycle, the DUST and the SKIP in percent of the values and the pulses left out (of 128, as the
+ * engine takes them), the FOLD as how many times higher the sine goes (128 + 3 FOLD of 128), the DRIFT in semitones
+ * each way (DRONE_RING_REACH at the top). 9735 of a phase step is a tenth of a hertz */
+static void view_dis_fold_text(char *to, uint32_t fold)         /* "X2.0" */
+{
+    uint32_t tenths = ((128u + (fold & 127u) * 3u) * 10u + 64u) / 128u;
+    to = view_put_number(view_put(to, "X"), tenths / 10u);
+    *to++ = '.';
+    view_put_number(to, tenths % 10u);
+}
 static void view_dis_text(char *to, uint32_t dis, uint32_t param, uint32_t value)
 {
     const param_spec_t *spec = &drone_dis_spec[dis % DRONE_DISRUPTORS][param % DRONE_DIS_NPARAM];
@@ -2411,8 +2489,24 @@ static void view_dis_text(char *to, uint32_t dis, uint32_t param, uint32_t value
         view_hz10_text(to, (drone_step_q8((int32_t)value * 256) + 4867u) / 9735u);
     else if (dis == DRONE_DIS_CHOP && param == DRONE_CHOP_WIDTH)
         view_put(view_put_number(to, ((value + 1u) * 100u + 64u) / 128u), "%");
+    else if ((dis == DRONE_DIS_NOISE && param == DRONE_NOISE_DUST) || (dis == DRONE_DIS_CHOP && param == DRONE_CHOP_SKIP))
+        view_percent_text(to, value, 128u);
+    else if (dis == DRONE_DIS_RING && param == DRONE_RING_FOLD)
+        view_dis_fold_text(to, value);
+    else if (dis == DRONE_DIS_RING && param == DRONE_RING_DRIFT)
+        view_put(view_put_number(to, (value * DRONE_RING_REACH + 63u) / 127u), " ST");
     else
         view_put_number(to, dis == DRONE_DIS_NOISE && param == DRONE_NOISE_BITS ? value + 1u : value);
+}
+/* the voice's line below the dials: the name and the value of the knob turned last (a disruptor's own three, then
+ * the amount the selected voice takes), "DRIFT 12 ST", "TO OP1 100%" */
+static void view_dis_line_text(char *text, const view_model_t *m, uint32_t dis, uint32_t touched, const char *to_voice)
+{
+    *text = 0;
+    if (touched < DRONE_DIS_NPARAM)
+        view_dis_text(view_put(view_put(text, panel_dis_knob_name[dis][touched]), " "), dis, touched, m->dis[dis][touched]);
+    else if (touched == DRONE_DIS_NPARAM)       /* a gain for the noise, a depth for the others and for pitch and cutoff: a part of the whole */
+        view_percent_text(view_put(view_put(text, to_voice), " "), m->dis_send[dis][m->selected % DRONE_VOICES] & 127u, 127u);
 }
 
 static int view_dis_on(const view_model_t *m, uint32_t dis)     /* a voice that is on takes some: the disruptor runs */
@@ -2494,11 +2588,8 @@ static void view_dis(const view_model_t *m, const view_model_t *shown, int all, 
         font_draw_text(VIEW_DIAL_X(n) - font_text_width(knob, 1) / 2u, VIEW_DIAL_NAME_Y, 1, knob, n == touched ? VIEW_WHITE : VIEW_GREY);
     }
     if (values_new || sends_new || m->touched != shown->touched) {
-        char text[24] = "";
-        if (touched < DRONE_DIS_NPARAM)
-            view_dis_text(view_put(view_put(text, panel_dis_knob_name[dis][touched]), " "), dis, touched, value[touched]);
-        else if (touched == DRONE_DIS_NPARAM)
-            view_put_number(view_put(view_put(text, to_voice), " "), send[selected] & 127u);
+        char text[24];
+        view_dis_line_text(text, m, dis, touched, to_voice);
         view_text(8, VIEW_DIAL_VALUE_Y, 136, 2, text, VIEW_WHITE, 0);
     }
     if (all || m->selected != shown->selected || !view_same(to, shown->dis_to[dis], sizeof m->dis_to[dis]))

@@ -112,7 +112,7 @@ The full list of the controls is in [pannel-description.md](pannel-description.m
 | `OP1`, `OP2`, `OP3` keys | A press selects the voice, on every page. In the mixer it selects its channel too. The voices always run: a voice is silenced by its mute in the mixer. |
 | `SELECT` | Nothing on this page. With `LFO` held: the LFO. |
 | `ALGORITHM` | Layer 1: STYLE, the voice's style, one a click: FLOOR, REED, GLASS, GROWL, TIDE, PULSE. The line under the dials shows its name. An LFO can move it. Layer 2: the kind of the voice's link, FOLLOW, THROUGH or FM. Layer 3: nothing. |
-| `KNOB1` to `KNOB4` | Layer 1: TONE, SPEED, GRIT, LINK. SPEED is the speed of the style's own LFOs (not the twelve of the LFO page); an LFO of the LFO page can move it. Layer 2: `KNOB1` is FREQ, the voice's frequency; `KNOB2` is nothing; `KNOB3` is GAIN (the voice's level, the same as in the mixer) and, on a THROUGH voice, `KNOB4` is OWN. Layer 3: the band at the end of the voice: `KNOB1` LOW (the low cut), `KNOB2` POSITION (moves the two cuts together), `KNOB3` nothing, `KNOB4` HIGH (the high cut), 20 Hz to 20 kHz, 24 dB an octave each; the band's width is HIGH less LOW. At power-on the band is open. While you turn LOW, POSITION or HIGH, and for a second after, the screen shows the band's curve in place of the wave: in amber where the knobs put it, in grey as the LFOs move it now. An LFO can move each value that these four knobs hold, in the three layers. |
+| `KNOB1` to `KNOB4` | Layer 1: TONE, SPEED, GRIT, LINK. SPEED is the speed of the style's own LFOs (not the twelve of the LFO page), shown as a factor, X0.3 to X3.8; an LFO of the LFO page can move it. TONE, GRIT and LINK show 0 to 100 %. Layer 2: `KNOB1` is FREQ, the voice's frequency; `KNOB2` is nothing; `KNOB3` is GAIN (the voice's level, the same as in the mixer) and, on a THROUGH voice, `KNOB4` is OWN (in dB below all of it). Layer 3: the band at the end of the voice: `KNOB1` LOW (the low cut), `KNOB2` POSITION (moves the two cuts together), `KNOB3` nothing, `KNOB4` HIGH (the high cut), 20 Hz to 20 kHz, 24 dB an octave each; the band's width is HIGH less LOW. At power-on the band is open. While you turn LOW, POSITION or HIGH, and for a second after, the screen shows the band's curve in place of the wave: in amber where the knobs put it, in grey as the LFOs move it now. An LFO can move each value that these four knobs hold, in the three layers. |
 | FREQ | A very slow turn is the smallest step; a fast turn goes far, up to an octave for a quarter of a turn. With `OCT-` held: by notes. With `OCT+` held: by octaves. On a note, the screen shows the note's name. An LFO can move it. |
 | White keys 1 to 3 (the three leftmost) | The layer in hand: layer 1, 2 or 3. The three keys are lit; the one in hand blinks. On the screen, at the left of the knobs, a small square for each layer: the amber one is the layer in hand, layer 1 at the top. |
 | `OCT-` | Held: a knob snaps. Each click takes its value to the next of its bottom, its middle, its value at power-on and its top. |
@@ -135,11 +135,11 @@ values, `KNOB4` is how much of it the selected voice takes, and `ALGORITHM` is w
 its PITCH or its CUTOFF. A disruptor that no voice takes is OFF and uses no processor time.
 
 - NOISE: RATE (how often it takes a new value: from a hiss down to slow steps), BITS (12 down to 1) and DUST (values
-  left out: cracks). Into a voice's SOUND, it is added before the voice's filter.
+  left out: cracks, shown in percent). Into a voice's SOUND, it is added before the voice's filter.
 - CHOP: a pulse. RATE (one in four seconds up to a buzz), WIDTH (how long each pulse is open) and SKIP (pulses left
-  out at random). Into a voice's LEVEL, it cuts the voice between the pulses.
-- RING: a tone of its own. FREQ, FOLD (the sine bent over on itself: clean to harsh) and DRIFT (its frequency
-  wanders). Into a voice's LEVEL, it is a ring modulation: the voice's sound times the tone.
+  out at random, in percent). Into a voice's LEVEL, it cuts the voice between the pulses.
+- RING: a tone of its own. FREQ, FOLD (the sine bent over on itself: clean to harsh, shown as a factor, X1.0 to X4.0) and DRIFT (its frequency
+  wanders, shown in semitones each way, up to 12 ST). Into a voice's LEVEL, it is a ring modulation: the voice's sound times the tone.
 
 **The LFO bank.** Twelve LFOs for the whole instrument, and a clock. A short press of `LFO` opens their page. `SELECT`
 shows an LFO. An LFO is a shape, steps that play or not, and a loop. `ALGORITHM` is its shape, one of 14: GATE,
@@ -158,7 +158,7 @@ The white keys 1 to 4 (the four leftmost) choose the layer: what the four right 
   value the last played step ended on: the output does not jump.
 - LOOP: the LFO starts again after LOOP beats (a free LFO: after LOOP cycles), and its random heights and steps are
   the same each time round. NAP and WAKE: it sleeps for NAP loops after WAKE loops. L SHIFT moves where that starts.
-- Layer 4 (white key 4): the PHASE, the SLEW (how soft its moves are), PAD (empty steps at the pattern's end) and
+- Layer 4 (white key 4): the PHASE, the SLEW (how soft its moves are, shown as the part of a cycle a full swing takes), PAD (empty steps at the pattern's end) and
   RAND (random trigs in the empty steps). `ALGORITHM` is the RANGE there. An LFO can move these four too.
 
 To give an LFO to another LFO, hold `LFO` on the LFO page. Choose the source with `SELECT`, then turn a knob: its
@@ -179,7 +179,7 @@ the LFOs that move that knob.
 under MIX, an amber SAT while the voices together are so loud that their sum saturates; under OUT, a red CLIP while
 the output is cut at a full sample. On MIX with no channel, `KNOB1` to
 `KNOB3` are the three levels. On a channel, the knobs are its LEVEL, PAN, SEND 1 (to the delay) and SEND 2 (to the
-reverb), and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP4 to OP6 are kept for later
+reverb; both in dB below the top), and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP4 to OP6 are kept for later
 voices. An OP key selects its channel. The white key at the left of each OP key (F, G, A) mutes its channel, or not:
 the channel and its two sends fade out in about 0.3 s, and the voice still runs, so its links still hear it. A mute key is lit;
 a muted voice's goes black for a moment every 2 s; on the screen, a muted channel's box under its number is red. At power-on all three are
@@ -187,8 +187,9 @@ muted. The mute keys work in all the modules of the end of the chain, not only i
 is silent until you turn its LVL up. The DJ filter (FILT) is on all the sound, in stereo, before the compressor: a
 low-pass and a high-pass of 24 dB an octave on one knob. `KNOB1` in its middle (OFF, at power-on) is no filter; turned
 left it is the low-pass (LP), down to 100 Hz; turned right it is the high-pass (HP), up to 4 kHz. With `OCT-` held it
-goes past these limits, to 20 Hz and 20 kHz, and it never goes over the middle. The knob is fast, and stops in the
-middle when a turn goes over it. `KNOB2` is the resonance of the low-pass and `KNOB3` the resonance of the high-pass:
+goes past these limits, to 20 Hz and 20 kHz, and it never goes over the middle. About half a turn goes from OFF to a
+limit; every click is the same step, however fast you turn, and the filter glides to it, so a sweep is smooth. The
+knob always stops in the middle: stop turning for half a second, then turn again to go on. `KNOB2` is the resonance of the low-pass and `KNOB3` the resonance of the high-pass:
 a wide peak at the cut. The screen shows what a knob sets, not its place: the cut in Hz, the peak in dB.
 
 On the LFO page, the picture of a faster LFO has more steps in it, each narrower, so the wave does not go by too fast

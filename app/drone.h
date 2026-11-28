@@ -423,7 +423,7 @@ typedef struct {
 
 typedef struct {
     int32_t state[2][2][4];             /* [left, right][the low cut, the high cut]: its two filters' integrators, 16 times a sample */
-    int32_t was[2];                     /* the two cuts' places at the end of the last call, 1/256 of a step */
+    int32_t was[2];                     /* where the two cuts are now, on their way to their places: 1/256 of a step */
     uint8_t on[2];                      /* the last piece went through that cut: its states are of the sound now */
     uint8_t moving;                     /* it has run: the cuts glide from where they were */
 } drone_dj_t;
@@ -1291,8 +1291,8 @@ static void drone_band(drone_voice_t *v, const drone_voice_controls_t *c, const 
  * cut has four poles (24 dB an octave): two of the band's filters (drone_band_cut), one after the other. With no
  * resonance they are a Butterworth's: flat, 3 dB down at the cut. The resonance makes the two of them ring together,
  * each a little: a peak of up to 22 dB at the cut that is wider than one filter's of that height. A cut at its end
- * is not there; with both, the sound goes through as it was, to the bit. The cuts' places glide along the call, 32
- * frames a step. A cut that comes in starts with the states of a sound that stands where the sound is now: no click ---- */
+ * is not there; with both, the sound goes through as it was, to the bit. A cut's place goes to a new one softly, 32
+ * frames a step: 1/64 of the way left each step (most of it in 50 ms), so a knob's clicks make one smooth sweep. A cut that comes in starts with the states of a sound that stands where the sound is now: no click ---- */
 /* 1 / Q of a cut's filter `k` (drone_band_k), times 65536, for its resonance: a half of it every 61 steps, so the two
  * together are up to 17.8 times as loud at the cut as with none */
 static int32_t drone_dj_k(uint32_t k, uint32_t resonance)
@@ -1334,8 +1334,11 @@ static void drone_dj(drone_dj_t *f, const uint16_t *dj_cut, const uint8_t *dj_re
     for (at = 0; at < frames; at += DRONE_BAND_PIECE) {
         uint32_t piece = frames - at < DRONE_BAND_PIECE ? frames - at : DRONE_BAND_PIECE;
         int32_t place[2];
-        for (n = 0; n < 2u; n++)                /* 32512 * 256 at most */
-            place[n] = f->was[n] + (now[n] - f->was[n]) * (int32_t)(at + piece) / (int32_t)frames;
+        for (n = 0; n < 2u; n++) {              /* 1/64 of the way, and one at least: it gets there */
+            int32_t left = now[n] - f->was[n];
+            f->was[n] += left / 64 ? left / 64 : (left > 0) - (left < 0);
+            place[n] = f->was[n];
+        }
         for (s = 0; s < 2u; s++) {
             for (i = 0; i < piece; i++)
                 side[i] = out[2u * (at + i) + s];
@@ -1355,8 +1358,6 @@ static void drone_dj(drone_dj_t *f, const uint16_t *dj_cut, const uint8_t *dj_re
         f->on[0] = place[0] != 0;
         f->on[1] = place[1] != DRONE_BAND_TOP;
     }
-    for (n = 0; n < 2u; n++)
-        f->was[n] = now[n];
 }
 
 static uint32_t drone_bank_whole(int32_t value_q8)     /* a value in 1/256 of a step, 0 or more, to the nearest step */

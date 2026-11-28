@@ -242,23 +242,28 @@ static const param_spec_t *panel_eoc_spec(uint32_t page, uint32_t encoder)
     return page == PANEL_DELAY ? &drone_delay_spec[n] : page == PANEL_COMP ? &drone_comp_spec[n]
          : page != PANEL_REVERB || !n ? 0 : &drone_reverb_spec[n - 1u];
 }
-/* the DJ filter's FILTER after its knob's `steps` (panel_knob_steps) from `value`. It is fast: PANEL_DJ_FAST for
- * each step, so a sweep is a short turn. It stops in its middle when a turn goes over it, as the mixer's pan: no cut
- * is found from any place, and the next turn leaves it. It stops at its limits too, the low-pass at 100 Hz and the
- * high-pass at 4 kHz (DRONE_DJ_LOW_LIMIT, DRONE_DJ_HIGH_LIMIT); from past a limit it comes back, and goes no
- * further out. With `hold` (OCT- held) it does not snap: it goes past the limits, to 20 Hz and 20 kHz, and never over
- * the middle: it stays on `side`, the side it is on or was on last (panel_dj_side; 0: none yet, it goes either way) */
-#define PANEL_DJ_FAST 5
+/* the DJ filter's FILTER after its knob's `clicks` from `value`. Every click is PANEL_DJ_CLICK steps, however fast
+ * the knob turns: 12 clicks, about half a turn, from the middle to a limit. It always stops in its middle, where no
+ * cut is there: a turn that gets there or goes over it ends there, and it stays there until the knob has been still
+ * for half a second (`rest_ms`: the time since its click before this one); the turn after that leaves. It stops at
+ * its limits too, the low-pass at 100 Hz and the high-pass at 4 kHz (DRONE_DJ_LOW_LIMIT, DRONE_DJ_HIGH_LIMIT); from
+ * past a limit it comes back, and goes no further out. With `hold` (OCT- held) it does not snap: it goes past the
+ * limits, to 20 Hz and 20 kHz, and it leaves the middle only back to `side`, the side it is on or was on last
+ * (panel_dj_side; 0: none yet, it goes either way) */
+#define PANEL_DJ_CLICK 4
+#define PANEL_DJ_REST_MS 500u
 static int32_t panel_dj_side(uint32_t value, int32_t side)     /* -1: the low-pass's side; 1: the high-pass's; the middle: as it was */
 {
     return value < DRONE_DJ_MIDDLE ? -1 : value > DRONE_DJ_MIDDLE ? 1 : side;
 }
-static uint32_t panel_dj_filter_turned(uint32_t value, int32_t steps, int hold, int32_t side)
+static uint32_t panel_dj_filter_turned(uint32_t value, int32_t clicks, int hold, int32_t side, uint32_t rest_ms)
 {
     int32_t from = (int32_t)(value > 2 * DRONE_DJ_MIDDLE ? 2 * DRONE_DJ_MIDDLE : value);
     int32_t low = hold ? 0 : from < DRONE_DJ_LOW_LIMIT ? from : DRONE_DJ_LOW_LIMIT;
     int32_t high = hold ? 2 * DRONE_DJ_MIDDLE : from > DRONE_DJ_HIGH_LIMIT ? from : DRONE_DJ_HIGH_LIMIT;
-    int32_t to = from + drone_limited(steps, 2 * DRONE_DJ_MIDDLE) * PANEL_DJ_FAST;
+    int32_t to = from + drone_limited(clicks, 2 * DRONE_DJ_MIDDLE) * PANEL_DJ_CLICK;
+    if (from == DRONE_DJ_MIDDLE && rest_ms < PANEL_DJ_REST_MS)
+        return DRONE_DJ_MIDDLE;
     to = to < low ? low : to > high ? high : to;
     side = panel_dj_side((uint32_t)from, hold ? side : 0);
     return (side < 0 && to > DRONE_DJ_MIDDLE) || (side > 0 && to < DRONE_DJ_MIDDLE) ? DRONE_DJ_MIDDLE : (uint32_t)to;

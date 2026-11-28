@@ -208,6 +208,7 @@ static drone_bank_view_t bank_now, bank_shown;  /* the bank as the engine gave i
 static uint32_t bank_shown_at;                  /* ms */
 static uint8_t dj_knob[DRONE_DJ_NKNOB];         /* the DJ filter's knobs (drone_dj_knob_spec); drone_dj_of_knobs puts them into the engine's controls */
 static int32_t dj_side;                         /* the side FILTER is on, or was on last (panel_dj_side): with OCT- held it stays there */
+static uint32_t dj_turned_ms;                   /* FILTER's last click; 0: none since the start. It leaves its middle after a rest */
 static uint32_t bent_at, cut_at;                /* ms: the engine's mix_bent and out_cut seen last; 0: not since the start */
 #define MIX_LIGHT_MS 300u                       /* the mixer's SAT and CLIP lights stay on this long after it */
 static uint32_t band_turned_at;                 /* ms: a band knob's last click (panel_band_graph); 0: none since the start */
@@ -745,9 +746,15 @@ static void controls_show(uint32_t now_ms)
         uint32_t n = i - PANEL_ENC_VALUES;
         int32_t clicks = fm1_enc_take(i);
         if (spec && clicks && panel.page == PANEL_FILTER) {
-            /* FILTER: fast, to its limits; with OCT- held past them, on its side of the middle. A resonance: as any knob */
-            dj_knob[n] = n == DRONE_DJ_KNOB_FILTER ? (uint8_t)panel_dj_filter_turned(dj_knob[n], enc_steps(i, clicks, spec->per_click), (int)snap, dj_side)
-                                                   : knob_turned(i, spec, dj_knob[n], clicks, (int)snap);
+            /* FILTER: its clicks as they are, to its limits, with a rest in its middle; with OCT- held past the limits, on
+             * its side of the middle. A resonance: as any knob */
+            if (n == DRONE_DJ_KNOB_FILTER) {
+                dj_knob[n] = (uint8_t)panel_dj_filter_turned(dj_knob[n], clicks, (int)snap, dj_side,
+                                                             dj_turned_ms ? now_ms - dj_turned_ms : PANEL_DJ_REST_MS);
+                dj_turned_ms = now_ms ? now_ms : 1u;
+            } else {
+                dj_knob[n] = knob_turned(i, spec, dj_knob[n], clicks, (int)snap);
+            }
             dj_side = panel_dj_side(dj_knob[DRONE_DJ_KNOB_FILTER], dj_side);
             drone_dj_of_knobs(dj_knob, drone_controls.dj_cut, drone_controls.dj_res);
             touched[panel.page] = (uint8_t)i;
