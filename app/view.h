@@ -1117,9 +1117,10 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
 #define VIEW_DIAL_Y 132u               /* the dials' centre: as big as four fit across, with a gap */
 #define VIEW_DIAL_NAME_Y 150u          /* their names, in the open bottom of their rings */
 #define VIEW_DIAL_VALUE_Y 172u         /* the line under them: the name and the value turned last */
+#define VIEW_DIAL_VALUE_W 130u         /* its width: "BOUNCE 100%" and "BOUNCE -100" (130 px) fit; the link's name (x 136, right-aligned, THROUGH is 82 px) is at the right of it */
 static const char *const view_knob_name[PLAY_NKNOB] = {
     [PLAY_TONE] = "TONE", [PLAY_STYLE] = "STYLE", [PLAY_GRIT] = "GRIT", [PLAY_LINK] = "LINK", [PLAY_SPEED] = "SPEED", [PLAY_OWN] = "OWN",
-    [PLAY_LOW] = "LOW", [PLAY_POS] = "POSITION", [PLAY_HIGH] = "HIGH", [PLAY_RING] = "RING", [PLAY_BRIGHT] = "BRIGHT",
+    [PLAY_LOW] = "LOW", [PLAY_POS] = "POSITION", [PLAY_HIGH] = "HIGH", [PLAY_RING] = "RING", [PLAY_BRIGHT] = "BRIGHT", [PLAY_BOUNCE] = "BOUNCE",
 };
 /* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
@@ -2091,14 +2092,14 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 }
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
- * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN, a THROUGH voice's OWN and a BOW's RING; in the third
+ * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN, a THROUGH voice's OWN and a BOW's RING and BOUNCE; in the third
  * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; a BOW's TONE and GRIT are called PRESS and POINT), the
  * current one's cyan while the LFO key is held. On a dial: the range the bank moves its value over, and its value
  * now, with what the bank adds */
 static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_FREQ] = "FREQ", [PLAY_BANKED_TONE] = "TONE", [PLAY_BANKED_STYLE] = "STYLE", [PLAY_BANKED_GRIT] = "GRIT", [PLAY_BANKED_LINK] = "LINK", [PLAY_BANKED_SPEED] = "SPEED",
     [PLAY_BANKED_GAIN] = "GAIN", [PLAY_BANKED_OWN] = "OWN", [PLAY_BANKED_LOW] = "LOW", [PLAY_BANKED_POS] = "POSITION",
-    [PLAY_BANKED_HIGH] = "HIGH", [PLAY_BANKED_RING] = "RING", [PLAY_BANKED_BRIGHT] = "BRIGHT",
+    [PLAY_BANKED_HIGH] = "HIGH", [PLAY_BANKED_RING] = "RING", [PLAY_BANKED_BRIGHT] = "BRIGHT", [PLAY_BANKED_BOUNCE] = "BOUNCE",
 };
 static const char *const view_bow_banked_name[PLAY_NBANKED] = { [PLAY_BANKED_TONE] = "PRESS", [PLAY_BANKED_GRIT] = "POINT" };
 static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "0" at the top, "-12", "OFF" at the bottom */
@@ -2196,6 +2197,16 @@ static void view_point_text(char *to, uint32_t value)
 {
     view_put(view_put_number(to, ((uint32_t)drone_string_point_q16[value > 127u ? 127u : value] * 100u + 32767u) >> 16), "%");
 }
+/* a BOW's PRESS: the force of the bow on the string, "PRESS 50%" (0 at 32, all of it at 127); under 32 the bow is in the air, and the line says how high, "AIR 60%"
+ * (the top is 100). The engine's own arm (drone_string_arm): -1 .. 0 the air, 0 .. 1 the force */
+static void view_press_text(char *to, uint32_t value)
+{
+    int32_t arm = drone_string_arm((int32_t)(value > 127u ? 127u : value) * 256);
+    if (arm < 0)
+        view_percent_text(view_put(to, "AIR "), (uint32_t)((-arm * 100 + (1 << 23)) >> 24), 100u);
+    else
+        view_percent_text(view_put(to, "PRESS "), (uint32_t)((arm * 100 + (1 << 23)) >> 24), 100u);
+}
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
     int bow = m->style == STYLE_BOW;            /* the voice's style now: its TONE is PRESS, its GRIT is POINT, and it has RING and BRIGHT */
@@ -2211,14 +2222,16 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_level_text(value, view_play_gain(m));
     } else if (touched == PLAY_LOW || touched == PLAY_POS || touched == PLAY_HIGH) {
         view_band_text(value, m, touched);
+    } else if (bow && touched == PLAY_TONE) {
+        view_press_text(to, m->knob[PLAY_TONE]);
     } else if (bow && touched == PLAY_GRIT) {
         view_point_text(value, m->knob[PLAY_GRIT]);
     } else if (bow && touched == PLAY_RING) {
         view_time_text(value, drone_string_ring_ms[m->knob[PLAY_RING] & 127u]);
     } else if (bow && touched == PLAY_BRIGHT) {
         view_hz_text(value, view_bright_hz[m->knob[PLAY_BRIGHT] & 127u]);
-    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || touched == PLAY_LINK || (bow && touched == PLAY_SPEED)) {
-        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob; a BOW's PRESS and SPEED */
+    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || touched == PLAY_LINK || (bow && (touched == PLAY_SPEED || touched == PLAY_BOUNCE))) {
+        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob; a BOW's SPEED and BOUNCE */
     } else if (touched == PLAY_SPEED) {
         view_speed_text(value, m->knob[PLAY_SPEED]);
     } else if (touched == PLAY_OWN) {
@@ -2349,9 +2362,9 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
             view_amount_line_text(text, m);
         else
             view_play_value_text(text, m, touched);
-        view_text(8, VIEW_DIAL_VALUE_Y, band ? 224 : 120, 2, text, VIEW_WHITE, 0);
+        view_text(8, VIEW_DIAL_VALUE_Y, band ? 224 : VIEW_DIAL_VALUE_W, 2, text, VIEW_WHITE, 0);
         if (!band && shown->layer == 2)         /* from the band's layer: its wide line had more at the right */
-            FONT_RECT(128, VIEW_DIAL_VALUE_Y, 104, 14, VIEW_BLACK);
+            FONT_RECT(8 + VIEW_DIAL_VALUE_W, VIEW_DIAL_VALUE_Y, 224 - VIEW_DIAL_VALUE_W, 14, VIEW_BLACK);
     }
     if (!band && (all || m->layer != shown->layer || m->selected != shown->selected || !view_same(m->link_kind, shown->link_kind, sizeof m->link_kind)))
         view_text(136, VIEW_DIAL_VALUE_Y, 96, 2, panel_link_name[m->link_kind[m->selected % DRONE_VOICES] < DRONE_NLINK

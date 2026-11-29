@@ -335,7 +335,7 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
 
 /* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT, LINK; ALGORITHM is its STYLE, a
  * style a click. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
- * KNOB3 its GAIN (its level, the mixer's), KNOB4 a THROUGH voice's OWN, and ALGORITHM the kind of its link; KNOB2
+ * KNOB3 its GAIN (its level, the mixer's), KNOB4 a THROUGH voice's OWN (a BOW's BOUNCE), and ALGORITHM the kind of its link; KNOB2
  * holds a BOW's RING and nothing on another style. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
  * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. OCT- held (`snap`): a knob snaps. SELECT holds nothing here, nor ALGORITHM where it has no value: their clicks are dropped */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
@@ -380,7 +380,7 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; in the second layer the FREQ, the
- * GAIN and a THROUGH voice's OWN, and a BOW's RING; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
+ * GAIN and a THROUGH voice's OWN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
  * 100. An encoder with no amount (ALGORITHM in the second layer): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)

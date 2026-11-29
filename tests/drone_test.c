@@ -466,6 +466,73 @@ static drone_controls_t bowed(uint32_t pitch)       /* a string at a pitch, then
     return c;
 }
 
+/* ---- the bow's tip: the engine's fixed-point step and the page's (Bow Craft Draft 5) floats side by side. Arm and depth: 1 is the top height ---- */
+typedef struct { uint32_t landed[32], count; int32_t force_last, depth_top, speed_top; uint32_t touching_last; } tip_run_t;
+/* `frames` frames of the tip, from rest on the arm `from`, the arm at `to` from the first frame (a step), BOUNCE `bounce` (0 .. 127): the frames of its landings */
+static void tip_run(tip_run_t *run, int32_t from, int32_t to, int32_t bounce, uint32_t frames)
+{
+    drone_tip_t tip;
+    int32_t damp = drone_between(drone_string_bounce_damp, bounce * 256), landed;
+    uint32_t f;
+    memset(run, 0, sizeof *run);
+    drone_tip_rest(&tip, from);
+    for (f = 0; f < frames; f++) {
+        landed = drone_tip_step(&tip, to, damp);
+        if (landed >= 0 && run->count < 32u)
+            run->landed[run->count++] = f;
+        run->depth_top = tip.depth > run->depth_top ? tip.depth : run->depth_top;
+        run->speed_top = abs(tip.speed) > run->speed_top ? abs(tip.speed) : run->speed_top;
+    }
+    run->force_last = drone_tip_force(&tip);
+    run->touching_last = tip.touching;
+}
+static void tip_run_reference(tip_run_t *run, double from, double to, double bounce_percent, uint32_t frames)
+{
+    const double stick = 2 * M_PI * 3.5, stick_damp = 0.08, contact = 2 * M_PI * 150, dt = 1.0 / RATE;
+    double back = 0.7 * bounce_percent / 100, ln = back > 0 ? log(back) : 0, zeta = back > 0 ? -ln / sqrt(M_PI * M_PI + ln * ln) : 1.0;
+    double bed = stick * stick / (stick * stick + contact * contact), depth = from >= 0 ? from * bed : from, speed = 0;
+    double spring = depth >= 0 ? contact * contact * depth : 0;
+    int touching = depth >= 0;
+    uint32_t f;
+    memset(run, 0, sizeof *run);
+    for (f = 0; f < frames; f++) {
+        speed += (stick * stick * (to - depth) - 2 * stick_damp * stick * speed - spring) * dt;
+        depth += speed * dt;
+        if (depth >= 0) {
+            spring = contact * contact * depth + 2 * zeta * contact * speed;
+            if (!touching && run->count < 32u)
+                run->landed[run->count++] = f;
+            touching = 1;
+        } else {
+            spring = 0;
+            touching = 0;
+        }
+    }
+}
+/* the landings of the engine's string, a call of 16 frames at a time: counts the frames where the tip goes from the air to the string, and (`crossings`, or 0) the
+ * times the arm goes from the air up to the string's line (0 or more), which the LFO's steps up are */
+static uint32_t string_landings(const drone_controls_t *c, uint32_t from, uint32_t n, uint32_t *crossings)
+{
+    uint32_t at, count = 0, was = engine.voice[0].string.tip.touching, i, arm_on = 0, first = 1;
+    if (crossings)
+        *crossings = 0;
+    for (at = from; at < from + n; at += 16u) {
+        drone_render(&engine, c, out, 16);
+        for (i = 0; i < 16u; i++) {
+            if (out[2 * i] < -8388608 || out[2 * i] > 8388607)
+                range_ok = 0;
+            string_wave[at + i] = out[2 * i] / 256;
+        }
+        count += engine.voice[0].string.tip.touching && !was;
+        was = engine.voice[0].string.tip.touching;
+        if (crossings && !first)
+            *crossings += engine.voice[0].string.arm >= 0 && !arm_on;
+        arm_on = engine.voice[0].string.arm >= 0;
+        first = 0;
+    }
+    return count;
+}
+
 int main(void)
 {
     drone_controls_t c;
@@ -3434,7 +3501,7 @@ int main(void)
         drone_controls_t bow = bowed(42), pushed, step_up;
         double err, worst = 0;
         int32_t steady, top, quiet;
-        uint32_t k, same;
+        uint32_t k;
         range_ok = 1;
         drone_init(&engine);
         render_string(&bow, 0, 2 * SECOND);
@@ -3564,24 +3631,102 @@ int main(void)
         check("SAW, STRING, SAW, STRING: the string starts from rest each time, the same samples",
               !memcmp(kept, string_wave, SECOND / 2 * sizeof kept[0]) && string_peak(0, SECOND / 2) > 8000);
 
-        pushed = plain();                       /* OWN: with a gain of 0 the string adds nothing; the sound that comes through is all there is */
-        pushed.voice[0].on = 1;
-        pushed.voice[0].param[DRONE_LEVEL] = 0;
-        pushed.voice[1] = pushed.voice[0];
-        pushed.voice[1].param[DRONE_LEVEL] = 127;
-        pushed.voice[1].block[OSC] = bowed(42).voice[0].block[OSC];
-        string_start(&pushed.voice[1]);
-        pushed.voice[1].link = 127;
-        pushed.voice[1].link_kind = DRONE_LINK_THROUGH;
-        pushed.voice[1].own_less = 127;
-        drone_init(&engine);
-        render_string(&pushed, 0, SECOND);
-        memcpy(kept, string_wave, sizeof kept);
-        pushed.voice[1].block[OSC].type = DRONE_BLOCK_NONE;
-        drone_init(&engine);
-        render_string(&pushed, 0, SECOND);
-        same = !memcmp(kept, string_wave, sizeof kept);
-        check("OWN at 0: the string adds nothing", same && string_peak(0, SECOND) > 1000);
+        /* THROUGH: a STRING replaces what comes in with its own sound; what comes in (the voice before's sound times LINK) only pushes it.
+         * A saw an octave under the string (pitch 18, not heard by itself: its level is 0, the link takes the sound before the level: every one of its even
+         * harmonics is a mode of the string, so the string's whole wave is driven), a string at pitch 30 in the second voice, SPEED 0 */
+        {
+            drone_controls_t both = plain();
+            double want = 4294967296.0 / drone_pitch_step(30, 64), saw = 4294967296.0 / drone_pitch_step(18, 64), before, after, took, start;
+            uint32_t from, quarter;
+            both.voice[0].on = 1;
+            both.voice[0].param[DRONE_LEVEL] = 0;
+            PITCH(both, 0) = 18;
+            both.voice[1] = bowed(30).voice[0];
+            both.voice[1].string[DRONE_STRING_SPEED] = 0;
+            both.voice[1].link_kind = DRONE_LINK_THROUGH;
+            both.voice[1].link = 0;
+            drone_init(&engine);
+            render_string(&both, 0, SECOND);
+            check("THROUGH with SPEED 0 and LINK 0: the string has nothing to ring with, and the saw is not heard: silence", string_peak(0, SECOND) == 0);
+            both.voice[1].link = 127;
+            drone_init(&engine);
+            range_ok = 1;
+            render_string(&both, 0, 2 * SECOND);
+            printf("THROUGH, LINK 127: peak %d, the string's period %.1f, the saw's %.1f, found %.1f\n", string_peak(SECOND, SECOND), want, saw,
+                   string_period_near(SECOND, SECOND, want));
+            check("THROUGH with SPEED 0 and LINK 127: the string rings at its own pitch, not the saw's, which is twice as long (its period within 1 %), and it is in range",
+                  string_peak(SECOND, SECOND) > 1000 && fabs(string_period_near(SECOND, SECOND, want) / want - 1.0) < 0.01 && range_ok);
+            both.voice[1].own_less = 127;       /* OWN has no job on a string: it was the gain of the voice's own oscillators */
+            drone_init(&engine);
+            render_string(&both, 0, SECOND);
+            check("OWN at 0 on a string does not silence it (its gain is all of it)", string_peak(0, SECOND) > 1000);
+            both.voice[1].own_less = 0;
+            /* the saw stops after two seconds: its dry sound was never in the output, so the output goes on (the string rings by RING), it does not drop */
+            drone_init(&engine);
+            render_string(&both, 0, 2 * SECOND);
+            both.voice[0].on = 0;
+            render_string(&both, 2 * SECOND, 4 * SECOND);
+            before = string_rms(2 * SECOND - 2000, 2000);
+            after = string_rms(2 * SECOND + 600, 2000);
+            printf("THROUGH, the saw stops: rms before %.0f, 14 ms after %.0f\n", before, after);
+            check("THROUGH: when the voice before stops, the output does not drop at once (the dry sound is not in it): 14 ms after, 0.8 of the rms before and more",
+                  before > 100 && after > 0.8 * before);
+            quarter = (uint32_t)(4294967296.0 / drone_pitch_step(30, 64) + 0.5);
+            start = string_rms(2 * SECOND + 600, quarter);
+            for (from = 2 * SECOND + 600; from + quarter < 6 * SECOND; from += 32u)
+                if (string_rms(from, quarter) < start * 0.17783)
+                    break;
+            took = (from - 2.0 * SECOND - 600.0) / RATE;
+            printf("THROUGH, the saw stops: 15 dB down in %.3f s, RING wants %.3f s\n", took, drone_string_ring_ms[DRONE_STRING_RING_START] / 4000.0);
+            check("and then it falls by RING: 15 dB in a quarter of the RING's time, within 25 %",
+                  fabs(took / (drone_string_ring_ms[DRONE_STRING_RING_START] / 4000.0) - 1.0) < 0.25);
+        }
+        /* the drive: a saw at the string's own pitch, an octave from it and a fifth, LINK 127, a full level, RING at its start, six seconds: the lines (16 bits) stay under their top */
+        for (k = 0; k < 3u; k++) {
+            static const uint32_t apart[3] = { 0, 12, 7 };
+            drone_controls_t both = plain();
+            int32_t line_top = 0;
+            uint32_t at, j;
+            both.voice[0].on = 1;
+            both.voice[0].param[DRONE_LEVEL] = 0;
+            PITCH(both, 0) = (uint8_t)(42 + apart[k]);
+            both.voice[1] = bowed(42).voice[0];
+            both.voice[1].string[DRONE_STRING_SPEED] = 0;
+            both.voice[1].link_kind = DRONE_LINK_THROUGH;
+            both.voice[1].link = 127;
+            drone_init(&engine);
+            range_ok = 1;
+            for (at = 0; at < 6u * SECOND; at += DRONE_BLOCK_FRAMES) {
+                render_string(&both, at % (5u * SECOND), DRONE_BLOCK_FRAMES);
+                for (j = 0; j < DRONE_STRING_NECK; j++)
+                    line_top = abs(engine.voice[1].string.neck[j]) > line_top ? abs(engine.voice[1].string.neck[j]) : line_top;
+                for (j = 0; j < DRONE_STRING_BRIDGE; j++)
+                    line_top = abs(engine.voice[1].string.bridge[j]) > line_top ? abs(engine.voice[1].string.bridge[j]) : line_top;
+            }
+            printf("THROUGH drive, saw %u semitones from the string: the lines' top %d, drive 1/%d\n", apart[k], line_top, 1 << DRONE_STRING_DRIVE);
+            check("a full-level voice before at LINK 127, the saw at the string's pitch, an octave and a fifth from it: it drives the string loud, and its lines stay under their top for six seconds",
+                  line_top < 32767 && line_top > 5000 && range_ok);
+        }
+        {   /* the NOISE disruptor sent to SOUND pushes the string, too: it scratches it, and the noise itself is not heard (it goes on ringing when the noise stops) */
+            drone_controls_t scratch = bowed(42);
+            double before, after;
+            scratch.voice[0].string[DRONE_STRING_SPEED] = 0;
+            scratch.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
+            scratch.dis[DRONE_DIS_NOISE][DRONE_NOISE_BITS] = 11;
+            drone_init(&engine);
+            render_string(&scratch, 0, SECOND / 2);
+            check("a string with SPEED 0 and nothing coming in is silent", string_peak(0, SECOND / 2) == 0);
+            scratch.voice[0].dis[DRONE_DIS_NOISE] = 127;
+            scratch.voice[0].dis_to[DRONE_DIS_NOISE] = DRONE_TO_SOUND;
+            render_string(&scratch, 0, SECOND);
+            before = string_rms(SECOND - 2000, 2000);
+            scratch.voice[0].dis[DRONE_DIS_NOISE] = 0;
+            render_string(&scratch, SECOND, SECOND / 2);
+            after = string_rms(SECOND + 600, 2000);
+            printf("string scratched by the noise: rms %.0f, 14 ms after it stops %.0f\n", before, after);
+            check("the NOISE sent to the sound scratches a string with SPEED 0, and the noise itself is not in the output (a noise heard is 17000 of rms here): the string's own, in tens of dB less, goes on after it stops",
+                  before > 100 && before < 3000 && after > 0.5 * before);
+        }
 
         bow = bowed(42);                        /* a pitch step in a held note: no jump of the wave */
         drone_init(&engine);
@@ -3594,9 +3739,9 @@ int main(void)
         printf("string worst tuning error %.3f %%\n", worst * 100.0);
     }
 
-    /* ---- the string's five controls: PRESS and SPEED and POINT (the bow's), RING and BRIGHT (the string's) ---- */
+    /* ---- the string's six controls: PRESS and SPEED and POINT and BOUNCE (the bow's), RING and BRIGHT (the string's) ---- */
     {
-        static const char *const name[DRONE_STRING_NCTL] = { "PRESS", "SPEED", "POINT", "RING", "BRIGHT" };
+        static const char *const name[DRONE_STRING_NCTL] = { "PRESS", "SPEED", "POINT", "BOUNCE", "RING", "BRIGHT" };
         static const uint32_t tuned[] = { 36, 54, 72 };
         drone_controls_t bow, bank;
         int32_t value_q8[DRONE_STRING_NCTL], bank_now[DRONE_BANK_LFOS] = { 0 };
@@ -3738,16 +3883,16 @@ int main(void)
         for (ctl = 0; ctl < 2u; ctl++) {
             static int32_t wave_at[3][SECOND];
             for (k = 0; k < 3u; k++) {
-                static const uint8_t place[3] = { 0, 64, 127 };
+                static const uint8_t place[2][3] = { { 40, 64, 127 }, { 0, 64, 127 } };     /* PRESS under 32 is the bow in the air: no sound, see the body's tests */
                 bow = bowed(42);
-                bow.voice[0].string[ctl ? DRONE_STRING_POINT : DRONE_STRING_PRESS] = place[k];
+                bow.voice[0].string[ctl ? DRONE_STRING_POINT : DRONE_STRING_PRESS] = place[ctl][k];
                 drone_init(&engine);
                 render_string(&bow, 0, 2 * SECOND);
                 memcpy(wave_at[k], string_wave + SECOND, sizeof wave_at[k]);
                 check("PRESS and POINT: no frame at the rails in a whole second (no flat top), and it does not go silent", string_at_rails(SECOND, SECOND) == 0
                       && string_peak(SECOND, SECOND) > 1000 && range_ok);
             }
-            check("PRESS and POINT each change the wave: 0, 64 and 127 are three waves", memcmp(wave_at[0], wave_at[1], sizeof wave_at[0]) != 0
+            check("PRESS (40, 64, 127) and POINT (0, 64, 127) each change the wave: three waves", memcmp(wave_at[0], wave_at[1], sizeof wave_at[0]) != 0
                   && memcmp(wave_at[1], wave_at[2], sizeof wave_at[0]) != 0 && memcmp(wave_at[0], wave_at[2], sizeof wave_at[0]) != 0);
         }
         bow = bowed(42);                        /* POINT to the neck: louder, and at SPEED 127 too, not above a full sample */
@@ -3814,6 +3959,227 @@ int main(void)
                           lfo_jump < 1.5 * steady && range_ok);
                 }
             }
+        }
+    }
+
+    /* ---- the bow's body: PRESS puts the bow in the air or on the string; it lands with a hit, bounces and lifts ---- */
+    {
+        static tip_run_t run, reference;
+        drone_controls_t bow;
+        uint32_t k, n, ok, landings;
+        double rms_at[2];
+        /* the references of the old sound, from HEAD (102bde2: the string at PRESS 64, SPEED 64, at pitch 30, 42, 60: the sum of |sample| over frames 44119 .. 132353, and the peak),
+         * rendered with this test's own loop. Not the same samples: the body's rest force is 32746 to 32807 of 65536, so the slope moves between 511 and 512, and a string is chaotic enough to differ */
+        static const struct { uint32_t pitch; double sum; int32_t top; } before[3] = { { 30, 632047790.0, 15658 }, { 42, 631340550.0, 16058 }, { 60, 600105748.0, 14642 } };
+
+        check("PRESS's arm: 0 is the top height in the air, 31 a 32nd of it, 32 touches with no force, 64 half the force, 127 all of it",
+              drone_string_arm(0) == -(1 << 24) && drone_string_arm(31 * 256) == -(1 << 24) / 32 && drone_string_arm(32 * 256) == 0
+              && drone_string_arm(64 * 256) == 1 << 23 && drone_string_arm(127 * 256) == 1 << 24);
+        for (k = 1, ok = 1; k < 127u * 256u; k += 7u)       /* it never goes down as the knob goes up, and it is continuous: no step above 1/2 a step of the knob */
+            ok &= drone_string_arm((int32_t)k) >= drone_string_arm((int32_t)k - 1) && drone_string_arm((int32_t)k) - drone_string_arm((int32_t)k - 1) < 24 * 1024 * 8;
+        check("PRESS's arm only goes up with the knob", ok);
+        check("the slope from the force: a half is 512 (PRESS 64's, as it was), all of it 102, and none 1536; more than all stays at 102",
+              drone_string_slope(32768) == 512 && drone_string_slope(65536) == 102 && drone_string_slope(0) == 1536 && drone_string_slope(1 << 22) == 102);
+        for (k = 1, ok = 1; k < 65536u; k += 97u)
+            ok &= drone_string_slope((int32_t)k) <= drone_string_slope((int32_t)k - 1) && drone_string_slope((int32_t)k) <= 1536;
+        check("and the slope falls as the force goes up, from near 1536 (a small force: 1530 and more)", ok && drone_string_slope(8) > 1530);
+
+        /* the tip at rest presses with the arm's force: for each PRESS, after half a second the force is the arm's within 1 %, with no landing and no leaving */
+        for (k = 0, ok = 1; k < 6u; k++) {
+            static const uint32_t press_at[6] = { 33, 40, 64, 80, 100, 127 };
+            int32_t arm = drone_string_arm((int32_t)press_at[k] * 256), force = arm >> 8;
+            tip_run(&run, arm, arm, 51, SECOND / 2);
+            ok &= abs(run.force_last - force) <= force / 100 + 64 && run.count == 0 && run.touching_last == 1;
+            if (!ok)
+                printf("rest PRESS %u: force %d, wanted %d, landings %u\n", press_at[k], run.force_last, force, run.count);
+        }
+        check("a tip that starts at rest on the arm stays there: the force is the PRESS force (1 % and 64 of 65536), no landing, no leaving", ok);
+
+        /* a drop, PRESS 0 to 64 at once: BOUNCE 127 lands, jumps and lands again, each gap shorter, and then it stays on the string; BOUNCE 0 lands once */
+        tip_run(&run, drone_string_arm(0), drone_string_arm(64 * 256), 127, 3 * SECOND / 2);
+        tip_run_reference(&reference, -1, 0.5, 100, 3 * SECOND / 2);
+        printf("drop at BOUNCE 127: %u landings, at frames", run.count);
+        for (k = 0; k < run.count; k++)
+            printf(" %u", run.landed[k]);
+        printf("; the page's %u\n", reference.count);
+        for (k = 2, ok = run.count >= 3u; k < run.count; k++)
+            ok &= run.landed[k] - run.landed[k - 1] < run.landed[k - 1] - run.landed[k - 2];
+        check("BOUNCE 127, a drop from the top: at least 4 contacts, each gap shorter than the one before", ok && run.count >= 4u);
+        check("and then it stays on the string: the last landing is within 0.6 s, the force is a half, and it touches", run.landed[run.count - 1] < 3u * SECOND / 5u
+              && abs(run.force_last - 32768) < 700 && run.touching_last == 1);
+        for (k = 0, ok = run.count == reference.count; k < run.count && k < reference.count; k++)
+            ok &= abs((int32_t)run.landed[k] - (int32_t)reference.landed[k]) < 1 + (int32_t)reference.landed[k] / 50;
+        check("the fixed-point tip lands where the page's floats do: the same number of landings, each within 2 % of the frame", ok);
+        check("the biggest depth and speed are far inside the formats: depth under half the clamp, speed under 1/8 of 2^31",
+              run.depth_top < DRONE_TIP_DEPTH_TOP / 2 && run.speed_top < 0x7FFFFFFF / 8);
+        tip_run(&run, drone_string_arm(0), drone_string_arm(64 * 256), 0, 3 * SECOND / 2);
+        check("BOUNCE 0, the same drop: it lands dead, one contact", run.count == 1u && run.touching_last == 1);
+        tip_run(&run, drone_string_arm(0), drone_string_arm(64 * 256), DRONE_STRING_BOUNCE_START, 3 * SECOND / 2);
+        tip_run_reference(&reference, -1, 0.5, 40, 3 * SECOND / 2);
+        check("BOUNCE at its start (40 %): a few bounces, the page's count", run.count >= 3u && run.count <= 6u && run.count == reference.count);
+        for (n = 0, ok = 1; n < 128u; n += 5u) {              /* the number of landings never falls as BOUNCE goes up */
+            static uint32_t was;
+            tip_run(&run, drone_string_arm(0), drone_string_arm(64 * 256), (int32_t)n, 3 * SECOND / 2);
+            ok &= n == 0 || run.count >= was;
+            was = run.count;
+        }
+        check("more BOUNCE, never fewer landings", ok);
+        tip_run(&run, drone_string_arm(0), drone_string_arm(127 * 256), 127, 3 * SECOND / 2);       /* the hardest drop: from the top to all the force */
+        printf("hardest drop (PRESS 0 to 127, BOUNCE 127): depth top %d of %d, speed top %d\n", run.depth_top, DRONE_TIP_DEPTH_TOP, run.speed_top);
+        check("the hardest drop stays far from the clamp and the formats' ends", run.depth_top < DRONE_TIP_DEPTH_TOP / 2 && run.speed_top < 0x7FFFFFFF / 8 && run.count >= 4u);
+
+        /* a release: the arm goes from a half force to the top height over a call (256 frames, as the engine glides it); the contact's force is 0 as the bow leaves, and stays 0 */
+        {
+            drone_tip_t tip;
+            int32_t damp = drone_between(drone_string_bounce_damp, DRONE_STRING_BOUNCE_START * 256), arm_from = drone_string_arm(64 * 256), arm_to = drone_string_arm(0);
+            uint32_t f, left = 0, zero = 0, back = 0;
+            drone_tip_rest(&tip, arm_from);
+            for (f = 0; f < SECOND / 4; f++) {
+                int32_t arm = f < 256u ? arm_from + (int32_t)(((int64_t)(arm_to - arm_from) * (int32_t)(f + 1u)) / 256) : arm_to;
+                drone_tip_step(&tip, arm, damp);
+                if (!tip.touching && !left)
+                    left = f;
+                if (drone_tip_force(&tip) == 0 && !zero)
+                    zero = f;
+                if (left && tip.touching)
+                    back++;
+                if (zero && drone_tip_force(&tip) != 0)
+                    back++;
+            }
+            printf("release: the force is 0 from frame %u, the bow leaves at frame %u (%.1f ms), %u frames back\n", zero, left, left / 44.1176, back);
+            check("a release (PRESS 64 to 0): the bow leaves within 8 ms and its force is 0 by then (or earlier), and never comes back", left > 0 && left < 360u && zero > 0 && zero <= left && back == 0);
+        }
+
+        /* ---- in the engine ---- */
+        for (k = 0, ok = 1; k < 4u; k++) {      /* the bow in the air: it does not touch the string, so there is no sound from rest, at any SPEED */
+            static const uint8_t press_in_air[4] = { 0, 12, 31, 32 };
+            bow = bowed(42);
+            bow.voice[0].string[DRONE_STRING_PRESS] = press_in_air[k];
+            bow.voice[0].string[DRONE_STRING_SPEED] = 64;
+            drone_init(&engine);
+            render_string(&bow, 0, SECOND);
+            ok &= string_peak(0, SECOND) == 0;
+        }
+        check("PRESS 0, 12, 31 and 32 with SPEED 64 from rest: the bow does not push the string (the air, or no force): silence, every sample", ok);
+        bow = bowed(42);                        /* the air after the string has been bowed: the sound falls by RING, not at once */
+        drone_init(&engine);
+        render_string(&bow, 0, 2 * SECOND);
+        bow.voice[0].string[DRONE_STRING_PRESS] = 0;
+        render_string(&bow, 2 * SECOND, 4 * SECOND);
+        {
+            uint32_t period = (uint32_t)(4294967296.0 / drone_pitch_step(42, 64) + 0.5), from;
+            double start = string_rms(2 * SECOND + 3000, period), took;
+            for (from = 2 * SECOND + 3000; from + period < 6 * SECOND; from += 32u)
+                if (string_rms(from, period) < start * 0.17783)
+                    break;
+            took = (from - 2.0 * SECOND - 3000.0) / RATE;
+            printf("PRESS 64 to 0 (the bow lifts): 15 dB down in %.3f s, RING wants %.3f s\n", took, drone_string_ring_ms[DRONE_STRING_RING_START] / 4000.0);
+            check("a bow that lifts (PRESS 64 to 0, SPEED 64): the force is 0 within a few ms and the string falls by RING, 15 dB in a quarter of its time, within 25 %",
+                  start > 1000 && fabs(took / (drone_string_ring_ms[DRONE_STRING_RING_START] / 4000.0) - 1.0) < 0.25);
+        }
+        for (k = 0; k < 3u; k++) {              /* PRESS 64, SPEED 64 as before this change: the same sound within 1 % of its size (the body's rest is a force of a half) */
+            double sum = 0;
+            uint32_t i;
+            bow = bowed(before[k].pitch);
+            drone_init(&engine);
+            render_string(&bow, 0, 3 * SECOND);
+            for (i = SECOND + 1u; i < 3 * SECOND; i++)
+                sum += abs(string_wave[i]);
+            printf("PRESS 64 at pitch %u: sum %.0f, was %.0f; peak %d, was %d\n", before[k].pitch, sum, before[k].sum, string_peak(SECOND + 1u, 2 * SECOND), before[k].top);
+            check("PRESS 64, SPEED 64: the sound as it was (the sum of |sample| over two seconds within 0.1 %, the peak within 1 %): the body's rest is a force of a half",
+                  fabs(sum / before[k].sum - 1.0) < 0.001 && abs(string_peak(SECOND + 1u, 2 * SECOND) - before[k].top) < before[k].top / 100);
+        }
+        for (k = 0, ok = 1; k < 7u; k++) {      /* no false hit at the start: SPEED 0 from rest at any PRESS is silent, a string that starts at power-on or at a style change */
+            static const uint8_t press_from_rest[7] = { 0, 20, 32, 33, 64, 100, 127 };
+            bow = bowed(42);
+            bow.voice[0].string[DRONE_STRING_PRESS] = press_from_rest[k];
+            bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+            drone_init(&engine);
+            render_string(&bow, 0, SECOND / 2);
+            ok &= string_peak(0, SECOND / 2) == 0;
+            WAVE(bow, 0) = DRONE_SAW;           /* a style change: the block is a saw, then a string again, from rest at the same PRESS */
+            render_string(&bow, 0, SECOND / 8);
+            WAVE(bow, 0) = DRONE_STRING;
+            render_string(&bow, 0, SECOND / 4);
+            ok &= string_peak(0, SECOND / 4) == 0;
+        }
+        check("a string that starts from rest (power-on, or a new block) at SPEED 0 and any PRESS: no false hit, silence", ok);
+
+        /* the drop in the engine, calls of 16 frames: the bow in the air for half a second, then PRESS 64; SPEED 0, so the hits are all there is */
+        for (k = 0; k < 2u; k++) {
+            bow = bowed(42);
+            bow.voice[0].string[DRONE_STRING_PRESS] = 0;
+            bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+            bow.voice[0].string[DRONE_STRING_BOUNCE] = k ? 127 : 0;
+            drone_init(&engine);
+            range_ok = 1;
+            string_landings(&bow, 0, SECOND / 2, 0);
+            check("the bow in the air, SPEED 0: silence", string_peak(0, SECOND / 2) == 0);
+            bow.voice[0].string[DRONE_STRING_PRESS] = 64;
+            landings = string_landings(&bow, SECOND / 2, 2 * SECOND, 0);
+            rms_at[k] = string_rms(SECOND / 2, SECOND);
+            printf("engine drop, SPEED 0, BOUNCE %u: %u landings, peak %d, rms of the second after %.0f, all in range %d\n", k ? 127u : 0u, landings,
+                   string_peak(SECOND / 2, 2 * SECOND), rms_at[k], range_ok);
+            check("a drop at SPEED 0 makes a struck string: it sounds, in range, with no frame at the rails", string_peak(SECOND / 2, 2 * SECOND) > 500 && range_ok
+                  && string_at_rails(SECOND / 2, 2 * SECOND) == 0);
+            check(k ? "BOUNCE 127: it lands more than three times in the engine, too" : "BOUNCE 0: one contact in the engine", k ? landings >= 4u : landings == 1u);
+        }
+        check("BOUNCE 127 hits again and again: more sound in the second after the drop than BOUNCE 0, which hits once", rms_at[1] > 1.2 * rms_at[0] && rms_at[0] > 50);
+        {   /* the struck string rings by RING: after the hits, 15 dB down in a quarter of the RING's time, within 25 % */
+            uint32_t period = (uint32_t)(4294967296.0 / drone_pitch_step(42, 64) + 0.5), from, begin = SECOND / 2 + SECOND / 4;
+            double start, took;
+            bow = bowed(42);
+            bow.voice[0].string[DRONE_STRING_PRESS] = 0;
+            bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+            bow.voice[0].string[DRONE_STRING_BOUNCE] = 0;
+            drone_init(&engine);
+            string_landings(&bow, 0, SECOND / 2, 0);
+            bow.voice[0].string[DRONE_STRING_PRESS] = 64;
+            string_landings(&bow, SECOND / 2, 5 * SECOND, 0);
+            start = string_rms(begin, period);
+            for (from = begin; from + period < 5 * SECOND; from += 32u)
+                if (string_rms(from, period) < start * 0.17783)
+                    break;
+            took = (from - (double)begin) / RATE;
+            printf("struck string at SPEED 0: 15 dB down in %.3f s, RING wants %.3f s\n", took, drone_string_ring_ms[DRONE_STRING_RING_START] / 4000.0);
+            check("a struck string (a drop at SPEED 0) falls by RING: 15 dB in a quarter of the RING's time, within 25 %", start > 100
+                  && fabs(took / (drone_string_ring_ms[DRONE_STRING_RING_START] / 4000.0) - 1.0) < 0.25);
+        }
+        for (k = 0; k < 3u; k++) {              /* the hardest drop with the bow going: SPEED 127, from the top height to the most force, BOUNCE 127: in range, finite, no frame at the rails */
+            static const uint8_t pitch_at[3] = { 30, 45, 60 };
+            bow = bowed(pitch_at[k]);
+            bow.voice[0].string[DRONE_STRING_PRESS] = 0;
+            bow.voice[0].string[DRONE_STRING_SPEED] = 127;
+            bow.voice[0].string[DRONE_STRING_BOUNCE] = 127;
+            drone_init(&engine);
+            range_ok = 1;
+            string_landings(&bow, 0, SECOND / 4, 0);
+            bow.voice[0].string[DRONE_STRING_PRESS] = 127;
+            landings = string_landings(&bow, SECOND / 4, 3 * SECOND, 0);
+            printf("hardest drop at pitch %u: %u landings, peak %d, at the rails %u frames\n", pitch_at[k], landings, string_peak(SECOND / 4, 3 * SECOND), string_at_rails(SECOND / 4, 3 * SECOND));
+            check("the hardest drop (PRESS 0 to 127, SPEED 127, BOUNCE 127): it bounces, it sounds, in range, and no frame at the rails",
+                  landings >= 3u && string_peak(SECOND / 4, 3 * SECOND) > 2000 && range_ok && string_at_rails(SECOND / 4, 3 * SECOND) == 0);
+        }
+
+        /* a bank LFO (a gate, a square) on PRESS across 32: it takes the bow from the air to a force and back. Slow, with BOUNCE 0: each step up is one landing
+         * (one contact, the bow lifts before the next); fast, with BOUNCE 127: it lands again while it is still bouncing, so more contacts than steps; both bounded */
+        for (k = 0; k < 2u; k++) {
+            drone_controls_t lfo = banked();
+            uint32_t steps;
+            lfo.voice[0] = bowed(42).voice[0];
+            lfo.bank[0][DRONE_BANK_RATE] = k ? 100 : 75;
+            lfo.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_GATE;
+            lfo.voice[0].string[DRONE_STRING_PRESS] = k ? 60 : 24;  /* slow: in the air, and the LFO takes it from 0 up to 127; fast: a small step, 28 (an eighth of the top height) to 92 */
+            lfo.voice[0].string[DRONE_STRING_BOUNCE] = k ? 127 : 0;
+            lfo.voice[0].bank_amount[DRONE_BANKED_STRING + DRONE_STRING_PRESS][0] = k ? 25 : 100;
+            drone_init(&engine);
+            range_ok = 1;
+            landings = string_landings(&lfo, 0, 6 * SECOND / 2, &steps);
+            printf("a gate LFO on PRESS, BOUNCE %u: %u steps up, %u landings in 3 s, peak %d\n", k ? 127u : 0u, steps, landings, string_peak(0, 3 * SECOND));
+            check("a gate LFO on PRESS across 32: the wave is bounded, sounds, and no frame is at the rails", string_peak(0, 3 * SECOND) > 1000 && range_ok
+                  && string_at_rails(0, 3 * SECOND) == 0);
+            check(k ? "fast, BOUNCE 127: more steps up than a few, and more contacts than steps (it bounces)" : "slow, BOUNCE 0: the bow lands once for each step up (within one), and there are some",
+                  k ? steps >= 8u && landings >= steps + steps / 2u : steps >= 3u && landings + 1u >= steps && landings <= steps + 1u);
         }
     }
 

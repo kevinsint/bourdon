@@ -1096,13 +1096,14 @@ int main(int argc, char **argv)
               && as_if_drawn_again(&styled));
         view_show(&m);
     }
-    {   /* a BOW voice: its dials are PRESS, SPEED, POINT, LINK; RING in the second layer, BRIGHT in the third; each shows what it sets, not its place */
+    {   /* a BOW voice: its dials are PRESS, SPEED, POINT, LINK; RING and BOUNCE in the second layer, BRIGHT in the third; each shows what it sets, not its place */
         static const struct { uint8_t layer, encoder, knob; const char *name; const char *at[3]; } five[DRONE_STRING_NCTL] = {
-            { 0, PANEL_ENC_VALUES + 0, PLAY_TONE, "PRESS", { "PRESS 0%", "PRESS 50%", "PRESS 100%" } },
+            { 0, PANEL_ENC_VALUES + 0, PLAY_TONE, "PRESS", { "AIR 100%", "PRESS 50%", "PRESS 100%" } },
             { 0, PANEL_ENC_VALUES + 1, PLAY_SPEED, "SPEED", { "SPEED 0%", "SPEED 50%", "SPEED 100%" } },
             { 0, PANEL_ENC_VALUES + 2, PLAY_GRIT, "POINT", { "POINT 40%", "POINT 12%", "POINT 3%" } },
             { 1, PANEL_ENC_VALUES + 1, PLAY_RING, "RING", { "RING 0.3 S", "RING 2.5 S", "RING 20 S" } },
             { 2, PANEL_ENC_VALUES + 2, PLAY_BRIGHT, "BRIGHT", { "BRIGHT 500", "BRIGHT 2.5K", "BRIGHT 12K" } },
+            { 1, PANEL_ENC_VALUES + 3, PLAY_BOUNCE, "BOUNCE", { "BOUNCE 0%", "BOUNCE 50%", "BOUNCE 100%" } },
         };
         static const uint8_t place[3] = { 0, 64, 127 };
         view_model_t bow = m, other_style = m;
@@ -1119,7 +1120,7 @@ int main(int argc, char **argv)
                 if (!same(text, five[who].at[at]))
                     printf("  the value line of %s at %u is \"%s\", wanted \"%s\"\n", five[who].name, place[at], text, five[who].at[at]);
                 check("a BOW's value lines, at 0, 64 and 127: the real quantity (%, seconds, hertz), not the knob's place", same(text, five[who].at[at]));
-                width_ok &= font_text_width(text, 2) <= (bow.layer == 2 ? 224u : 120u);
+                width_ok &= font_text_width(text, 2) <= (bow.layer == 2 ? 224u : VIEW_DIAL_VALUE_W);
             }
         bow.knob[PLAY_RING] = 78;               /* the power-on values: about 4 s, about 3.6 kHz */
         bow.knob[PLAY_BRIGHT] = 79;
@@ -1128,32 +1129,58 @@ int main(int argc, char **argv)
         view_play_value_text(text, &bow, PLAY_BRIGHT);
         check("BRIGHT at its power-on value, 79: BRIGHT 3.6K", same(text, "BRIGHT 3.6K"));
         check("each one fits the value line of its layer, the third layer's wide one too", width_ok);
+        {   /* PRESS: under 32 the bow is in the air and the line says how high ("AIR 63%"); from 32 on, the force ("PRESS 0%" at 32) */
+            static const struct { uint8_t value; const char *text; } press_at[] = { { 0, "AIR 100%" }, { 12, "AIR 63%" }, { 31, "AIR 3%" }, { 32, "PRESS 0%" }, { 33, "PRESS 2%" },
+                                                                                  { 48, "PRESS 25%" }, { 64, "PRESS 50%" }, { 96, "PRESS 75%" }, { 127, "PRESS 100%" } };
+            uint32_t j;
+            bow.layer = 0;
+            for (j = 0; j < sizeof press_at / sizeof press_at[0]; j++) {
+                bow.knob[PLAY_TONE] = press_at[j].value;
+                view_play_value_text(text, &bow, PLAY_TONE);
+                if (!same(text, press_at[j].text))
+                    printf("  the value line of PRESS at %u is \"%s\", wanted \"%s\"\n", press_at[j].value, text, press_at[j].text);
+                check("PRESS in the air: AIR and the height (0 is the top, 100 %); from 32, the force: PRESS 0% at 32, 50% at 64, 100% at 127", same(text, press_at[j].text));
+            }
+            other_style.knob[PLAY_TONE] = 12;
+            view_play_value_text(text, &other_style, PLAY_TONE);
+            check("another style's TONE is a part of the whole knob, never the air: TONE 9%", same(text, "TONE 9%"));
+        }
         for (who = 0; who < DRONE_STRING_NCTL; who++)       /* every place of every knob fits the line, and the LFO key's line too */
             for (at = 0; at < 128u; at++) {
                 bow.layer = five[who].layer;
                 bow.touched = five[who].encoder;
                 bow.knob[five[who].knob] = (uint8_t)at;
                 view_play_value_text(text, &bow, five[who].knob);
-                width_ok &= font_text_width(text, 2) <= (bow.layer == 2 ? 224u : 120u) && text[0] != 0;
+                width_ok &= font_text_width(text, 2) <= (bow.layer == 2 ? 224u : VIEW_DIAL_VALUE_W) && text[0] != 0;
             }
         check("all 128 places of each: a line that fits, and a line", width_ok);
         for (who = 0; who < DRONE_STRING_NCTL; who++) {    /* the LFO key held: the value line is the name and the amount, "PRESS +38" */
-            static const char *const amount_line[DRONE_STRING_NCTL] = { "PRESS +38", "SPEED +38", "POINT +38", "RING +38", "BRIGHT +38" };
-            static const uint8_t banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT };
+            static const char *const amount_line[DRONE_STRING_NCTL] = { "PRESS +38", "SPEED +38", "POINT +38", "RING +38", "BRIGHT +38", "BOUNCE +38" };
+            static const uint8_t banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE };
             bow.layer = five[who].layer;
             bow.amount_touched = five[who].encoder;
             bow.bank_lfo = 4;
             bow.bank_amount[banked[who]][4] = 38;
             view_amount_line_text(text, &bow);
-            check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38", same(text, amount_line[who]));
+            check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38, BOUNCE +38", same(text, amount_line[who]));
             other_style.layer = five[who].layer;
             other_style.amount_touched = five[who].encoder;
             other_style.bank_lfo = 4;
             other_style.bank_amount[banked[who]][4] = 38;
             view_amount_line_text(text, &other_style);
-            check("another style: its TONE, SPEED and GRIT keep their names, and RING and BRIGHT hold nothing", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
+            check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT and BOUNCE hold nothing (BOUNCE's place there is OWN's, which has another amount)", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
                   : same(text, ""));
         }
+        for (at = 0; at < 201u; at++) {       /* the LFO key's line at every amount of the widest name: BOUNCE -100 .. +100 fits the line (130 px) */
+            bow.layer = 1;
+            bow.amount_touched = PANEL_ENC_VALUES + 3;
+            bow.bank_lfo = 4;
+            bow.bank_amount[PLAY_BANKED_BOUNCE][4] = (int8_t)((int)at - 100);
+            view_amount_line_text(text, &bow);
+            width_ok &= font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && !strncmp(text, "BOUNCE ", 7);
+        }
+        check("the LFO key's line for BOUNCE, at every amount from -100 to +100: it fits the value line", width_ok);
+        bow.bank_amount[PLAY_BANKED_BOUNCE][4] = 38;
         lfo_amount = bow.bank_amount[PLAY_BANKED_RING][4];
         bow.bank_amount[PLAY_BANKED_RING][4] = 0;
         bow.bank_amount[PLAY_BANKED_BRIGHT][4] = 0;
@@ -1172,10 +1199,22 @@ int main(int argc, char **argv)
         bow.layer = 1;
         bow.touched = PANEL_ENC_VALUES + 1;
         view_show(&bow);
-        check("BOW, the second layer: KNOB2 is RING, a dial with its line, its name in white and its time in the value line; the others as on any voice",
+        check("BOW, the second layer: KNOB2 is RING, a dial with its line, its name in white and its time in the value line; KNOB4 is BOUNCE, a dial too; the others as on any voice",
               knob_line(1) >= 0 && near(knob_line(1), (int)(bow.knob[PLAY_RING] * VIEW_DIAL_STEPS / 127)) && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20
-              && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && knob_line(3) == -1 && as_if_drawn_again(&bow));
+              && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && knob_line(3) >= 0 && near(knob_line(3), (int)(bow.knob[PLAY_BOUNCE] * VIEW_DIAL_STEPS / 127))
+              && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
         save(directory, "9d_play_bow_ring");
+        bow.touched = PANEL_ENC_VALUES + 3;
+        bow.knob[PLAY_BOUNCE] = 127;            /* the widest line there is: BOUNCE 100%, 130 px, and THROUGH's name at its right */
+        bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_THROUGH;
+        view_show(&bow);
+        check("BOW, the second layer, KNOB4 turned last: BOUNCE's name in white, and BOUNCE 100% in the value line with THROUGH's name beside it, not over it",
+              pixels_of(VIEW_WHITE, 178, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, 130, 14) > 100 && pixels_of(VIEW_GREY, 138, 172, 94, 14) > 40
+              && pixels_of(VIEW_WHITE, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
+        save(directory, "9f_play_bow_bounce");
+        bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_FOLLOW;
+        bow.knob[PLAY_BOUNCE] = DRONE_STRING_BOUNCE_START;
+        bow.touched = PANEL_ENC_VALUES + 1;
         bow.layer = 2;
         bow.touched = PANEL_ENC_VALUES + 2;
         view_show(&bow);
