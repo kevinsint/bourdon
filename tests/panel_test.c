@@ -329,17 +329,24 @@ int main(void)
         check("a voice that stops being a BOW while its fourth layer is in hand shows the first; layers 1 to 3 are kept; a BOW keeps its fourth",
               panel_play_layer_in(3, 0) == 0 && panel_play_layer_in(3, PANEL_PLAY_THROUGH) == 0 && panel_play_layer_in(3, PANEL_PLAY_BOW) == 3
               && panel_play_layer_in(2, 0) == 2 && panel_play_layer_in(1, 0) == 1 && panel_play_layer_in(0, 0) == 0 && panel_play_layer_in(2, PANEL_PLAY_BOW) == 2);
-        check("a BOW's fourth layer: KNOB1 is STRUCTURE, KNOB2 to KNOB4 and ALGORITHM hold nothing yet; on a voice of another style, nothing at all",
+        check("a BOW's fourth layer: KNOB1 is STRUCTURE, KNOB2 SYMPA, ALGORITHM the CHORD, KNOB3 and KNOB4 hold nothing; on a voice of another style, nothing at all",
               panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW) == PLAY_STRUCTURE && panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_STRUCTURE
-              && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW) < 0 && panel_play_knob(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) < 0
-              && panel_play_knob(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) < 0
+              && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW) == PLAY_SYMPA && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_SYMPA
+              && panel_play_knob(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) < 0
+              && panel_play_knob(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) == PLAY_CHORD
+              && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_CHORD && panel_play_knob(PANEL_ENC_KIND, 3, 0) < 0
+              && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_THROUGH) < 0 && panel_play_knob(PANEL_ENC_VALUES + 1, 3, 0) < 0 && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_THROUGH) < 0
+              && panel_play_knob(PANEL_ENC_KIND, 0, PANEL_PLAY_BOW) == PLAY_STYLE && panel_play_knob(PANEL_ENC_KIND, 2, PANEL_PLAY_BOW) < 0
               && panel_play_knob(PANEL_ENC_VALUES, 3, 0) < 0 && panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_THROUGH) < 0
               && panel_play_knob(PANEL_ENC_VALUES, 0, PANEL_PLAY_BOW) == PLAY_TONE && panel_play_knob(PANEL_ENC_VALUES, 1, PANEL_PLAY_BOW) == PANEL_PLAY_FREQ
               && panel_play_knob(PANEL_ENC_VALUES, 2, PANEL_PLAY_BOW) == PLAY_LOW);
-        check("and the LFO key held, in the BOW's fourth layer: the amount onto STRUCTURE on KNOB1, nothing on the others; nothing on a voice of another style",
+        check("and the LFO key held, in the BOW's fourth layer: the amount onto STRUCTURE on KNOB1, SYMPA on KNOB2, CHORD on ALGORITHM, nothing on the others; nothing on a voice of another style",
               panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW) == PLAY_BANKED_STRUCTURE && panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_BANKED_STRUCTURE
-              && panel_banked(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW) < 0 && panel_banked(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) < 0
-              && panel_banked(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_banked(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) < 0
+              && panel_banked(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW) == PLAY_BANKED_SYMPA && panel_banked(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) < 0
+              && panel_banked(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_banked(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) == PLAY_BANKED_CHORD
+              && panel_banked(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_BANKED_CHORD && panel_banked(PANEL_ENC_KIND, 3, 0) < 0
+              && panel_banked(PANEL_ENC_VALUES + 1, 3, 0) < 0 && panel_banked(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_THROUGH) < 0
+              && panel_banked(PANEL_ENC_KIND, 0, PANEL_PLAY_BOW) == PLAY_BANKED_STYLE && panel_banked(PANEL_ENC_KIND, 2, PANEL_PLAY_BOW) < 0
               && panel_banked(PANEL_ENC_VALUES, 3, 0) < 0 && panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_THROUGH) < 0
               && panel_banked(PANEL_ENC_MOVE, 3, PANEL_PLAY_BOW) == PLAY_BANKED_FREQ);
         check("ALGORITHM is the voice's STYLE in the first layer, on any voice; in the second it holds no knob (the link's kind)",

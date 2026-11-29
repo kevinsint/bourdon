@@ -1121,7 +1121,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
 static const char *const view_knob_name[PLAY_NKNOB] = {
     [PLAY_TONE] = "TONE", [PLAY_STYLE] = "STYLE", [PLAY_GRIT] = "GRIT", [PLAY_LINK] = "LINK", [PLAY_SPEED] = "SPEED", [PLAY_OWN] = "OWN",
     [PLAY_LOW] = "LOW", [PLAY_POS] = "POSITION", [PLAY_HIGH] = "HIGH", [PLAY_RING] = "RING", [PLAY_BRIGHT] = "BRIGHT", [PLAY_BOUNCE] = "BOUNCE",
-    [PLAY_STRUCTURE] = "STRUCT",
+    [PLAY_STRUCTURE] = "STRUCT", [PLAY_CHORD] = "CHORD", [PLAY_SYMPA] = "SYMPA",
 };
 /* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
@@ -2097,14 +2097,14 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
  * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN, a THROUGH voice's OWN and a BOW's RING and BOUNCE; in the third
- * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE; a BOW's TONE and GRIT are called PRESS and POINT), the
+ * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE, SYMPA and, on ALGORITHM, CHORD; a BOW's TONE and GRIT are called PRESS and POINT), the
  * current one's cyan while the LFO key is held. On a dial: the range the bank moves its value over, and its value
  * now, with what the bank adds */
 static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_FREQ] = "FREQ", [PLAY_BANKED_TONE] = "TONE", [PLAY_BANKED_STYLE] = "STYLE", [PLAY_BANKED_GRIT] = "GRIT", [PLAY_BANKED_LINK] = "LINK", [PLAY_BANKED_SPEED] = "SPEED",
     [PLAY_BANKED_GAIN] = "GAIN", [PLAY_BANKED_OWN] = "OWN", [PLAY_BANKED_LOW] = "LOW", [PLAY_BANKED_POS] = "POSITION",
     [PLAY_BANKED_HIGH] = "HIGH", [PLAY_BANKED_RING] = "RING", [PLAY_BANKED_BRIGHT] = "BRIGHT", [PLAY_BANKED_BOUNCE] = "BOUNCE",
-    [PLAY_BANKED_STRUCTURE] = "STRUCT",
+    [PLAY_BANKED_STRUCTURE] = "STRUCT", [PLAY_BANKED_CHORD] = "CHORD", [PLAY_BANKED_SYMPA] = "SYMPA",
 };
 static const char *const view_bow_banked_name[PLAY_NBANKED] = { [PLAY_BANKED_TONE] = "PRESS", [PLAY_BANKED_GRIT] = "POINT" };
 static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "0" at the top, "-12", "OFF" at the bottom */
@@ -2222,6 +2222,10 @@ static void view_structure_text(char *to, uint32_t value)
         *to++ = '0';
     view_put_number(to, hundredths % 100u);
 }
+/* a BOW's CHORD, the intervals of its two sympathetic strings from the bowed one's pitch, as drone_sympa_ratio_q15 lists them: a fifth and an octave, an octave and
+ * a twelfth (an octave and a fifth), a fourth and a fifth, a major third and a fifth, a minor third and a fifth, two octaves, a unison (12 cents each way, a slow beat),
+ * and an octave below with a fifth. The value line has no room for more than 9 letters */
+static const char *const view_chord_name[DRONE_SYMPA_CHORDS] = { "5TH+OCT", "OCT+12TH", "4TH+5TH", "MAJOR", "MINOR", "2 OCT", "UNISON", "OCT-+5TH" };
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
     int bow = m->style == STYLE_BOW;            /* the voice's style now: its TONE is PRESS, its GRIT is POINT, and it has RING and BRIGHT */
@@ -2241,14 +2245,16 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_press_text(to, m->knob[PLAY_TONE]);
     } else if (bow && touched == PLAY_STRUCTURE) {
         view_structure_text(to, m->knob[PLAY_STRUCTURE]);
+    } else if (bow && touched == PLAY_CHORD) {
+        view_put(to, view_chord_name[m->knob[PLAY_CHORD] < DRONE_SYMPA_CHORDS ? m->knob[PLAY_CHORD] : DRONE_SYMPA_CHORDS - 1u]);   /* the name alone, as the style's: no room for both */
     } else if (bow && touched == PLAY_GRIT) {
         view_point_text(value, m->knob[PLAY_GRIT]);
     } else if (bow && touched == PLAY_RING) {
         view_time_text(value, drone_string_ring_ms[m->knob[PLAY_RING] & 127u]);
     } else if (bow && touched == PLAY_BRIGHT) {
         view_hz_text(value, view_bright_hz[m->knob[PLAY_BRIGHT] & 127u]);
-    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || touched == PLAY_LINK || (bow && (touched == PLAY_SPEED || touched == PLAY_BOUNCE))) {
-        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob; a BOW's SPEED and BOUNCE */
+    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || touched == PLAY_LINK || (bow && (touched == PLAY_SPEED || touched == PLAY_BOUNCE || touched == PLAY_SYMPA))) {
+        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob; a BOW's SPEED, BOUNCE and SYMPA */
     } else if (touched == PLAY_SPEED) {
         view_speed_text(value, m->knob[PLAY_SPEED]);
     } else if (touched == PLAY_OWN) {
