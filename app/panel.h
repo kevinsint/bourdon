@@ -53,7 +53,7 @@ typedef struct {
     uint8_t lfo_used;               /* this press of the LFO key has turned a knob: its release opens no page */
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
     uint8_t play_layer;             /* the play page's: 0 TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; 1 FREQ, -, GAIN, OWN;
-                                     * 2 the band: LOW, POSITION, -, HIGH */
+                                     * 2 the band: LOW, POSITION, -, HIGH; 3 a BOW's: STRUCTURE (panel_play_layers) */
     uint8_t edit_open;              /* EDIT's menu is open */
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
 } panel_t;
@@ -369,8 +369,8 @@ static uint32_t panel_freq_turned(uint32_t freq, int32_t clicks, int32_t steps, 
 
 /* ---- the layers ----
  * The leftmost white keys choose the layer in hand: what the four right encoders hold. The first layer is the
- * first key, so a page with more layers, or fewer, has each layer on the same key: the play page has two (white keys
- * 1 and 2), the bank's page four (white keys 1 to 4). The layers' keys are lit, and the one in hand's blinks */
+ * first key, so a page with more layers, or fewer, has each layer on the same key: the play page has three (white keys
+ * 1 to 3), and four on a BOW voice, the bank's page four (white keys 1 to 4). The layers' keys are lit, and the one in hand's blinks */
 #define PANEL_LAYER_KEYS 4u
 static const uint8_t panel_layer_key[PANEL_LAYER_KEYS] = { 0, 2, 4, 6 };        /* white keys 1 to 4; the note keys count from 0, the left one */
 static int32_t panel_layer_of_keys(uint32_t notes, uint32_t layers)    /* the layer of a pressed key (two: the left one), or -1 */
@@ -503,14 +503,15 @@ static int panel_band_graph(uint32_t turned_at, uint32_t now_ms)
     return turned_at && now_ms - turned_at < PANEL_BAND_GRAPH_MS;
 }
 
-/* what an encoder holds on the play page, in layer `layer` (0 or 1): a knob (PLAY_...), the voice's frequency
+/* what an encoder holds on the play page, in layer `layer` (0 to 3): a knob (PLAY_...), the voice's frequency
  * (PANEL_PLAY_FREQ), its level, the same value as its channel's in the mixer (PANEL_PLAY_GAIN), or -1: none.
  * `kind`: what kind of voice it is, PANEL_PLAY_THROUGH | PANEL_PLAY_BOW. THROUGH: the voice's link is THROUGH, the only kind OWN is
  * for. BOW: the voice's style (now) is BOW, the only style that has RING and BRIGHT, on the second layer's KNOB2 and the
  * third's KNOB3, and BOUNCE, on the second layer's KNOB4, where OWN is on a voice of another style: the string replaces what comes in, so OWN has no job on a BOW.
+ * A BOW has a fourth layer, STRUCTURE on its KNOB1, the others empty for now; a voice of another style has three (panel_play_layers).
  * The first layer is the one to play: ALGORITHM is the STYLE there, with the four right encoders' knobs;
  * the frequency is in the second, away from the hand */
-#define PANEL_PLAY_LAYERS 3u
+#define PANEL_PLAY_LAYERS 4u            /* the most: a BOW's */
 #define PANEL_PLAY_FREQ PLAY_NKNOB
 #define PANEL_PLAY_GAIN (PLAY_NKNOB + 1)
 #define PANEL_PLAY_THROUGH 1
@@ -518,18 +519,28 @@ static int panel_band_graph(uint32_t turned_at, uint32_t now_ms)
 static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
 {
     static const int8_t knob[PANEL_PLAY_LAYERS][4] = { { PLAY_TONE, PLAY_SPEED, PLAY_GRIT, PLAY_LINK }, { PANEL_PLAY_FREQ, PLAY_RING, PANEL_PLAY_GAIN, PLAY_OWN },
-                                                       { PLAY_LOW, PLAY_POS, PLAY_BRIGHT, PLAY_HIGH } };
+                                                       { PLAY_LOW, PLAY_POS, PLAY_BRIGHT, PLAY_HIGH }, { PLAY_STRUCTURE, -1, -1, -1 } };
     int32_t held = encoder == PANEL_ENC_KIND ? (layer ? -1 : PLAY_STYLE)
                  : encoder < PANEL_ENC_VALUES || encoder >= PANEL_ENC_VALUES + 4u ? -1
                  : knob[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][encoder - PANEL_ENC_VALUES];
     if (held == PLAY_OWN && kind & PANEL_PLAY_BOW)
         return PLAY_BOUNCE;
-    return (held == PLAY_OWN && !(kind & PANEL_PLAY_THROUGH)) || ((held == PLAY_RING || held == PLAY_BRIGHT) && !(kind & PANEL_PLAY_BOW)) ? -1 : held;
+    return (held == PLAY_OWN && !(kind & PANEL_PLAY_THROUGH)) || ((held == PLAY_RING || held == PLAY_BRIGHT || held == PLAY_STRUCTURE) && !(kind & PANEL_PLAY_BOW)) ? -1 : held;
 }
 /* the kind of a voice, for panel_play_knob and panel_banked: its link's kind and its style (now) */
 static int panel_play_kind(uint32_t link_kind, uint32_t style)
 {
     return (link_kind == DRONE_LINK_THROUGH ? PANEL_PLAY_THROUGH : 0) | (style == STYLE_BOW ? PANEL_PLAY_BOW : 0);
+}
+/* the layers a voice of this kind has: four for a BOW, three for the others (the fourth key does nothing there) */
+static uint32_t panel_play_layers(int kind)
+{
+    return kind & PANEL_PLAY_BOW ? PANEL_PLAY_LAYERS : PANEL_PLAY_LAYERS - 1u;
+}
+/* the layer in hand for a voice of this kind: the first, when it has no such layer (its style changed while the fourth was open) */
+static uint32_t panel_play_layer_in(uint32_t layer, int kind)
+{
+    return layer < panel_play_layers(kind) ? layer : 0u;
 }
 
 /* ---- the mixer: the end of the chain's first module ----
@@ -715,18 +726,20 @@ static void panel_bank_apply(volatile drone_controls_t *c, uint32_t lfo, uint32_
  * The rule: each value that one of the four right encoders holds, in each layer, takes an LFO, on the same encoder.
  * So TONE, SPEED, GRIT, LINK and, on ALGORITHM, the STYLE; in the second layer the FREQ, the GAIN and, on a
  * THROUGH voice (`kind`) that is not a BOW, OWN, and on a BOW the RING and the BOUNCE (where OWN is); in the third the band's LOW,
- * POSITION and HIGH, and on a BOW the BRIGHT; PRESETS the FREQ in all */
+ * POSITION and HIGH, and on a BOW the BRIGHT; in the BOW's fourth the STRUCTURE; PRESETS the FREQ in all */
 static int32_t panel_banked(uint32_t encoder, int layer, int kind)
 {
     static const int8_t banked[PANEL_PLAY_LAYERS][4] = { { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_LINK },
                                                          { PLAY_BANKED_FREQ, PLAY_BANKED_RING, PLAY_BANKED_GAIN, PLAY_BANKED_OWN },
-                                                         { PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_BRIGHT, PLAY_BANKED_HIGH } };
+                                                         { PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_BRIGHT, PLAY_BANKED_HIGH },
+                                                         { PLAY_BANKED_STRUCTURE, -1, -1, -1 } };
     uint32_t n = encoder - PANEL_ENC_VALUES;
     int32_t onto = encoder == PANEL_ENC_MOVE ? PLAY_BANKED_FREQ : encoder == PANEL_ENC_KIND ? (layer ? -1 : PLAY_BANKED_STYLE)
                  : encoder >= PANEL_ENC_VALUES && n < 4u ? banked[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][n] : -1;
     if (onto == PLAY_BANKED_OWN && kind & PANEL_PLAY_BOW)
         return PLAY_BANKED_BOUNCE;
-    return (onto == PLAY_BANKED_OWN && !(kind & PANEL_PLAY_THROUGH)) || ((onto == PLAY_BANKED_RING || onto == PLAY_BANKED_BRIGHT) && !(kind & PANEL_PLAY_BOW)) ? -1 : onto;
+    return (onto == PLAY_BANKED_OWN && !(kind & PANEL_PLAY_THROUGH))
+           || ((onto == PLAY_BANKED_RING || onto == PLAY_BANKED_BRIGHT || onto == PLAY_BANKED_STRUCTURE) && !(kind & PANEL_PLAY_BOW)) ? -1 : onto;
 }
 /* bit l: a voice has an amount of the bank's LFO l, onto anything */
 static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])

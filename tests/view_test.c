@@ -1104,6 +1104,7 @@ int main(int argc, char **argv)
             { 1, PANEL_ENC_VALUES + 1, PLAY_RING, "RING", { "RING 0.3 S", "RING 2.5 S", "RING 20 S" } },
             { 2, PANEL_ENC_VALUES + 2, PLAY_BRIGHT, "BRIGHT", { "BRIGHT 500", "BRIGHT 2.5K", "BRIGHT 12K" } },
             { 1, PANEL_ENC_VALUES + 3, PLAY_BOUNCE, "BOUNCE", { "BOUNCE 0%", "BOUNCE 50%", "BOUNCE 100%" } },
+            { 3, PANEL_ENC_VALUES + 0, PLAY_STRUCTURE, "STRUCT", { "2ND X1.81", "2ND X2.00", "2ND X2.52" } },     /* the second partial: a gong, in tune, a bell */
         };
         static const uint8_t place[3] = { 0, 64, 127 };
         view_model_t bow = m, other_style = m;
@@ -1155,20 +1156,21 @@ int main(int argc, char **argv)
             }
         check("all 128 places of each: a line that fits, and a line", width_ok);
         for (who = 0; who < DRONE_STRING_NCTL; who++) {    /* the LFO key held: the value line is the name and the amount, "PRESS +38" */
-            static const char *const amount_line[DRONE_STRING_NCTL] = { "PRESS +38", "SPEED +38", "POINT +38", "RING +38", "BRIGHT +38", "BOUNCE +38" };
-            static const uint8_t banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE };
+            static const char *const amount_line[DRONE_STRING_NCTL] = { "PRESS +38", "SPEED +38", "POINT +38", "RING +38", "BRIGHT +38", "BOUNCE +38", "STRUCT +38" };
+            static const uint8_t banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE,
+                                                               PLAY_BANKED_STRUCTURE };
             bow.layer = five[who].layer;
             bow.amount_touched = five[who].encoder;
             bow.bank_lfo = 4;
             bow.bank_amount[banked[who]][4] = 38;
             view_amount_line_text(text, &bow);
-            check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38, BOUNCE +38", same(text, amount_line[who]));
+            check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38, BOUNCE +38, STRUCT +38", same(text, amount_line[who]));
             other_style.layer = five[who].layer;
             other_style.amount_touched = five[who].encoder;
             other_style.bank_lfo = 4;
             other_style.bank_amount[banked[who]][4] = 38;
             view_amount_line_text(text, &other_style);
-            check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT and BOUNCE hold nothing (BOUNCE's place there is OWN's, which has another amount)", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
+            check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT, BOUNCE and STRUCTURE hold nothing (BOUNCE's place there is OWN's, which has another amount)", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
                   : same(text, ""));
         }
         for (at = 0; at < 201u; at++) {       /* the LFO key's line at every amount of the widest name: BOUNCE -100 .. +100 fits the line (130 px) */
@@ -1233,6 +1235,48 @@ int main(int argc, char **argv)
         view_show(&bow);
         check("the voice's style changes to another one: KNOB3 of the third layer holds nothing again, no dial, no marks",
               knob_line(2) == -1 && pixels_of(VIEW_GREY, 125 + 2 * 4, 163, 3, 5) == 0 && as_if_drawn_again(&bow));
+        {   /* a BOW's fourth layer: STRUCTURE on KNOB1; four squares, the fourth in hand; the others hold nothing */
+            bow.style = STYLE_BOW;
+            bow.layer = 3;
+            bow.touched = PANEL_ENC_VALUES;
+            bow.knob[PLAY_STRUCTURE] = 127;
+            bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 100;
+            bow.bank_lfo = 2;
+            view_show(&bow);
+            check("BOW, the fourth layer: four squares, the fourth amber and the three before it grey frames",
+                  pixels_of(VIEW_AMBER, 4, 141, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 117, 5, 5) == 16 && pixels_of(VIEW_GREY, 4, 125, 5, 5) == 16
+                  && pixels_of(VIEW_GREY, 4, 133, 5, 5) == 16 && pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 0);
+            check("and KNOB1 is STRUCTURE: its line at the top of the dial, its name in white under it, the value line 2ND X2.52, its LFO's mark and range; the others hold nothing",
+                  near(knob_line(0), 192) && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, VIEW_DIAL_VALUE_W, 14) > 60
+                  && !no_arc(0) && pixels_of(VIEW_GREY, 13 + 2 * 4, 163, 3, 5) > 5
+                  && knob_line(1) == -1 && knob_line(2) == -1 && knob_line(3) == -1 && pixels_of(VIEW_GREY, 66, 150, 52, 7) == 0 && as_if_drawn_again(&bow));
+            save(directory, "9g_play_bow_structure");
+            bow.bank_lfo = 2;
+            bow.lfo_held = 1;
+            bow.amount_touched = PANEL_ENC_VALUES;
+            bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 38;
+            view_show(&bow);
+            view_amount_line_text(text, &bow);
+            check("the LFO key held: the value line is STRUCT +38", same(text, "STRUCT +38") && as_if_drawn_again(&bow));
+            bow.lfo_held = 0;
+            bow.layer = 0;
+            view_show(&bow);
+            check("a BOW in the first layer: four squares, the fourth a grey frame", pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 141, 5, 5) == 16
+                  && as_if_drawn_again(&bow));
+            bow.style = STYLE_REED;             /* it stops being a BOW: three squares, and the fourth's place is cleared */
+            view_show(&bow);
+            check("the style changes to another one: three squares, the place of the fourth cleared (nothing there, as if drawn from the start)",
+                  pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_BLACK, 0, 139, 10, 12) == 120 && as_if_drawn_again(&bow));
+            bow.style = STYLE_BOW;
+            bow.layer = 3;
+            view_show(&bow);
+            bow.style = STYLE_REED;             /* from the fourth layer: main.c has the first in hand when the style changes, the page shows it at once */
+            bow.layer = 0;
+            view_show(&bow);
+            check("a voice on the fourth layer that stops being a BOW: the first layer, three squares, no STRUCT dial", pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25
+                  && pixels_of(VIEW_BLACK, 0, 139, 10, 12) == 120 && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
+            bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 0;
+        }
         view_show(&m);
     }
     check("the layers' squares at the left of the dials: three on the play page, at the first three of the four places; the first layer in hand: amber, the others grey frames",

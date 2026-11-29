@@ -290,7 +290,7 @@ int main(void)
         check("the second layer on a THROUGH voice: KNOB4 is OWN, how much of its own oscillators is left", panel_play_knob(PANEL_ENC_VALUES + 3, 1, 1) == PLAY_OWN
               && panel_play_knob(PANEL_ENC_VALUES + 3, 0, 1) == PLAY_LINK && panel_play_knob(PANEL_ENC_VALUES + 1, 1, 1) < 0
               && panel_play_knob(PANEL_ENC_VALUES, 1, 1) == PANEL_PLAY_FREQ);
-        check("the third layer, on every voice: LOW, POSITION, nothing, HIGH; ALGORITHM holds nothing", PANEL_PLAY_LAYERS == 3
+        check("the third layer, on every voice: LOW, POSITION, nothing, HIGH; ALGORITHM holds nothing", panel_play_layers(0) == 3
               && panel_play_knob(PANEL_ENC_VALUES, 2, 0) == PLAY_LOW && panel_play_knob(PANEL_ENC_VALUES + 1, 2, 0) == PLAY_POS
               && panel_play_knob(PANEL_ENC_VALUES + 2, 2, 0) < 0 && panel_play_knob(PANEL_ENC_VALUES + 3, 2, 1) == PLAY_HIGH
               && panel_play_knob(PANEL_ENC_VALUES + 3, 2, 0) == PLAY_HIGH && panel_play_knob(PANEL_ENC_KIND, 2, 0) < 0);
@@ -311,13 +311,37 @@ int main(void)
         check("the kind of a voice: THROUGH by its link, BOW by its style now", panel_play_kind(DRONE_LINK_FOLLOW, STYLE_FLOOR) == 0
               && panel_play_kind(DRONE_LINK_THROUGH, STYLE_FLOOR) == PANEL_PLAY_THROUGH && panel_play_kind(DRONE_LINK_FM, STYLE_BOW) == PANEL_PLAY_BOW
               && panel_play_kind(DRONE_LINK_THROUGH, STYLE_BOW) == (PANEL_PLAY_THROUGH | PANEL_PLAY_BOW));
-        check("the three leftmost white keys (keys 0, 2, 4) choose the play page's layer; the others, none", panel_layer_of_keys(1u << 0, PANEL_PLAY_LAYERS) == 0
-              && panel_layer_of_keys(1u << 2, PANEL_PLAY_LAYERS) == 1 && panel_layer_of_keys(1u << 4, PANEL_PLAY_LAYERS) == 2
-              && panel_layer_of_keys(1u << 6 | 1u << 7 | 1u << 1, PANEL_PLAY_LAYERS) < 0 && panel_layer_of_keys(0, PANEL_PLAY_LAYERS) < 0
-              && panel_layer_of_keys(1u << 2 | 1u << 0, PANEL_PLAY_LAYERS) == 0);
-        check("their lights: the three keys; the layer in hand's blinks", panel_layer_lights(PANEL_PLAY_LAYERS, 0, 0) == (1u << 0 | 1u << 2 | 1u << 4)
-              && panel_layer_lights(PANEL_PLAY_LAYERS, 0, 256) == (1u << 2 | 1u << 4) && panel_layer_lights(PANEL_PLAY_LAYERS, 2, 256) == (1u << 0 | 1u << 2)
-              && panel_layer_lights(PANEL_PLAY_LAYERS, 1, 512) == (1u << 0 | 1u << 2 | 1u << 4));
+        check("the three leftmost white keys (keys 0, 2, 4) choose the play page's layer on a voice that is not a BOW; the others, none: the fourth key (6) does nothing",
+              panel_layer_of_keys(1u << 0, panel_play_layers(0)) == 0
+              && panel_layer_of_keys(1u << 2, panel_play_layers(0)) == 1 && panel_layer_of_keys(1u << 4, panel_play_layers(0)) == 2
+              && panel_layer_of_keys(1u << 6, panel_play_layers(0)) < 0 && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_THROUGH)) < 0
+              && panel_layer_of_keys(1u << 6 | 1u << 7 | 1u << 1, panel_play_layers(0)) < 0 && panel_layer_of_keys(0, panel_play_layers(0)) < 0
+              && panel_layer_of_keys(1u << 2 | 1u << 0, panel_play_layers(0)) == 0);
+        check("their lights: the three keys; the layer in hand's blinks", panel_layer_lights(panel_play_layers(0), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4)
+              && panel_layer_lights(panel_play_layers(0), 0, 256) == (1u << 2 | 1u << 4) && panel_layer_lights(panel_play_layers(0), 2, 256) == (1u << 0 | 1u << 2)
+              && panel_layer_lights(panel_play_layers(0), 1, 512) == (1u << 0 | 1u << 2 | 1u << 4));
+        check("a BOW has a fourth layer, on white key 4 (key 6), lit with the others; a THROUGH voice that is not a BOW has three",
+              panel_play_layers(PANEL_PLAY_BOW) == 4 && panel_play_layers(PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == 4 && panel_play_layers(PANEL_PLAY_THROUGH) == 3
+              && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_BOW)) == 3 && panel_layer_of_keys(1u << 4, panel_play_layers(PANEL_PLAY_BOW)) == 2
+              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6)
+              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 3, 256) == (1u << 0 | 1u << 2 | 1u << 4)
+              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 3, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6));
+        check("a voice that stops being a BOW while its fourth layer is in hand shows the first; layers 1 to 3 are kept; a BOW keeps its fourth",
+              panel_play_layer_in(3, 0) == 0 && panel_play_layer_in(3, PANEL_PLAY_THROUGH) == 0 && panel_play_layer_in(3, PANEL_PLAY_BOW) == 3
+              && panel_play_layer_in(2, 0) == 2 && panel_play_layer_in(1, 0) == 1 && panel_play_layer_in(0, 0) == 0 && panel_play_layer_in(2, PANEL_PLAY_BOW) == 2);
+        check("a BOW's fourth layer: KNOB1 is STRUCTURE, KNOB2 to KNOB4 and ALGORITHM hold nothing yet; on a voice of another style, nothing at all",
+              panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW) == PLAY_STRUCTURE && panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_STRUCTURE
+              && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW) < 0 && panel_play_knob(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) < 0
+              && panel_play_knob(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) < 0
+              && panel_play_knob(PANEL_ENC_VALUES, 3, 0) < 0 && panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_THROUGH) < 0
+              && panel_play_knob(PANEL_ENC_VALUES, 0, PANEL_PLAY_BOW) == PLAY_TONE && panel_play_knob(PANEL_ENC_VALUES, 1, PANEL_PLAY_BOW) == PANEL_PLAY_FREQ
+              && panel_play_knob(PANEL_ENC_VALUES, 2, PANEL_PLAY_BOW) == PLAY_LOW);
+        check("and the LFO key held, in the BOW's fourth layer: the amount onto STRUCTURE on KNOB1, nothing on the others; nothing on a voice of another style",
+              panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW) == PLAY_BANKED_STRUCTURE && panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_BANKED_STRUCTURE
+              && panel_banked(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW) < 0 && panel_banked(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) < 0
+              && panel_banked(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_banked(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) < 0
+              && panel_banked(PANEL_ENC_VALUES, 3, 0) < 0 && panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_THROUGH) < 0
+              && panel_banked(PANEL_ENC_MOVE, 3, PANEL_PLAY_BOW) == PLAY_BANKED_FREQ);
         check("ALGORITHM is the voice's STYLE in the first layer, on any voice; in the second it holds no knob (the link's kind)",
               panel_play_knob(PANEL_ENC_KIND, 0, 0) == PLAY_STYLE && panel_play_knob(PANEL_ENC_KIND, 0, 1) == PLAY_STYLE
               && panel_play_knob(PANEL_ENC_KIND, 1, 0) < 0 && panel_play_knob(PANEL_ENC_KIND, 1, 1) < 0);

@@ -1121,6 +1121,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
 static const char *const view_knob_name[PLAY_NKNOB] = {
     [PLAY_TONE] = "TONE", [PLAY_STYLE] = "STYLE", [PLAY_GRIT] = "GRIT", [PLAY_LINK] = "LINK", [PLAY_SPEED] = "SPEED", [PLAY_OWN] = "OWN",
     [PLAY_LOW] = "LOW", [PLAY_POS] = "POSITION", [PLAY_HIGH] = "HIGH", [PLAY_RING] = "RING", [PLAY_BRIGHT] = "BRIGHT", [PLAY_BOUNCE] = "BOUNCE",
+    [PLAY_STRUCTURE] = "STRUCT",
 };
 /* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
@@ -1852,7 +1853,8 @@ static void view_bank_value_line(const view_model_t *m, const view_model_t *show
  * or DRONE_BANK_LFOS: none. `amount` 0: the value takes no LFO, no marks */
 #define VIEW_MARKS_Y 168u               /* their bottom: between the dials' names and the play page's value line */
 /* a page's layers, at the left of the dials: a square for each, the first at the top as the layers' keys go from
- * the left, and the one in hand in amber. No names: a page with fewer layers has its squares at the same places */
+ * the left, and the one in hand in amber. No names: a page with fewer layers has its squares at the same places, and the
+ * places of the layers it has not are cleared (a voice that stops being a BOW leaves its fourth) */
 #define VIEW_LAYER_X 4u
 #define VIEW_LAYER_Y 117u
 static void view_layers(uint32_t layers, uint32_t in_hand)
@@ -1863,6 +1865,8 @@ static void view_layers(uint32_t layers, uint32_t in_hand)
         if (l != in_hand)
             FONT_RECT(VIEW_LAYER_X + 1u, VIEW_LAYER_Y + 8u * l + 1u, 3, 3, VIEW_BLACK);
     }
+    for (; l < PANEL_LAYER_KEYS; l++)
+        FONT_RECT(VIEW_LAYER_X, VIEW_LAYER_Y + 8u * l, 5, 5, VIEW_BLACK);
 }
 
 static void view_marks(uint32_t n, const int8_t *amount, uint32_t cyan)
@@ -2093,13 +2097,14 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
  * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN, a THROUGH voice's OWN and a BOW's RING and BOUNCE; in the third
- * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; a BOW's TONE and GRIT are called PRESS and POINT), the
+ * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE; a BOW's TONE and GRIT are called PRESS and POINT), the
  * current one's cyan while the LFO key is held. On a dial: the range the bank moves its value over, and its value
  * now, with what the bank adds */
 static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_FREQ] = "FREQ", [PLAY_BANKED_TONE] = "TONE", [PLAY_BANKED_STYLE] = "STYLE", [PLAY_BANKED_GRIT] = "GRIT", [PLAY_BANKED_LINK] = "LINK", [PLAY_BANKED_SPEED] = "SPEED",
     [PLAY_BANKED_GAIN] = "GAIN", [PLAY_BANKED_OWN] = "OWN", [PLAY_BANKED_LOW] = "LOW", [PLAY_BANKED_POS] = "POSITION",
     [PLAY_BANKED_HIGH] = "HIGH", [PLAY_BANKED_RING] = "RING", [PLAY_BANKED_BRIGHT] = "BRIGHT", [PLAY_BANKED_BOUNCE] = "BOUNCE",
+    [PLAY_BANKED_STRUCTURE] = "STRUCT",
 };
 static const char *const view_bow_banked_name[PLAY_NBANKED] = { [PLAY_BANKED_TONE] = "PRESS", [PLAY_BANKED_GRIT] = "POINT" };
 static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "0" at the top, "-12", "OFF" at the bottom */
@@ -2207,6 +2212,16 @@ static void view_press_text(char *to, uint32_t value)
     else
         view_percent_text(view_put(to, "PRESS "), (uint32_t)((arm * 100 + (1 << 23)) >> 24), 100u);
 }
+/* a BOW's STRUCTURE: the second partial as a multiple of the pitch, "2ND X2.53" (the engine's table: 2.00 in tune, a bell above, a gong below) */
+static void view_structure_text(char *to, uint32_t value)
+{
+    uint32_t hundredths = ((uint32_t)drone_string_structure_second_q12[value > 127u ? 127u : value] * 100u + 2048u) >> 12;
+    to = view_put_number(view_put(to, "2ND X"), hundredths / 100u);
+    *to++ = '.';
+    if (hundredths % 100u < 10u)
+        *to++ = '0';
+    view_put_number(to, hundredths % 100u);
+}
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
     int bow = m->style == STYLE_BOW;            /* the voice's style now: its TONE is PRESS, its GRIT is POINT, and it has RING and BRIGHT */
@@ -2224,6 +2239,8 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_band_text(value, m, touched);
     } else if (bow && touched == PLAY_TONE) {
         view_press_text(to, m->knob[PLAY_TONE]);
+    } else if (bow && touched == PLAY_STRUCTURE) {
+        view_structure_text(to, m->knob[PLAY_STRUCTURE]);
     } else if (bow && touched == PLAY_GRIT) {
         view_point_text(value, m->knob[PLAY_GRIT]);
     } else if (bow && touched == PLAY_RING) {
@@ -2313,7 +2330,7 @@ static int view_band_new(const view_model_t *m, const view_model_t *shown)     /
 
 static void view_play(const view_model_t *m, const view_model_t *shown, int all)
 {
-    /* the voice's kind (panel_play_kind): a THROUGH voice in the second layer has OWN, a BOW has RING and BRIGHT; the dials change with them */
+    /* the voice's kind (panel_play_kind): a THROUGH voice in the second layer has OWN, a BOW has RING, BRIGHT and a fourth layer; the dials change with them */
     int kind = panel_play_kind(m->layer == 1 ? m->link_kind[m->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW, m->style);
     int was_kind = panel_play_kind(shown->layer == 1 ? shown->link_kind[shown->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW, shown->style);
     int32_t touched = panel_play_knob(m->touched, m->layer, kind);
@@ -2338,8 +2355,8 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
         }
         view_canvas_send(8, 30);
     }
-    if (all || m->layer != shown->layer)
-        view_layers(PANEL_PLAY_LAYERS, m->layer);
+    if (all || m->layer != shown->layer || panel_play_layers(kind) != panel_play_layers(was_kind))      /* a BOW has four layers, the others three */
+        view_layers(panel_play_layers(kind), m->layer);
     for (n = 0; n < 4u; n++) {
         int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, kind), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, kind);
         view_dial_t now = view_play_dial(m, n, kind), before = view_play_dial(shown, n, was_kind);

@@ -10,13 +10,13 @@
  *   FX    nothing now: the sound goes through it as it is (the voice's own small reverb is gone; its block type stays for
  *         the screen). The reverb at the end of the chain is the shared one, always, and it hears the voices' sends.
  * The STRING wave is a bowed string that sounds by itself: a loop of two delay lines (the voice's own, 5760 frames in all,
- * 11.3 KB) with a bow, a friction that falls as the string slips, and a low-pass at the bridge. What comes in only pushes
+ * 11.3 KB, and an allpass line of 1020 more, 2 KB) with a bow, a friction that falls as the string slips, a low-pass at the bridge and an allpass at the nut. What comes in only pushes
  * the string: the string's sound replaces it, so a voice after another one with a THROUGH link is a resonator that the voice
- * before plays. A voice has one string, the chain's first STRING oscillator's: a second one lets the sound through. Six
+ * before plays. A voice has one string, the chain's first STRING oscillator's: a second one lets the sound through. Seven
  * values of the voice (drone_voice_controls_t's `string`) are the bow's and the string's: PRESS (the height of the bow in
  * the air, and how hard it presses on the string), SPEED (how fast it goes), POINT (where it touches, from the bridge),
  * BOUNCE (how much the bow jumps when it lands), RING (how long the string keeps its sound) and BRIGHT (what the bridge
- * keeps of the highs). The bank's cables reach each one (DRONE_BANKED_STRING).
+ * keeps of the highs) and STRUCTURE (a long allpass in the loop that pulls the partials out of tune). The bank's cables reach each one (DRONE_BANKED_STRING).
  * A pitch below 11 Hz (pitch 6) sounds an octave or more up (the lines are full), and above pitch 90 (1.5 kHz)
  * the string is weak and not tuned (it is too short). It starts from rest when its block is new or changes its kind.
  * A patch's three LFOs have a speed and a wave, and a cable to each value they move: an amount, -100 .. 100, for
@@ -108,8 +108,10 @@ enum { DRONE_FX_MIX, DRONE_FX_DECAY, DRONE_FX_TONE };
  * the bow is in the air, at a height; from 32 up it is on the string, with a force: the friction's slope 6 .. 0.4, a
  * heavier bow up the knob), SPEED (0 .. a quarter of a full sample), POINT (where it touches: 0.40 of the string from the
  * bridge .. 0.03) and BOUNCE (how much the bow jumps when it lands: none .. a ricochet), then the string's RING (the time
- * of a fall of 60 dB, 0.3 s .. 20 s) and BRIGHT (what the bridge keeps of the highs: the low-pass at 500 Hz .. 12 kHz) */
-enum { DRONE_STRING_PRESS, DRONE_STRING_SPEED, DRONE_STRING_POINT, DRONE_STRING_BOUNCE, DRONE_STRING_RING, DRONE_STRING_BRIGHT, DRONE_STRING_NCTL };
+ * of a fall of 60 dB, 0.3 s .. 20 s) and BRIGHT (what the bridge keeps of the highs: the low-pass at 500 Hz .. 12 kHz), and STRUCTURE (a long allpass in the loop that
+ * pulls the partials out of tune: 64 none, up toward a bell or metal, down toward a gong; the pitch stays) */
+enum { DRONE_STRING_PRESS, DRONE_STRING_SPEED, DRONE_STRING_POINT, DRONE_STRING_BOUNCE, DRONE_STRING_RING, DRONE_STRING_BRIGHT, DRONE_STRING_STRUCTURE,
+       DRONE_STRING_NCTL };
 enum { DRONE_OUT_LEVEL, DRONE_OUT_SEND, DRONE_OUT_NCABLED };   /* what of a patch's end the LFOs can move */
 #define DRONE_AMOUNT_TOP 100
 enum { DRONE_LFO_TO_SPEED, DRONE_LFO_TO_DEPTH, DRONE_LFO_NCABLED };     /* what of an LFO the LFOs can move */
@@ -123,6 +125,7 @@ enum { DRONE_FB_FROM, DRONE_FB_TO, DRONE_FB_LEVEL, DRONE_FB_TIME, DRONE_FB_NPARA
 #define DRONE_STRING_BRIDGE 1664u       /* ... and from the bow to the bridge, the most of the string that POINT puts there (0.40) and more: 11.3 KB the two */
 #define DRONE_STRING_MIN (16u << 8)     /* the shortest period, q8: a higher pitch sounds an octave or more down */
 #define DRONE_STRING_MAX (4080u << 8)   /* the longest, q8: a lower pitch sounds an octave or more up */
+#define DRONE_STRING_ALLPASS ((DRONE_STRING_MAX >> 8) / 4u)     /* STRUCTURE's allpass line: a quarter of the longest period, read at whole frames (2 KB) */
 #define DRONE_STRING_HIT 44u            /* the frames of a hit when the bow lands: 1 ms */
 _Static_assert((DRONE_STRING_MAX >> 8) * 2u / 5u + 3u <= DRONE_STRING_BRIDGE && (DRONE_STRING_MAX >> 8) + 2u <= DRONE_STRING_NECK,
                "the bridge's line holds 0.40 of the longest period, the neck's line all of it, each with two frames to read between");
@@ -172,7 +175,7 @@ enum { DRONE_BANK_USE_HEIGHT = 1, DRONE_BANK_USE_CHANCE = 3, DRONE_BANK_USE_ORDE
 #define DRONE_TEMPO_START 60u
 #define DRONE_BANK_ROUTES 3u            /* a voice's cables from the bank to values of its patch */
 /* what of a voice the bank moves: its pitch (all its oscillators), its link, its LFOs' depth and speed, its level,
- * how much of a THROUGH voice's own oscillators is left, its band's LOW, POSITION and HIGH, its string's six values
+ * how much of a THROUGH voice's own oscillators is left, its band's LOW, POSITION and HIGH, its string's seven values
  * (DRONE_BANKED_STRING + DRONE_STRING_...), then its routes */
 enum { DRONE_BANKED_PITCH, DRONE_BANKED_LINK, DRONE_BANKED_LFO_DEPTH, DRONE_BANKED_LFO_SPEED, DRONE_BANKED_LEVEL, DRONE_BANKED_OWN,
        DRONE_BANKED_BAND_LOW, DRONE_BANKED_BAND_SHIFT, DRONE_BANKED_BAND_HIGH, DRONE_BANKED_STRING,
@@ -213,6 +216,7 @@ static const param_spec_t drone_string_spec[DRONE_STRING_NCTL] = {
     [DRONE_STRING_PRESS] = { 127, 4, 64 }, [DRONE_STRING_SPEED] = { 127, 4, 64 }, [DRONE_STRING_POINT] = { 127, 4, 64 },
     [DRONE_STRING_BOUNCE] = { 127, 4, DRONE_STRING_BOUNCE_START },
     [DRONE_STRING_RING] = { 127, 4, DRONE_STRING_RING_START }, [DRONE_STRING_BRIGHT] = { 127, 4, DRONE_STRING_BRIGHT_START },
+    [DRONE_STRING_STRUCTURE] = { 127, 4, 64 },
 };
 /* how far an LFO with its amount at the top moves a block's value each way, in the value's own steps: an octave of
  * pitch, four octaves of cutoff, the whole resonance, the whole level. 0: the LFOs do not move it */
@@ -323,7 +327,7 @@ static const uint8_t drone_bank_cable_reach[DRONE_BANK_NCABLED] = {
     [DRONE_BANK_TO_PHASE] = 127, [DRONE_BANK_TO_SLEW] = 127, [DRONE_BANK_TO_PAD] = 8, [DRONE_BANK_TO_RAND] = 8,
 };
 /* and a voice's: its pitch an octave each way (in semitones), its link, its LFOs' depth, its level, its own
- * oscillators' part, its band's three values and its string's six their whole range, its LFOs' speed 48 steps each way: 16 times
+ * oscillators' part, its band's three values and its string's seven their whole range, its LFOs' speed 48 steps each way: 16 times
  * slower or faster, less the voice's limits (bank_low, bank_high) */
 static const uint8_t drone_banked_reach[DRONE_BANKED_ROUTE] = {
     [DRONE_BANKED_PITCH] = 12, [DRONE_BANKED_LINK] = 127, [DRONE_BANKED_LFO_DEPTH] = 127, [DRONE_BANKED_LFO_SPEED] = 48,
@@ -331,6 +335,7 @@ static const uint8_t drone_banked_reach[DRONE_BANKED_ROUTE] = {
     [DRONE_BANKED_BAND_HIGH] = 127, [DRONE_BANKED_STRING + DRONE_STRING_PRESS] = 127, [DRONE_BANKED_STRING + DRONE_STRING_SPEED] = 127,
     [DRONE_BANKED_STRING + DRONE_STRING_POINT] = 127, [DRONE_BANKED_STRING + DRONE_STRING_BOUNCE] = 127,
     [DRONE_BANKED_STRING + DRONE_STRING_RING] = 127, [DRONE_BANKED_STRING + DRONE_STRING_BRIGHT] = 127,
+    [DRONE_BANKED_STRING + DRONE_STRING_STRUCTURE] = 127,
 };
 /* a synced LFO's ratio: so many cycles (times) in so many beats, from slow to fast. One cycle in 32 .. 2 beats; 2 in
  * 3, 5 in 7, 3 in 4; 1 beat; 4 in 3, 7 in 5, 3 in 2; then 2 .. 16 cycles a beat */
@@ -427,12 +432,14 @@ typedef struct {                        /* the bow's tip, a frame at a time (dro
 typedef struct {                        /* a bowed string, as a waveguide: what a voice's STRING oscillator keeps */
     int16_t neck[DRONE_STRING_NECK];    /* the wave on its way from the bow to the nut and back, then to the bridge line */
     int16_t bridge[DRONE_STRING_BRIDGE];/* and from the bow to the bridge */
-    uint16_t neck_at, bridge_at;        /* where the next frame goes in each ring */
+    int16_t allpass[DRONE_STRING_ALLPASS];  /* STRUCTURE's allpass, on the nut's reflection: its sum w, the wave a quarter of a period ago comes out of it */
+    uint16_t neck_at, bridge_at, allpass_at;    /* where the next frame goes in each ring */
     int32_t low;                        /* the bridge's low-pass: its last output */
     int32_t mean;                       /* the wave's mean times 1024, which the output leaves out: the bow pushes one way, so the string has some */
     int32_t period;                     /* the string's, in 1/65536 frame; 0: the string is at rest */
     int32_t bow;                        /* the bow's speed now, of a full sample 32768: it glides over a call, as the period does */
     int32_t bridge_delay;               /* and the bridge's line's delay, 1/65536 frame: where the bow touches */
+    int32_t structure, tau;             /* the allpass's gain g (1/2^24) and the part of the period that it delays the pitch by (1/2^24): they glide over a call as the period does */
     drone_tip_t tip;                    /* the bow's tip, on the arm that PRESS moves */
     int32_t arm;                        /* where PRESS holds it, 1/2^24 of the top height (drone_string_arm): it glides over a call, as the bow's speed does */
     int16_t hit_size;                   /* the hit's top, of a full sample 32768 */
@@ -812,6 +819,34 @@ static const uint16_t drone_string_pole_q15[128] = {
     17848, 18143, 18439, 18736, 19034, 19334, 19634, 19934, 20236, 20537, 20839, 21140, 21442, 21743, 22043, 22342,
     22640, 22937, 23233, 23526, 23818, 24107, 24395, 24679, 24961, 25240, 25515, 25787, 26055, 26319, 26580, 26836,
 };
+/* STRUCTURE: the allpass's delay at the pitch, as a part of the period, in 1/65536. The allpass is w = x + g w[L], y = w[L] - g w, with
+ * L a quarter of the period, so that at the pitch w L is exactly a quarter turn and the delay depends on g alone: -arg((-g - j) / (1 + g j)) / (2 pi),
+ * which is 1/4 for g = 0 (the allpass is a plain delay of L) and the neck's line is shorter by it, so that the pitch stays. Made by a script (Python,
+ * cmath) for the places 0 .. 127 of the knob, g = (place - 64) / 64 * 0.6: -0.6 .. 0 .. +0.59 */
+static const uint16_t drone_string_structure_tau_q16[128] = {
+    5110, 5255, 5400, 5547, 5695, 5844, 5995, 6146, 6299, 6453, 6608, 6764, 6922, 7080, 7240, 7401,
+    7563, 7726, 7890, 8056, 8223, 8390, 8559, 8729, 8900, 9072, 9245, 9419, 9594, 9770, 9947, 10125,
+    10304, 10484, 10665, 10846, 11029, 11212, 11396, 11581, 11767, 11954, 12141, 12329, 12518, 12707, 12897, 13087,
+    13278, 13470, 13662, 13854, 14047, 14240, 14434, 14628, 14822, 15017, 15212, 15407, 15602, 15797, 15993, 16188,
+    16384, 16580, 16775, 16971, 17166, 17361, 17556, 17751, 17946, 18140, 18334, 18528, 18721, 18914, 19106, 19298,
+    19490, 19681, 19871, 20061, 20250, 20439, 20627, 20814, 21001, 21187, 21372, 21556, 21739, 21922, 22103, 22284,
+    22464, 22643, 22821, 22998, 23174, 23349, 23523, 23696, 23868, 24039, 24209, 24378, 24545, 24712, 24878, 25042,
+    25205, 25367, 25528, 25688, 25846, 26004, 26160, 26315, 26469, 26622, 26773, 26924, 27073, 27221, 27368, 27513,
+};
+/* and the second partial that the allpass makes, as a multiple of the pitch, in 1/4096: for the screen. Made by the same script: the loop's phase,
+ * w (D - delay at the pitch) + the allpass's lag at w = 2 pi n, solved for the second root (x = w / the pitch's w, the lag unwrapped from 0); the bridge's
+ * low-pass is left out (its delay is the same for every partial, and the neck's line does not hold it). At 98 Hz this agrees with a float model of the
+ * whole string to 1 %: g +0.3 2.22, +0.6 2.53, -0.3 1.86, -0.6 1.82 */
+static const uint16_t drone_string_structure_second_q12[128] = {
+    7422, 7422, 7422, 7423, 7424, 7426, 7427, 7430, 7432, 7435, 7439, 7442, 7446, 7451, 7456, 7461,
+    7467, 7473, 7479, 7486, 7493, 7500, 7508, 7517, 7525, 7534, 7544, 7554, 7564, 7574, 7585, 7597,
+    7608, 7621, 7633, 7646, 7659, 7673, 7687, 7702, 7717, 7732, 7748, 7764, 7780, 7797, 7814, 7832,
+    7850, 7868, 7887, 7907, 7926, 7946, 7967, 7987, 8009, 8030, 8052, 8074, 8097, 8120, 8144, 8168,
+    8192, 8217, 8242, 8267, 8293, 8319, 8345, 8372, 8399, 8427, 8455, 8483, 8512, 8541, 8570, 8599,
+    8629, 8660, 8690, 8721, 8752, 8784, 8816, 8848, 8880, 8913, 8946, 8980, 9013, 9047, 9081, 9116,
+    9150, 9185, 9221, 9256, 9292, 9328, 9364, 9401, 9437, 9474, 9512, 9549, 9587, 9624, 9662, 9701,
+    9739, 9778, 9817, 9856, 9895, 9934, 9974, 10014, 10054, 10094, 10134, 10175, 10215, 10256, 10297, 10338,
+};
 /* and the delay that low-pass puts in the loop, which the neck's line leaves out so that the string stays in tune, in 1/4096 frame.
  * Measured, not (1 - pole) / pole: a string has more than its first harmonic, so at 500 Hz it is 11.3 frames and not 13.5. How: a
  * floating-point model of this loop (STK's Bowed, the same lines and low-pass), at pitches 36 .. 72, found the delay that puts the period
@@ -951,6 +986,21 @@ static inline int32_t drone_string_saturated(int32_t value)
     return value > 32767 ? 32767 : value < -32768 ? -32768 : value;
 }
 
+/* a part of the period, `part` / 65536, in 1/65536 frame: in two halves, so that no product is 64 bits */
+static inline int32_t drone_string_part(int32_t period, uint32_t part)
+{
+    return (int32_t)(((uint32_t)period >> 16) * part + ((((uint32_t)period & 0xFFFFu) * part) >> 16));
+}
+
+/* the neck line's delay, 1/65536 frame: the period less the bridge line's (`bridge_delay`), the low-pass's (`loop`) and the allpass's at the pitch
+ * (`structure_delay`), so that the string stays in tune. Two frames at least (the line is read between two): a high pitch with a dark bridge, or an
+ * allpass that delays much, has no more room, and is not in tune */
+static inline int32_t drone_string_neck(int32_t period, int32_t bridge_delay, int32_t loop, int32_t structure_delay)
+{
+    int32_t neck = period - bridge_delay - loop - structure_delay;
+    return neck < 2 << 16 ? 2 << 16 : neck;
+}
+
 /* the bow's speed for SPEED's place (1/256 of a step), of a full sample (32768): 0 at the bottom, an eighth at 64, a quarter at
  * the top, a straight line each side */
 static int32_t drone_string_speed(int32_t place_q8)
@@ -985,10 +1035,15 @@ static int32_t drone_string_loss(int32_t period, int32_t ring_ms, int32_t pole)
 
 /* the string's wave, in place of what `out` has; what is in `out` pushes the string. Its pitch goes on its way to
  * step_to over the call, as the other waves': the period glides in a straight line, the bow's speed, the bow's arm and the bow's place on
- * the string with it. The other values (BOUNCE, RING, BRIGHT) are as they are for the call; a bank LFO moves them in steps
- * of a call. `value_q8`: the six values in 1/256 of a step (drone_string_values).
+ * the string with it, and STRUCTURE's gain and delay. The other values (BOUNCE, RING, BRIGHT) are as they are for the call; a bank LFO moves them in steps
+ * of a call. `value_q8`: the seven values in 1/256 of a step (drone_string_values).
  * `bend` and `bend_depth` as in drone_oscillator: the step times (1 + x) is the period over (1 + x), here the period
  * times 1 - x + x * x, a frame at a time (a second-order series: no division in the loop), and kept inside the room.
+ * STRUCTURE's allpass is on the nut's reflection (the bridge's line, and so POINT, is as it was; at 64 the allpass is a plain delay and the sound is as it was): a quarter
+ * of the period long, in whole frames (a read between two is a low-pass in the loop), so that at the pitch it delays by a part of the period that only its gain g sets
+ * (drone_string_structure_tau_q16), which the neck's line leaves out, with what L is short of a quarter of the period. Its other partials, which see the allpass's gain and its
+ * delay at their own frequency, come out of tune. L is a quarter of the period at the end of the call, so it steps by a frame only between calls; g and the delay glide.
+ * Per frame it takes 2 multiplies for the allpass and 2 for the delay's part: all 32-bit, and no table read.
  * The bow's tip is on the arm that PRESS holds, a frame at a time (drone_tip_step): its force on the string is the friction's slope and
  * how much of the bow's push is there (it is none in the air, and all of it from a small force), and a landing makes a hit on the string */
 static void drone_string(drone_string_t *s, uint32_t step_to, int32_t *out, uint32_t frames,
@@ -1001,6 +1056,10 @@ static void drone_string(drone_string_t *s, uint32_t step_to, int32_t *out, uint
     int32_t damp = drone_between(drone_string_bounce_damp, value_q8[DRONE_STRING_BOUNCE]);
     int32_t arm_to = drone_string_arm(value_q8[DRONE_STRING_PRESS]), arm_change;
     int32_t point = drone_between(drone_string_point_q16, value_q8[DRONE_STRING_POINT]);
+    /* STRUCTURE: the allpass's gain g = (place - 64) / 64 * 0.6 and the part of the period that it delays the pitch by, both in 1/2^24 (the table's 1/65536 times 256) */
+    int32_t structure_to = (value_q8[DRONE_STRING_STRUCTURE] - 64 * 256) * 3072 / 5, structure_change;
+    int32_t tau_to = drone_between(drone_string_structure_tau_q16, value_q8[DRONE_STRING_STRUCTURE]) << 8, tau_change;
+    int32_t allpass_frames = to >> 18;                  /* L: a quarter of the period, whole frames (the rest of it goes to the neck's line, which is read between two) */
     /* the bridge line's delay at the end of the call: the period times POINT, in two parts so that no product is 64 bits */
     int32_t bridge_to = (to >> 16) * point + ((((to & 0xFFFF) * point) >> 16));
     uint32_t i;
@@ -1010,14 +1069,19 @@ static void drone_string(drone_string_t *s, uint32_t step_to, int32_t *out, uint
         s->bow = bow_to;
         s->bridge_delay = bridge_to;
         s->arm = arm_to;
+        s->structure = structure_to;
+        s->tau = tau_to;
         drone_tip_rest(&s->tip, arm_to);
     }
     change = (to - s->period) / (int32_t)frames;
     bow_change = (bow_to - s->bow) / (int32_t)frames;
     bridge_change = (bridge_to - s->bridge_delay) / (int32_t)frames;
     arm_change = (arm_to - s->arm) / (int32_t)frames;
+    structure_change = (structure_to - s->structure) / (int32_t)frames;
+    tau_change = (tau_to - s->tau) / (int32_t)frames;
     for (i = 0; i < frames; i++) {
         int32_t period = s->period += change, neck_delay, bridge_out, neck_out, bridge_refl, nut_refl, diff, slip, push, sample, landed, force, gate, hit = 0;
+        int32_t gain, back, sum, allpass_delay;
         uint32_t table, part;
         if (bend) {
             int32_t x = (bend[i] * bend_depth) >> 7;    /* 15 bits */
@@ -1028,6 +1092,8 @@ static void drone_string(drone_string_t *s, uint32_t step_to, int32_t *out, uint
         s->bow += bow_change;
         s->bridge_delay += bridge_change;
         s->arm += arm_change;
+        s->structure += structure_change;
+        s->tau += tau_change;
         landed = drone_tip_step(&s->tip, s->arm, damp);
         if (landed >= 0) {                              /* a hit on the string, as big as the landing's speed */
             landed = (landed * DRONE_TIP_HIT) >> 13;
@@ -1038,13 +1104,21 @@ static void drone_string(drone_string_t *s, uint32_t step_to, int32_t *out, uint
             hit = (s->hit_size * (int32_t)drone_string_hit[s->hit_at++]) >> 15;
         force = drone_tip_force(&s->tip);
         gate = (force * DRONE_TIP_BAND) >> 6;           /* the bow pushes only while it presses, and by how much: all of it from a small force */
-        neck_delay = period - s->bridge_delay - loop;   /* two frames at least: a high pitch with a dark bridge has no more room, and is not in tune */
-        neck_delay = neck_delay < 2 << 16 ? 2 << 16 : neck_delay;
+        /* what the allpass delays the pitch by: tau of the period, less what L is short of a quarter of the period (exact at g = 0, where the allpass is a plain delay of L) */
+        allpass_delay = drone_string_part(period, (uint32_t)s->tau >> 8) - ((period >> 2) - (allpass_frames << 16));
+        neck_delay = drone_string_neck(period, s->bridge_delay, loop, allpass_delay);
         bridge_out = drone_string_read(s->bridge, DRONE_STRING_BRIDGE, s->bridge_at, (uint32_t)s->bridge_delay);
         neck_out = drone_string_read(s->neck, DRONE_STRING_NECK, s->neck_at, (uint32_t)neck_delay);
         s->low += ((((bridge_out * loss + 32768) >> 16) - s->low) * pole + 16384) >> 15;      /* to the nearest: a long RING loses no more than it should */
         bridge_refl = -s->low;
-        nut_refl = -neck_out;
+        /* STRUCTURE's allpass, on the nut's reflection (so the bow's place from the bridge is the string's own): w = x + g w[L], y = w[L] - g w, with L a quarter of
+         * the period in whole frames: no read between two, which would be a low-pass in the loop (g: 1/65536) */
+        gain = s->structure >> 8;
+        back = s->allpass[s->allpass_at >= (uint32_t)allpass_frames ? s->allpass_at - (uint32_t)allpass_frames : s->allpass_at + DRONE_STRING_ALLPASS - (uint32_t)allpass_frames];
+        sum = drone_string_saturated(neck_out + ((gain * back + 32768) >> 16));
+        s->allpass[s->allpass_at] = (int16_t)sum;
+        s->allpass_at = s->allpass_at + 1u == DRONE_STRING_ALLPASS ? 0u : s->allpass_at + 1u;
+        nut_refl = ((gain * sum + 32768) >> 16) - back;         /* -y: the nut turns the wave over */
         diff = s->bow - (bridge_refl + nut_refl);       /* the bow's speed less the string's */
         diff = diff > 65535 ? 65535 : diff < -65535 ? -65535 : diff;
         slip = ((diff < 0 ? -diff : diff) * drone_string_slope(force)) >> 8;    /* 19 bits */
@@ -1454,8 +1528,10 @@ static void drone_string_rest(drone_string_t *string, uint32_t slot)     /* the 
         string->neck[n] = 0;
     for (n = 0; n < DRONE_STRING_BRIDGE; n++)
         string->bridge[n] = 0;
-    string->neck_at = string->bridge_at = 0;
-    string->low = string->mean = string->period = string->bow = string->bridge_delay = string->arm = 0;
+    for (n = 0; n < DRONE_STRING_ALLPASS; n++)
+        string->allpass[n] = 0;
+    string->neck_at = string->bridge_at = string->allpass_at = 0;
+    string->low = string->mean = string->period = string->bow = string->bridge_delay = string->arm = string->structure = string->tau = 0;
     string->tip = (drone_tip_t){ 0 };
     string->hit_size = 0;
     string->hit_at = DRONE_STRING_HIT;
@@ -2099,7 +2175,7 @@ static void drone_bank_voice(const drone_voice_controls_t *controls, const int32
     }
 }
 
-/* the string's six values (DRONE_STRING_...) in 1/256 of a step: where the voice's knobs put them, with what the bank adds,
+/* the string's seven values (DRONE_STRING_...) in 1/256 of a step: where the voice's knobs put them, with what the bank adds,
  * which is kept between the voice's limits for each */
 static void drone_string_values(const drone_voice_controls_t *controls, const int32_t *bank_now, int32_t *value_q8)
 {
@@ -2168,7 +2244,7 @@ static int drone_fb_on(const drone_voice_controls_t *c)     /* the feedback cabl
  * `bend`: 0, or the sound of the voice before for this piece, which bends the oscillators' pitch by `bend_depth`.
  * `own`: how much of its oscillators is heard, of 128 (a STRING's sound is all of it: what comes in only pushes the string).
  * `banked_q8`: what the bank adds to each block's values and to the feedback's level (drone_bank_voice).
- * `string_q8`: the string's six values, in 1/256 of a step (drone_string_values).
+ * `string_q8`: the string's seven values, in 1/256 of a step (drone_string_values).
  * With six oscillators and the feedback the sum is 8 full samples: every product here has room for that */
 static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls, const int32_t *lfo_now, int32_t *wave, uint32_t frames,
                         drone_scope_t *scope, int32_t link_q8,

@@ -449,6 +449,54 @@ static double string_highs(uint32_t from, uint32_t n)      /* the first differen
         sum += (double)(string_wave[i] - string_wave[i - 1]) * (string_wave[i] - string_wave[i - 1]);
     return sqrt(sum / (n - 1u)) / string_rms(from, n);
 }
+/* the partials of a string: a Hann-windowed DFT of string_wave[from .. from + SPECTRUM_N), at 0.5 .. 6.5 times the pitch (`want`, its period in frames)
+ * in steps of 0.01 of it, and a parabola through the top of a peak. Not a search near an answer: the second partial is the lowest peak above 1.2 that has
+ * a tenth of the pitch's own amplitude, so a string that has none near the table's ratio fails the test */
+#define SPECTRUM_N 65536u
+#define SPECTRUM_STEPS 601u
+static double spectrum[SPECTRUM_STEPS];
+static void string_spectrum(uint32_t from, double want)
+{
+    static double windowed[SPECTRUM_N];
+    uint32_t i, k;
+    for (i = 0; i < SPECTRUM_N; i++)
+        windowed[i] = string_wave[from + i] * (0.5 - 0.5 * cos(2.0 * M_PI * i / SPECTRUM_N));
+    for (k = 0; k < SPECTRUM_STEPS; k++) {
+        double step = 2.0 * M_PI * (0.5 + 0.01 * k) / want, c = cos(step), sn = sin(step), re = 1, im = 0, sum_re = 0, sum_im = 0;
+        for (i = 0; i < SPECTRUM_N; i++) {      /* the sum of x e^(-j step i), the phasor turned by a product a frame */
+            double next_re = re * c + im * sn;
+            im = im * c - re * sn;
+            re = next_re;
+            sum_re += windowed[i] * re;
+            sum_im += windowed[i] * im;
+        }
+        spectrum[k] = sqrt(sum_re * sum_re + sum_im * sum_im);
+    }
+}
+static double spectrum_peak_at(uint32_t k)       /* the ratio of the peak at step k, by a parabola */
+{
+    double before = spectrum[k - 1u], top = spectrum[k], after = spectrum[k + 1u];
+    return 0.5 + 0.01 * (k + 0.5 * (before - after) / (before - 2.0 * top + after));
+}
+static double spectrum_highest(double low, double high)    /* the ratio of the highest peak between two ratios */
+{
+    uint32_t k, best = 0;
+    for (k = 1; k + 1u < SPECTRUM_STEPS; k++) {
+        double at = 0.5 + 0.01 * k;
+        if (at >= low && at <= high && spectrum[k] > spectrum[k - 1u] && spectrum[k] >= spectrum[k + 1u] && (!best || spectrum[k] > spectrum[best]))
+            best = k;
+    }
+    return best ? spectrum_peak_at(best) : 0.0;
+}
+static double spectrum_second(void)             /* the lowest peak above 1.2 with a tenth of the pitch's amplitude */
+{
+    double pitch = spectrum_highest(0.9, 1.1);
+    uint32_t k, pitch_k = (uint32_t)((pitch - 0.5) / 0.01 + 0.5);
+    for (k = 71; k + 1u < SPECTRUM_STEPS; k++)
+        if (spectrum[k] > spectrum[k - 1u] && spectrum[k] >= spectrum[k + 1u] && spectrum[k] > 0.1 * spectrum[pitch_k])
+            return spectrum_peak_at(k);
+    return 0.0;
+}
 static void string_start(drone_voice_controls_t *voice)      /* its string's values at their start */
 {
     uint32_t k;
@@ -531,6 +579,20 @@ static uint32_t string_landings(const drone_controls_t *c, uint32_t from, uint32
         first = 0;
     }
     return count;
+}
+
+/* a struck string: the bow in the air for half a second, then PRESS 64 at SPEED 0 (one landing, BOUNCE 0), 3 s in all, into string_wave */
+static void string_struck(uint32_t pitch, uint32_t structure)
+{
+    drone_controls_t bow = bowed(pitch);
+    bow.voice[0].string[DRONE_STRING_PRESS] = 0;
+    bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+    bow.voice[0].string[DRONE_STRING_BOUNCE] = 0;
+    bow.voice[0].string[DRONE_STRING_STRUCTURE] = (uint8_t)structure;
+    drone_init(&engine);
+    string_landings(&bow, 0, SECOND / 2, 0);
+    bow.voice[0].string[DRONE_STRING_PRESS] = 64;
+    string_landings(&bow, SECOND / 2, 3 * SECOND - SECOND / 2, 0);
 }
 
 int main(void)
@@ -3739,9 +3801,9 @@ int main(void)
         printf("string worst tuning error %.3f %%\n", worst * 100.0);
     }
 
-    /* ---- the string's six controls: PRESS and SPEED and POINT and BOUNCE (the bow's), RING and BRIGHT (the string's) ---- */
+    /* ---- the string's seven controls: PRESS and SPEED and POINT and BOUNCE (the bow's), RING, BRIGHT and STRUCTURE (the string's) ---- */
     {
-        static const char *const name[DRONE_STRING_NCTL] = { "PRESS", "SPEED", "POINT", "BOUNCE", "RING", "BRIGHT" };
+        static const char *const name[DRONE_STRING_NCTL] = { "PRESS", "SPEED", "POINT", "BOUNCE", "RING", "BRIGHT", "STRUCTURE" };
         static const uint32_t tuned[] = { 36, 54, 72 };
         drone_controls_t bow, bank;
         int32_t value_q8[DRONE_STRING_NCTL], bank_now[DRONE_BANK_LFOS] = { 0 };
@@ -3750,7 +3812,8 @@ int main(void)
         check("the controls' start: PRESS, SPEED and POINT in the middle, RING 78 (about 4 s), BRIGHT 79 (about 3.6 kHz)",
               drone_string_spec[DRONE_STRING_PRESS].start == 64 && drone_string_spec[DRONE_STRING_SPEED].start == 64
               && drone_string_spec[DRONE_STRING_POINT].start == 64 && drone_string_spec[DRONE_STRING_RING].start == 78
-              && drone_string_spec[DRONE_STRING_BRIGHT].start == 79 && drone_string_spec[DRONE_STRING_BRIGHT].top == 127);
+              && drone_string_spec[DRONE_STRING_BRIGHT].start == 79 && drone_string_spec[DRONE_STRING_BRIGHT].top == 127
+              && drone_string_spec[DRONE_STRING_STRUCTURE].start == 64 && drone_string_spec[DRONE_STRING_STRUCTURE].top == 127);
         /* a smaller slope keeps the friction up as the string slips: the bow grips more, as a heavier bow (STK's Bowed: slope = 5 - 4 pressure) */
         check("PRESS: a heavier bow up the knob, the friction's slope 6.0 .. 0.4 (q8), exactly 2.0 at 64", drone_string_slope_q8[0] == 1536
               && drone_string_slope_q8[64] == 512 && drone_string_slope_q8[127] == 102);
@@ -3780,8 +3843,9 @@ int main(void)
         /* the lowest and highest pitches with the controls at their ends: the lines are read inside, and the wave stays in range */
         {
             static const uint32_t pitch_at[] = { 0, 5, 18, 90, 127 };
-            for (k = 0, ok = 1; k < 5u * 16u; k++) {
-                bow = bowed(pitch_at[k / 16u]);
+            for (k = 0, ok = 1; k < 5u * 32u; k++) {
+                bow = bowed(pitch_at[k / 32u]);
+                bow.voice[0].string[DRONE_STRING_STRUCTURE] = (k & 16u) ? 127 : 0;
                 bow.voice[0].string[DRONE_STRING_POINT] = (k & 1u) ? 127 : 0;
                 bow.voice[0].string[DRONE_STRING_BRIGHT] = (k & 2u) ? 127 : 0;
                 bow.voice[0].string[DRONE_STRING_SPEED] = (k & 4u) ? 127 : 64;
@@ -3792,7 +3856,7 @@ int main(void)
                 render_string(&bow, 0, SECOND / 4);
                 ok &= range_ok && string_peak(0, SECOND / 4) <= 32767;
             }
-            check("the lowest and highest pitches with POINT, BRIGHT, SPEED, PRESS and RING at their ends: in range", ok);
+            check("the lowest and highest pitches with POINT, BRIGHT, SPEED, PRESS, RING and STRUCTURE at their ends: in range", ok);
         }
 
         /* the controls at their ends keep the string in tune */
@@ -3962,6 +4026,158 @@ int main(void)
         }
     }
 
+    /* ---- STRUCTURE: a long allpass in the string's loop (as Rings' string) pulls the partials out of tune, up toward a bell, down toward a gong, and the pitch stays ---- */
+    {
+        double want = 4294967296.0 / drone_pitch_step(42, 64), second, fundamental;
+        drone_controls_t bow;
+        uint32_t k, ok, ends[2] = { 127, 0 };
+        int32_t period = 477 << 16, neck;
+        for (k = 1, ok = 1; k < 128u; k++)      /* the allpass's delay goes up with g, the second partial never down */
+            ok &= drone_string_structure_tau_q16[k] > drone_string_structure_tau_q16[k - 1] && drone_string_structure_second_q12[k] >= drone_string_structure_second_q12[k - 1];
+        check("STRUCTURE's tables: the allpass's delay is 1/4 of the period exactly at 64 (no gain: a plain delay of L) and grows with the knob; the second partial is 2.00 there and never falls with the knob",
+              drone_string_structure_tau_q16[64] == 16384 && drone_string_structure_second_q12[64] == 8192 && ok);
+        check("the second partial: about 1.81 at 0 and 2.53 at 127 (the prototype's 1.82 and 2.53)", abs(drone_string_structure_second_q12[0] - (int)(1.82 * 4096)) < 80
+              && abs(drone_string_structure_second_q12[127] - (int)(2.53 * 4096)) < 80);
+        check("at 64 the part of the period is exactly a quarter of it, and a part of a long period has no 64-bit product",
+              drone_string_part(period, 16384) == period >> 2 && drone_string_part(DRONE_STRING_MAX << 8, 27513) > 0);
+        neck = drone_string_neck(period, period / 8, 6147 * 16, drone_string_part(period, 16384));
+        check("the neck line's delay is the period less the bridge line, the low-pass and the allpass's quarter", neck == period - period / 8 - 6147 * 16 - (period >> 2));
+        for (k = 0, ok = 1; k < 128u * 3u; k++) {   /* every knob place, the bridge line at its longest (0.40), the darkest low-pass, the shortest, a middle and the longest period */
+            int32_t any_period = (int32_t)(k % 3u == 0 ? 16u << 16 : k % 3u == 1 ? 477u << 16 : 4080u << 16);
+            ok &= drone_string_neck(any_period, (int32_t)((any_period >> 16) * 26214u), drone_string_loop_q12[0] * 16,
+                                    drone_string_part(any_period, drone_string_structure_tau_q16[k / 3u])) >= 2 << 16;
+        }
+        check("the neck line is two frames and more at every knob place, and the longest allpass delay", ok);
+        {   /* the shortest period with the longest bridge line, the darkest low-pass and STRUCTURE 127: there is no room (16 frames less 6.4, 11.4 and 6.7), and the line is two frames */
+            int32_t short_period = 16 << 16, bridge = (short_period >> 16) * 26214, loop = drone_string_loop_q12[0] * 16, delay = drone_string_part(short_period, drone_string_structure_tau_q16[127]);
+            check("the neck line is held at two frames where the rest takes more than the period (not a negative delay)", short_period - bridge - loop - delay < 2 << 16
+                  && drone_string_neck(short_period, bridge, loop, delay) == 2 << 16);
+        }
+
+        string_struck(42, 64);                  /* in tune: partials 2 and 3 are 2 and 3 */
+        string_spectrum(SECOND, want);
+        fundamental = spectrum_highest(0.9, 1.1);
+        second = spectrum_second();
+        printf("struck string, STRUCTURE 64: the pitch %.4f, the second %.4f, the third %.4f\n", fundamental, second, spectrum_highest(2.7, 3.3));
+        check("STRUCTURE 64, struck: the pitch within 0.3 % of the note", fabs(fundamental - 1.0) < 0.003);
+        check("STRUCTURE 64, struck: the second and the third partials are 2 and 3, within 1 %", fabs(second / 2.0 - 1.0) < 0.01 && fabs(spectrum_highest(2.7, 3.3) / 3.0 - 1.0) < 0.01);
+        for (k = 0; k < 2u; k++) {              /* a bell and a gong */
+            double table = drone_string_structure_second_q12[ends[k]] / 4096.0;
+            string_struck(42, ends[k]);
+            string_spectrum(SECOND, want);
+            fundamental = spectrum_highest(0.9, 1.1);
+            second = spectrum_second();
+            printf("struck string, STRUCTURE %u: the pitch %.4f, the second %.4f (the table's %.4f), the third %.4f\n", ends[k], fundamental, second, table, spectrum_highest(second + 0.3, 6.0));
+            check("STRUCTURE at 127 and 0, struck: the pitch within 0.3 % of the note, and the second partial within 3 % of the table's", fabs(fundamental - 1.0) < 0.003
+                  && fabs(second / table - 1.0) < 0.03);
+        }
+        for (k = 0; k < 3u; k++) {              /* a bowed string at STRUCTURE 0, 64 and 127: all sound, and the three waves are not the same */
+            static int32_t wave_at[3][SECOND];
+            double got;
+            bow = bowed(42);
+            bow.voice[0].string[DRONE_STRING_STRUCTURE] = (uint8_t)(k == 0 ? 0 : k == 1 ? 64 : 127);
+            drone_init(&engine);
+            range_ok = 1;
+            render_string(&bow, 0, 3 * SECOND);
+            got = string_period_near(SECOND, 2 * SECOND, want);
+            printf("bowed string, STRUCTURE %u: period error %+.3f %%\n", bow.voice[0].string[DRONE_STRING_STRUCTURE], (got / want - 1.0) * 100.0);
+            string_spectrum(SECOND, want);
+            {   /* the strongest line of the bowed string is the pitch, within 3 % (the bow flattens it: 0.98 at 127) */
+                uint32_t top = 0, line;
+                for (line = 1; line < SPECTRUM_STEPS; line++)
+                    top = spectrum[line] > spectrum[top] ? line : top;
+                printf("bowed string, STRUCTURE %u: the strongest line is %.3f times the pitch\n", bow.voice[0].string[DRONE_STRING_STRUCTURE], spectrum_peak_at(top ? top : 1));
+                check("a bowed string with STRUCTURE at 0, 64 and 127 sounds in range, and its strongest line is the pitch within 3 %",
+                      range_ok && string_peak(2 * SECOND, SECOND) > 1000 && top > 1u && top + 1u < SPECTRUM_STEPS && fabs(spectrum_peak_at(top) - 1.0) < 0.03);
+            }
+            memcpy(wave_at[k], string_wave + 2 * SECOND, sizeof wave_at[k]);
+            if (k == 2u)
+                check("the waves at STRUCTURE 0, 64 and 127 are three", memcmp(wave_at[0], wave_at[1], sizeof wave_at[0]) && memcmp(wave_at[1], wave_at[2], sizeof wave_at[0]));
+        }
+        {   /* a string that starts again from rest has its allpass's line cleared with the others: a bowed string at STRUCTURE 127, a style change, then a string at SPEED 0, the bow in the air */
+            bow = bowed(42);
+            bow.voice[0].string[DRONE_STRING_STRUCTURE] = 127;
+            drone_init(&engine);
+            render_string(&bow, 0, SECOND / 2);
+            for (k = 0, ok = 0; k < DRONE_STRING_ALLPASS; k++)
+                ok |= engine.voice[0].string.allpass[k] != 0;
+            WAVE(bow, 0) = DRONE_SAW;
+            render_string(&bow, 0, SECOND / 8);
+            WAVE(bow, 0) = DRONE_STRING;
+            bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+            bow.voice[0].string[DRONE_STRING_PRESS] = 0;
+            render_string(&bow, 0, SECOND / 4);
+            check("a string from rest again: its allpass's line is clear (it was not, bowed), and with SPEED 0 and the bow in the air it is silent, every sample", ok && string_peak(0, SECOND / 4) == 0);
+        }
+        {   /* the glide of g, directly: a still string (the bow in the air, SPEED 0) whose allpass line is full of a constant, so that what the nut gives back is g g C - C; STRUCTURE
+             * goes from 64 to 127 in one call of 64 frames (under L, so that only the constant is read), and the bridge line, where the nut's reflection goes, holds it a frame at a time: no step larger than 150 */
+            static drone_string_t still;
+            int32_t value_q8[DRONE_STRING_NCTL], at, biggest = 0, first, last;
+            uint32_t j;
+            for (j = 0; j < DRONE_STRING_NCTL; j++)
+                value_q8[j] = drone_string_spec[j].start * 256;
+            value_q8[DRONE_STRING_PRESS] = 0;
+            value_q8[DRONE_STRING_SPEED] = 0;
+            drone_string_rest(&still, 0);
+            memset(out, 0, sizeof out);
+            drone_string(&still, drone_pitch_step(42, 64), out, 64, 0, 0, value_q8);
+            for (j = 0; j < DRONE_STRING_ALLPASS; j++)
+                still.allpass[j] = 8000;
+            value_q8[DRONE_STRING_STRUCTURE] = 127 * 256;
+            drone_string(&still, drone_pitch_step(42, 64), out, 64, 0, 0, value_q8);
+            for (j = 0; j < 63u; j++) {
+                at = still.bridge[(still.bridge_at + DRONE_STRING_BRIDGE - 64u + j) % DRONE_STRING_BRIDGE] - still.bridge[(still.bridge_at + DRONE_STRING_BRIDGE - 63u + j) % DRONE_STRING_BRIDGE];
+                biggest = abs(at) > biggest ? abs(at) : biggest;
+            }
+            first = still.bridge[(still.bridge_at + DRONE_STRING_BRIDGE - 64u) % DRONE_STRING_BRIDGE];
+            last = still.bridge[(still.bridge_at + DRONE_STRING_BRIDGE - 1u) % DRONE_STRING_BRIDGE];
+            printf("STRUCTURE 64 to 127 in one call: the nut's reflection goes from %d to %d, the largest step %d\n", first, last, biggest);
+            check("STRUCTURE's gain glides over the call: the nut's reflection moves tens of units a frame (the whole change is over 2000), not in one step",
+                  abs(last - first) > 2000 && biggest < 150);
+        }
+        for (k = 0; k < 2u; k++) {              /* L is a quarter of the period in whole frames and steps between calls: a pitch slide (a step of the note, 42 to 48, glided over a call) is no click either */
+            drone_controls_t slide;
+            int32_t steady_jump;
+            bow = bowed(42);
+            bow.voice[0].string[DRONE_STRING_STRUCTURE] = k ? 127 : 0;
+            drone_init(&engine);
+            render_string(&bow, 0, 3 * SECOND);
+            steady_jump = string_jump(2 * SECOND, SECOND);
+            slide = bow;
+            PITCH(slide, 0) = 48;
+            render_string(&slide, 3 * SECOND, SECOND);
+            printf("STRUCTURE %u, a pitch step: largest jump %d, steady %d\n", k ? 127u : 0u, string_jump(3 * SECOND, SECOND), steady_jump);
+            check("STRUCTURE at 0 and at 127, the note stepped up: no frame jumps more than 4 times the steady wave's largest step", string_jump(3 * SECOND, SECOND) < 4 * steady_jump && range_ok);
+        }
+        {   /* no click: a gate LFO (a square) fast on STRUCTURE across its whole range, while it bows: no frame jumps more than 2.5 times the steady wave's largest step at the ends and the middle */
+            drone_controls_t lfo = banked();
+            static int32_t lfo_wave[SECOND];
+            double steady = 0, lfo_jump;
+            for (k = 0; k < 3u; k++) {
+                bow = bowed(42);
+                bow.voice[0].string[DRONE_STRING_STRUCTURE] = (uint8_t)(k == 0 ? 0 : k == 1 ? 64 : 127);
+                drone_init(&engine);
+                render_string(&bow, 0, 3 * SECOND);
+                steady = string_jump(2 * SECOND, SECOND) > steady ? string_jump(2 * SECOND, SECOND) : steady;
+            }
+            lfo.voice[0] = bowed(42).voice[0];
+            lfo.bank[0][DRONE_BANK_RATE] = 90;
+            lfo.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_GATE;
+            lfo.voice[0].bank_amount[DRONE_BANKED_STRING + DRONE_STRING_STRUCTURE][0] = 100;
+            drone_init(&engine);
+            range_ok = 1;
+            render_string(&lfo, 0, 4 * SECOND);
+            lfo_jump = string_jump(SECOND, 3 * SECOND);
+            memcpy(lfo_wave, string_wave + 2 * SECOND, sizeof lfo_wave);
+            printf("a gate LFO on STRUCTURE: largest jump %.0f, steady at the ends %.0f\n", lfo_jump, steady);
+            check("a gate LFO fast on STRUCTURE: no click, no frame jumps more than 2.5 times the steady wave's largest step, in range", lfo_jump < 2.5 * steady && range_ok && steady > 0);
+            bow = bowed(42);
+            drone_init(&engine);
+            render_string(&bow, 0, 3 * SECOND);
+            check("and the LFO does move STRUCTURE (the test is not empty): its wave is not the string at 64", memcmp(lfo_wave, string_wave + 2 * SECOND, sizeof lfo_wave) != 0);
+        }
+    }
+
     /* ---- the bow's body: PRESS puts the bow in the air or on the string; it lands with a hit, bounces and lifts ---- */
     {
         static tip_run_t run, reference;
@@ -4085,7 +4301,8 @@ int main(void)
             render_string(&bow, 0, 3 * SECOND);
             for (i = SECOND + 1u; i < 3 * SECOND; i++)
                 sum += abs(string_wave[i]);
-            printf("PRESS 64 at pitch %u: sum %.0f, was %.0f; peak %d, was %d\n", before[k].pitch, sum, before[k].sum, string_peak(SECOND + 1u, 2 * SECOND), before[k].top);
+            printf("PRESS 64 at pitch %u: sum %.0f, was %.0f; peak %d, was %d; rms %.2f\n", before[k].pitch, sum, before[k].sum, string_peak(SECOND + 1u, 2 * SECOND), before[k].top,
+                   string_rms(SECOND + 1u, 2 * SECOND));
             check("PRESS 64, SPEED 64: the sound as it was (the sum of |sample| over two seconds within 0.1 %, the peak within 1 %): the body's rest is a force of a half",
                   fabs(sum / before[k].sum - 1.0) < 0.001 && abs(string_peak(SECOND + 1u, 2 * SECOND) - before[k].top) < before[k].top / 100);
         }
