@@ -103,7 +103,7 @@ enum { DRONE_VCF_CUTOFF, DRONE_VCF_RESONANCE };
 enum { DRONE_VCA_LEVEL };
 enum { DRONE_FX_MIX, DRONE_FX_DECAY, DRONE_FX_TONE };
 /* a voice's STRING's own values (drone_voice_controls_t's `string`), each of a knob's 0 .. 127: the bow's PRESS (the
- * friction's slope, 0.4 .. 6), SPEED (0 .. a quarter of a full sample) and POINT (where it touches: 0.40 of the string
+ * friction's slope, 6 .. 0.4: a heavier bow up the knob), SPEED (0 .. a quarter of a full sample) and POINT (where it touches: 0.40 of the string
  * from the bridge .. 0.03), then the string's RING (the time of a fall of 60 dB, 0.3 s .. 20 s) and BRIGHT (what the bridge
  * keeps of the highs: the low-pass at 500 Hz .. 12 kHz) */
 enum { DRONE_STRING_PRESS, DRONE_STRING_SPEED, DRONE_STRING_POINT, DRONE_STRING_RING, DRONE_STRING_BRIGHT, DRONE_STRING_NCTL };
@@ -728,14 +728,14 @@ static void drone_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_to, 
 }
 
 /* ---- the string: a bowed string as a waveguide (as STK's Bowed), a loop of two delay lines. The bow pushes the string
- * at its own speed (SPEED); how hard it grips is the bow table's friction (PRESS makes it fall faster as the string slips).
+ * at its own speed (SPEED); how hard it grips is the bow table's friction (a higher PRESS keeps it up longer as the string slips).
  * It touches the string a part of the way from the bridge (POINT). The wave goes from the bow down the neck, comes back
  * inverted at the nut into the bridge line, and from the bridge, inverted and with its highs cut by a one-pole low-pass
  * (BRIGHT), back to the bow. A round loses a part (RING). The string sounds by itself and keeps going ---- */
 #define DRONE_STRING_OFF 655            /* a bow slower than this (0.02 of a full sample) comes off the string: its push goes down to nothing with it */
 #define DRONE_STRING_DRIVE 2            /* what comes in is added to the bow's push, divided by 2^this */
 #define DRONE_STRING_OUT 240            /* the bridge line's wave times this / 256 is the voice's: with SPEED 127 and the others at their start the wave is under
-                                         * a full sample before drone_soft, at every pitch (31600 at the worst, pitch 45); a bow nearer the bridge or pressed less goes over it */
+                                         * a full sample before drone_soft, at every pitch (31600 at the worst, pitch 45); a bow nearer the bridge or pressed harder (PRESS up: a smaller slope) goes over it */
 
 /* the friction, 16384 for none lost .. 0, for a slip velocity of |v| * PRESS's slope / 32768 of 0 .. 4 in 16 steps:
  * (|v| + 0.75) ^ -4, at most 1 */
@@ -746,16 +746,17 @@ static const uint16_t drone_string_friction[65] = {
 };
 
 /* The five values' maps, 128 steps each; the screen reads some of them (view.h) */
-/* PRESS: the friction's slope in 1/256, 0.4 .. 2 .. 6, geometric on each half, so that 64 is exactly 2 */
+/* PRESS: the friction's slope in 1/256, 6 .. 2 .. 0.4, geometric on each half, so that 64 is exactly 2. A smaller slope keeps the
+ * friction up as the string slips: the bow grips more, as a heavier bow (STK's Bowed: slope = 5 - 4 pressure), so the knob up is a heavier bow */
 static const uint16_t drone_string_slope_q8[128] = {
-    102, 105, 108, 110, 113, 116, 119, 122, 125, 128, 132, 135, 138, 142, 146, 149,
-    153, 157, 161, 165, 169, 174, 178, 183, 187, 192, 197, 202, 207, 212, 218, 223,
-    229, 235, 241, 247, 253, 260, 266, 273, 280, 287, 294, 302, 310, 318, 326, 334,
-    342, 351, 360, 369, 379, 388, 398, 408, 419, 429, 440, 452, 463, 475, 487, 499,
-    512, 521, 530, 539, 549, 559, 568, 578, 589, 599, 610, 620, 631, 642, 654, 665,
-    677, 689, 701, 713, 726, 738, 751, 765, 778, 792, 806, 820, 834, 849, 864, 879,
-    895, 910, 926, 943, 959, 976, 993, 1011, 1028, 1047, 1065, 1084, 1103, 1122, 1142, 1162,
-    1182, 1203, 1224, 1246, 1268, 1290, 1313, 1336, 1359, 1383, 1408, 1433, 1458, 1483, 1509, 1536,
+    1536, 1510, 1484, 1459, 1434, 1410, 1386, 1362, 1339, 1316, 1294, 1272, 1250, 1229, 1208, 1187,
+    1167, 1147, 1128, 1109, 1090, 1071, 1053, 1035, 1017, 1000, 983, 966, 950, 934, 918, 902,
+    887, 872, 857, 842, 828, 814, 800, 786, 773, 760, 747, 734, 722, 709, 697, 685,
+    674, 662, 651, 640, 629, 618, 608, 598, 587, 577, 568, 558, 548, 539, 530, 521,
+    512, 499, 486, 474, 462, 451, 439, 428, 417, 407, 397, 387, 377, 367, 358, 349,
+    340, 332, 323, 315, 307, 299, 292, 285, 277, 270, 264, 257, 250, 244, 238, 232,
+    226, 220, 215, 209, 204, 199, 194, 189, 184, 180, 175, 171, 166, 162, 158, 154,
+    150, 146, 143, 139, 136, 132, 129, 126, 122, 119, 116, 113, 111, 108, 105, 102,
 };
 /* POINT: how far from the bridge the bow touches, of the string, in 1/65536: 0.40 .. 1/8 .. 0.03, geometric on each half, so that 64 is exactly 1/8 */
 static const uint16_t drone_string_point_q16[128] = {

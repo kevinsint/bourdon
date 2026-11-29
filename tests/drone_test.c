@@ -3606,13 +3606,14 @@ int main(void)
               drone_string_spec[DRONE_STRING_PRESS].start == 64 && drone_string_spec[DRONE_STRING_SPEED].start == 64
               && drone_string_spec[DRONE_STRING_POINT].start == 64 && drone_string_spec[DRONE_STRING_RING].start == 78
               && drone_string_spec[DRONE_STRING_BRIGHT].start == 79 && drone_string_spec[DRONE_STRING_BRIGHT].top == 127);
-        check("PRESS: the friction's slope 0.4 .. 6.0 (q8), exactly 2.0 at 64", drone_string_slope_q8[0] == 102 && drone_string_slope_q8[64] == 512
-              && drone_string_slope_q8[127] == 1536);
+        /* a smaller slope keeps the friction up as the string slips: the bow grips more, as a heavier bow (STK's Bowed: slope = 5 - 4 pressure) */
+        check("PRESS: a heavier bow up the knob, the friction's slope 6.0 .. 0.4 (q8), exactly 2.0 at 64", drone_string_slope_q8[0] == 1536
+              && drone_string_slope_q8[64] == 512 && drone_string_slope_q8[127] == 102);
         check("POINT: the bow's place 0.40 .. 0.03 of the string from the bridge (q16), exactly 1/8 at 64", drone_string_point_q16[0] == 26214
               && drone_string_point_q16[64] == 8192 && drone_string_point_q16[127] == 1966);
         check("RING: 0.3 s .. 20 s", drone_string_ring_ms[0] == 300 && drone_string_ring_ms[127] == 20000);
         for (k = 1, ok = 1; k < 128u; k++)      /* each table goes one way */
-            ok &= drone_string_slope_q8[k] >= drone_string_slope_q8[k - 1] && drone_string_point_q16[k] <= drone_string_point_q16[k - 1]
+            ok &= drone_string_slope_q8[k] <= drone_string_slope_q8[k - 1] && drone_string_point_q16[k] <= drone_string_point_q16[k - 1]
                   && drone_string_ring_ms[k] > drone_string_ring_ms[k - 1] && drone_string_pole_q15[k] > drone_string_pole_q15[k - 1]
                   && drone_string_loop_q12[k] < drone_string_loop_q12[k - 1];
         check("each table goes one way, up or down, with its knob", ok);
