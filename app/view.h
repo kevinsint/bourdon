@@ -26,8 +26,8 @@
  * the LFO key held, the range a source LFO moves each of them over, in cyan. On the play page the bank adds marks
  * under the dials, and while the LFO key is held, in cyan, the range the current LFO moves each knob over.
  *
- * The SEL page has SEL in the voice's place, then the version and the processor's load. Below: the clock's tempo as a dial with its BPM under it, and the global key's ROOT, SCALE and
- * MODE as names (no dial: a list, as the STYLE is) with the knob's name under each; the value line is the one turned last. The LFO key held: the path from the source LFO to
+ * The SEL page has SEL in the voice's place, then the version and the processor's load. Below: the tempo and the key in large (120 BPM, G HARM MIN, MODE 3), then four dials,
+ * TEMPO, ROOT, SCALE and MODE (a list's dial is its place in the list), each with its name under it; the value line is the one turned last. The LFO key held: the path from the source LFO to
  * the tempo, the row of the twelve LFOs, and the source's amount onto the tempo.
  *
  * view_show(&model) draws only what is different from the last time; view_reset() makes it draw all again (after
@@ -2746,19 +2746,27 @@ static void view_sel_value_text(char *to, const view_model_t *m)
     else if (knob < PANEL_SEL_NKNOB)
         view_sel_list_text(view_put(view_put(to, view_sel_name[knob]), " "), m, knob);
 }
-/* what a column shows: the tempo's dial and its BPM, or a list's text; and if its name is the bright one. No gap between its bytes: two compare byte by byte */
-typedef struct { view_dial_t dial; char text[11]; uint8_t bright; } view_sel_column_t;
-static view_sel_column_t view_sel_column(const view_model_t *m, uint32_t n)
+/* a column's dial: the tempo's place in its range, a list's place in its list (ROOT, SCALE, MODE); the LFO key held: the tempo's is the cyan one */
+static view_dial_t view_sel_dial(const view_model_t *m, uint32_t n)
 {
-    view_sel_column_t c = { { 0, 0, 0, 0, 0 }, { 0 }, 0 };
-    c.bright = m->lfo_held ? n == PANEL_SEL_TEMPO : m->touched == PANEL_ENC_VALUES + n;
-    if (n == PANEL_SEL_TEMPO) {
-        c.dial = view_dial_of(((int32_t)view_tempo(m) - (int32_t)DRONE_TEMPO_LOW) * 256, 0, DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW, m->lfo_held ? VIEW_CYAN : VIEW_AMBER);
-        view_put(view_put_number(c.text, view_tempo(m)), " BPM");       /* where the other columns' names are: the tempo's name is on the value line */
-    } else {
-        view_sel_list_text(c.text, m, n);
-    }
-    return c;
+    uint32_t scale = m->key_scale < DRONE_NSCALE ? m->key_scale : DRONE_NSCALE - 1u, mode = m->key_mode < 1u ? 1u : m->key_mode > 7u ? 7u : m->key_mode;
+    if (n == PANEL_SEL_TEMPO)
+        return view_dial_of(((int32_t)view_tempo(m) - (int32_t)DRONE_TEMPO_LOW) * 256, 0, DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW, m->lfo_held ? VIEW_CYAN : VIEW_AMBER);
+    return view_dial_of((int32_t)(n == PANEL_SEL_ROOT ? (m->key_root < 12u ? m->key_root : 11u) : n == PANEL_SEL_SCALE ? scale : mode - 1u) * 256, 0,
+                        n == PANEL_SEL_ROOT ? 11u : n == PANEL_SEL_SCALE ? DRONE_NSCALE - 1u : 6u, VIEW_AMBER);
+}
+static int view_sel_bright(const view_model_t *m, uint32_t n)     /* the name of the knob turned last is the white one; the LFO key held: the tempo's */
+{
+    return m->lfo_held ? n == PANEL_SEL_TEMPO : m->touched == PANEL_ENC_VALUES + n;
+}
+/* the large lines above the dials, so that the tempo and the key are read at a glance: "120 BPM", "G HARM MIN", "MODE 3" (on MAJOR the mode's name) */
+static void view_sel_lines(char line[3][16], const view_model_t *m)
+{
+    char *end;
+    view_put(view_put_number(line[0], view_tempo(m)), " BPM");
+    end = view_put(line[1], view_root_name[m->key_root < 12u ? m->key_root : 11u]);
+    view_sel_list_text(view_put(end, " "), m, PANEL_SEL_SCALE);
+    view_sel_list_text(view_put(line[2], "MODE "), m, PANEL_SEL_MODE);
 }
 static void view_sel_top(const view_model_t *m)
 {
@@ -2771,40 +2779,43 @@ static void view_sel_top(const view_model_t *m)
         font_draw_text(x, 6, 2, ">", VIEW_GREY);
         font_draw_text(x + 24u, 6, 2, view_sel_name[PANEL_SEL_TEMPO], VIEW_GREY);
     } else {
-        char load[8];
-        view_put(view_put_number(load, m->load_percent), "%");
-        font_draw_text(8, 6, 2, panel_page_name[PANEL_SEL], VIEW_AMBER);
+        font_draw_text(8, 6, 2, panel_page_name[PANEL_SEL], VIEW_AMBER);        /* the load is view_sel's: it changes four times a second, and only its own place is drawn again */
         font_draw_text(56, 6, 2, APP_VERSION, VIEW_WHITE);
-        font_draw_text(232u - font_text_width(load, 2), 6, 2, load, VIEW_WHITE);
     }
 }
 static void view_sel(const view_model_t *m, const view_model_t *shown, int all)
 {
     int held = m->lfo_held != 0, held_new = all || held != (shown->lfo_held != 0);
-    char text[24], was[24];
+    char text[24] = "", was[24] = "", line[3][16] = { "", "", "" }, line_was[3][16] = { "", "", "" };   /* all of each is compared: no byte is left as it was */
     uint32_t n;
+    view_sel_lines(line, m);
+    view_sel_lines(line_was, shown);
+    for (n = 0; n < 3u; n++)
+        if (all || !view_same(line[n], line_was[n], sizeof line[n]))
+            view_text(8, n ? 36u + n * 22u : 30u, 224, n ? 2 : 3, line[n], n ? VIEW_GREY : VIEW_WHITE, 0);     /* 30, 58 and 80: above the dials' rings */
     for (n = 0; n < PANEL_SEL_NKNOB; n++) {
-        view_sel_column_t now = view_sel_column(m, n), before = view_sel_column(shown, n);
+        view_dial_t now = view_sel_dial(m, n), before = view_sel_dial(shown, n);
         uint32_t x = VIEW_DIAL_X(n);
+        int dial_new = held_new || !view_same(&now, &before, sizeof now);
         if (n == PANEL_SEL_TEMPO && (held_new || !view_same(m->tempo_amount, shown->tempo_amount, sizeof m->tempo_amount) || view_bank_source(m) != view_bank_source(shown)))
             view_marks(n, m->tempo_amount, held ? view_bank_source(m) : DRONE_BANK_LFOS);
-        if (!held_new && view_same(&now, &before, sizeof now))
-            continue;
-        const char *name = n == PANEL_SEL_TEMPO ? now.text : view_sel_name[n];
-        if (n == PANEL_SEL_TEMPO) {
-            view_dial(x, &now.dial);
-        } else {
-            FONT_RECT(x - 26u, VIEW_DIAL_Y - 5u, 52, 11, VIEW_BLACK);
-            font_draw_text(x - font_text_width(now.text, 1) / 2u, VIEW_DIAL_Y - 3u, 1, now.text, now.bright ? VIEW_WHITE : VIEW_GREY);
+        if (dial_new)
+            view_dial(x, &now);
+        if (dial_new || view_sel_bright(m, n) != view_sel_bright(shown, n)) {   /* the name is in the ring's open bottom: a new dial takes it */
+            FONT_RECT(x - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
+            font_draw_text(x - font_text_width(view_sel_name[n], 1) / 2u, VIEW_DIAL_NAME_Y, 1, view_sel_name[n], view_sel_bright(m, n) ? VIEW_WHITE : VIEW_GREY);
         }
-        FONT_RECT(x - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
-        font_draw_text(x - font_text_width(name, 1) / 2u, VIEW_DIAL_NAME_Y, 1, name, now.bright ? VIEW_WHITE : VIEW_GREY);
     }
     view_sel_value_text(text, m);
     view_sel_value_text(was, shown);
     if (held_new || !view_same(text, was, sizeof text)) {
         FONT_RECT(8, VIEW_DIAL_VALUE_Y, 224, 14, VIEW_BLACK);
         view_text(8, VIEW_DIAL_VALUE_Y, 224, 2, text, VIEW_WHITE, 0);
+    }
+    if (!held && (held_new || m->load_percent != shown->load_percent)) {        /* the load, at the top's right: its own place only */
+        char load[8] = "";
+        view_put(view_put_number(load, m->load_percent), "%");
+        view_text(176, 6, 56, 2, load, VIEW_WHITE, 1);
     }
     if (held) {                                 /* the row of the twelve LFOs in the links' place */
         if (held_new)
@@ -2832,8 +2843,7 @@ static void view_show(const view_model_t *m)
     int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL, bare = bank || sel;     /* the bank's page and the SEL page have no voice's box */
     int row_new = all || eoc != panel_page_eoc(shown->page) || play != (shown->page == PANEL_PLAY)
                || dis != panel_page_dis(shown->page) || bank != (shown->page == PANEL_BANK) || sel != (shown->page == PANEL_SEL);
-    int top_new = page_new || (sel && (m->lfo_held != shown->lfo_held || (m->lfo_held && view_bank_source(m) != view_bank_source(shown))
-                                       || (!m->lfo_held && m->load_percent != shown->load_percent)))
+    int top_new = page_new || (sel && (m->lfo_held != shown->lfo_held || (m->lfo_held && view_bank_source(m) != view_bank_source(shown))))
                || (play && (m->style != shown->style || m->freq != shown->freq || m->lfo_held != shown->lfo_held))
                || (play && m->lfo_held && (view_bank_lfo(m) != view_bank_lfo(shown)
                                            || view_bank_own(m, DRONE_BANK_SHAPE) != view_bank_own(shown, DRONE_BANK_SHAPE)))

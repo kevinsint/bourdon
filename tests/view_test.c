@@ -2925,10 +2925,14 @@ int main(int argc, char **argv)
               && pixels_of(VIEW_WHITE, 56, 4, 176, 18) > 100 && pixels_of(VIEW_WHITE, 8, 4, 44, 18) == 0);
         check("KNOB1 is the TEMPO, a dial: its line 110 of 290 up, no arc, its BPM under it in grey; the marks of the LFOs that have an amount on it", near(knob_line(0), 73) && no_arc(0)
               && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 13 + 4 * 5, 163, 3, 5) == 15 && pixels_of(VIEW_GREY, 13 + 4 * 4, 163, 3, 5) == 0);
-        check("KNOB2, KNOB3 and KNOB4 are names with no dial: G, HARM MIN, MODE 3, the last turned in white (ROOT), the others in grey, each with its name under it",
-              pixels_of(VIEW_WHITE, 66, 126, 52, 9) > 10 && pixels_of(VIEW_GREY, 122, 126, 52, 9) > 30 && pixels_of(VIEW_GREY, 178, 126, 52, 9) > 8
-              && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 15
-              && pixels_of(VIEW_AMBER, 11, DIALS_TOP, 229, DIALS_H) == 0);
+        check("KNOB2, KNOB3 and KNOB4 are dials too, each at its list's place (G: 7 of 11; HARM MIN: 1 of 2; mode 3: 2 of 6), the name of the one turned last in white (ROOT)",
+              contour_of(0) && contour_of(1) && contour_of(2) && contour_of(3) && near(knob_line(1), 192 * 7 / 11) && near(knob_line(2), 96) && near(knob_line(3), 192 * 2 / 6)
+              && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 15);
+        check("above the dials, the tempo and the key in large: 120 BPM in white, G HARM MIN and MODE 3 in grey",
+              pixels_of(VIEW_WHITE, 8, 30, 224, 21) > 150 && pixels_of(VIEW_GREY, 8, 58, 224, 14) > 100 && pixels_of(VIEW_GREY, 8, 80, 224, 14) > 60);
+        watch();
+        view_show(&sel);
+        check("the SEL page shown again with nothing new: nothing is drawn (no flicker)", draws == 0);
         check("the value line: ROOT G, the whole width; the voices' boxes below", pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 40 && pixels_of(VIEW_WHITE, 8, 212, 72, 18) > 1200
               && as_if_drawn_again(&sel));
         save(directory, "9j_sel_page");
@@ -2937,11 +2941,12 @@ int main(int argc, char **argv)
         sel.key_root = 8;
         watch();
         view_show(&sel);
-        check("ROOT turned a click: only its column and the value line are drawn again", draws > 0 && top_drawn >= 124 && bottom_drawn <= 186 && as_if_drawn_again(&sel));
+        check("ROOT turned a click: its dial, the key's large line and the value line are drawn again, not the top line", draws > 0 && top_drawn >= 58 && bottom_drawn <= 186 && as_if_drawn_again(&sel));
         sel.load_percent = 60;
         watch();
         view_show(&sel);
-        check("the load changed: the top line's load, and the thin line at the bottom, no more", draws > 0 && bottom_drawn >= 238 && as_if_drawn_again(&sel));
+        check("the load changed: its own place at the top's right (SEL and the version are not drawn again), and the thin line at the bottom", draws > 0 && draws < 80 && bottom_drawn >= 238
+              && as_if_drawn_again(&sel));
         sel.tempo = 300;
         sel.touched = PANEL_ENC_VALUES;
         view_show(&sel);
