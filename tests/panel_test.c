@@ -22,7 +22,7 @@ int main(void)
     uint32_t block = DRONE_BLOCK_VCO, i, channel = 0;
     drone_block_controls_t chain[DRONE_SLOTS] = { { 0 } };
 
-    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 10);
+    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 11);
     for (i = 1; i <= DRONE_LFOS; i++)           /* the patch's pages have no key: they wait for the EDIT key */
         check("a patch's LFO page for each of its LFOs", panel_page_lfo(i) == (int32_t)i - 1);
     panel.page = PANEL_FEEDBACK;
@@ -329,23 +329,25 @@ int main(void)
         check("a voice that stops being a BOW while its fourth layer is in hand shows the first; layers 1 to 3 are kept; a BOW keeps its fourth",
               panel_play_layer_in(3, 0) == 0 && panel_play_layer_in(3, PANEL_PLAY_THROUGH) == 0 && panel_play_layer_in(3, PANEL_PLAY_BOW) == 3
               && panel_play_layer_in(2, 0) == 2 && panel_play_layer_in(1, 0) == 1 && panel_play_layer_in(0, 0) == 0 && panel_play_layer_in(2, PANEL_PLAY_BOW) == 2);
-        check("a BOW's fourth layer: KNOB1 is STRUCTURE, KNOB2 SYMPA, ALGORITHM the CHORD, KNOB3 and KNOB4 hold nothing; on a voice of another style, nothing at all",
+        check("a BOW's fourth layer: KNOB1 is STRUCTURE, KNOB2 SYMPA, KNOB3 TUNE, KNOB4 and ALGORITHM hold nothing; on a voice of another style, nothing at all",
               panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW) == PLAY_STRUCTURE && panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_STRUCTURE
               && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW) == PLAY_SYMPA && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_SYMPA
-              && panel_play_knob(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) < 0
-              && panel_play_knob(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) == PLAY_CHORD
-              && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_CHORD && panel_play_knob(PANEL_ENC_KIND, 3, 0) < 0
-              && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_THROUGH) < 0 && panel_play_knob(PANEL_ENC_VALUES + 1, 3, 0) < 0 && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_THROUGH) < 0
+              && panel_play_knob(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) == PLAY_TUNE && panel_play_knob(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_TUNE
+              && panel_play_knob(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) < 0
+              && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) < 0 && panel_play_knob(PANEL_ENC_KIND, 3, 0) < 0
+              && panel_play_knob(PANEL_ENC_VALUES + 2, 3, 0) < 0 && panel_play_knob(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_THROUGH) < 0
+              && panel_play_knob(PANEL_ENC_VALUES + 1, 3, 0) < 0 && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_THROUGH) < 0
               && panel_play_knob(PANEL_ENC_KIND, 0, PANEL_PLAY_BOW) == PLAY_STYLE && panel_play_knob(PANEL_ENC_KIND, 2, PANEL_PLAY_BOW) < 0
               && panel_play_knob(PANEL_ENC_VALUES, 3, 0) < 0 && panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_THROUGH) < 0
               && panel_play_knob(PANEL_ENC_VALUES, 0, PANEL_PLAY_BOW) == PLAY_TONE && panel_play_knob(PANEL_ENC_VALUES, 1, PANEL_PLAY_BOW) == PANEL_PLAY_FREQ
               && panel_play_knob(PANEL_ENC_VALUES, 2, PANEL_PLAY_BOW) == PLAY_LOW);
-        check("and the LFO key held, in the BOW's fourth layer: the amount onto STRUCTURE on KNOB1, SYMPA on KNOB2, CHORD on ALGORITHM, nothing on the others; nothing on a voice of another style",
+        check("and the LFO key held, in the BOW's fourth layer: the amount onto STRUCTURE on KNOB1, SYMPA on KNOB2, TUNE on KNOB3, nothing on KNOB4 and ALGORITHM; nothing on a voice of another style",
               panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW) == PLAY_BANKED_STRUCTURE && panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_BANKED_STRUCTURE
-              && panel_banked(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW) == PLAY_BANKED_SYMPA && panel_banked(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) < 0
-              && panel_banked(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_banked(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) == PLAY_BANKED_CHORD
-              && panel_banked(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_BANKED_CHORD && panel_banked(PANEL_ENC_KIND, 3, 0) < 0
-              && panel_banked(PANEL_ENC_VALUES + 1, 3, 0) < 0 && panel_banked(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_THROUGH) < 0
+              && panel_banked(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_BOW) == PLAY_BANKED_SYMPA && panel_banked(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW) == PLAY_BANKED_TUNE
+              && panel_banked(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) == PLAY_BANKED_TUNE
+              && panel_banked(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_BOW) < 0 && panel_banked(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW) < 0
+              && panel_banked(PANEL_ENC_KIND, 3, PANEL_PLAY_BOW | PANEL_PLAY_THROUGH) < 0 && panel_banked(PANEL_ENC_KIND, 3, 0) < 0
+              && panel_banked(PANEL_ENC_VALUES + 2, 3, 0) < 0 && panel_banked(PANEL_ENC_VALUES + 1, 3, 0) < 0 && panel_banked(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_THROUGH) < 0
               && panel_banked(PANEL_ENC_KIND, 0, PANEL_PLAY_BOW) == PLAY_BANKED_STYLE && panel_banked(PANEL_ENC_KIND, 2, PANEL_PLAY_BOW) < 0
               && panel_banked(PANEL_ENC_VALUES, 3, 0) < 0 && panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_THROUGH) < 0
               && panel_banked(PANEL_ENC_MOVE, 3, PANEL_PLAY_BOW) == PLAY_BANKED_FREQ);
@@ -379,6 +381,9 @@ int main(void)
               && panel_button_lights(PANEL_BANK, 0, 0) == used);
         check("in the mixer and the end of the chain GLO blinks", panel_button_lights(PANEL_MIXER, 256, 0) == (used & ~(1u << PANEL_BTN_GLO))
               && panel_button_lights(PANEL_DELAY, 256 + 1024, 0) == (used & ~(1u << PANEL_BTN_GLO)) && panel_button_lights(PANEL_COMP, 256, 0) == (used & ~(1u << PANEL_BTN_GLO)));
+        check("on the SEL page SEL blinks, and the other buttons that have a use stay lit", panel_button_lights(PANEL_SEL, 256, 0) == (used & ~(1u << PANEL_BTN_SEL))
+              && panel_button_lights(PANEL_SEL, 0, 0) == used && panel_button_lights(PANEL_SEL, 256 + 512, 0) == (used & ~(1u << PANEL_BTN_SEL))
+              && panel_button_lights(PANEL_SEL, 256, 1) == (used & ~(1u << PANEL_BTN_EDIT)));
         check("they blink together with the layers' keys", (panel_button_lights(PANEL_BANK, 300, 0) >> PANEL_BTN_LFO & 1u)
               == (panel_layer_lights(PANEL_BANK_NSET, 0, 300) & 1u));
         check("EDIT blinks while its menu is open, on any page, and the page's own button too then is lit",
@@ -695,9 +700,13 @@ int main(void)
               && panel_bank_holds(PANEL_BANK_MORE, PANEL_ENC_KIND, 0, 1).which == DRONE_BANK_RANGE
               && panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_KIND, 1, 0).kind == PANEL_HOLDS_NOTHING
               && panel_bank_holds(PANEL_BANK_MORE, PANEL_ENC_KIND, 1, 0).kind == PANEL_HOLDS_NOTHING);
-        check("PRESETS: the tempo; the LFO key held: the amount onto the tempo, in each layer", panel_bank_holds(PANEL_BANK_LOOP, PANEL_ENC_MOVE, 0, 0).kind == PANEL_HOLDS_TEMPO
-              && panel_bank_holds(PANEL_BANK_STEPS, PANEL_ENC_MOVE, 1, 0).kind == PANEL_HOLDS_TEMPO_AMOUNT
-              && panel_bank_holds(PANEL_BANK_MORE, PANEL_ENC_MOVE, 1, 0).kind == PANEL_HOLDS_TEMPO_AMOUNT);
+        {
+            uint32_t set, e, ok = 1;
+            for (set = 0; set < PANEL_BANK_NSET; set++)
+                for (e = 0; e < 2u; e++)
+                    ok &= panel_bank_holds(set, PANEL_ENC_MOVE, (int)e, 0).kind == PANEL_HOLDS_NOTHING && panel_bank_holds(set, PANEL_ENC_MOVE, (int)e, 1).kind == PANEL_HOLDS_NOTHING;
+            check("PRESETS holds nothing on the bank's page, with the LFO key held or not, in each layer: the tempo is on the SEL page now", ok);
+        }
         check("SELECT holds none of these: it chooses the LFO", panel_bank_holds(PANEL_BANK_WAVE, 0, 0, 0).kind == PANEL_HOLDS_NOTHING
               && panel_bank_holds(PANEL_BANK_WAVE, 0, 1, 0).kind == PANEL_HOLDS_NOTHING && panel_bank_holds(PANEL_BANK_WAVE, 7, 0, 0).kind == PANEL_HOLDS_NOTHING);
         check("a set out of range is the WAVE set", panel_bank_holds(9, PANEL_ENC_VALUES + 1, 0, 0).which == DRONE_BANK_WIDTH);
@@ -778,14 +787,15 @@ int main(void)
             panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_STEPS, PANEL_ENC_VALUES + 2, 0, 0), 2, 0);
             panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_KIND, 0, 0), 2, 0);
             panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_MOVE, 0, 0), -5, 0);
-            check("the key up: the knobs move the shown LFO's own values, ALGORITHM its SHAPE, PRESETS the tempo", c.bank[4][DRONE_BANK_TRIGS] == 6
-                  && c.bank[4][DRONE_BANK_SHAPE] == DRONE_BANK_EXP && c.bank[4][DRONE_BANK_RANGE] == 1 && c.tempo == 55);
+            check("the key up: the knobs move the shown LFO's own values, ALGORITHM its SHAPE; PRESETS moves nothing (the tempo is on the SEL page)", c.bank[4][DRONE_BANK_TRIGS] == 6
+                  && c.bank[4][DRONE_BANK_SHAPE] == DRONE_BANK_EXP && c.bank[4][DRONE_BANK_RANGE] == 1 && c.tempo == 60);
+            panel_sel_apply(&c, 9, PANEL_SEL_TEMPO, 0, -5, 0);
             panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_MORE, PANEL_ENC_VALUES + 1, 0, 0), 12, 0);
             panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_MORE, PANEL_ENC_KIND, 0, 0), -1, 0);
             check("the MORE layer: KNOB2 is the SLEW, ALGORITHM the RANGE", c.bank[4][DRONE_BANK_SLEW] == 12 && c.bank[4][DRONE_BANK_RANGE] == 0
                   && c.bank[4][DRONE_BANK_SHAPE] == DRONE_BANK_EXP);
             panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_VALUES + 2, 0, 0), -1, 1);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_MOVE, 0, 0), 1, 1);
+            panel_sel_apply(&c, 9, PANEL_SEL_TEMPO, 0, 1, 1);
             check("with the snap key: the LEVEL from 100 to 50, the tempo from 55 to 60", c.bank[4][DRONE_BANK_LEVEL] == 50 && c.tempo == 60);
             c.bank[4][DRONE_BANK_LEVEL] = 100;
             c.bank[4][DRONE_BANK_SLEW] = 0;
@@ -798,14 +808,14 @@ int main(void)
             for (e = 0; e < DRONE_BANK_NCABLED; e++)
                 ok &= c.bank_amount[4][e][9] == 15 && c.bank_amount[4][e][8] == 0 && c.bank_amount[9][e][4] == 0;
             check("the key held: the first three layers' knobs are LFO 9's amounts onto LFO 4's twelve values", ok);
-            check("and PRESETS its amount onto the tempo, the same in each layer: four times", c.tempo_amount[9] == 60 && c.tempo_amount[4] == 0);
+            check("and PRESETS holds no amount onto the tempo any more: no knob of the bank's page moves it", c.tempo_amount[9] == 0 && c.tempo_amount[4] == 0);
             check("the key held, no knob moves the shown LFO's own values or the tempo",
                   !memcmp(c.bank, before.bank, sizeof c.bank) && c.tempo == before.tempo);
             panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_LOOP, PANEL_ENC_VALUES + 3, 1, 0), -2, 0);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_LOOP, PANEL_ENC_MOVE, 1, 0), 100, 0);
+            panel_sel_apply(&c, 9, PANEL_SEL_TEMPO, 1, 100, 0);
             check("an amount stops at -100 and 100", c.bank_amount[4][DRONE_BANK_TO_LSHIFT][9] == 13 && c.tempo_amount[9] == 100);
             panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_LOOP, PANEL_ENC_VALUES + 3, 1, 0), 1, 1);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_LOOP, PANEL_ENC_MOVE, 1, 0), -1, 1);
+            panel_sel_apply(&c, 9, PANEL_SEL_TEMPO, 1, -1, 1);
             check("with the snap key: an amount to the next of -100, -50, 0, 50, 100", c.bank_amount[4][DRONE_BANK_TO_LSHIFT][9] == 50 && c.tempo_amount[9] == 50);
         }
         check("PRESETS: the tempo after its knob's steps, 10 .. 300 BPM", panel_tempo_turned(60, 1, 0) == 61 && panel_tempo_turned(60, -3, 0) == 57
@@ -815,6 +825,92 @@ int main(void)
         check("with the snap key: the tempo to the next ten", panel_tempo_turned(60, 1, 1) == 70 && panel_tempo_turned(63, 1, 1) == 70
               && panel_tempo_turned(63, -1, 1) == 60 && panel_tempo_turned(60, -1, 1) == 50 && panel_tempo_turned(295, 2, 1) == DRONE_TEMPO_HIGH
               && panel_tempo_turned(12, -1, 1) == DRONE_TEMPO_LOW && panel_tempo_turned(60, 3, 1) == 90);
+        {   /* ---- the SEL page: the global key and the tempo ---- */
+            panel_t sel = { .page = PANEL_PLAY };
+            static drone_controls_t c;
+            uint32_t e;
+            check("the SEL page is a page of its own, after the bank's, with its name; no LFO's, no disruptor's, not of the end of the chain",
+                  PANEL_SEL == PANEL_BANK + 1 && PANEL_NPAGE == PANEL_SEL + 1 && !strcmp(panel_page_name[PANEL_SEL], "SEL") && !panel_page_eoc(PANEL_SEL)
+                  && panel_page_lfo(PANEL_SEL) < 0 && panel_page_dis(PANEL_SEL) < 0);
+            panel_sel_key(&sel);
+            check("SEL pressed on the play page: the SEL page", sel.page == PANEL_SEL);
+            panel_sel_key(&sel);
+            check("pressed again: back to the page before", sel.page == PANEL_PLAY);
+            sel.page = PANEL_MIXER;
+            panel_sel_key(&sel);
+            panel_sel_key(&sel);
+            check("from the mixer, and back to it", sel.page == PANEL_MIXER);
+            sel.page = PANEL_NOISE;
+            panel_sel_key(&sel);
+            panel_sel_key(&sel);
+            check("from a disruptor's page, and back to it", sel.page == PANEL_NOISE);
+            sel.page = PANEL_BANK;
+            panel_sel_key(&sel);
+            panel_sel_key(&sel);
+            check("from the bank's page, and back to it", sel.page == PANEL_BANK);
+            sel.page = PANEL_PLAY;
+            panel_sel_key(&sel);
+            panel_lfo_key(&sel, 1, 1, 0);
+            check("the LFO key opens the bank's page from the SEL page", sel.page == PANEL_BANK);
+            panel_lfo_key(&sel, 1, 1, 0);
+            check("and a short press there goes back to the SEL page", sel.page == PANEL_SEL);
+            panel_glo_key(&sel);
+            panel_sel_key(&sel);
+            check("GLO leaves the SEL page for the end of the chain, and SEL from there is the SEL page again, then back to the mixer", sel.page == PANEL_SEL);
+            panel_sel_key(&sel);
+            check("which goes back to the page before it", sel.page == PANEL_MIXER);
+            sel.page = PANEL_SEL;
+            panel_fx_key(&sel);
+            check("FX on the SEL page: the noise", sel.page == PANEL_NOISE);
+            sel.page = PANEL_SEL;
+            panel_home_key(&sel);
+            check("HOME on the SEL page: the play page", sel.page == PANEL_PLAY);
+
+            check("KNOB1 .. KNOB4 are TEMPO, ROOT, SCALE, MODE; SELECT, ALGORITHM and PRESETS hold nothing",
+                  panel_sel_knob(PANEL_ENC_VALUES, 0) == PANEL_SEL_TEMPO && panel_sel_knob(PANEL_ENC_VALUES + 1, 0) == PANEL_SEL_ROOT
+                  && panel_sel_knob(PANEL_ENC_VALUES + 2, 0) == PANEL_SEL_SCALE && panel_sel_knob(PANEL_ENC_VALUES + 3, 0) == PANEL_SEL_MODE
+                  && panel_sel_knob(0, 0) < 0 && panel_sel_knob(PANEL_ENC_KIND, 0) < 0 && panel_sel_knob(PANEL_ENC_MOVE, 0) < 0);
+            check("the LFO key held: KNOB1 is the amount onto the tempo; ROOT, SCALE and MODE take no LFO, and nothing else does",
+                  panel_sel_knob(PANEL_ENC_VALUES, 1) == PANEL_SEL_TEMPO && panel_sel_knob(PANEL_ENC_VALUES + 1, 1) < 0 && panel_sel_knob(PANEL_ENC_VALUES + 2, 1) < 0
+                  && panel_sel_knob(PANEL_ENC_VALUES + 3, 1) < 0 && panel_sel_knob(PANEL_ENC_KIND, 1) < 0 && panel_sel_knob(PANEL_ENC_MOVE, 1) < 0);
+            c.tempo = 60;
+            c.key = (drone_key_t){ 0, DRONE_SCALE_MAJOR, 1 };
+            panel_sel_apply(&c, 3, PANEL_SEL_TEMPO, 0, -7, 0);
+            check("TEMPO: its steps, 1 BPM each, 10 to 300, as it was on the bank's page", c.tempo == 53);
+            panel_sel_apply(&c, 3, PANEL_SEL_TEMPO, 0, 1, 1);
+            check("with the snap key: to the next ten", c.tempo == 60);
+            panel_sel_apply(&c, 3, PANEL_SEL_TEMPO, 0, 100000, 0);
+            check("it stops at 300", c.tempo == DRONE_TEMPO_HIGH);
+            panel_sel_apply(&c, 3, PANEL_SEL_TEMPO, 1, 30, 0);
+            panel_sel_apply(&c, 8, PANEL_SEL_TEMPO, 1, -20, 0);
+            check("the LFO key held: the amount of the chosen LFO onto the tempo, the tempo itself stays", c.tempo_amount[3] == 30 && c.tempo_amount[8] == -20 && c.tempo == DRONE_TEMPO_HIGH);
+            for (e = 0; e < 14u; e++)
+                panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, 1, 0);
+            check("ROOT: a click a note, C to B, and it stops at B (11)", c.key.root == 11);
+            panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, -4, 0);
+            panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, 1, 1);
+            check("ROOT: down 4 from B is G sharp; the snap key does not change a list: one a click", c.key.root == 8);
+            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 1, 0);
+            check("SCALE: MAJOR, HARMONIC MINOR, MELODIC MINOR, one a click", c.key.scale == DRONE_SCALE_HARMONIC);
+            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 5, 0);
+            check("and it stops at the last", c.key.scale == DRONE_SCALE_MELODIC && DRONE_NSCALE == 3);
+            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, -9, 0);
+            check("and at the first", c.key.scale == DRONE_SCALE_MAJOR);
+            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 2, 0);
+            check("MODE: 1 to 7, one a click, from 1", c.key.mode == 3);
+            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 20, 0);
+            check("it stops at 7", c.key.mode == 7);
+            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, -20, 0);
+            check("and at 1", c.key.mode == 1);
+            c.key.mode = 0;
+            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 1, 0);
+            check("a mode that is 0 (a zeroed key) is taken as 1", c.key.mode == 2);
+            c.key = (drone_key_t){ 99, 99, 99 };
+            panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, 0, 0);
+            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 0, 0);
+            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 0, 0);
+            check("values out of their range (a flash that was not written by this firmware) come back into it", c.key.root == 11 && c.key.scale == DRONE_SCALE_MELODIC && c.key.mode == 7);
+        }
         check("the LFO key held on the play page: KNOB1 to KNOB4 are the amounts onto TONE, SPEED, GRIT, LINK; ALGORITHM onto the STYLE, as it holds the STYLE; PRESETS onto the FREQ",
               panel_banked(PANEL_ENC_VALUES, 0, 0) == PLAY_BANKED_TONE && panel_banked(PANEL_ENC_VALUES + 1, 0, 0) == PLAY_BANKED_SPEED
               && panel_banked(PANEL_ENC_VALUES + 2, 0, 0) == PLAY_BANKED_GRIT && panel_banked(PANEL_ENC_VALUES + 3, 0, 0) == PLAY_BANKED_LINK

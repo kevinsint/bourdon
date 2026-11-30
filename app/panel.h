@@ -4,6 +4,8 @@
  * each one's values, V0.33) from any page, and from there goes back to the page that was open before. Held on the
  * bank's page, it is the amounts of one bank LFO onto the shown one's values and onto the tempo; held on the play
  * page, the amounts of the bank's LFOs onto the selected voice.
+ * The SEL key, pressed, opens the SEL page: the clock's tempo and the global key (ROOT, SCALE and MODE: the scale that the chords of a BOW's TUNE are in), with the version and the
+ * load; pressed again, it goes back to the page that was open before. The LFO key held there: the amounts of a bank LFO onto the tempo.
  * The GLO key opens the end of the chain (EOC), what is after the voices: the delay, the reverb, the DJ filter and
  * the compressor, each a page. SELECT goes from one to the next, the four right encoders are the open one's values, and the GLO key
  * again goes back to the patch.
@@ -32,9 +34,9 @@
  * instrument is played on, the mixer's, the disruptors' and the bank's (from V0.20 the patch's pages have no key:
  * they wait for the EDIT key) */
 enum { PANEL_VOICE, PANEL_FEEDBACK = 1 + DRONE_LFOS, PANEL_NPATCH, PANEL_DELAY = PANEL_NPATCH, PANEL_REVERB, PANEL_FILTER, PANEL_COMP, PANEL_PLAY, PANEL_MIXER, PANEL_NOISE, PANEL_CHOP, PANEL_RING,
-       PANEL_BANK, PANEL_NPAGE };
+       PANEL_BANK, PANEL_SEL, PANEL_NPAGE };
 _Static_assert(PANEL_RING - PANEL_NOISE + 1 == DRONE_DISRUPTORS, "a page for each disruptor, in the engine's order");
-static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK" };
+static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK", "SEL" };
 
 static int32_t panel_page_lfo(uint32_t page)    /* the LFO a page is of, or -1 */
 {
@@ -50,10 +52,11 @@ typedef struct {
     uint8_t choice;                 /* the block chosen so far */
     uint8_t eoc_page;               /* the end of the chain's page that was open last; 0: none yet, the delay */
     uint8_t before_bank;            /* the page the bank's was opened from: the LFO key goes back to it */
+    uint8_t before_sel;             /* the page the SEL page was opened from: the SEL key goes back to it */
     uint8_t lfo_used;               /* this press of the LFO key has turned a knob: its release opens no page */
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
     uint8_t play_layer;             /* the play page's: 0 TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; 1 FREQ, -, GAIN, OWN;
-                                     * 2 the band: LOW, POSITION, -, HIGH; 3 a BOW's: STRUCTURE, SYMPA, -, -, and the CHORD on ALGORITHM (panel_play_layers) */
+                                     * 2 the band: LOW, POSITION, -, HIGH; 3 a BOW's: STRUCTURE, SYMPA, TUNE, - (panel_play_layers) */
     uint8_t edit_open;              /* EDIT's menu is open */
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
 } panel_t;
@@ -80,6 +83,15 @@ static void panel_lfo_key(panel_t *panel, int pressed, int released, int used)
     } else {
         panel->before_bank = panel->page;
         panel->page = PANEL_BANK;
+    }
+}
+static void panel_sel_key(panel_t *panel)       /* the SEL key: the SEL page, and from it back to the page before */
+{
+    if (panel->page == PANEL_SEL) {
+        panel->page = panel->before_sel;
+    } else {
+        panel->before_sel = panel->page;
+        panel->page = PANEL_SEL;
     }
 }
 static void panel_glo_key(panel_t *panel)       /* the GLO key: the end of the chain, on the module open last (the mixer first), and back to play */
@@ -427,7 +439,7 @@ static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t n
     return lit;
 }
 /* the function buttons' lights: each button that has a use is lit, and the one of the open page blinks with the
- * layers' keys: FX on a disruptor's page, LFO on the bank's, GLO in the mixer and the end of the chain. EDIT blinks
+ * layers' keys: FX on a disruptor's page, LFO on the bank's, SEL on the SEL page, GLO in the mixer and the end of the chain. EDIT blinks
  * while its menu is open (`edit_open`), on any page: then the page's own stays lit. The others
  * stay dark (they only mute all the voices). HOME goes back to the play page */
 static uint32_t panel_button_lights(uint32_t page, uint32_t now_ms, int edit_open)
@@ -435,7 +447,7 @@ static uint32_t panel_button_lights(uint32_t page, uint32_t now_ms, int edit_ope
     uint32_t lit = 1u << PANEL_BTN_OCT_DOWN | 1u << PANEL_BTN_OCT_UP | 1u << PANEL_BTN_FX | 1u << PANEL_BTN_SEL | 1u << PANEL_BTN_LFO
                  | 1u << PANEL_BTN_GLO | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE;
     int32_t open = edit_open ? PANEL_BTN_EDIT : panel_page_dis(page) >= 0 ? PANEL_BTN_FX : page == PANEL_BANK ? PANEL_BTN_LFO
-                 : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
+                 : page == PANEL_SEL ? PANEL_BTN_SEL : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
     return open >= 0 && now_ms >> 8 & 1u ? lit & ~(1u << open) : lit;
 }
 
@@ -508,8 +520,8 @@ static int panel_band_graph(uint32_t turned_at, uint32_t now_ms)
  * `kind`: what kind of voice it is, PANEL_PLAY_THROUGH | PANEL_PLAY_BOW. THROUGH: the voice's link is THROUGH, the only kind OWN is
  * for. BOW: the voice's style (now) is BOW, the only style that has RING and BRIGHT, on the second layer's KNOB2 and the
  * third's KNOB3, and BOUNCE, on the second layer's KNOB4, where OWN is on a voice of another style: the string replaces what comes in, so OWN has no job on a BOW.
- * A BOW has a fourth layer: STRUCTURE on its KNOB1, SYMPA on KNOB2 (how much its two sympathetic strings ring), and ALGORITHM is their CHORD, a list as the STYLE is;
- * KNOB3 and KNOB4 are empty. A voice of another style has three layers (panel_play_layers).
+ * A BOW has a fourth layer: STRUCTURE on its KNOB1, SYMPA on KNOB2 (how much its two sympathetic strings ring) and TUNE on KNOB3 (what they are tuned to);
+ * KNOB4 and ALGORITHM are empty. A voice of another style has three layers (panel_play_layers).
  * The first layer is the one to play: ALGORITHM is the STYLE there, with the four right encoders' knobs;
  * the frequency is in the second, away from the hand */
 #define PANEL_PLAY_LAYERS 4u            /* the most: a BOW's */
@@ -520,8 +532,8 @@ static int panel_band_graph(uint32_t turned_at, uint32_t now_ms)
 static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
 {
     static const int8_t knob[PANEL_PLAY_LAYERS][4] = { { PLAY_TONE, PLAY_SPEED, PLAY_GRIT, PLAY_LINK }, { PANEL_PLAY_FREQ, PLAY_RING, PANEL_PLAY_GAIN, PLAY_OWN },
-                                                       { PLAY_LOW, PLAY_POS, PLAY_BRIGHT, PLAY_HIGH }, { PLAY_STRUCTURE, PLAY_SYMPA, -1, -1 } };
-    int32_t held = encoder == PANEL_ENC_KIND ? (layer == 3 ? PLAY_CHORD : layer ? -1 : PLAY_STYLE)
+                                                       { PLAY_LOW, PLAY_POS, PLAY_BRIGHT, PLAY_HIGH }, { PLAY_STRUCTURE, PLAY_SYMPA, PLAY_TUNE, -1 } };
+    int32_t held = encoder == PANEL_ENC_KIND ? (layer ? -1 : PLAY_STYLE)
                  : encoder < PANEL_ENC_VALUES || encoder >= PANEL_ENC_VALUES + 4u ? -1
                  : knob[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][encoder - PANEL_ENC_VALUES];
     if (held == PLAY_OWN && kind & PANEL_PLAY_BOW)
@@ -611,12 +623,11 @@ static int32_t panel_knob_steps(uint32_t per_click, int32_t clicks, uint32_t now
  *   LOOP   KNOB1 LOOP, KNOB2 NAP, KNOB3 WAKE, KNOB4 LSHIFT
  *   MORE   KNOB1 PHASE, KNOB2 SLEW, KNOB3 PAD, KNOB4 RAND
  * ALGORITHM is the SHAPE, and a new SHAPE sets the RANGE it fits (in MORE: the RANGE). OCT+ turns
- * its SYNC on or off; PRESETS is the clock's tempo. The LFO key held there: SELECT chooses a source
- * LFO, the four right encoders are its amounts onto the values they hold, of the shown LFO (MORE's have none),
- * and PRESETS its amount onto the tempo; the shown LFO's own values do not move. The LFO key held on the play page:
+ * its SYNC on or off; PRESETS holds nothing (the clock's tempo is on the SEL page). The LFO key held there: SELECT chooses a source
+ * LFO, the four right encoders are its amounts onto the values they hold, of the shown LFO (MORE's have none);
+ * the shown LFO's own values do not move. The LFO key held on the play page:
  * SELECT chooses the LFO (the shown one), and the right encoders and PRESETS are its amounts onto the
  * selected voice. */
-#define PANEL_BANK_TEMPO DRONE_BANK_NPARAM      /* what the bank's page shows turned last: a DRONE_BANK_... value, or this */
 enum { PANEL_BANK_WAVE, PANEL_BANK_STEPS, PANEL_BANK_LOOP, PANEL_BANK_MORE, PANEL_BANK_NSET };
 _Static_assert(PANEL_BANK_NSET <= PANEL_LAYER_KEYS, "a key for each layer");
 static const param_spec_t panel_bank_lfo_spec = { DRONE_BANK_LFOS - 1u, 1, 0 };
@@ -648,19 +659,17 @@ static void panel_bank_choose(uint32_t *shown, uint32_t *source, int held, int32
     *chosen = panel_bank_select(*chosen, clicks);
 }
 
-/* what an encoder holds on the bank's page: one of the shown LFO's values (`which`: DRONE_BANK_...), the tempo, an
- * amount of the source LFO onto one of its values (`which`: DRONE_BANK_TO_...), or onto the tempo */
-enum { PANEL_HOLDS_NOTHING, PANEL_HOLDS_VALUE, PANEL_HOLDS_TEMPO, PANEL_HOLDS_AMOUNT, PANEL_HOLDS_TEMPO_AMOUNT };
+/* what an encoder holds on the bank's page: one of the shown LFO's values (`which`: DRONE_BANK_...) or an
+ * amount of the source LFO onto one of its values (`which`: DRONE_BANK_TO_...); the SEL page's tempo and its amount are the other two kinds */
+enum { PANEL_HOLDS_NOTHING, PANEL_HOLDS_VALUE, PANEL_HOLDS_TEMPO, PANEL_HOLDS_AMOUNT, PANEL_HOLDS_TEMPO_AMOUNT };      /* TEMPO and TEMPO_AMOUNT are the SEL page's */
 typedef struct { uint8_t kind, which; } panel_bank_holds_t;
-/* `set`: the layer in hand; `held`: the LFO key is down; `sync`: the shown LFO is synced. SELECT holds none of these */
+/* `set`: the layer in hand; `held`: the LFO key is down; `sync`: the shown LFO is synced. SELECT and PRESETS hold none of these */
 static panel_bank_holds_t panel_bank_holds(uint32_t set, uint32_t encoder, int held, int sync)
 {
     panel_bank_holds_t holds = { PANEL_HOLDS_NOTHING, 0 };
     uint32_t n = encoder - PANEL_ENC_VALUES;
     set = set < PANEL_BANK_NSET ? set : PANEL_BANK_WAVE;
-    if (encoder == PANEL_ENC_MOVE) {
-        holds.kind = held ? PANEL_HOLDS_TEMPO_AMOUNT : PANEL_HOLDS_TEMPO;
-    } else if (encoder == PANEL_ENC_KIND && !held) {
+    if (encoder == PANEL_ENC_KIND && !held) {
         holds.kind = PANEL_HOLDS_VALUE;
         holds.which = set == PANEL_BANK_MORE ? DRONE_BANK_RANGE : DRONE_BANK_SHAPE;
     } else if (encoder >= PANEL_ENC_VALUES && n < 4u && held) {
@@ -698,7 +707,7 @@ static void panel_bank_turn(volatile uint8_t *knob, uint32_t param, int32_t step
     if (param == DRONE_BANK_SHAPE && knob[param] != was)
         knob[DRONE_BANK_RANGE] = (uint8_t)!drone_bank_both_ways[knob[param]];
 }
-/* PRESETS: the tempo, 10 .. 300 BPM, after its steps of 1 BPM, or with `snap` after its clicks to the next ten */
+/* the SEL page's TEMPO: 10 .. 300 BPM, after its steps of 1 BPM, or with `snap` after its clicks to the next ten */
 static uint32_t panel_tempo_turned(uint32_t tempo, int32_t steps, int snap)
 {
     int32_t to = (int32_t)(tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : tempo);
@@ -707,8 +716,8 @@ static uint32_t panel_tempo_turned(uint32_t tempo, int32_t steps, int snap)
     return to < (int32_t)DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : to > (int32_t)DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : (uint32_t)to;
 }
 
-/* an encoder's clicks on the bank's page, onto what it holds (`holds`, panel_bank_holds): LFO `lfo`'s value or the
- * tempo, or an amount of LFO `source` onto LFO `lfo`'s value or onto the tempo. The audio interrupt reads them while
+/* an encoder's clicks on the bank's page, onto what it holds (`holds`, panel_bank_holds): LFO `lfo`'s value, or an amount of LFO `source` onto
+ * LFO `lfo`'s value (the SEL page's TEMPO, and its amount, come through here too: panel_sel_apply). The audio interrupt reads them while
  * this writes them: a value read half written is one value, a byte. `steps`: the knob's steps (panel_knob_steps),
  * or with `snap` its clicks */
 static void panel_bank_apply(volatile drone_controls_t *c, uint32_t lfo, uint32_t source, panel_bank_holds_t holds, int32_t steps, int snap)
@@ -723,19 +732,47 @@ static void panel_bank_apply(volatile drone_controls_t *c, uint32_t lfo, uint32_
         *amount = (int8_t)panel_amount_turned(*amount, steps, snap);
 }
 
+/* ---- the SEL page ----
+ * KNOB1 is the clock's TEMPO (what PRESETS held on the bank's page until now: 10 .. 300 BPM, 1 BPM a click, with the snap key to the next ten), KNOB2 the global key's ROOT (C to B),
+ * KNOB3 its SCALE (MAJOR, HARMONIC MINOR, MELODIC MINOR) and KNOB4 its MODE (1 to 7: the step of the scale that the way up from the ROOT starts at; ROOT C, MAJOR, MODE 2 is C dorian). The lists go a click at a time and stop at their ends,
+ * with the snap key or not. The LFO key held (`held`): SELECT chooses the source LFO and KNOB1 is its amount onto the tempo; the key takes no LFO. SELECT, ALGORITHM and PRESETS
+ * hold nothing there. The page also shows the version and the processor's load (view.h) */
+enum { PANEL_SEL_TEMPO, PANEL_SEL_ROOT, PANEL_SEL_SCALE, PANEL_SEL_MODE, PANEL_SEL_NKNOB };
+static const param_spec_t panel_sel_spec[PANEL_SEL_NKNOB] = {       /* the lists' (the MODE counts from 0 here: its value less 1) */
+    [PANEL_SEL_ROOT] = { 11, 1, 0 }, [PANEL_SEL_SCALE] = { DRONE_NSCALE - 1, 1, DRONE_SCALE_MAJOR }, [PANEL_SEL_MODE] = { 6, 1, 0 },
+};
+static int32_t panel_sel_knob(uint32_t encoder, int held)       /* PANEL_SEL_...: what an encoder holds on the SEL page, or -1 */
+{
+    uint32_t n = encoder - PANEL_ENC_VALUES;
+    return encoder < PANEL_ENC_VALUES || n >= PANEL_SEL_NKNOB || (held && n != PANEL_SEL_TEMPO) ? -1 : (int32_t)n;
+}
+/* the clicks of the encoder that holds `knob` (panel_sel_knob), onto the controls: the tempo (`steps`: the knob's steps, or with `snap` its clicks; held: the amount of LFO
+ * `source` onto it), or the key's value by clicks. A value that is out of its range comes back into it */
+static void panel_sel_apply(volatile drone_controls_t *c, uint32_t source, uint32_t knob, int held, int32_t steps, int snap)
+{
+    if (knob == PANEL_SEL_TEMPO)
+        panel_bank_apply(c, 0, source, (panel_bank_holds_t){ (uint8_t)(held ? PANEL_HOLDS_TEMPO_AMOUNT : PANEL_HOLDS_TEMPO), 0 }, steps, snap);
+    else if (knob == PANEL_SEL_ROOT)
+        c->key.root = (uint8_t)param_turned(&panel_sel_spec[PANEL_SEL_ROOT], c->key.root, steps);
+    else if (knob == PANEL_SEL_SCALE)
+        c->key.scale = (uint8_t)param_turned(&panel_sel_spec[PANEL_SEL_SCALE], c->key.scale, steps);
+    else if (knob == PANEL_SEL_MODE)
+        c->key.mode = (uint8_t)(1 + param_turned(&panel_sel_spec[PANEL_SEL_MODE], (c->key.mode ? c->key.mode : 1) - 1, steps));
+}
+
 /* the LFO key held on the play page: what of the selected voice an encoder's amount is onto (PLAY_BANKED_...), or -1.
  * The rule: each value that one of the four right encoders holds, in each layer, takes an LFO, on the same encoder.
  * So TONE, SPEED, GRIT, LINK and, on ALGORITHM, the STYLE; in the second layer the FREQ, the GAIN and, on a
  * THROUGH voice (`kind`) that is not a BOW, OWN, and on a BOW the RING and the BOUNCE (where OWN is); in the third the band's LOW,
- * POSITION and HIGH, and on a BOW the BRIGHT; in the BOW's fourth the STRUCTURE, the SYMPA and, on ALGORITHM, the CHORD; PRESETS the FREQ in all */
+ * POSITION and HIGH, and on a BOW the BRIGHT; in the BOW's fourth the STRUCTURE, the SYMPA and the TUNE; PRESETS the FREQ in all */
 static int32_t panel_banked(uint32_t encoder, int layer, int kind)
 {
     static const int8_t banked[PANEL_PLAY_LAYERS][4] = { { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_LINK },
                                                          { PLAY_BANKED_FREQ, PLAY_BANKED_RING, PLAY_BANKED_GAIN, PLAY_BANKED_OWN },
                                                          { PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_BRIGHT, PLAY_BANKED_HIGH },
-                                                         { PLAY_BANKED_STRUCTURE, PLAY_BANKED_SYMPA, -1, -1 } };
+                                                         { PLAY_BANKED_STRUCTURE, PLAY_BANKED_SYMPA, PLAY_BANKED_TUNE, -1 } };
     uint32_t n = encoder - PANEL_ENC_VALUES;
-    int32_t onto = encoder == PANEL_ENC_MOVE ? PLAY_BANKED_FREQ : encoder == PANEL_ENC_KIND ? (layer == 3 ? PLAY_BANKED_CHORD : layer ? -1 : PLAY_BANKED_STYLE)
+    int32_t onto = encoder == PANEL_ENC_MOVE ? PLAY_BANKED_FREQ : encoder == PANEL_ENC_KIND ? (layer ? -1 : PLAY_BANKED_STYLE)
                  : encoder >= PANEL_ENC_VALUES && n < 4u ? banked[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][n] : -1;
     if (onto == PLAY_BANKED_OWN && kind & PANEL_PLAY_BOW)
         return PLAY_BANKED_BOUNCE;

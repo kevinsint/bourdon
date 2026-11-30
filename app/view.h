@@ -26,6 +26,10 @@
  * the LFO key held, the range a source LFO moves each of them over, in cyan. On the play page the bank adds marks
  * under the dials, and while the LFO key is held, in cyan, the range the current LFO moves each knob over.
  *
+ * The SEL page has SEL in the voice's place, then the version and the processor's load. Below: the clock's tempo as a dial with its BPM under it, and the global key's ROOT, SCALE and
+ * MODE as names (no dial: a list, as the STYLE is) with the knob's name under each; the value line is the one turned last. The LFO key held: the path from the source LFO to
+ * the tempo, the row of the twelve LFOs, and the source's amount onto the tempo.
+ *
  * view_show(&model) draws only what is different from the last time; view_reset() makes it draw all again (after
  * something else wrote on the screen). It has no hardware code in it, so tests/view_test.c runs it on a computer.
  * The includer gives FONT_RECT(x, y, w, h, colour), as for font.h, and VIEW_BLIT(x, y, w, h, pixels) for w * h
@@ -55,7 +59,6 @@ typedef struct {                        /* all that the screen shows */
     uint8_t dj[DRONE_DJ_NKNOB];         /* the DJ filter's knobs (drone_dj_knob_spec) */
     uint8_t saturated;                  /* the end of the chain: the voices' sum is bent now (the engine's mix_bent, held a moment) */
     uint8_t clipped;                    /* and the output is cut at a full sample (out_cut) */
-    uint8_t info;                       /* show the version and the load in place of the page */
     uint8_t load_percent;
     uint8_t faults;                     /* VIEW_CRASHED | VIEW_NO_AUDIO */
     uint8_t place;                      /* where the cursor is in its chain */
@@ -82,7 +85,7 @@ typedef struct {                        /* all that the screen shows */
     uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];    /* the disruptors' pages: each one's values */
     uint8_t dis_send[DRONE_DISRUPTORS][DRONE_VOICES];   /* how much of it each voice takes */
     uint8_t dis_to[DRONE_DISRUPTORS][DRONE_VOICES];     /* and where: DRONE_TO_... */
-    /* the bank (V0.32). On its page `touched` is what was turned last: a DRONE_BANK_... value, or PANEL_BANK_TEMPO.
+    /* the bank (V0.32). On its page `touched` is what was turned last: a DRONE_BANK_... value.
      * view_bank_take fills the shown LFO's part from the engine's picture of the bank */
     uint8_t bank_lfo;                   /* the LFO on the bank's page, and the one the play page's amounts are of: 0 .. */
     uint8_t bank_source;                /* the LFO key held on the bank's page: the LFO whose amounts the knobs are */
@@ -94,7 +97,8 @@ typedef struct {                        /* all that the screen shows */
     uint8_t bank_knob[DRONE_BANK_NPARAM];       /* the shown LFO's own values, as its knobs set them */
     uint8_t bank_value[DRONE_BANK_NPARAM];      /* and as the engine takes them, with what the cables add */
     int8_t bank_cabled[4][DRONE_BANK_LFOS];     /* the amounts onto the values KNOB1 .. KNOB4 hold in the set without shift: [knob][from] */
-    int8_t bank_tempo_amount;           /* the source's amount onto the tempo */
+    int8_t tempo_amount[DRONE_BANK_LFOS];       /* each LFO's amount onto the tempo, as the SEL page shows them */
+    uint8_t key_root, key_scale, key_mode;      /* the global key (drone_key_t), as the SEL page shows it */
     int16_t bank_held;                  /* the shown LFO in the engine (drone_bank_view_t): the height a step that does not play holds, */
     uint32_t bank_phase, bank_step, bank_loop, bank_loop_at;    /* where it is in its step, its step, its loop, where it is in its loop */
     int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];  /* the selected voice's */
@@ -1121,7 +1125,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
 static const char *const view_knob_name[PLAY_NKNOB] = {
     [PLAY_TONE] = "TONE", [PLAY_STYLE] = "STYLE", [PLAY_GRIT] = "GRIT", [PLAY_LINK] = "LINK", [PLAY_SPEED] = "SPEED", [PLAY_OWN] = "OWN",
     [PLAY_LOW] = "LOW", [PLAY_POS] = "POSITION", [PLAY_HIGH] = "HIGH", [PLAY_RING] = "RING", [PLAY_BRIGHT] = "BRIGHT", [PLAY_BOUNCE] = "BOUNCE",
-    [PLAY_STRUCTURE] = "STRUCT", [PLAY_CHORD] = "CHORD", [PLAY_SYMPA] = "SYMPA",
+    [PLAY_STRUCTURE] = "STRUCT", [PLAY_TUNE] = "TUNE", [PLAY_SYMPA] = "SYMPA",
 };
 /* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
@@ -1463,7 +1467,7 @@ static uint32_t view_tempo(const view_model_t *m)
 
 /* the bank in the model: LFO `lfo`'s own values (`c`, the controls) and what the engine gave of it (`engine`, its
  * picture of the bank: its values with the cables, where it is), each LFO's output and SYNC, the tempo, and the
- * cables onto the values the knobs of `set` hold: from which LFOs, and LFO `source`'s amount onto the tempo */
+ * cables onto the values the knobs of `set` hold: from which LFOs; each LFO's amount onto the tempo, and the global key */
 static void view_bank_take(view_model_t *m, const volatile drone_controls_t *c, const drone_bank_view_t *engine, uint32_t lfo, uint32_t source,
                            uint32_t set)
 {
@@ -1474,6 +1478,9 @@ static void view_bank_take(view_model_t *m, const volatile drone_controls_t *c, 
     m->bank_source = (uint8_t)source;
     m->bank_set = (uint8_t)set;
     m->tempo = c->tempo;
+    m->key_root = c->key.root;
+    m->key_scale = c->key.scale;
+    m->key_mode = c->key.mode;
     m->bank_synced = 0;
     for (l = 0; l < DRONE_BANK_LFOS; l++) {
         uint8_t value[DRONE_BANK_NPARAM];
@@ -1491,7 +1498,8 @@ static void view_bank_take(view_model_t *m, const volatile drone_controls_t *c, 
     for (n = 0; n < 4u; n++)
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             m->bank_cabled[n][l] = (int8_t)(panel_bank_cable(set, n) < DRONE_BANK_NCABLED ? c->bank_amount[lfo][panel_bank_cable(set, n)][l] : 0);
-    m->bank_tempo_amount = c->tempo_amount[source];
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        m->tempo_amount[l] = c->tempo_amount[l];
     m->bank_held = engine->held[lfo];
     m->bank_phase = engine->phase[lfo];
     m->bank_step = engine->step[lfo];
@@ -1591,8 +1599,7 @@ static void view_bank_param_text(char *to, const view_model_t *m, uint32_t param
         break;
     }
 }
-/* the LFO key held: the name of the value the knob turned last holds, and the source's amount on it, "WIDTH +40";
- * PRESETS: "TEMPO -20" */
+/* the LFO key held: the name of the value the knob turned last holds, and the source's amount on it, "WIDTH +40" */
 static void view_bank_amount_text(char *to, const view_model_t *m)
 {
     panel_bank_holds_t holds = panel_bank_holds(view_bank_set(m), m->amount_touched, 1, 0);
@@ -1600,8 +1607,6 @@ static void view_bank_amount_text(char *to, const view_model_t *m)
     if (holds.kind == PANEL_HOLDS_AMOUNT)
         view_amount_text(to, view_bank_param_name[drone_bank_cabled_param[holds.which]],
                          drone_limited(m->bank_cabled[m->amount_touched - PANEL_ENC_VALUES][view_bank_source(m)], DRONE_AMOUNT_TOP));
-    else if (holds.kind == PANEL_HOLDS_TEMPO_AMOUNT)
-        view_amount_text(to, "TEMPO", drone_limited(m->bank_tempo_amount, DRONE_AMOUNT_TOP));
 }
 /* the value line: the name and the value of what was turned last; the LFO key held, the amount turned last */
 static void view_bank_value_text(char *to, const view_model_t *m)
@@ -1609,8 +1614,6 @@ static void view_bank_value_text(char *to, const view_model_t *m)
     *to = 0;
     if (m->lfo_held)
         view_bank_amount_text(to, m);
-    else if (m->touched == PANEL_BANK_TEMPO)
-        view_put(view_put_number(view_put(to, "TEMPO "), view_tempo(m)), " BPM");
     else if (m->touched < DRONE_BANK_NPARAM)
         view_bank_param_text(view_put(view_put(to, view_bank_param_name[m->touched]), " "), m, m->touched);
 }
@@ -1945,13 +1948,13 @@ static void view_bank_dials(const view_model_t *m, const view_model_t *shown, in
 
 /* ---- the bottom row ---- */
 /* the row of the twelve LFOs, at `y`. The bank's page: the shown LFO has the amber frame, the LFO key held the source
- * the cyan one; the play page (the LFO key held): the LFO the amounts are of has the cyan frame */
+ * the cyan one; the SEL page (the LFO key held): the source has the cyan frame; the play page (the LFO key held): the LFO the amounts are of has the cyan frame */
 typedef struct { uint8_t frame, used, sync; int8_t bar; } view_row_cell_t;
 static view_row_cell_t view_row_cell(const view_model_t *m, uint32_t n)
 {
     view_row_cell_t c;
-    int bank = m->page == PANEL_BANK;
-    c.frame = (uint8_t)(bank && m->lfo_held && n == view_bank_source(m) ? VIEW_FRAME_CYAN : n != view_bank_lfo(m) ? VIEW_FRAME_NONE
+    int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL;
+    c.frame = (uint8_t)((bank || sel) && m->lfo_held && n == view_bank_source(m) ? VIEW_FRAME_CYAN : sel || n != view_bank_lfo(m) ? VIEW_FRAME_NONE
                         : bank ? VIEW_FRAME_AMBER : VIEW_FRAME_CYAN);
     c.used = (uint8_t)(m->bank_used >> n & 1u);
     c.sync = (uint8_t)(m->bank_synced >> n & 1u);
@@ -2097,14 +2100,14 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
  * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN, a THROUGH voice's OWN and a BOW's RING and BOUNCE; in the third
- * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE, SYMPA and, on ALGORITHM, CHORD; a BOW's TONE and GRIT are called PRESS and POINT), the
+ * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE, SYMPA and TUNE; a BOW's TONE and GRIT are called PRESS and POINT), the
  * current one's cyan while the LFO key is held. On a dial: the range the bank moves its value over, and its value
  * now, with what the bank adds */
 static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_FREQ] = "FREQ", [PLAY_BANKED_TONE] = "TONE", [PLAY_BANKED_STYLE] = "STYLE", [PLAY_BANKED_GRIT] = "GRIT", [PLAY_BANKED_LINK] = "LINK", [PLAY_BANKED_SPEED] = "SPEED",
     [PLAY_BANKED_GAIN] = "GAIN", [PLAY_BANKED_OWN] = "OWN", [PLAY_BANKED_LOW] = "LOW", [PLAY_BANKED_POS] = "POSITION",
     [PLAY_BANKED_HIGH] = "HIGH", [PLAY_BANKED_RING] = "RING", [PLAY_BANKED_BRIGHT] = "BRIGHT", [PLAY_BANKED_BOUNCE] = "BOUNCE",
-    [PLAY_BANKED_STRUCTURE] = "STRUCT", [PLAY_BANKED_CHORD] = "CHORD", [PLAY_BANKED_SYMPA] = "SYMPA",
+    [PLAY_BANKED_STRUCTURE] = "STRUCT", [PLAY_BANKED_TUNE] = "TUNE", [PLAY_BANKED_SYMPA] = "SYMPA",
 };
 static const char *const view_bow_banked_name[PLAY_NBANKED] = { [PLAY_BANKED_TONE] = "PRESS", [PLAY_BANKED_GRIT] = "POINT" };
 static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "0" at the top, "-12", "OFF" at the bottom */
@@ -2222,10 +2225,20 @@ static void view_structure_text(char *to, uint32_t value)
         *to++ = '0';
     view_put_number(to, hundredths % 100u);
 }
-/* a BOW's CHORD, the intervals of its two sympathetic strings from the bowed one's pitch, as drone_sympa_ratio_q15 lists them: a fifth and an octave, an octave and
- * a twelfth (an octave and a fifth), a fourth and a fifth, a major third and a fifth, a minor third and a fifth, two octaves, a unison (12 cents each way, a slow beat),
- * and an octave below with a fifth. The value line has no room for more than 9 letters */
-static const char *const view_chord_name[DRONE_SYMPA_CHORDS] = { "5TH+OCT", "OCT+12TH", "4TH+5TH", "MAJOR", "MINOR", "2 OCT", "UNISON", "OCT-+5TH" };
+/* a BOW's TUNE, what its two sympathetic strings are tuned to (drone_tune_intervals): below 48 detuned, "TUNE 100C" .. "TUNE 0C" (the cents each way, 100 * ((48 - TUNE) / 48)^2
+ * to a whole number, down); 48 to 63 the same note, "TUNE SAME"; from 64 eight chords of 8 steps in the global scale: the fifth and the octave, the third and the fifth, ... (the
+ * name alone, as the style's: with the word TUNE the longest, OCT-+5TH, would not fit the value line's 130 px) */
+static const char *const view_tune_chord_name[8] = { "5TH+OCT", "3RD+5TH", "4TH+5TH", "3RD+7TH", "5TH+9TH", "6TH+OCT", "3RD+6TH", "OCT-+5TH" };
+static void view_tune_text(char *to, uint32_t tune)
+{
+    tune = tune > 127u ? 127u : tune;
+    if (tune >= DRONE_TUNE_CHORDS)
+        view_put(to, view_tune_chord_name[(tune - DRONE_TUNE_CHORDS) >> 3]);
+    else if (tune >= DRONE_TUNE_SAME)
+        view_put(to, "TUNE SAME");
+    else
+        view_put(view_put_number(view_put(to, "TUNE "), 100u * (DRONE_TUNE_SAME - tune) * (DRONE_TUNE_SAME - tune) / (DRONE_TUNE_SAME * DRONE_TUNE_SAME)), "C");
+}
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
     int bow = m->style == STYLE_BOW;            /* the voice's style now: its TONE is PRESS, its GRIT is POINT, and it has RING and BRIGHT */
@@ -2245,8 +2258,8 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_press_text(to, m->knob[PLAY_TONE]);
     } else if (bow && touched == PLAY_STRUCTURE) {
         view_structure_text(to, m->knob[PLAY_STRUCTURE]);
-    } else if (bow && touched == PLAY_CHORD) {
-        view_put(to, view_chord_name[m->knob[PLAY_CHORD] < DRONE_SYMPA_CHORDS ? m->knob[PLAY_CHORD] : DRONE_SYMPA_CHORDS - 1u]);   /* the name alone, as the style's: no room for both */
+    } else if (bow && touched == PLAY_TUNE) {
+        view_tune_text(to, m->knob[PLAY_TUNE]);
     } else if (bow && touched == PLAY_GRIT) {
         view_point_text(value, m->knob[PLAY_GRIT]);
     } else if (bow && touched == PLAY_RING) {
@@ -2698,6 +2711,110 @@ static void view_edit_menu(const view_model_t *m)
     font_draw_text(VIEW_EDIT_X + 8u, VIEW_EDIT_HINT_Y, 1, PANEL_EDIT_HINT, VIEW_GREY);
 }
 
+/* ---- the SEL page ----
+ * KNOB1 is the clock's tempo, a dial (10 .. 300 BPM) with its BPM under it, and the marks of the LFOs that have an amount on it; KNOB2 to KNOB4 are the global key's ROOT, SCALE and MODE, each a name
+ * where its dial would be (a list, as the STYLE is), the knob's name under it. The value line is the one turned last. The page's top line has SEL, the version and the
+ * processor's load; the LFO key held, the path from the source LFO to the tempo, and in the links' band the row of the twelve LFOs */
+static const char *const view_sel_name[PANEL_SEL_NKNOB] = { "TEMPO", "ROOT", "SCALE", "MODE" };
+static const char *const view_root_name[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+static const char *const view_scale_name[DRONE_NSCALE] = { "MAJOR", "HARM MIN", "MELO MIN" };
+static const char *const view_mode_name[7] = { "IONIAN", "DORIAN", "PHRYGIAN", "LYDIAN", "MIXOLYD", "AEOLIAN", "LOCRIAN" };
+/* the text of a list's value (`knob`: PANEL_SEL_ROOT .. MODE), in a column's 52 px: ROOT's note, SCALE's name, MODE's name on the major scale and its number on the others; a
+ * value past its list's end is the end. Nothing for the tempo */
+static void view_sel_list_text(char *to, const view_model_t *m, uint32_t knob)
+{
+    uint32_t scale = m->key_scale < DRONE_NSCALE ? m->key_scale : DRONE_NSCALE - 1u, mode = m->key_mode < 1u ? 1u : m->key_mode > 7u ? 7u : m->key_mode;
+    *to = 0;
+    if (knob == PANEL_SEL_ROOT)
+        view_put(to, view_root_name[m->key_root < 12u ? m->key_root : 11u]);
+    else if (knob == PANEL_SEL_SCALE)
+        view_put(to, view_scale_name[scale]);
+    else if (knob == PANEL_SEL_MODE && scale == DRONE_SCALE_MAJOR)
+        view_put(to, view_mode_name[mode - 1u]);
+    else if (knob == PANEL_SEL_MODE)
+        view_put_number(to, mode);
+}
+/* the value line: the name and the value of what was turned last, "TEMPO 120 BPM", "ROOT C#", "MODE DORIAN" (the LFO key held: the source's amount onto the tempo, "TEMPO +40") */
+static void view_sel_value_text(char *to, const view_model_t *m)
+{
+    uint32_t knob = (uint32_t)m->touched - PANEL_ENC_VALUES;
+    *to = 0;
+    if (m->lfo_held)
+        view_amount_text(to, view_sel_name[PANEL_SEL_TEMPO], drone_limited(m->tempo_amount[view_bank_source(m)], DRONE_AMOUNT_TOP));
+    else if (knob == PANEL_SEL_TEMPO)
+        view_put(view_put_number(view_put(to, "TEMPO "), view_tempo(m)), " BPM");
+    else if (knob < PANEL_SEL_NKNOB)
+        view_sel_list_text(view_put(view_put(to, view_sel_name[knob]), " "), m, knob);
+}
+/* what a column shows: the tempo's dial and its BPM, or a list's text; and if its name is the bright one. No gap between its bytes: two compare byte by byte */
+typedef struct { view_dial_t dial; char text[11]; uint8_t bright; } view_sel_column_t;
+static view_sel_column_t view_sel_column(const view_model_t *m, uint32_t n)
+{
+    view_sel_column_t c = { { 0, 0, 0, 0, 0 }, { 0 }, 0 };
+    c.bright = m->lfo_held ? n == PANEL_SEL_TEMPO : m->touched == PANEL_ENC_VALUES + n;
+    if (n == PANEL_SEL_TEMPO) {
+        c.dial = view_dial_of(((int32_t)view_tempo(m) - (int32_t)DRONE_TEMPO_LOW) * 256, 0, DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW, m->lfo_held ? VIEW_CYAN : VIEW_AMBER);
+        view_put(view_put_number(c.text, view_tempo(m)), " BPM");       /* where the other columns' names are: the tempo's name is on the value line */
+    } else {
+        view_sel_list_text(c.text, m, n);
+    }
+    return c;
+}
+static void view_sel_top(const view_model_t *m)
+{
+    if (m->lfo_held) {                          /* the path, as the bank's: the source in cyan, then the tempo */
+        char from[8];
+        uint32_t x;
+        view_put_number(view_put(from, "LFO "), view_bank_source(m) + 1u);
+        x = 8u + font_text_width(from, 2) + 14u;
+        font_draw_text(8, 6, 2, from, VIEW_CYAN);
+        font_draw_text(x, 6, 2, ">", VIEW_GREY);
+        font_draw_text(x + 24u, 6, 2, view_sel_name[PANEL_SEL_TEMPO], VIEW_GREY);
+    } else {
+        char load[8];
+        view_put(view_put_number(load, m->load_percent), "%");
+        font_draw_text(8, 6, 2, panel_page_name[PANEL_SEL], VIEW_AMBER);
+        font_draw_text(56, 6, 2, APP_VERSION, VIEW_WHITE);
+        font_draw_text(232u - font_text_width(load, 2), 6, 2, load, VIEW_WHITE);
+    }
+}
+static void view_sel(const view_model_t *m, const view_model_t *shown, int all)
+{
+    int held = m->lfo_held != 0, held_new = all || held != (shown->lfo_held != 0);
+    char text[24], was[24];
+    uint32_t n;
+    for (n = 0; n < PANEL_SEL_NKNOB; n++) {
+        view_sel_column_t now = view_sel_column(m, n), before = view_sel_column(shown, n);
+        uint32_t x = VIEW_DIAL_X(n);
+        if (n == PANEL_SEL_TEMPO && (held_new || !view_same(m->tempo_amount, shown->tempo_amount, sizeof m->tempo_amount) || view_bank_source(m) != view_bank_source(shown)))
+            view_marks(n, m->tempo_amount, held ? view_bank_source(m) : DRONE_BANK_LFOS);
+        if (!held_new && view_same(&now, &before, sizeof now))
+            continue;
+        const char *name = n == PANEL_SEL_TEMPO ? now.text : view_sel_name[n];
+        if (n == PANEL_SEL_TEMPO) {
+            view_dial(x, &now.dial);
+        } else {
+            FONT_RECT(x - 26u, VIEW_DIAL_Y - 5u, 52, 11, VIEW_BLACK);
+            font_draw_text(x - font_text_width(now.text, 1) / 2u, VIEW_DIAL_Y - 3u, 1, now.text, now.bright ? VIEW_WHITE : VIEW_GREY);
+        }
+        FONT_RECT(x - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
+        font_draw_text(x - font_text_width(name, 1) / 2u, VIEW_DIAL_NAME_Y, 1, name, now.bright ? VIEW_WHITE : VIEW_GREY);
+    }
+    view_sel_value_text(text, m);
+    view_sel_value_text(was, shown);
+    if (held_new || !view_same(text, was, sizeof text)) {
+        FONT_RECT(8, VIEW_DIAL_VALUE_Y, 224, 14, VIEW_BLACK);
+        view_text(8, VIEW_DIAL_VALUE_Y, 224, 2, text, VIEW_WHITE, 0);
+    }
+    if (held) {                                 /* the row of the twelve LFOs in the links' place */
+        if (held_new)
+            FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+        view_bank_row(m, shown, VIEW_LINKS_Y, held_new);
+    } else if (held_new) {
+        FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+    }
+}
+
 /* ---- all of it ---- */
 static view_model_t view_shown;
 static uint8_t view_all = 1;
@@ -2712,10 +2829,11 @@ static void view_show(const view_model_t *m)
     const view_model_t *shown = &view_shown;
     int all = view_all || (shown->edit_open && !m->edit_open), page_new = all || m->page != shown->page;
     int eoc = panel_page_eoc(m->page), play = m->page == PANEL_PLAY, mixer = m->page == PANEL_MIXER, dis = panel_page_dis(m->page);
-    int bank = m->page == PANEL_BANK;
+    int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL, bare = bank || sel;     /* the bank's page and the SEL page have no voice's box */
     int row_new = all || eoc != panel_page_eoc(shown->page) || play != (shown->page == PANEL_PLAY)
-               || dis != panel_page_dis(shown->page) || bank != (shown->page == PANEL_BANK);
-    int top_new = page_new || m->info != shown->info || (m->info && m->load_percent != shown->load_percent)
+               || dis != panel_page_dis(shown->page) || bank != (shown->page == PANEL_BANK) || sel != (shown->page == PANEL_SEL);
+    int top_new = page_new || (sel && (m->lfo_held != shown->lfo_held || (m->lfo_held && view_bank_source(m) != view_bank_source(shown))
+                                       || (!m->lfo_held && m->load_percent != shown->load_percent)))
                || (play && (m->style != shown->style || m->freq != shown->freq || m->lfo_held != shown->lfo_held))
                || (play && m->lfo_held && (view_bank_lfo(m) != view_bank_lfo(shown)
                                            || view_bank_own(m, DRONE_BANK_SHAPE) != view_bank_own(shown, DRONE_BANK_SHAPE)))
@@ -2738,7 +2856,7 @@ static void view_show(const view_model_t *m)
         FONT_RECT(120, 0, 120, 2, m->faults & VIEW_NO_AUDIO ? VIEW_RED : VIEW_BLACK);
     }
 
-    if (!bank && (row_new || m->selected != shown->selected)) {        /* the voice, or the end of the chain in its place */
+    if (!bare && (row_new || m->selected != shown->selected)) {        /* the voice, or the end of the chain in its place */
         char name[4] = "OP1", dis_name[4] = "DS1";
         name[2] = (char)('1' + m->selected);
         dis_name[2] = (char)('1' + dis);
@@ -2748,12 +2866,9 @@ static void view_show(const view_model_t *m)
     if (row_new && !all)                        /* a patch gives way to the end of the chain, or the other way */
         FONT_RECT(0, 23, 240, VIEW_VOICES_Y - 23u, VIEW_BLACK);
     if (top_new) {
-        FONT_RECT(bank ? 8 : 56, 4, bank ? 224 : 176, 18, VIEW_BLACK);      /* the bank's page has no voice's box */
-        if (m->info) {                          /* for the one who builds it: which firmware, and the load */
-            char load[8];
-            view_put(view_put_number(load, m->load_percent), "%");
-            font_draw_text(56, 6, 2, APP_VERSION, VIEW_WHITE);
-            font_draw_text(232u - font_text_width(load, 2), 6, 2, load, VIEW_WHITE);
+        FONT_RECT(bare ? 8 : 56, 4, bare ? 224 : 176, 18, VIEW_BLACK);      /* the bank's page and the SEL page have no voice's box */
+        if (sel) {                              /* SEL, the version and the load; the LFO key held: the path to the tempo */
+            view_sel_top(m);
         } else if (mixer) {                     /* MIX, the selected channel, and where its sends are taken */
             char channel[16] = "MIX OP1 ";
             channel[6] = (char)('0' + m->channel);
@@ -2788,7 +2903,7 @@ static void view_show(const view_model_t *m)
         }
     }
 
-    if (bank && !m->info && !m->lfo_held && (top_new || view_bank_beat_lit(m) != view_bank_beat_lit(shown)))
+    if (bank && !m->lfo_held && (top_new || view_bank_beat_lit(m) != view_bank_beat_lit(shown)))
         view_bank_beat(m);
 
     if (eoc)
@@ -2799,6 +2914,8 @@ static void view_show(const view_model_t *m)
         view_dis(m, shown, row_new, (uint32_t)dis);
     else if (bank)
         view_bank(m, shown, row_new);
+    else if (sel)
+        view_sel(m, shown, row_new);
     else
         view_patch(m, shown, row_new, page_new || row_new);
 

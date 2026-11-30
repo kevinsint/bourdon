@@ -101,8 +101,8 @@ int main(void)
               && taken.play[1].knob[PLAY_BRIGHT] == 79 && !taken.play[2].bank_amount[PLAY_BANKED_RING][11] && !taken.play[1].bank_amount[PLAY_BANKED_BRIGHT][0]
               && taken.play[1].knob[PLAY_BOUNCE] == 51 && !taken.play[2].bank_amount[PLAY_BANKED_BOUNCE][11]
               && taken.play[1].knob[PLAY_STRUCTURE] == 64 && !taken.play[2].bank_amount[PLAY_BANKED_STRUCTURE][11]
-              && taken.play[1].knob[PLAY_SYMPA] == 0 && taken.play[1].knob[PLAY_CHORD] == 0 && !taken.play[2].bank_amount[PLAY_BANKED_SYMPA][11]
-              && !taken.play[2].bank_amount[PLAY_BANKED_CHORD][0]);
+              && taken.play[1].knob[PLAY_SYMPA] == 0 && taken.play[1].knob[PLAY_TUNE] == 64 && !taken.play[2].bank_amount[PLAY_BANKED_SYMPA][11]
+              && !taken.play[2].bank_amount[PLAY_BANKED_TUNE][0]);
         check("the DJ filter it did not have: in its middle, no resonance", taken.dj[DRONE_DJ_KNOB_FILTER] == DRONE_DJ_MIDDLE
               && !taken.dj[DRONE_DJ_KNOB_LOW_RES] && !taken.dj[DRONE_DJ_KNOB_HIGH_RES]);
         check("its LFOs' ratios, one of twelve then: each the same ratio in the list now (x2, 32 beats, 1 beat)",
@@ -120,7 +120,7 @@ int main(void)
         slots[0].values.dj[DRONE_DJ_KNOB_FILTER] = 20;
         store_seal(&slots[0], 3);
         store_values_take(&slots[0], &taken);
-        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_HIGH] == 40 && slots[0].layout == STORE_LAYOUT && STORE_LAYOUT == 8u
+        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_HIGH] == 40 && slots[0].layout == STORE_LAYOUT && STORE_LAYOUT == 9u
               && taken.bank[5][DRONE_BANK_RATIO] == 11 && taken.dj[DRONE_DJ_KNOB_FILTER] == 20);
     }
 
@@ -259,10 +259,10 @@ int main(void)
         memset(&taken, 0x55, sizeof taken);
         store_values_take(&slots[1], &taken);
         for (v = 0; v < DRONE_VOICES; v++) {
-            start_ok &= taken.play[v].knob[PLAY_BOUNCE] == 51 && taken.play[v].knob[PLAY_STRUCTURE] == 64 && taken.play[v].knob[PLAY_SYMPA] == 0 && taken.play[v].knob[PLAY_CHORD] == 0;
+            start_ok &= taken.play[v].knob[PLAY_BOUNCE] == 51 && taken.play[v].knob[PLAY_STRUCTURE] == 64 && taken.play[v].knob[PLAY_SYMPA] == 0 && taken.play[v].knob[PLAY_TUNE] == 64;
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 none_ok &= !taken.play[v].bank_amount[PLAY_BANKED_BOUNCE][l] && !taken.play[v].bank_amount[PLAY_BANKED_STRUCTURE][l]
-                           && !taken.play[v].bank_amount[PLAY_BANKED_SYMPA][l] && !taken.play[v].bank_amount[PLAY_BANKED_CHORD][l];
+                           && !taken.play[v].bank_amount[PLAY_BANKED_SYMPA][l] && !taken.play[v].bank_amount[PLAY_BANKED_TUNE][l];
         }
         check("a layout 5 record: BOUNCE 51 (40 %) and STRUCTURE 64 for each voice, with no LFO on them", start_ok && none_ok);
         check("and all the rest as it was saved, a PRESS (TONE) of 20 as it is: RING, BRIGHT, their amounts, the mixer, the tempo, the mutes, the bank's cables",
@@ -300,11 +300,11 @@ int main(void)
         memset(&taken, 0x55, sizeof taken);
         store_values_take(&slots[1], &taken);
         for (v = 0; v < DRONE_VOICES; v++) {
-            start_ok &= taken.play[v].knob[PLAY_STRUCTURE] == 64 && taken.play[v].knob[PLAY_SYMPA] == 0 && taken.play[v].knob[PLAY_CHORD] == 0;
+            start_ok &= taken.play[v].knob[PLAY_STRUCTURE] == 64 && taken.play[v].knob[PLAY_SYMPA] == 0 && taken.play[v].knob[PLAY_TUNE] == 64;
             for (l = 0; l < DRONE_BANK_LFOS; l++)
-                none_ok &= !taken.play[v].bank_amount[PLAY_BANKED_STRUCTURE][l] && !taken.play[v].bank_amount[PLAY_BANKED_SYMPA][l] && !taken.play[v].bank_amount[PLAY_BANKED_CHORD][l];
+                none_ok &= !taken.play[v].bank_amount[PLAY_BANKED_STRUCTURE][l] && !taken.play[v].bank_amount[PLAY_BANKED_SYMPA][l] && !taken.play[v].bank_amount[PLAY_BANKED_TUNE][l];
         }
-        check("a layout 6 record: STRUCTURE 64 (in tune), SYMPA 0 and the first chord for each voice, with no LFO on them", start_ok && none_ok);
+        check("a layout 6 record: STRUCTURE 64 (in tune), SYMPA 0 and TUNE 64 for each voice, with no LFO on them", start_ok && none_ok);
         check("and all the rest as it was saved: BOUNCE, RING, BRIGHT, their amounts, the mutes, the tempo",
               taken.play[1].knob[PLAY_RING] == 12 && taken.play[1].knob[PLAY_BRIGHT] == 120 && taken.play[1].knob[PLAY_BOUNCE] == 99
               && taken.play[2].bank_amount[PLAY_BANKED_RING][5] == -60 && taken.play[2].bank_amount[PLAY_BANKED_BRIGHT][11] == 100
@@ -314,7 +314,7 @@ int main(void)
         check("changed after its seal: left", !store_valid(&slots[1]));
     }
 
-    /* ---- a record of layout 7 (STRUCTURE; no SYMPA, no CHORD): SYMPA 0 and the first chord, no amount on them, all else as saved ---- */
+    /* ---- a record of layout 7 (STRUCTURE; no SYMPA, no TUNE): SYMPA 0 and TUNE 64, no amount on them, all else as saved ---- */
     {
         static store_values_t taken;
         static store_record_v7_t old;
@@ -338,11 +338,12 @@ int main(void)
         memset(&taken, 0x55, sizeof taken);
         store_values_take(&slots[1], &taken);
         for (v = 0; v < DRONE_VOICES; v++) {
-            start_ok &= taken.play[v].knob[PLAY_SYMPA] == 0 && taken.play[v].knob[PLAY_CHORD] == 0;
+            start_ok &= taken.play[v].knob[PLAY_SYMPA] == 0 && taken.play[v].knob[PLAY_TUNE] == 64;
             for (l = 0; l < DRONE_BANK_LFOS; l++)
-                none_ok &= !taken.play[v].bank_amount[PLAY_BANKED_SYMPA][l] && !taken.play[v].bank_amount[PLAY_BANKED_CHORD][l];
+                none_ok &= !taken.play[v].bank_amount[PLAY_BANKED_SYMPA][l] && !taken.play[v].bank_amount[PLAY_BANKED_TUNE][l];
         }
-        check("a layout 7 record: SYMPA 0 and the first chord for each voice, with no LFO on them", start_ok && none_ok);
+        check("a layout 7 record: SYMPA 0 and TUNE 64 for each voice, with no LFO on them", start_ok && none_ok);
+        check("and the global key at C major, mode 1, though the memory held something else", taken.root == 0 && taken.scale == DRONE_SCALE_MAJOR && taken.mode == 1);
         check("and all the rest as it was saved: STRUCTURE, its amount, BOUNCE's, RING, the mutes, the tempo", taken.play[1].knob[PLAY_RING] == 12
               && taken.play[1].knob[PLAY_STRUCTURE] == 127 && taken.play[2].knob[PLAY_STRUCTURE] == 3 && taken.play[2].bank_amount[PLAY_BANKED_BOUNCE][3] == -45
               && taken.play[2].bank_amount[PLAY_BANKED_STRUCTURE][7] == 38 && taken.muted == 0x03 && taken.tempo == 77);
@@ -351,7 +352,53 @@ int main(void)
         check("changed after its seal: left", !store_valid(&slots[1]));
     }
 
-    /* ---- a record of this layout (8) keeps a BOW's SYMPA, CHORD and their amounts, with STRUCTURE, BOUNCE, RING and BRIGHT ---- */
+    /* ---- a record of layout 8 (SYMPA and CHORD; no key): TUNE 64 in the place of its CHORD (a chord of a list of eight is nothing on TUNE's 0 .. 127), no amount on it; the global
+     * key at C major, mode 1; all else as saved ---- */
+    {
+        static store_values_t taken;
+        static store_record_v8_t old;
+        uint32_t v, l, start_ok = 1, none_ok = 1;
+        memset(&old, 0, sizeof old);
+        old.values.play[1].knob[PLAY_RING] = 12;
+        old.values.play[1].knob[PLAY_BRIGHT] = 120;
+        old.values.play[1].knob[PLAY_BOUNCE] = 99;
+        old.values.play[1].knob[PLAY_STRUCTURE] = 127;
+        old.values.play[1].knob[PLAY_SYMPA] = 101;
+        old.values.play[2].knob[PLAY_TUNE] = 7;                 /* the CHORD it was */
+        old.values.play[0].knob[PLAY_TUNE] = 3;
+        old.values.play[0].bank_amount[PLAY_BANKED_TUNE][11] = -40;     /* and its amount onto the chord */
+        old.values.play[2].bank_amount[PLAY_BANKED_SYMPA][4] = 38;
+        old.values.play[2].bank_amount[PLAY_BANKED_STRUCTURE][7] = 38;
+        old.values.muted = 0x03;
+        old.values.tempo = 77;
+        old.values.tempo_amount[5] = -20;
+        old.magic = STORE_MAGIC;
+        old.layout = 8;
+        old.count = 9;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[1], &old, sizeof old);
+        check("a record of layout 8 is a saved one: 3304 bytes, as that firmware's store_record_t was (measured on e261ce0)", store_valid(&slots[1]) && store_newest(slots) == 1
+              && sizeof old == 3304u && sizeof old < sizeof(store_record_t));
+        memset(&taken, 0x55, sizeof taken);
+        store_values_take(&slots[1], &taken);
+        for (v = 0; v < DRONE_VOICES; v++) {
+            start_ok &= taken.play[v].knob[PLAY_TUNE] == 64;
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                none_ok &= !taken.play[v].bank_amount[PLAY_BANKED_TUNE][l];
+        }
+        check("a layout 8 record: TUNE 64 for each voice (its CHORD is dropped: never released), with no LFO on it", start_ok && none_ok);
+        check("and the global key at C major, mode 1, though the memory held something else", taken.root == 0 && taken.scale == DRONE_SCALE_MAJOR && taken.mode == 1);
+        check("and all the rest as it was saved: SYMPA, STRUCTURE, BOUNCE, RING, BRIGHT, the amounts, the mutes, the tempo and its amount",
+              taken.play[1].knob[PLAY_SYMPA] == 101 && taken.play[1].knob[PLAY_STRUCTURE] == 127 && taken.play[1].knob[PLAY_RING] == 12 && taken.play[1].knob[PLAY_BRIGHT] == 120
+              && taken.play[1].knob[PLAY_BOUNCE] == 99 && taken.play[2].bank_amount[PLAY_BANKED_SYMPA][4] == 38 && taken.play[2].bank_amount[PLAY_BANKED_STRUCTURE][7] == 38
+              && taken.muted == 0x03 && taken.tempo == 77 && taken.tempo_amount[5] == -20);
+        old.values.tempo = 78;
+        memcpy(&slots[1], &old, sizeof old);
+        check("changed after its seal: left", !store_valid(&slots[1]));
+    }
+
+    /* ---- a record of this layout (9) keeps a BOW's SYMPA, TUNE and their amounts, with STRUCTURE, BOUNCE, RING and BRIGHT, and the global key ---- */
     {
         static store_values_t taken;
         memset(slots, 0, sizeof slots);
@@ -361,24 +408,28 @@ int main(void)
         slots[0].values.play[1].knob[PLAY_STRUCTURE] = 127;
         slots[0].values.play[2].knob[PLAY_STRUCTURE] = 3;
         slots[0].values.play[1].knob[PLAY_SYMPA] = 101;
-        slots[0].values.play[2].knob[PLAY_CHORD] = 7;
+        slots[0].values.play[2].knob[PLAY_TUNE] = 120;
         slots[0].values.play[2].bank_amount[PLAY_BANKED_SYMPA][4] = 38;
-        slots[0].values.play[0].bank_amount[PLAY_BANKED_CHORD][11] = -40;
+        slots[0].values.play[0].bank_amount[PLAY_BANKED_TUNE][11] = -40;
         slots[0].values.play[2].bank_amount[PLAY_BANKED_RING][5] = -60;
         slots[0].values.play[2].bank_amount[PLAY_BANKED_BRIGHT][11] = 100;
         slots[0].values.play[2].bank_amount[PLAY_BANKED_BOUNCE][3] = -45;
         slots[0].values.play[2].bank_amount[PLAY_BANKED_STRUCTURE][7] = 38;
         slots[0].values.muted = 0x03;
+        slots[0].values.root = 9;
+        slots[0].values.scale = DRONE_SCALE_MELODIC;
+        slots[0].values.mode = 6;
         store_seal(&slots[0], 9);
         memset(&taken, 0, sizeof taken);
         store_values_take(&slots[0], &taken);
-        check("a layout 8 record round-trips SYMPA, CHORD, STRUCTURE, BOUNCE, RING, BRIGHT and the amounts onto them, and the mutes", store_valid(&slots[0]) && slots[0].layout == 8u
-              && taken.play[1].knob[PLAY_SYMPA] == 101 && taken.play[2].knob[PLAY_CHORD] == 7 && taken.play[2].bank_amount[PLAY_BANKED_SYMPA][4] == 38
-              && taken.play[0].bank_amount[PLAY_BANKED_CHORD][11] == -40
+        check("a layout 9 record round-trips SYMPA, TUNE, STRUCTURE, BOUNCE, RING, BRIGHT and the amounts onto them, and the mutes", store_valid(&slots[0]) && slots[0].layout == 9u && STORE_LAYOUT == 9u
+              && taken.play[1].knob[PLAY_SYMPA] == 101 && taken.play[2].knob[PLAY_TUNE] == 120 && taken.play[2].bank_amount[PLAY_BANKED_SYMPA][4] == 38
+              && taken.play[0].bank_amount[PLAY_BANKED_TUNE][11] == -40
               && taken.play[1].knob[PLAY_RING] == 12 && taken.play[1].knob[PLAY_BRIGHT] == 120 && taken.play[1].knob[PLAY_BOUNCE] == 99
               && taken.play[1].knob[PLAY_STRUCTURE] == 127 && taken.play[2].knob[PLAY_STRUCTURE] == 3
               && taken.play[2].bank_amount[PLAY_BANKED_RING][5] == -60 && taken.play[2].bank_amount[PLAY_BANKED_BRIGHT][11] == 100
               && taken.play[2].bank_amount[PLAY_BANKED_BOUNCE][3] == -45 && taken.play[2].bank_amount[PLAY_BANKED_STRUCTURE][7] == 38 && taken.muted == 0x03);
+        check("and the global key: ROOT A, MELODIC MINOR, mode 6", taken.root == 9 && taken.scale == DRONE_SCALE_MELODIC && taken.mode == 6);
     }
     {   /* layouts 1 and 2 did not have the mutes either */
         static store_record_v1_t old;

@@ -36,7 +36,8 @@
  *   - an FX block is a small reverb of the voice's own in the chain: its mix, decay and tone on the first three right
  *     encoders. The first FX block of a patch has it; a second one lets the sound through. The reverb at the end
  *     of the chain is the shared one, whatever the patches have
- *   - SEL held shows the version and how much of its time the processor spends on the sound
+ *   - the SEL key, pressed, opens the SEL page and again goes back: the clock's tempo, the global key's ROOT, SCALE and MODE (the scale that a BOW's TUNE chords are in), the
+ *     version and how much of its time the processor spends on the sound
  * The screen (view.h) shows the selected voice as its chain, each block a picture, and below it what the open page
  * is for. The load is also a thin line at the bottom, red above 80 %.
  * The chip and board code is felucca-bsp's (bsp/, MPL-2.0), included unchanged. */
@@ -213,10 +214,10 @@ static uint32_t bent_at, cut_at;                /* ms: the engine's mix_bent and
 static uint32_t band_turned_at;                 /* ms: a band knob's last click (panel_band_graph); 0: none since the start */
 _Static_assert(PANEL_ENC_VALUES + 4u <= FM1_NENC && 0u < PANEL_ENC_KIND && PANEL_ENC_KIND < PANEL_ENC_VALUES,
                "a patch's page fits the encoders");
-static panel_t panel = { .page = PANEL_PLAY, .before_bank = PANEL_PLAY };     /* the open page, and the choice of a block while OCT- is down */
+static panel_t panel = { .page = PANEL_PLAY, .before_bank = PANEL_PLAY, .before_sel = PANEL_PLAY };     /* the open page, and the choice of a block while OCT- is down */
 static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [PANEL_DELAY] = PANEL_ENC_VALUES + 3u, [PANEL_FILTER] = PANEL_ENC_VALUES, [PANEL_PLAY] = PANEL_ENC_VALUES,
                                         [PANEL_NOISE] = PANEL_ENC_VALUES + 3u, [PANEL_CHOP] = PANEL_ENC_VALUES + 3u, [PANEL_RING] = PANEL_ENC_VALUES + 3u,
-                                        [PANEL_BANK] = DRONE_BANK_RATE };      /* the encoder turned last on each page; the bank's: its value */
+                                        [PANEL_BANK] = DRONE_BANK_RATE, [PANEL_SEL] = PANEL_ENC_VALUES };      /* the encoder turned last on each page; the bank's: its value */
 static uint32_t load_percent;                   /* the processor's time on the sound; 100: it breaks up */
 enum { BTN_SEL = PANEL_BTN_SEL, BTN_LFO = PANEL_BTN_LFO, BTN_FX = PANEL_BTN_FX, BTN_GLO = PANEL_BTN_GLO, BTN_EDIT = PANEL_BTN_EDIT,
        BTN_HOME = PANEL_BTN_HOME, BTN_SAVE = PANEL_BTN_SAVE };   /* panel.h has where they come from */
@@ -337,7 +338,7 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
  * style a click. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
  * KNOB3 its GAIN (its level, the mixer's), KNOB4 a THROUGH voice's OWN (a BOW's BOUNCE), and ALGORITHM the kind of its link; KNOB2
  * holds a BOW's RING and nothing on another style. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
- * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its SYMPA, and ALGORITHM the CHORD of its two sympathetic strings (a list, a click a chord, as the STYLE). OCT- held (`snap`): a knob snaps. SELECT holds nothing here, nor ALGORITHM where it has no value: their clicks are dropped */
+ * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its SYMPA and KNOB3 its TUNE (what its two sympathetic strings are tuned to). OCT- held (`snap`): a knob snaps. SELECT holds nothing here, nor ALGORITHM where it has no value: their clicks are dropped */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
     play_voice_t *play = &play_voice[v];
@@ -380,7 +381,7 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; in the second layer the FREQ, the
- * GAIN and a THROUGH voice's OWN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE, its SYMPA and, on ALGORITHM, its CHORD), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
+ * GAIN and a THROUGH voice's OWN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE, its SYMPA and its TUNE), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
  * 100. An encoder with no amount (ALGORITHM in the second layer): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)
@@ -406,7 +407,7 @@ static void amount_controls(uint32_t v, int layer, int snap)
 }
 
 /* the bank's page: SELECT shows an LFO, white keys 1 to 4 choose the layer, the set of its values the right
- * encoders hold (panel_bank_holds), ALGORITHM is its shape (in MORE: its range), OCT+ its sync, PRESETS the tempo;
+ * encoders hold (panel_bank_holds), ALGORITHM is its shape (in MORE: its range), OCT+ its sync; PRESETS holds nothing (the tempo is on the SEL page);
  * OCT- held (`snap`): a knob snaps. The
  * LFO key held (`held`): SELECT chooses the source LFO, and the encoders are its amounts; ALGORITHM's
  * clicks and OCT+ are dropped, or they would come after the key is let go. A value of one step a click takes its
@@ -427,10 +428,9 @@ static void bank_controls(int snap, int held, int oct_up_pressed, int32_t key_se
     }
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
         panel_bank_holds_t holds = panel_bank_holds(panel.bank_set, i, held, knob[DRONE_BANK_SYNC] != 0);
-        /* the knob's own click: the tempo's 2 (1 BPM a click, up to 8), an amount's 5, a value's own; a value of one
-         * step a click (a choice, a count) takes its clicks as they are, and so does a snap */
-        uint32_t per_click = holds.kind == PANEL_HOLDS_TEMPO ? 2u : holds.kind == PANEL_HOLDS_VALUE ? drone_bank_spec[holds.which].per_click
-                           : PANEL_AMOUNT_STEP;
+        /* the knob's own click: an amount's 5 or a value's own; a value of one step a click (a choice, a count) takes its clicks as
+         * they are, and so does a snap */
+        uint32_t per_click = holds.kind == PANEL_HOLDS_VALUE ? drone_bank_spec[holds.which].per_click : PANEL_AMOUNT_STEP;
         int32_t clicks = fm1_enc_take(i);
         if (!clicks || holds.kind == PANEL_HOLDS_NOTHING)
             continue;
@@ -439,7 +439,27 @@ static void bank_controls(int snap, int held, int oct_up_pressed, int32_t key_se
         if (held)
             amount_touched = (uint8_t)i;
         else
-            touched[PANEL_BANK] = (uint8_t)(holds.kind == PANEL_HOLDS_TEMPO ? PANEL_BANK_TEMPO : holds.which);
+            touched[PANEL_BANK] = holds.which;
+    }
+}
+
+/* the SEL page: KNOB1 is the clock's tempo, KNOB2 the global key's ROOT, KNOB3 its SCALE, KNOB4 its MODE (panel_sel_knob); OCT- held (`snap`): the tempo snaps to the next ten.
+ * The lists go a click at a time. The LFO key held (`held`): SELECT chooses the source LFO and KNOB1 is its amount onto the tempo (a click is 5, as any amount's; OCT- held: to the
+ * next of -100, -50, 0, 50, 100). SELECT, ALGORITHM and PRESETS hold nothing there: their clicks are dropped, or they would come after the page is left */
+static void sel_controls(int snap, int held)
+{
+    uint32_t i;
+    int32_t select = fm1_enc_take(ENC_SELECT);
+    if (held)
+        bank_source = panel_bank_select(bank_source, select);
+    for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
+        int32_t knob = panel_sel_knob(i, held), clicks = fm1_enc_take(i);
+        int tempo = knob == PANEL_SEL_TEMPO;
+        if (!clicks || knob < 0)
+            continue;
+        panel_sel_apply(&drone_controls, bank_source, (uint32_t)knob, held, tempo && !snap ? enc_steps(i, clicks, held ? PANEL_AMOUNT_STEP : 2u) : clicks, snap && tempo);
+        if (!held)
+            touched[PANEL_SEL] = (uint8_t)i;
     }
 }
 
@@ -569,8 +589,14 @@ static void values_move(store_values_t *values, int give)
     if (!give) {
         values->tempo = drone_controls.tempo;
         values->muted = (uint8_t)mixer_muted;
+        values->root = drone_controls.key.root;
+        values->scale = drone_controls.key.scale;
+        values->mode = drone_controls.key.mode;
         return;
     }
+    drone_controls.key.root = (uint8_t)(values->root < 11u ? values->root : 11u);      /* they index tables: a flash that is not ours cannot take them out of their lists */
+    drone_controls.key.scale = (uint8_t)(values->scale < DRONE_NSCALE ? values->scale : DRONE_NSCALE - 1u);
+    drone_controls.key.mode = (uint8_t)(values->mode < 1u ? 1u : values->mode > 7u ? 7u : values->mode);
     mixer_muted = values->muted;                /* before play_apply below: it puts a voice's mute into the engine */
     drone_controls.tempo = values->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : values->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : values->tempo;
     drone_dj_of_knobs(dj_knob, drone_controls.dj_cut, drone_controls.dj_res);
@@ -635,7 +661,7 @@ static void controls_show(uint32_t now_ms)
     int32_t key_set = panel_layer_of_keys(notes_pressed, PANEL_BANK_NSET);      /* one of white keys 1 to 4 pressed: a layer of the bank's page */
     int32_t key_layer;                                          /* or of the play page: white keys 1 to 3, and 4 on a BOW voice */
     int play_kind;                                              /* the selected voice's kind (panel_play_kind): what layers it has */
-    uint32_t keys_on = 0, sel_down = buttons >> BTN_SEL & 1u;
+    uint32_t keys_on = 0;
     uint32_t snap = buttons >> FM1_BTN_OCT_DOWN & 1u, lfo_down = buttons >> BTN_LFO & 1u;      /* OCT- held: a knob snaps to its places */
     uint32_t oct_up = buttons >> FM1_BTN_OCT_UP & 1u;           /* held: the FREQ knob moves the frequency by octaves */
     /* a press of OCT+ on a patch's page: its oscillator an octave up, with OCT- down; on the mixer's: PRE or POST */
@@ -670,6 +696,8 @@ static void controls_show(uint32_t now_ms)
         panel_glo_key(&panel);
     if (pressed >> BTN_HOME & 1u)              /* back to the selected OP: the play page */
         panel_home_key(&panel);
+    if (pressed >> BTN_SEL & 1u)               /* the SEL page: the tempo and the global key, and back to the page before */
+        panel_sel_key(&panel);
     if (pressed >> BTN_FX & 1u)                /* the disruptors: the noise, the pulse, the sine, and the play page again */
         panel_fx_key(&panel);
     {   /* EDIT: a menu of what to do on the selected voice; another button or an OP key closes it, and nothing is done */
@@ -698,6 +726,8 @@ static void controls_show(uint32_t now_ms)
         play_controls(selected_voice, panel.play_layer, (int)snap, (int)oct_up);
     else if (panel.page == PANEL_BANK)
         bank_controls((int)snap, (int)lfo_down, octaves != 0, key_set);
+    else if (panel.page == PANEL_SEL)
+        sel_controls((int)snap, (int)lfo_down);
     else if (panel.page == PANEL_MIXER)
         mixer_controls((int)snap, octaves != 0);
     else if (panel_page_dis(panel.page) >= 0)
@@ -825,7 +855,6 @@ static void controls_show(uint32_t now_ms)
     for (i = 0; i < PLAY_NBANKED * DRONE_BANK_LFOS; i++)
         model.bank_amount[i / DRONE_BANK_LFOS][i % DRONE_BANK_LFOS] = play_voice[selected_voice].bank_amount[i / DRONE_BANK_LFOS][i % DRONE_BANK_LFOS];
     model.clock_phase = bank_now.clock_phase;   /* the beat's square: taken ten times a second it would miss beats at a fast tempo */
-    model.info = (uint8_t)sel_down;             /* SEL held: the version and the load, for the one who builds the firmware */
     model.load_percent = (uint8_t)(load_percent > 255u ? 255u : load_percent);
     model.faults = (uint8_t)((fm1_crash.magic == FM1_CRASH_MAGIC ? VIEW_CRASHED : 0) | (audio_start_error ? VIEW_NO_AUDIO : 0));
     view_show(&model);
@@ -998,6 +1027,7 @@ static void app_main(void)
     for (i = 0; i < DRONE_BANK_LFOS * DRONE_BANK_NPARAM; i++)
         drone_controls.bank[i / DRONE_BANK_NPARAM][i % DRONE_BANK_NPARAM] = drone_bank_spec[i % DRONE_BANK_NPARAM].start;
     drone_controls.tempo = DRONE_TEMPO_START;
+    drone_controls.key.mode = 1;                /* C major: the root and the scale are 0 */
     store_load();                               /* what SAVE wrote, over the values at their start */
     drone_init(&drone_engine);
     fm1_lcd_init();

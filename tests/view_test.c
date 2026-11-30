@@ -600,10 +600,6 @@ int main(int argc, char **argv)
     save(directory, "29_eoc_filter_high_pass");
 
     m = plain();
-    m.info = 1;
-    view_show(&m);
-    check("SEL held: the version and the load, where the page's name was", pixels_of(VIEW_WHITE, 56, 4, 176, 18) > 100);
-    m.info = 0;
     m.load_percent = 95;
     view_show(&m);
     check("a load above 80 %: the line at the bottom is red", pixels_of(VIEW_RED, 0, 238, 240, 2) > 400);
@@ -831,7 +827,6 @@ int main(int argc, char **argv)
         m.page = (uint8_t)((r >> 12) % PANEL_NPAGE);
         m.choosing = (r >> 15 & 7u) == 0;
         m.touched = (uint8_t)((r >> 20) % VIEW_ENCODERS);
-        m.info = (r >> 23 & 15u) == 0;
         m.load_percent = (uint8_t)(r >> 24);
         m.faults = (uint8_t)(r >> 30);
         for (p = 0; p < DRONE_NPARAM; p++)
@@ -1012,12 +1007,6 @@ int main(int argc, char **argv)
           && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 100);
     check("the voices' boxes are below, as on the other pages", pixels_of(VIEW_WHITE, 8, 212, 72, 18) > 1200);
     save(directory, "8_play");
-    m.info = 1;                         /* the website's picture of SEL held: on the play page, the one a player has open */
-    view_show(&m);
-    check("SEL held on the play page: the version and the load in the top line, the dials as they were",
-          pixels_of(VIEW_WHITE, 56, 4, 176, 18) > 100 && near(knob_line(0), 96) && pixels_of(VIEW_AMBER, 8, 30, 224, 62) > 300);
-    save(directory, "6_info");
-    m.info = 0;
     view_show(&m);
     watch();
     view_show(&m);
@@ -1106,9 +1095,9 @@ int main(int argc, char **argv)
             { 1, PANEL_ENC_VALUES + 3, PLAY_BOUNCE, "BOUNCE", { "BOUNCE 0%", "BOUNCE 50%", "BOUNCE 100%" } },
             { 3, PANEL_ENC_VALUES + 0, PLAY_STRUCTURE, "STRUCT", { "2ND X1.81", "2ND X2.00", "2ND X2.52" } },     /* the second partial: a gong, in tune, a bell */
             { 3, PANEL_ENC_VALUES + 1, PLAY_SYMPA, "SYMPA", { "SYMPA 0%", "SYMPA 50%", "SYMPA 100%" } },
-            { 3, PANEL_ENC_KIND, PLAY_CHORD, "CHORD", { "5TH+OCT", "MAJOR", "OCT-+5TH" } },        /* a list, as STYLE: its name alone; the knob goes 0 .. 7 */
+            { 3, PANEL_ENC_VALUES + 2, PLAY_TUNE, "TUNE", { "TUNE 100C", "5TH+OCT", "OCT-+5TH" } },        /* 0: 100 cents detuned; from 64 the chords, by their names alone */
         };
-        static const uint8_t place[3] = { 0, 64, 127 }, chord_place[3] = { 0, 3, 7 };
+        static const uint8_t place[3] = { 0, 64, 127 };
         view_model_t bow = m, other_style = m;
         uint32_t who, at, width_ok = 1;
         int32_t lfo_amount;
@@ -1118,7 +1107,7 @@ int main(int argc, char **argv)
             for (at = 0; at < 3u; at++) {
                 bow.layer = five[who].layer;
                 bow.touched = five[who].encoder;
-                bow.knob[five[who].knob] = five[who].knob == PLAY_CHORD ? chord_place[at] : place[at];
+                bow.knob[five[who].knob] = place[at];
                 view_play_value_text(text, &bow, panel_play_knob(bow.touched, bow.layer, PANEL_PLAY_BOW));
                 if (!same(text, five[who].at[at]))
                     printf("  the value line of %s at %u is \"%s\", wanted \"%s\"\n", five[who].name, place[at], text, five[who].at[at]);
@@ -1158,21 +1147,21 @@ int main(int argc, char **argv)
             }
         check("all 128 places of each: a line that fits, and a line", width_ok);
         for (who = 0; who < DRONE_STRING_NCTL; who++) {    /* the LFO key held: the value line is the name and the amount, "PRESS +38" */
-            static const char *const amount_line[DRONE_STRING_NCTL] = { "PRESS +38", "SPEED +38", "POINT +38", "RING +38", "BRIGHT +38", "BOUNCE +38", "STRUCT +38", "SYMPA +38", "CHORD +38" };
+            static const char *const amount_line[DRONE_STRING_NCTL] = { "PRESS +38", "SPEED +38", "POINT +38", "RING +38", "BRIGHT +38", "BOUNCE +38", "STRUCT +38", "SYMPA +38", "TUNE +38" };
             static const uint8_t banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE,
-                                                               PLAY_BANKED_STRUCTURE, PLAY_BANKED_SYMPA, PLAY_BANKED_CHORD };
+                                                               PLAY_BANKED_STRUCTURE, PLAY_BANKED_SYMPA, PLAY_BANKED_TUNE };
             bow.layer = five[who].layer;
             bow.amount_touched = five[who].encoder;
             bow.bank_lfo = 4;
             bow.bank_amount[banked[who]][4] = 38;
             view_amount_line_text(text, &bow);
-            check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38, BOUNCE +38, STRUCT +38, SYMPA +38, CHORD +38", same(text, amount_line[who]));
+            check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38, BOUNCE +38, STRUCT +38, SYMPA +38, TUNE +38", same(text, amount_line[who]));
             other_style.layer = five[who].layer;
             other_style.amount_touched = five[who].encoder;
             other_style.bank_lfo = 4;
             other_style.bank_amount[banked[who]][4] = 38;
             view_amount_line_text(text, &other_style);
-            check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT, BOUNCE, STRUCTURE, SYMPA and CHORD hold nothing (BOUNCE's place there is OWN's, which has another amount)", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
+            check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT, BOUNCE, STRUCTURE, SYMPA and TUNE hold nothing (BOUNCE's place there is OWN's, which has another amount)", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
                   : same(text, ""));
         }
         for (at = 0; at < 201u; at++) {       /* the LFO key's line at every amount of the widest name: BOUNCE -100 .. +100 fits the line (130 px) */
@@ -1237,7 +1226,7 @@ int main(int argc, char **argv)
         view_show(&bow);
         check("the voice's style changes to another one: KNOB3 of the third layer holds nothing again, no dial, no marks",
               knob_line(2) == -1 && pixels_of(VIEW_GREY, 125 + 2 * 4, 163, 3, 5) == 0 && as_if_drawn_again(&bow));
-        {   /* a BOW's fourth layer: STRUCTURE on KNOB1; four squares, the fourth in hand; the others hold nothing */
+        {   /* a BOW's fourth layer: STRUCTURE on KNOB1, SYMPA on KNOB2, TUNE on KNOB3; four squares, the fourth in hand; KNOB4 and ALGORITHM hold nothing */
             bow.style = STYLE_BOW;
             bow.layer = 3;
             bow.touched = PANEL_ENC_VALUES;
@@ -1249,12 +1238,13 @@ int main(int argc, char **argv)
                   pixels_of(VIEW_AMBER, 4, 141, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 117, 5, 5) == 16 && pixels_of(VIEW_GREY, 4, 125, 5, 5) == 16
                   && pixels_of(VIEW_GREY, 4, 133, 5, 5) == 16 && pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 0);
             bow.knob[PLAY_SYMPA] = 127;
+            bow.knob[PLAY_TUNE] = 64;
             view_show(&bow);
-            check("and KNOB1 is STRUCTURE: its line at the top of the dial, its name in white under it, the value line 2ND X2.52, its LFO's mark and range; KNOB2 is SYMPA, its name in grey; KNOB3 and KNOB4 hold nothing",
+            check("and KNOB1 is STRUCTURE: its line at the top of the dial, its name in white under it, the value line 2ND X2.52, its LFO's mark and range; KNOB2 is SYMPA, its name in grey; KNOB3 is TUNE, a dial at its start, 64, its name in grey; KNOB4 holds nothing",
                   near(knob_line(0), 192) && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, VIEW_DIAL_VALUE_W, 14) > 60
                   && !no_arc(0) && pixels_of(VIEW_GREY, 13 + 2 * 4, 163, 3, 5) > 5
                   && near(knob_line(1), 192) && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20
-                  && knob_line(2) == -1 && knob_line(3) == -1 && pixels_of(VIEW_GREY, 122, 150, 52, 7) == 0 && as_if_drawn_again(&bow));
+                  && near(knob_line(2), 96) && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 20 && knob_line(3) == -1 && pixels_of(VIEW_GREY, 178, 150, 52, 7) == 0 && as_if_drawn_again(&bow));
             save(directory, "9g_play_bow_structure");
             bow.touched = PANEL_ENC_VALUES + 1;
             bow.knob[PLAY_SYMPA] = 64;
@@ -1262,12 +1252,12 @@ int main(int argc, char **argv)
             check("SYMPA turned last: its name in white, the value line SYMPA 50%, and the value line has the amber pixels of text", pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20
                   && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, VIEW_DIAL_VALUE_W, 14) > 60 && as_if_drawn_again(&bow));
             save(directory, "9h_play_bow_sympa");
-            bow.touched = PANEL_ENC_KIND;
-            bow.knob[PLAY_CHORD] = 4;
+            bow.touched = PANEL_ENC_VALUES + 2;
+            bow.knob[PLAY_TUNE] = 96;
             view_show(&bow);
-            check("ALGORITHM turned last, in the fourth layer: the chord's name alone on the value line, no dial (as the style's)", pixels_of(VIEW_WHITE, 8, 172, VIEW_DIAL_VALUE_W, 14) > 60
-                  && pixels_of(VIEW_WHITE, 8, 150, 52, 7) == 0 && as_if_drawn_again(&bow));
-            save(directory, "9i_play_bow_chord");
+            check("TUNE turned last, on a chord: its dial and its name in white, the chord's name alone on the value line (TUNE 96 is 5TH+9TH)",
+                  near(knob_line(2), 96 * 192 / 127) && pixels_of(VIEW_WHITE, 122, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, VIEW_DIAL_VALUE_W, 14) > 60 && as_if_drawn_again(&bow));
+            save(directory, "9i_play_bow_tune");
             bow.touched = PANEL_ENC_VALUES;
             bow.knob[PLAY_SYMPA] = 127;
             view_show(&bow);
@@ -2009,9 +1999,6 @@ int main(int argc, char **argv)
     bank_value(&m, DRONE_BANK_PHASE, 127);
     view_bank_value_text(text, &m);
     check("PHASE at its top: 357, with no sign", same(text, "PHASE 357"));
-    m.touched = PANEL_BANK_TEMPO;
-    view_bank_value_text(text, &m);
-    check("the tempo", same(text, "TEMPO 60 BPM"));
     m.touched = DRONE_BANK_RANGE;
     bank_value(&m, DRONE_BANK_RANGE, 1);
     view_bank_value_text(text, &m);
@@ -2123,10 +2110,9 @@ int main(int argc, char **argv)
     check("the clock in the second half of its beat: the square is off, nothing else is drawn",
           pixels_of(VIEW_WHITE, 150, 14, 50, 8) == 0 && draws > 0 && bottom_drawn <= 23);
     m.tempo = 120;
-    m.touched = PANEL_BANK_TEMPO;
     view_show(&m);
-    check("PRESETS turned: the tempo at the right of the top line and on the value line", pixels_of(VIEW_GREY, 174, 14, 58, 8) > 30
-          && pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 224, 14) > 100);
+    check("the tempo changed (on the SEL page): it is at the right of the top line, and the value line is as it was", pixels_of(VIEW_GREY, 174, 14, 58, 8) > 30
+          && pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 224, 14) > 100 && as_if_drawn_again(&m));
     m.touched = DRONE_BANK_SLEW;
     watch();
     view_show(&m);
@@ -2299,7 +2285,6 @@ int main(int argc, char **argv)
         m.bank_source = 3;
         m.bank_cabled[1][3] = 40;
         m.bank_cabled[1][4] = -70;
-        m.bank_tempo_amount = -20;
         m.amount_touched = PANEL_ENC_VALUES + 1;
         view_bank_value_text(text, &m);
         check("the LFO key held: the value KNOB2 holds and the source's amount on it", same(text, "WIDTH +40"));
@@ -2320,7 +2305,7 @@ int main(int argc, char **argv)
         m.bank_set = PANEL_BANK_LOOP;
         m.amount_touched = PANEL_ENC_MOVE;
         view_bank_value_text(text, &m);
-        check("PRESETS: onto the tempo", same(text, "TEMPO -20"));
+        check("PRESETS holds nothing on the bank's page: no line", same(text, ""));
     }
 
     /* ---- the WAVE set: a synced RANDOM in a loop of 4 beats, from the engine (V0.33) ---- */
@@ -2583,7 +2568,6 @@ int main(int argc, char **argv)
     m.lfo_held = 1;
     m.bank_source = 3;
     m.amount_touched = PANEL_ENC_VALUES + 1;
-    m.bank_tempo_amount = 25;
     view_show(&m);
     check("the LFO key held: the path, LFO 4 in cyan, then LFO 1 in amber; no sets, no FREE, no tempo, no beat",
           pixels_of(VIEW_CYAN, 8, 4, 70, 18) > 60 && pixels_of(VIEW_GREY, 80, 4, 20, 18) > 10 && pixels_of(VIEW_AMBER, 104, 4, 80, 18) > 60
@@ -2615,7 +2599,7 @@ int main(int argc, char **argv)
     check("held in the LOOP set: still the row of the twelve LFOs; the dials' names the LOOP set's", pixels_of(VIEW_CYAN, 7, VIEW_BANK_ROW_Y, 19, 1) == 19
           && pixels_of(VIEW_WHITE, 66, 150, 166, 7) == 0 && as_if_drawn_again(&m));
     view_bank_value_text(text, &m);
-    check("PRESETS turned last: TEMPO +25", same(text, "TEMPO +25"));
+    check("PRESETS turned last: nothing (it holds no amount here)", same(text, ""));
     m.lfo_held = 0;
     view_show(&m);
     check("the key let go: the LOOP row, the third layer's square in amber, no cyan", pixels_of(VIEW_CYAN, 0, 0, 240, 240) == 0
@@ -2840,16 +2824,166 @@ int main(int argc, char **argv)
         check("and with the page changed while the menu was open: the page as it is now", as_if_drawn_again(&e));
     }
 
+    /* ---- TUNE's value line: the real quantity, not the knob's place (V0.40): the cents of the detune, SAME, or the chord ---- */
+    {
+        static const struct { uint8_t value; const char *text; } tune_at[] = {
+            { 0, "TUNE 100C" }, { 1, "TUNE 95C" }, { 24, "TUNE 25C" }, { 31, "TUNE 12C" }, { 36, "TUNE 6C" }, { 47, "TUNE 0C" },
+            { 48, "TUNE SAME" }, { 55, "TUNE SAME" }, { 63, "TUNE SAME" },
+            { 64, "5TH+OCT" }, { 71, "5TH+OCT" }, { 72, "3RD+5TH" }, { 80, "4TH+5TH" }, { 88, "3RD+7TH" }, { 96, "5TH+9TH" }, { 104, "6TH+OCT" }, { 112, "3RD+6TH" },
+            { 120, "OCT-+5TH" }, { 127, "OCT-+5TH" } };
+        uint32_t k, fits = 1;
+        for (k = 0; k < sizeof tune_at / sizeof tune_at[0]; k++) {
+            view_tune_text(text, tune_at[k].value);
+            if (!same(text, tune_at[k].text))
+                printf("  the value line of TUNE at %u is \"%s\", wanted \"%s\"\n", tune_at[k].value, text, tune_at[k].text);
+            check("TUNE's line: the detune in cents (whole numbers, 0C under 1), SAME, or the chord's name alone", same(text, tune_at[k].text));
+        }
+        for (k = 0; k < 128u; k++) {
+            view_tune_text(text, k);
+            fits &= font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && text[0] != 0;
+        }
+        check("every place of TUNE fits the value line (130 px, with the link's name beside it)", fits);
+        view_tune_text(text, 200);
+        check("a TUNE that is out of its range is the top of it", same(text, "OCT-+5TH"));
+    }
+
+    /* ---- the SEL page: the tempo, the global key, the version and the load ---- */
+    {
+        static const char *const roots[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        static const char *const modes[7] = { "IONIAN", "DORIAN", "PHRYGIAN", "LYDIAN", "MIXOLYD", "AEOLIAN", "LOCRIAN" };
+        static const char *const scales[3] = { "MAJOR", "HARM MIN", "MELO MIN" };
+        view_model_t sel = bank_model(), before;
+        uint32_t k, n, fits = 1, same_texts = 1;
+        char want[32];
+        sel.page = PANEL_SEL;
+        sel.tempo = 120;
+        sel.key_mode = 1;
+        sel.touched = PANEL_ENC_VALUES;
+        view_sel_value_text(text, &sel);
+        check("the SEL page, KNOB1 turned last: the tempo, TEMPO 120 BPM", same(text, "TEMPO 120 BPM"));
+        sel.touched = PANEL_ENC_VALUES + 1;
+        for (k = 0; k < 12u; k++) {
+            sel.key_root = (uint8_t)k;
+            view_sel_value_text(text, &sel);
+            view_put(view_put(want, "ROOT "), roots[k]);
+            same_texts &= same(text, want);
+        }
+        check("ROOT: C, C#, D, D#, E, F, F#, G, G#, A, A#, B", same_texts);
+        sel.touched = PANEL_ENC_VALUES + 2;
+        for (k = 0, same_texts = 1; k < 3u; k++) {
+            sel.key_scale = (uint8_t)k;
+            view_sel_value_text(text, &sel);
+            view_put(view_put(want, "SCALE "), scales[k]);
+            same_texts &= same(text, want);
+        }
+        check("SCALE: MAJOR, HARM MIN, MELO MIN", same_texts);
+        sel.touched = PANEL_ENC_VALUES + 3;
+        sel.key_scale = DRONE_SCALE_MAJOR;
+        for (k = 1, same_texts = 1; k <= 7u; k++) {
+            sel.key_mode = (uint8_t)k;
+            view_sel_value_text(text, &sel);
+            view_put(view_put(want, "MODE "), modes[k - 1u]);
+            same_texts &= same(text, want);
+        }
+        check("MODE on MAJOR: the mode's name, IONIAN, DORIAN, PHRYGIAN, LYDIAN, MIXOLYD, AEOLIAN, LOCRIAN", same_texts);
+        sel.key_scale = DRONE_SCALE_HARMONIC;
+        sel.key_mode = 3;
+        view_sel_value_text(text, &sel);
+        check("on the two minors: MODE 3", same(text, "MODE 3"));
+        sel.key_scale = DRONE_SCALE_MELODIC;
+        sel.key_mode = 7;
+        view_sel_value_text(text, &sel);
+        check("MELO MIN, mode 7: MODE 7", same(text, "MODE 7"));
+        for (k = 0; k < 256u; k += 5u)             /* any value the memory has: a line that fits the page's 224 px, and a column's text that fits 52 */
+            for (n = PANEL_ENC_VALUES; n < PANEL_ENC_VALUES + 4u; n++) {
+                sel.key_root = (uint8_t)k;
+                sel.key_scale = (uint8_t)(k >> 1);
+                sel.key_mode = (uint8_t)(k >> 2);
+                sel.touched = (uint8_t)n;
+                sel.tempo = (uint16_t)(k * 3u);
+                view_sel_value_text(text, &sel);
+                fits &= font_text_width(text, 2) <= 224u && text[0] != 0;
+                view_sel_list_text(text, &sel, n - PANEL_ENC_VALUES);
+                fits &= font_text_width(text, 1) <= 52u && (n == PANEL_ENC_VALUES || text[0] != 0);
+            }
+        check("any key, any tempo: the value line and each column's text fit, and are not empty", fits);
+
+        /* the page: the title and the version and the load at the top, the tempo's dial, the three lists as names, the value line, the voices' boxes */
+        sel = bank_model();
+        sel.page = PANEL_SEL;
+        sel.tempo = 120;
+        sel.key_root = 7;
+        sel.key_scale = DRONE_SCALE_HARMONIC;
+        sel.key_mode = 3;
+        sel.touched = PANEL_ENC_VALUES + 1;
+        sel.load_percent = 31;
+        sel.tempo_amount[5] = 50;
+        sel.bank_source = 3;
+        view_reset();
+        view_show(&sel);
+        check("the SEL page's top: SEL in amber at the left, the version and the load in white; no voice's box", pixels_of(VIEW_AMBER, 8, 4, 44, 18) > 40
+              && pixels_of(VIEW_WHITE, 56, 4, 176, 18) > 100 && pixels_of(VIEW_WHITE, 8, 4, 44, 18) == 0);
+        check("KNOB1 is the TEMPO, a dial: its line 110 of 290 up, no arc, its BPM under it in grey; the marks of the LFOs that have an amount on it", near(knob_line(0), 73) && no_arc(0)
+              && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 13 + 4 * 5, 163, 3, 5) == 15 && pixels_of(VIEW_GREY, 13 + 4 * 4, 163, 3, 5) == 0);
+        check("KNOB2, KNOB3 and KNOB4 are names with no dial: G, HARM MIN, MODE 3, the last turned in white (ROOT), the others in grey, each with its name under it",
+              pixels_of(VIEW_WHITE, 66, 126, 52, 9) > 10 && pixels_of(VIEW_GREY, 122, 126, 52, 9) > 30 && pixels_of(VIEW_GREY, 178, 126, 52, 9) > 8
+              && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 15
+              && pixels_of(VIEW_AMBER, 11, DIALS_TOP, 229, DIALS_H) == 0);
+        check("the value line: ROOT G, the whole width; the voices' boxes below", pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 40 && pixels_of(VIEW_WHITE, 8, 212, 72, 18) > 1200
+              && as_if_drawn_again(&sel));
+        save(directory, "9j_sel_page");
+        save(directory, "6_info");               /* the website's page asks for this name (RELEASING.md): the version and the load, which the SEL page shows now (it was SEL held on the play page) */
+        before = sel;
+        sel.key_root = 8;
+        watch();
+        view_show(&sel);
+        check("ROOT turned a click: only its column and the value line are drawn again", draws > 0 && top_drawn >= 124 && bottom_drawn <= 186 && as_if_drawn_again(&sel));
+        sel.load_percent = 60;
+        watch();
+        view_show(&sel);
+        check("the load changed: the top line's load, and the thin line at the bottom, no more", draws > 0 && bottom_drawn >= 238 && as_if_drawn_again(&sel));
+        sel.tempo = 300;
+        sel.touched = PANEL_ENC_VALUES;
+        view_show(&sel);
+        check("the tempo at 300: its line at the end, its name in white, TEMPO 300 BPM on the value line", near(knob_line(0), 192) && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 15
+              && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 100 && as_if_drawn_again(&sel));
+        sel.tempo = 10;
+        view_show(&sel);
+        check("at 10: at the start", near(knob_line(0), 0) && as_if_drawn_again(&sel));
+        sel.tempo = 120;
+        sel.lfo_held = 1;
+        sel.amount_touched = PANEL_ENC_VALUES;
+        sel.tempo_amount[3] = 40;
+        sel.tempo_amount[5] = 0;
+        view_show(&sel);
+        view_sel_value_text(text, &sel);
+        check("the LFO key held: the value line is TEMPO +40 (the source's amount)", same(text, "TEMPO +40"));
+        check("the top line is the path, LFO 4 in cyan to the tempo in grey; the row of the twelve LFOs, the source in the cyan frame; the mark of the source cyan",
+              pixels_of(VIEW_CYAN, 8, 4, 70, 18) > 60 && pixels_of(VIEW_GREY, 80, 4, 150, 18) > 30 && pixels_of(VIEW_WHITE, 0, 4, 240, 18) == 0
+              && pixels_of(VIEW_CYAN, 7 + 3 * 19, VIEW_LINKS_Y, 19, 1) == 19 && pixels_of(VIEW_CYAN, 13 + 4 * 3, 163, 3, 5) == 15
+              && pixels_of(VIEW_AMBER, 0, VIEW_LINKS_Y, 240, 22) == 0 && as_if_drawn_again(&sel));
+        save(directory, "9k_sel_lfo_held");
+        sel.lfo_held = 0;
+        view_show(&sel);
+        check("the key let go: the page as before, the row of the LFOs gone", pixels_of(VIEW_AMBER, 8, 4, 44, 18) > 40 && pixels_of(VIEW_CYAN, 0, VIEW_LINKS_Y, 240, 22) == 0
+              && as_if_drawn_again(&sel));
+        sel.page = PANEL_PLAY;
+        view_show(&sel);
+        sel.page = PANEL_SEL;
+        view_show(&sel);
+        check("from the play page to the SEL page and back: as if drawn at once", as_if_drawn_again(&sel));
+        (void)before;
+    }
+
     outside = 0;
     r = 23;
     for (i = 0; i < 4000; i++) {                /* any values on the bank's page and the play page: nothing outside the screen */
         uint32_t p;
         r = r * 1664525u + 1013904223u;
-        m.page = (uint8_t)((r >> 3 & 1u) ? PANEL_BANK : PANEL_PLAY);
+        m.page = (uint8_t)((r >> 3 & 3u) == 0 ? PANEL_SEL : (r >> 3 & 1u) ? PANEL_BANK : PANEL_PLAY);
         m.layer = (uint8_t)(r >> 4 & 1u);
         m.bank_set = (uint8_t)(r >> 9 & 3u);
         m.lfo_held = (uint8_t)(r >> 5 & 1u);
-        m.info = (r >> 6 & 15u) == 0;
         m.touched = (uint8_t)(r >> 10 & 31u);
         m.amount_touched = (uint8_t)(r >> 14 & 7u);
         m.bank_lfo = (uint8_t)(r >> 17 & 15u);
@@ -2864,7 +2998,10 @@ int main(int argc, char **argv)
         m.bank_loop = r * 69069u >> (r >> 27);
         m.bank_loop_at = r * 1103515245u >> (r >> 26 & 15u);
         m.bank_held = (int16_t)(r >> 9);
-        m.bank_tempo_amount = (int8_t)(r >> 3);
+        m.tempo_amount[(r >> 3) % DRONE_BANK_LFOS] = (int8_t)(r >> 3);
+        m.key_root = (uint8_t)(r >> 5);
+        m.key_scale = (uint8_t)(r >> 11);
+        m.key_mode = (uint8_t)(r >> 15);
         m.clock_phase = r * 40503u;
         m.edit_open = (r >> 25 & 3u) == 0;      /* EDIT's menu too, with any choice and voice */
         m.edit_choice = (uint8_t)(r >> 27 & 7u);
