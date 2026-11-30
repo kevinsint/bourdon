@@ -1103,7 +1103,8 @@ int main(int argc, char **argv)
         view_show(&m);
     }
     {   /* a BOW voice: its dials are PRESS, SPEED, POINT, LINK; RING and BOUNCE in the second layer, BRIGHT in the third; each shows what it sets, not its place */
-        static const struct { uint8_t layer, encoder, knob; const char *name; const char *at[3]; } five[DRONE_STRING_NCTL] = {
+#define BOW_TEXTS 12u                   /* the string's seven knobs that have a place on the page, and the loop's five */
+        static const struct { uint8_t layer, encoder, knob; const char *name; const char *at[3]; } five[BOW_TEXTS] = {
             { 0, PANEL_ENC_VALUES + 0, PLAY_TONE, "PRESS", { "AIR 100%", "PRESS 50%", "PRESS 100%" } },
             { 0, PANEL_ENC_VALUES + 1, PLAY_SPEED, "SPEED", { "SPEED 0%", "SPEED 50%", "SPEED 100%" } },
             { 0, PANEL_ENC_VALUES + 2, PLAY_GRIT, "POINT", { "POINT 40%", "POINT 12%", "POINT 3%" } },
@@ -1111,8 +1112,11 @@ int main(int argc, char **argv)
             { 2, PANEL_ENC_VALUES + 2, PLAY_BRIGHT, "BRIGHT", { "BRIGHT 500", "BRIGHT 2.5K", "BRIGHT 12K" } },
             { 1, PANEL_ENC_VALUES + 3, PLAY_BOUNCE, "BOUNCE", { "BOUNCE 0%", "BOUNCE 50%", "BOUNCE 100%" } },
             { 3, PANEL_ENC_VALUES + 0, PLAY_STRUCTURE, "STRUCT", { "2ND X1.81", "2ND X2.00", "2ND X2.52" } },     /* the second partial: a gong, in tune, a bell */
-            { 3, PANEL_ENC_VALUES + 1, PLAY_SYMPA, "SYMPA", { "SYMPA 0%", "SYMPA 50%", "SYMPA 100%" } },
-            { 3, PANEL_ENC_VALUES + 2, PLAY_TUNE, "TUNE", { "TUNE 100C", "5TH+OCT", "OCT-+5TH" } },        /* 0: 100 cents detuned; from 64 the chords, by their names alone */
+            { 3, PANEL_ENC_VALUES + 1, PLAY_FEEDBACK, "FEEDBACK", { "FEEDBACK 0%", "FEEDBACK 100%", "FEEDBACK 198%" } },    /* 64 is as loud as it came */
+            { 4, PANEL_ENC_VALUES + 0, PLAY_COMB, "COMB", { "COMB 0%", "COMB 50%", "COMB 100%" } },
+            { 4, PANEL_ENC_VALUES + 1, PLAY_COMB_FREQ, "COMB FREQ", { "COMB FREQ 20 HZ", "COMB FREQ 323 HZ", "COMB FREQ 5.0 KHZ" } },  /* 20 Hz * 250^(step / 127) */
+            { 4, PANEL_ENC_VALUES + 2, PLAY_CUTOFF, "CUTOFF", { "CUTOFF 20 HZ", "CUTOFF 650 HZ", "CUTOFF OFF" } },                /* 20 Hz * 1000^(step / 127); 127 no cut */
+            { 4, PANEL_ENC_VALUES + 3, PLAY_RESONANCE, "RESONANCE", { "RESONANCE -3 DB", "RESONANCE 9 DB", "RESONANCE 22 DB" } },  /* the FILT page's dB */
         };
         static const uint8_t place[3] = { 0, 64, 127 };
         view_model_t bow = m, other_style = m;
@@ -1120,7 +1124,7 @@ int main(int argc, char **argv)
         int32_t lfo_amount;
         bow.style = STYLE_BOW;
         other_style.style = STYLE_REED;
-        for (who = 0; who < DRONE_STRING_NCTL; who++)
+        for (who = 0; who < BOW_TEXTS; who++)
             for (at = 0; at < 3u; at++) {
                 bow.layer = five[who].layer;
                 bow.touched = five[who].encoder;
@@ -1129,7 +1133,7 @@ int main(int argc, char **argv)
                 if (!same(text, five[who].at[at]))
                     printf("  the value line of %s at %u is \"%s\", wanted \"%s\"\n", five[who].name, place[at], text, five[who].at[at]);
                 check("a BOW's value lines, at 0, 64 and 127: the real quantity (%, seconds, hertz), not the knob's place", same(text, five[who].at[at]));
-                width_ok &= font_text_width(text, 2) <= (bow.layer == 2 ? 224u : VIEW_DIAL_VALUE_W);
+                width_ok &= font_text_width(text, 2) <= (bow.layer >= 2 ? 224u : VIEW_DIAL_VALUE_W);
             }
         bow.knob[PLAY_RING] = 78;               /* the power-on values: about 4 s, about 3.6 kHz */
         bow.knob[PLAY_BRIGHT] = 79;
@@ -1137,7 +1141,7 @@ int main(int argc, char **argv)
         check("RING at its power-on value, 78: RING 4.0 S", same(text, "RING 4.0 S"));
         view_play_value_text(text, &bow, PLAY_BRIGHT);
         check("BRIGHT at its power-on value, 79: BRIGHT 3.6K", same(text, "BRIGHT 3.6K"));
-        check("each one fits the value line of its layer, the third layer's wide one too", width_ok);
+        check("each one fits the value line of its layer, the wide one of the third, fourth and fifth too", width_ok);
         {   /* PRESS: under 32 the bow is in the air and the line says how high ("AIR 63%"); from 32 on, the force ("PRESS 0%" at 32) */
             static const struct { uint8_t value; const char *text; } press_at[] = { { 0, "AIR 100%" }, { 12, "AIR 63%" }, { 31, "AIR 3%" }, { 32, "PRESS 0%" }, { 33, "PRESS 2%" },
                                                                                   { 48, "PRESS 25%" }, { 64, "PRESS 50%" }, { 96, "PRESS 75%" }, { 127, "PRESS 100%" } };
@@ -1154,31 +1158,34 @@ int main(int argc, char **argv)
             view_play_value_text(text, &other_style, PLAY_TONE);
             check("another style's TONE is a part of the whole knob, never the air: TONE 9%", same(text, "TONE 9%"));
         }
-        for (who = 0; who < DRONE_STRING_NCTL; who++)       /* every place of every knob fits the line, and the LFO key's line too */
+        for (who = 0; who < BOW_TEXTS; who++)       /* every place of every knob fits the line, and the LFO key's line too */
             for (at = 0; at < 128u; at++) {
                 bow.layer = five[who].layer;
                 bow.touched = five[who].encoder;
                 bow.knob[five[who].knob] = (uint8_t)at;
                 view_play_value_text(text, &bow, five[who].knob);
-                width_ok &= font_text_width(text, 2) <= (bow.layer == 2 ? 224u : VIEW_DIAL_VALUE_W) && text[0] != 0;
+                width_ok &= font_text_width(text, 2) <= (bow.layer >= 2 ? 224u : VIEW_DIAL_VALUE_W) && text[0] != 0;     /* the band's layer and a BOW's fourth and fifth: the wide line */
             }
         check("all 128 places of each: a line that fits, and a line", width_ok);
-        for (who = 0; who < DRONE_STRING_NCTL; who++) {    /* the LFO key held: the value line is the name and the amount, "PRESS +38" */
-            static const char *const amount_line[DRONE_STRING_NCTL] = { "PRESS +38", "SPEED +38", "POINT +38", "RING +38", "BRIGHT +38", "BOUNCE +38", "STRUCT +38", "SYMPA +38", "TUNE +38" };
-            static const uint8_t banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE,
-                                                               PLAY_BANKED_STRUCTURE, PLAY_BANKED_SYMPA, PLAY_BANKED_TUNE };
+        for (who = 0; who < BOW_TEXTS; who++) {    /* the LFO key held: the value line is the name and the amount, "PRESS +38" */
+            static const char *const amount_line[BOW_TEXTS] = { "PRESS +38", "SPEED +38", "POINT +38", "RING +38", "BRIGHT +38", "BOUNCE +38", "STRUCT +38",
+                                                                "FEEDBACK +38", "COMB +38", "COMB FREQ +38", "CUTOFF +38", "RESONANCE +38" };
+            static const uint8_t banked[BOW_TEXTS] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE,
+                                                       PLAY_BANKED_STRUCTURE, PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF,
+                                                       PLAY_BANKED_RESONANCE };
             bow.layer = five[who].layer;
             bow.amount_touched = five[who].encoder;
             bow.bank_lfo = 4;
             bow.bank_amount[banked[who]][4] = 38;
             view_amount_line_text(text, &bow);
-            check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38, BOUNCE +38, STRUCT +38, SYMPA +38, TUNE +38", same(text, amount_line[who]));
+            check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38, BOUNCE +38, STRUCT +38, FEEDBACK +38, COMB +38, COMB FREQ +38, CUTOFF +38, RESONANCE +38",
+                  same(text, amount_line[who]));
             other_style.layer = five[who].layer;
             other_style.amount_touched = five[who].encoder;
             other_style.bank_lfo = 4;
             other_style.bank_amount[banked[who]][4] = 38;
             view_amount_line_text(text, &other_style);
-            check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT, BOUNCE, STRUCTURE, SYMPA and TUNE hold nothing (BOUNCE's place there is OWN's, which has another amount)", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
+            check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT, BOUNCE, STRUCTURE and the loop's five hold nothing (BOUNCE's place there is OWN's, which has another amount)", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
                   : same(text, ""));
         }
         for (at = 0; at < 201u; at++) {       /* the LFO key's line at every amount of the widest name: BOUNCE -100 .. +100 fits the line (130 px) */
@@ -1243,7 +1250,7 @@ int main(int argc, char **argv)
         view_show(&bow);
         check("the voice's style changes to another one: KNOB3 of the third layer holds nothing again, no dial, no marks",
               knob_line(2) == -1 && pixels_of(VIEW_GREY, 125 + 2 * 4, 163, 3, 5) == 0 && as_if_drawn_again(&bow));
-        {   /* a BOW's fourth layer: STRUCTURE on KNOB1, SYMPA on KNOB2, TUNE on KNOB3; four squares, the fourth in hand; KNOB4 and ALGORITHM hold nothing */
+        {   /* a BOW's fourth layer: STRUCTURE on KNOB1, FEEDBACK on KNOB2; five squares, the fourth in hand; KNOB3, KNOB4 and ALGORITHM hold nothing; the wide value line */
             bow.style = STYLE_BOW;
             bow.layer = 3;
             bow.touched = PANEL_ENC_VALUES;
@@ -1251,34 +1258,34 @@ int main(int argc, char **argv)
             bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 100;
             bow.bank_lfo = 2;
             view_show(&bow);
-            check("BOW, the fourth layer: four squares, the fourth amber and the three before it grey frames",
+            check("BOW, the fourth layer: five squares, the fourth amber and the others grey frames",
                   pixels_of(VIEW_AMBER, 4, 141, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 117, 5, 5) == 16 && pixels_of(VIEW_GREY, 4, 125, 5, 5) == 16
-                  && pixels_of(VIEW_GREY, 4, 133, 5, 5) == 16 && pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 0);
-            bow.knob[PLAY_SYMPA] = 127;
-            bow.knob[PLAY_TUNE] = 64;
+                  && pixels_of(VIEW_GREY, 4, 133, 5, 5) == 16 && pixels_of(VIEW_GREY, 4, 149, 5, 5) == 16 && pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 0);
+            bow.knob[PLAY_FEEDBACK] = 64;
+            bow.knob[PLAY_SYMPA] = 127;         /* saved by a voice of before: no dial shows it */
             view_show(&bow);
-            check("and KNOB1 is STRUCTURE: its line at the top of the dial, its name in white under it, the value line 2ND X2.52, its LFO's mark and range; KNOB2 is SYMPA, its name in grey; KNOB3 is TUNE, a dial at its start, 64, its name in grey; KNOB4 holds nothing",
-                  near(knob_line(0), 192) && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, VIEW_DIAL_VALUE_W, 14) > 60
-                  && !no_arc(0) && pixels_of(VIEW_GREY, 13 + 2 * 4, 163, 3, 5) > 5
-                  && near(knob_line(1), 192) && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20
-                  && near(knob_line(2), 96) && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 20 && knob_line(3) == -1 && pixels_of(VIEW_GREY, 178, 150, 52, 7) == 0 && as_if_drawn_again(&bow));
+            check("and KNOB1 is STRUCTURE: its line at the top of the dial, its name in white under it, its LFO's mark and range; KNOB2 is FEEDBACK, a dial in its middle, its name in grey; KNOB3 and KNOB4 hold nothing",
+                  near(knob_line(0), 192) && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && !no_arc(0) && pixels_of(VIEW_GREY, 13 + 2 * 4, 163, 3, 5) > 5
+                  && near(knob_line(1), 97) && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20
+                  && knob_line(2) == -1 && pixels_of(VIEW_GREY, 122, 150, 52, 7) == 0 && knob_line(3) == -1 && pixels_of(VIEW_GREY, 178, 150, 52, 7) == 0
+                  && as_if_drawn_again(&bow));
             save(directory, "9g_play_bow_structure");
             bow.touched = PANEL_ENC_VALUES + 1;
-            bow.knob[PLAY_SYMPA] = 64;
+            bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_THROUGH;
             view_show(&bow);
-            check("SYMPA turned last: its name in white, the value line SYMPA 50%, and the value line has the amber pixels of text", pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20
-                  && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, VIEW_DIAL_VALUE_W, 14) > 60 && as_if_drawn_again(&bow));
-            save(directory, "9h_play_bow_sympa");
-            bow.touched = PANEL_ENC_VALUES + 2;
-            bow.knob[PLAY_TUNE] = 96;
+            view_play_value_text(text, &bow, PLAY_FEEDBACK);
+            check("FEEDBACK turned last: its name in white, FEEDBACK 100% on the wide value line, and no link's name at its right (the band's layer has none either)",
+                  same(text, "FEEDBACK 100%") && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20
+                  && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 100 && last_column_of(VIEW_WHITE, 8, 172, 224, 14) > 138
+                  && pixels_of(VIEW_GREY, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
+            save(directory, "9h_play_bow_feedback");
+            bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_FOLLOW;
+            bow.layer = 1;
             view_show(&bow);
-            check("TUNE turned last, on a chord: its dial and its name in white, the chord's name alone on the value line (TUNE 96 is 5TH+9TH)",
-                  near(knob_line(2), 96 * 192 / 127) && pixels_of(VIEW_WHITE, 122, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, VIEW_DIAL_VALUE_W, 14) > 60 && as_if_drawn_again(&bow));
-            save(directory, "9i_play_bow_tune");
+            check("from the fourth layer to the second: the link's name back at the right of the value line", pixels_of(VIEW_GREY, 138, 172, 94, 14) > 40 && as_if_drawn_again(&bow));
+            bow.layer = 3;
             bow.touched = PANEL_ENC_VALUES;
-            bow.knob[PLAY_SYMPA] = 127;
             view_show(&bow);
-            bow.bank_lfo = 2;
             bow.lfo_held = 1;
             bow.amount_touched = PANEL_ENC_VALUES;
             bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 38;
@@ -1288,12 +1295,12 @@ int main(int argc, char **argv)
             bow.lfo_held = 0;
             bow.layer = 0;
             view_show(&bow);
-            check("a BOW in the first layer: four squares, the fourth a grey frame", pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 141, 5, 5) == 16
-                  && as_if_drawn_again(&bow));
-            bow.style = STYLE_REED;             /* it stops being a BOW: three squares, and the fourth's place is cleared */
+            check("a BOW in the first layer: five squares, the fourth and fifth grey frames", pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 141, 5, 5) == 16
+                  && pixels_of(VIEW_GREY, 4, 149, 5, 5) == 16 && as_if_drawn_again(&bow));
+            bow.style = STYLE_REED;             /* it stops being a BOW: three squares, and the places of the fourth and fifth are cleared */
             view_show(&bow);
-            check("the style changes to another one: three squares, the place of the fourth cleared (nothing there, as if drawn from the start)",
-                  pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_BLACK, 0, 139, 10, 12) == 120 && as_if_drawn_again(&bow));
+            check("the style changes to another one: three squares, the places of the fourth and fifth cleared (nothing there, as if drawn from the start)",
+                  pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_BLACK, 0, 139, 10, 16) == 160 && as_if_drawn_again(&bow));
             bow.style = STYLE_BOW;
             bow.layer = 3;
             view_show(&bow);
@@ -1301,8 +1308,104 @@ int main(int argc, char **argv)
             bow.layer = 0;
             view_show(&bow);
             check("a voice on the fourth layer that stops being a BOW: the first layer, three squares, no STRUCT dial", pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25
-                  && pixels_of(VIEW_BLACK, 0, 139, 10, 12) == 120 && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
+                  && pixels_of(VIEW_BLACK, 0, 139, 10, 16) == 160 && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
             bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 0;
+            bow.knob[PLAY_SYMPA] = 0;
+        }
+        {   /* a BOW's fifth layer, its loop: COMB, COMB FREQ, CUTOFF, RESONANCE; in the sound's place, what the loop lets through, 20 Hz to 20 kHz */
+            static uint16_t picture[62][224];
+            uint32_t k;
+            bow.style = STYLE_BOW;
+            bow.layer = 4;
+            bow.freq = 48u * 128u;              /* C3, 130.8 Hz */
+            bow.knob[PLAY_COMB] = 102;          /* 80 % */
+            bow.knob[PLAY_COMB_FREQ] = 59;      /* 260 Hz */
+            bow.knob[PLAY_CUTOFF] = 60;         /* 520 Hz */
+            bow.knob[PLAY_RESONANCE] = 31;      /* 3 dB */
+            bow.touched = PANEL_ENC_VALUES + 1;
+            for (k = 0; k < DRONE_SCOPE_POINTS; k++)
+                bow.scope[0][k] = (int8_t)(k % 20u);
+            view_show(&bow);
+            view_play_value_text(text, &bow, PLAY_COMB_FREQ);
+            check("BOW, the fifth layer: five squares, the fifth amber; four dials, C.FREQ's name in white; the value line COMB FREQ 260 HZ",
+                  pixels_of(VIEW_AMBER, 4, 149, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 141, 5, 5) == 16 && same(text, "COMB FREQ 260 HZ")
+                  && near(knob_line(0), 102 * 192 / 127) && near(knob_line(1), 59 * 192 / 127) && near(knob_line(2), 60 * 192 / 127) && near(knob_line(3), 31 * 192 / 127)
+                  && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 10 && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 10
+                  && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 10 && pixels_of(VIEW_GREY, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
+            check("its dials' names: COMB, C.FREQ, CUTOFF, RESO; the fourth layer's FEEDBACK", same(view_play_name(PLAY_COMB, PANEL_PLAY_BOW), "COMB")
+                  && same(view_play_name(PLAY_COMB_FREQ, PANEL_PLAY_BOW), "C.FREQ") && same(view_play_name(PLAY_CUTOFF, PANEL_PLAY_BOW), "CUTOFF")
+                  && same(view_play_name(PLAY_RESONANCE, PANEL_PLAY_BOW), "RESO") && same(view_play_name(PLAY_FEEDBACK, PANEL_PLAY_BOW), "FEEDBACK"));
+            check("the picture in the sound's place: the loop's curve in amber, and no sound's line (its scope is not drawn)",
+                  pixels_of(VIEW_AMBER, 9, 31, 222, 60) > 222 && pixels_of(VIEW_DIM, 9, 31, 222, 60) > 20);
+            check("the comb's teeth stand above the 0 dB line (at 26 in the picture) below the cut, and the low-pass takes the top down to the bottom",
+                  first_column_of(VIEW_AMBER, 9, 31, 222, 16) >= 0 && first_column_of(VIEW_AMBER, 9, 31, 222, 16) < 120
+                  && pixels_of(VIEW_AMBER, 200, 30 + 56, 30, 3) > 20 && pixels_of(VIEW_AMBER, 200, 31, 30, 50) == 0);
+            check("dotted marks at the voice's FREQ and its multiples: grey dots, a few in a column", pixels_of(VIEW_GREY, 9, 31, 222, 60) > 30);
+            save(directory, "9i_play_bow_loop");
+            for (k = 0; k < 62u; k++)
+                memcpy(picture[k], &screen[30 + k][8], sizeof picture[k]);
+            watch();
+            view_show(&bow);
+            check("nothing changed: nothing drawn again", draws == 0);
+            bow.scope[0][3] = 25;
+            watch();
+            view_show(&bow);
+            check("the sound changes: the picture is not drawn again (it is not the sound's)", draws == 0);
+            {   /* each of the four, and the FREQ, changes the picture, and only what changed is drawn */
+                static const uint8_t knob[4] = { PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE };
+                static const uint8_t to[4] = { 127, 70, 90, 127 };
+                uint32_t n, differs, ok = 1;
+                int drawn;
+                for (n = 0; n < 5u; n++) {
+                    view_model_t moved = bow;
+                    int y;
+                    if (n < 4u)
+                        moved.knob[knob[n]] = to[n];
+                    else
+                        moved.freq = 60u * 128u;
+                    watch();
+                    view_show(&moved);
+                    for (y = 0, differs = 0; y < 62; y++)
+                        differs |= (uint32_t)(memcmp(picture[y], &screen[30 + y][8], sizeof picture[y]) != 0);
+                    drawn = draws > 0 && top_drawn >= (n < 4u ? 30 : 4);      /* the FREQ's note is in the top line too */
+                    ok &= differs && drawn && as_if_drawn_again(&moved);
+                    if (!drawn)
+                        printf("  with %u: %d draws from row %d\n", n, draws, top_drawn);
+                    if (!differs)
+                        printf("  the picture did not change with %s\n", n < 4u ? view_play_name(knob[n], PANEL_PLAY_BOW) : "FREQ");
+                    view_show(&bow);
+                }
+                check("COMB, COMB FREQ, CUTOFF, RESONANCE and the voice's FREQ each change the picture", ok);
+            }
+            bow.knob[PLAY_CUTOFF] = 127;        /* no cut: the comb's teeth go on to 20 kHz */
+            bow.knob[PLAY_COMB] = 127;
+            bow.knob[PLAY_COMB_FREQ] = 80;      /* 392 Hz */
+            bow.touched = PANEL_ENC_VALUES + 2;
+            view_show(&bow);
+            view_play_value_text(text, &bow, PLAY_CUTOFF);
+            check("CUTOFF at its top: CUTOFF OFF, and the curve stays up to 20 kHz", same(text, "CUTOFF OFF") && pixels_of(VIEW_AMBER, 200, 31, 30, 40) > 20
+                  && as_if_drawn_again(&bow));
+            save(directory, "9l_play_bow_loop_off");
+            bow.bank_amount[PLAY_BANKED_CUTOFF][2] = -100;      /* an LFO on CUTOFF, now at its top: the loop as it moves it, in grey under the knob's */
+            bow.bank_low[2] = -32767;
+            bow.bank_high[2] = 32767;
+            bow.bank_out[2] = 32767;
+            k = (uint32_t)pixels_of(VIEW_GREY, 9, 31, 222, 60);
+            view_show(&bow);
+            check("an LFO moves CUTOFF down: the curve it makes now in grey, the knob's in amber over it; its dial has the range arc",
+                  pixels_of(VIEW_GREY, 9, 31, 222, 60) > (int)k + 40 && !no_arc(2) && as_if_drawn_again(&bow));
+            bow.bank_out[2] = 0;
+            view_show(&bow);
+            check("the LFO at 0: the grey curve is under the amber one again", pixels_of(VIEW_GREY, 9, 31, 222, 60) < (int)k + 40 && as_if_drawn_again(&bow));
+            bow.bank_amount[PLAY_BANKED_CUTOFF][2] = 0;
+            bow.layer = 3;
+            view_show(&bow);
+            check("from the fifth layer to the fourth: the sound's picture again, as if drawn from the start", pixels_of(VIEW_AMBER, 9, 31, 222, 60) > 0 && as_if_drawn_again(&bow));
+            bow.layer = 4;
+            bow.style = STYLE_REED;             /* main.c has the first layer in hand then; the page must not keep the picture */
+            bow.layer = 0;
+            view_show(&bow);
+            check("a voice on the fifth layer that stops being a BOW: the first layer, the sound's picture", as_if_drawn_again(&bow));
         }
         view_show(&m);
     }
@@ -2839,29 +2942,6 @@ int main(int argc, char **argv)
         e.edit_open = 0;
         view_show(&e);
         check("and with the page changed while the menu was open: the page as it is now", as_if_drawn_again(&e));
-    }
-
-    /* ---- TUNE's value line: the real quantity, not the knob's place (V0.40): the cents of the detune, SAME, or the chord ---- */
-    {
-        static const struct { uint8_t value; const char *text; } tune_at[] = {
-            { 0, "TUNE 100C" }, { 1, "TUNE 95C" }, { 24, "TUNE 25C" }, { 31, "TUNE 12C" }, { 36, "TUNE 6C" }, { 47, "TUNE 0C" },
-            { 48, "TUNE SAME" }, { 55, "TUNE SAME" }, { 63, "TUNE SAME" },
-            { 64, "5TH+OCT" }, { 71, "5TH+OCT" }, { 72, "3RD+5TH" }, { 80, "4TH+5TH" }, { 88, "3RD+7TH" }, { 96, "5TH+9TH" }, { 104, "6TH+OCT" }, { 112, "3RD+6TH" },
-            { 120, "OCT-+5TH" }, { 127, "OCT-+5TH" } };
-        uint32_t k, fits = 1;
-        for (k = 0; k < sizeof tune_at / sizeof tune_at[0]; k++) {
-            view_tune_text(text, tune_at[k].value);
-            if (!same(text, tune_at[k].text))
-                printf("  the value line of TUNE at %u is \"%s\", wanted \"%s\"\n", tune_at[k].value, text, tune_at[k].text);
-            check("TUNE's line: the detune in cents (whole numbers, 0C under 1), SAME, or the chord's name alone", same(text, tune_at[k].text));
-        }
-        for (k = 0; k < 128u; k++) {
-            view_tune_text(text, k);
-            fits &= font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && text[0] != 0;
-        }
-        check("every place of TUNE fits the value line (130 px, with the link's name beside it)", fits);
-        view_tune_text(text, 200);
-        check("a TUNE that is out of its range is the top of it", same(text, "OCT-+5TH"));
     }
 
     /* ---- the SEL page: the tempo, the global key, the version and the load ---- */

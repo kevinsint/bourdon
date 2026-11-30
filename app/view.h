@@ -73,7 +73,7 @@ typedef struct {                        /* all that the screen shows */
     int8_t scope[2][DRONE_SCOPE_POINTS];        /* the feedback's page: the sound down the chain, the sound from the cable; -28 .. 28.
                                                  * The play page: the first one is the voice's sound */
     uint8_t style;                      /* the play page: the selected voice's style, its frequency and its knobs */
-    uint8_t layer;                      /* and the layer in hand: 1, the knobs' second set (FREQ, none, GAIN, OWN); 2, the band */
+    uint8_t layer;                      /* and the layer in hand: 1, the knobs' second set (FREQ, none, GAIN, OWN); 2, the band; a BOW's 3 and 4, its loop */
     uint8_t band_graph;                 /* in the band's layer: the band's graph in the sound's place (panel_band_graph) */
     uint16_t freq;
     uint8_t knob[PLAY_NKNOB];
@@ -954,6 +954,13 @@ static void view_dj_text(char *to, const uint8_t *knob, uint32_t line)
         view_put(to, "OFF");
     }
 }
+/* a cut of the DJ filter's law, `past` 1/256 of a step into what it cuts (below 0: before it): how far down it is there, in 1/4 dB: 24 dB an octave down from its place,
+ * with its resonance's peak there (`res` 0 .. 127: 3 dB down with none, 22 dB up with all, 10 steps wide each way) */
+static int32_t view_cut_db4(int32_t past, uint32_t res)
+{
+    int32_t near = 10 * 256 - (past < 0 ? -past : past);
+    return (past > 0 ? -(past * 15 / 2) / 256 : 0) + (near > 0 ? ((int32_t)res * 100 / 127 - 12) * near / (10 * 256) : 0);
+}
 /* the DJ filter: how loud each frequency comes out, 20 Hz at the left to 20 kHz at the right. As it goes in (0 dB) a
  * quarter of the way down, 88 dB from top to bottom. A straight line with no cut; a cut is 24 dB an octave down from
  * its place, with its resonance's peak there (3 dB down with none, 22 dB up with all, 10 steps wide each way). With
@@ -973,11 +980,9 @@ static void view_dj_curve(int32_t x, int32_t y, int32_t w, int32_t h, const uint
     for (col = 0; col < w; col++) {
         int32_t place = col * DRONE_BAND_TOP / (w - 1), db4 = 0, at;
         for (n = 0; n < 2; n++) {
-            int32_t past = n ? place - cut[1] : cut[0] - place;         /* into what it cuts, 1/256 of a step */
-            int32_t near = 10 * 256 - (past < 0 ? -past : past);
             if (n ? cut[1] == DRONE_BAND_TOP : !cut[0])
                 continue;
-            db4 += (past > 0 ? -(past * 15 / 2) / 256 : 0) + (near > 0 ? ((int32_t)dj_res[n] * 100 / 127 - 12) * near / (10 * 256) : 0);
+            db4 += view_cut_db4(n ? place - cut[1] : cut[0] - place, dj_res[n]);       /* into what it cuts, 1/256 of a step */
         }
         at = y + h / 4 - db4 * h / (4 * 88);
         at = at < y ? y : at > y + h - 2 ? y + h - 2 : at;
@@ -1125,7 +1130,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
 static const char *const view_knob_name[PLAY_NKNOB] = {
     [PLAY_TONE] = "TONE", [PLAY_STYLE] = "STYLE", [PLAY_GRIT] = "GRIT", [PLAY_LINK] = "LINK", [PLAY_SPEED] = "SPEED", [PLAY_OWN] = "OWN",
     [PLAY_LOW] = "LOW", [PLAY_POS] = "POSITION", [PLAY_HIGH] = "HIGH", [PLAY_RING] = "RING", [PLAY_BRIGHT] = "BRIGHT", [PLAY_BOUNCE] = "BOUNCE",
-    [PLAY_STRUCTURE] = "STRUCT", [PLAY_TUNE] = "TUNE", [PLAY_SYMPA] = "SYMPA",
+    [PLAY_STRUCTURE] = "STRUCT", [PLAY_FEEDBACK] = "FEEDBACK", [PLAY_COMB] = "COMB", [PLAY_COMB_FREQ] = "C.FREQ", [PLAY_CUTOFF] = "CUTOFF", [PLAY_RESONANCE] = "RESO",
 };
 /* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
@@ -1869,7 +1874,7 @@ static void view_bank_value_line(const view_model_t *m, const view_model_t *show
 #define VIEW_MARKS_Y 168u               /* their bottom: between the dials' names and the play page's value line */
 /* a page's layers, at the left of the dials: a square for each, the first at the top as the layers' keys go from
  * the left, and the one in hand in amber. No names: a page with fewer layers has its squares at the same places, and the
- * places of the layers it has not are cleared (a voice that stops being a BOW leaves its fourth) */
+ * places of the layers it has not are cleared (a voice that stops being a BOW leaves its fourth and fifth) */
 #define VIEW_LAYER_X 4u
 #define VIEW_LAYER_Y 117u
 static void view_layers(uint32_t layers, uint32_t in_hand)
@@ -2112,14 +2117,16 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
  * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN, a THROUGH voice's OWN and a BOW's RING and BOUNCE; in the third
- * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE, SYMPA and TUNE; a BOW's TONE and GRIT are called PRESS and POINT), the
+ * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE and FEEDBACK, in the fifth its COMB, COMB FREQ, CUTOFF and RESONANCE; a BOW's TONE
+ * and GRIT are called PRESS and POINT), the
  * current one's cyan while the LFO key is held. On a dial: the range the bank moves its value over, and its value
  * now, with what the bank adds */
 static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_FREQ] = "FREQ", [PLAY_BANKED_TONE] = "TONE", [PLAY_BANKED_STYLE] = "STYLE", [PLAY_BANKED_GRIT] = "GRIT", [PLAY_BANKED_LINK] = "LINK", [PLAY_BANKED_SPEED] = "SPEED",
     [PLAY_BANKED_GAIN] = "GAIN", [PLAY_BANKED_OWN] = "OWN", [PLAY_BANKED_LOW] = "LOW", [PLAY_BANKED_POS] = "POSITION",
     [PLAY_BANKED_HIGH] = "HIGH", [PLAY_BANKED_RING] = "RING", [PLAY_BANKED_BRIGHT] = "BRIGHT", [PLAY_BANKED_BOUNCE] = "BOUNCE",
-    [PLAY_BANKED_STRUCTURE] = "STRUCT", [PLAY_BANKED_TUNE] = "TUNE", [PLAY_BANKED_SYMPA] = "SYMPA",
+    [PLAY_BANKED_STRUCTURE] = "STRUCT", [PLAY_BANKED_FEEDBACK] = "FEEDBACK", [PLAY_BANKED_COMB] = "COMB", [PLAY_BANKED_COMB_FREQ] = "COMB FREQ",
+    [PLAY_BANKED_CUTOFF] = "CUTOFF", [PLAY_BANKED_RESONANCE] = "RESONANCE",
 };
 static const char *const view_bow_banked_name[PLAY_NBANKED] = { [PLAY_BANKED_TONE] = "PRESS", [PLAY_BANKED_GRIT] = "POINT" };
 static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "0" at the top, "-12", "OFF" at the bottom */
@@ -2237,19 +2244,43 @@ static void view_structure_text(char *to, uint32_t value)
         *to++ = '0';
     view_put_number(to, hundredths % 100u);
 }
-/* a BOW's TUNE, what its two sympathetic strings are tuned to (drone_tune_intervals): below 48 detuned, "TUNE 100C" .. "TUNE 0C" (the cents each way, 100 * ((48 - TUNE) / 48)^2
- * to a whole number, down); 48 to 63 the same note, "TUNE SAME"; from 64 eight chords of 8 steps in the global scale: the fifth and the octave, the third and the fifth, ... (the
- * name alone, as the style's: with the word TUNE the longest, OCT-+5TH, would not fit the value line's 130 px) */
-static const char *const view_tune_chord_name[8] = { "5TH+OCT", "3RD+5TH", "4TH+5TH", "3RD+7TH", "5TH+9TH", "6TH+OCT", "3RD+6TH", "OCT-+5TH" };
-static void view_tune_text(char *to, uint32_t tune)
+/* a frequency with its unit, "262 HZ", "1.2 KHZ" */
+static void view_hz_unit_text(char *to, uint32_t hz)
 {
-    tune = tune > 127u ? 127u : tune;
-    if (tune >= DRONE_TUNE_CHORDS)
-        view_put(to, view_tune_chord_name[(tune - DRONE_TUNE_CHORDS) >> 3]);
-    else if (tune >= DRONE_TUNE_SAME)
-        view_put(to, "TUNE SAME");
+    view_hz_text(to, hz);
+    while (*to)
+        to++;
+    if (to[-1] == 'K')
+        view_put(to - 1, " KHZ");
     else
-        view_put(view_put_number(view_put(to, "TUNE "), 100u * (DRONE_TUNE_SAME - tune) * (DRONE_TUNE_SAME - tune) / (DRONE_TUNE_SAME * DRONE_TUNE_SAME)), "C");
+        view_put(to, " HZ");
+}
+/* a BOW's own loop's knob (PLAY_FEEDBACK .. PLAY_RESONANCE) on the value line, its name and what it sets: "FEEDBACK 100%" (the feedback cable's law: 64 is as loud as it came,
+ * 127 nearly twice), "COMB 80%" (of its top, peaks of 24 dB), "COMB FREQ 262 HZ" (the engine's comb delay at 44118 frames a second), "CUTOFF 520 HZ" or "CUTOFF OFF" (no cut,
+ * at its top), "RESONANCE 3 DB" (the height of its peak, as the FILT page's: -3 .. 22) */
+static void view_loop_text(char *to, int32_t knob, uint32_t value)
+{
+    value = value > 127u ? 127u : value;
+    if (knob == PLAY_FEEDBACK) {
+        view_percent_text(view_put(to, "FEEDBACK "), value, 64u);
+    } else if (knob == PLAY_COMB) {
+        view_percent_text(view_put(to, "COMB "), value, 127u);
+    } else if (knob == PLAY_COMB_FREQ) {
+        uint32_t delay = (uint32_t)drone_comb_delay[value];
+        view_hz_unit_text(view_put(to, "COMB FREQ "), (44118u * 65536u + delay / 2u) / delay);
+    } else if (knob == PLAY_CUTOFF) {
+        to = view_put(to, "CUTOFF ");
+        if (value == 127u)
+            view_put(to, "OFF");
+        else
+            view_hz_unit_text(to, view_place_hz((int32_t)value * 256));
+    } else {
+        int32_t peak = (int32_t)value * 25 / 127 - 3;
+        to = view_put(to, "RESONANCE ");
+        if (peak < 0)
+            *to++ = '-';
+        view_put(view_put_number(to, (uint32_t)(peak < 0 ? -peak : peak)), " DB");
+    }
 }
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
@@ -2270,16 +2301,16 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_press_text(to, m->knob[PLAY_TONE]);
     } else if (bow && touched == PLAY_STRUCTURE) {
         view_structure_text(to, m->knob[PLAY_STRUCTURE]);
-    } else if (bow && touched == PLAY_TUNE) {
-        view_tune_text(to, m->knob[PLAY_TUNE]);
+    } else if (bow && touched >= PLAY_FEEDBACK && touched <= PLAY_RESONANCE) {
+        view_loop_text(to, touched, m->knob[touched]);
     } else if (bow && touched == PLAY_GRIT) {
         view_point_text(value, m->knob[PLAY_GRIT]);
     } else if (bow && touched == PLAY_RING) {
         view_time_text(value, drone_string_ring_ms[m->knob[PLAY_RING] & 127u]);
     } else if (bow && touched == PLAY_BRIGHT) {
         view_hz_text(value, view_bright_hz[m->knob[PLAY_BRIGHT] & 127u]);
-    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || touched == PLAY_LINK || (bow && (touched == PLAY_SPEED || touched == PLAY_BOUNCE || touched == PLAY_SYMPA))) {
-        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob; a BOW's SPEED, BOUNCE and SYMPA */
+    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || touched == PLAY_LINK || (bow && (touched == PLAY_SPEED || touched == PLAY_BOUNCE))) {
+        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob; a BOW's SPEED and BOUNCE */
     } else if (touched == PLAY_SPEED) {
         view_speed_text(value, m->knob[PLAY_SPEED]);
     } else if (touched == PLAY_OWN) {
@@ -2359,22 +2390,150 @@ static int view_band_new(const view_model_t *m, const view_model_t *shown)     /
     return !view_same(cut[0], cut[2], sizeof cut[0] * 2);
 }
 
+/* ---- a BOW's fifth layer: what its own loop lets through, in the sound's place ----
+ * How loud each frequency comes back through the comb (COMB, COMB FREQ) and the low-pass (CUTOFF, RESONANCE), 20 Hz at the left to 20 kHz at the right (the band graph's
+ * axis), 0 dB at VIEW_LOOP_ZERO and 0.8 pixel a dB. The comb y = x + g y[n - D] is 1 / (1 - 2 g cos(2 pi f D) + g^2) in power: a tooth of 1 / (1 - g) at each multiple of
+ * its frequency; a column shows the least and the most of it over the frequencies it covers, and where a column covers most of a tooth or more, their mean, 1 / (1 - g^2).
+ * The low-pass is the DJ filter's law (view_cut_db4). Dim dashes at 100 Hz, 1 kHz, 10 kHz and at 0 dB; grey dots at the voice's FREQ and its multiples, the partials the loop
+ * takes back. In amber the loop as the knobs set it; in grey under it the loop now, as the LFOs move it (as the engine took them last). Whole numbers, a table for the log */
+#define VIEW_LOOP_ZERO 26               /* 0 dB, in the canvas */
+#define VIEW_LOOP_LOW 58                /* the lowest the curve goes: 40 dB down */
+#define VIEW_LOOP_COLS 222              /* the canvas's columns inside its frame, 1 .. 222 */
+static int32_t view_log2_q12(uint32_t x)        /* log2(x), 1/4096: drone_log_q12's, from any x of 1 or more */
+{
+    int32_t shift = 0;
+    for (; x > 0x7FFFFu; x >>= 1)
+        shift++;
+    return drone_log_q12(x) + shift * 4096;
+}
+static int32_t view_power_db4(uint32_t den_q28)   /* -10 log10 of a power's divisor (in 1/2^28), in 1/4 dB: 12.04 times its log2 */
+{
+    int32_t l = view_log2_q12(den_q28) - 28 * 4096;
+    return -((l * 3083 + (1 << 19)) >> 20);
+}
+/* the comb at `d` of a turn (1/4096) from its nearest tooth, `g` in 1/32768, in 1/4 dB: (1 - g)^2 + 4 g sin^2(pi d) is the divisor (the cosine's form would lose the tooth's
+ * top to the sine's 0.2 %) */
+static int32_t view_comb_db4(int32_t g, int32_t d)
+{
+    int32_t s = view_sin((uint32_t)d >> 1), below = 32768 - g;
+    return view_power_db4((uint32_t)((below * below) >> 2) + 8u * (uint32_t)(((g * s) >> 12) * s));
+}
+static int32_t view_loop_y(int32_t db4)         /* a level in 1/4 dB to its row in the canvas: 5 of them a pixel, to the nearest */
+{
+    int32_t y = VIEW_LOOP_ZERO - (db4 >= 0 ? (db4 + 2) / 5 : -((-db4 + 2) / 5));
+    return y < 2 ? 2 : y > VIEW_LOOP_LOW ? VIEW_LOOP_LOW : y;
+}
+static int32_t view_loop_ratio_q12(int32_t log)   /* 2^(log / 4096) in 1/4096, for a log of -12 .. 8 octaves */
+{
+    return drone_exp_q12(log + 12 * 4096);
+}
+static int32_t view_tooth_d(int32_t r)          /* how far a ratio (1/4096) is from its nearest whole one, 0 .. 2048 */
+{
+    return (r & 4095) < 2048 ? r & 4095 : 4096 - (r & 4095);
+}
+/* the loop's four values the picture is drawn from: COMB, COMB FREQ, CUTOFF and RESONANCE in 1/256 of a step, as the knobs put them, or with `lfos` with what the LFOs add
+ * now, as drone_loop_values */
+static void view_loop_values(const view_model_t *m, int lfos, int32_t *at)
+{
+    static const uint8_t knob[4] = { PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE };
+    static const uint8_t banked[4] = { PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE };
+    uint32_t i;
+    for (i = 0; i < 4u; i++)
+        at[i] = drone_moved_q8(&drone_loop_spec[DRONE_LOOP_COMB + i], m->knob[knob[i]] & 127u,
+                               lfos ? view_moved(m, m->bank_amount[banked[i]], drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_COMB + i], DRONE_BANK_LFOS).now : 0);
+}
+static void view_loop_curve(const int32_t *at, uint8_t ink)
+{
+    int32_t g = drone_comb_gain_of(at[0]), lc = (at[1] * 32885) >> 15;     /* COMB FREQ: log2 of its frequency over 20 Hz, 1/4096 (250^(1/127) a step) */
+    int32_t mean = g ? view_power_db4((uint32_t)((32768 * 32768 - g * g) >> 2)) : 0;     /* many teeth in a column */
+    uint32_t res = (uint32_t)(at[3] + 128) >> 8;        /* the low-pass takes whole steps */
+    int32_t col, before = 0;
+    for (col = 0; col < VIEW_LOOP_COLS; col++) {
+        int32_t place = col * DRONE_BAND_TOP / (VIEW_LOOP_COLS - 1);       /* 1/256 of a step of 1000^(1/127): 2^(1286 / 1024 / 4096) */
+        int32_t l0 = (((2 * col - 1) * DRONE_BAND_TOP / (2 * (VIEW_LOOP_COLS - 1))) * 1286 >> 10) - lc;
+        int32_t l1 = (((2 * col + 1) * DRONE_BAND_TOP / (2 * (VIEW_LOOP_COLS - 1))) * 1286 >> 10) - lc;
+        int32_t cut = at[2] == DRONE_BAND_TOP ? 0 : view_cut_db4(place - at[2], res);
+        int32_t hi = 0, lo = 0, mid = 0, top, bottom;
+        if (g && l1 > 7 * 4096) {
+            hi = lo = mid = mean;
+        } else if (g) {
+            int32_t r0 = view_loop_ratio_q12(l0), r1 = view_loop_ratio_q12(l1), rm = view_loop_ratio_q12(((place * 1286) >> 10) - lc);
+            int32_t d0 = view_tooth_d(r0), d1 = view_tooth_d(r1);
+            if (r1 - r0 > 2867) {               /* 0.7 of a tooth or more */
+                hi = lo = mid = mean;
+            } else {
+                hi = view_comb_db4(g, r1 >> 12 != r0 >> 12 ? 0 : d0 < d1 ? d0 : d1);
+                lo = view_comb_db4(g, (r1 + 2048) >> 12 != (r0 + 2048) >> 12 ? 2048 : d0 > d1 ? d0 : d1);
+                mid = view_comb_db4(g, view_tooth_d(rm));
+            }
+        }
+        top = view_loop_y(hi + cut);
+        bottom = view_loop_y(lo + cut);
+        if (!col)
+            before = view_loop_y(mid + cut);
+        top = before < top ? before : top;
+        bottom = before > bottom ? before : bottom;
+        view_canvas_rect(1 + col, top, 1, bottom - top + 2, ink);
+        before = view_loop_y(mid + cut);
+    }
+}
+static void view_loop_graph(const view_model_t *m)
+{
+    static const uint8_t decade_x[3] = { 52, 126, 200 };
+    int32_t hand[4], now[4], y, i, n;
+    view_loop_values(m, 0, hand);
+    view_loop_values(m, 1, now);
+    view_canvas_start(224, 62, 1, VIEW_INK_DIM);
+    for (i = 0; i < 3; i++)
+        for (y = 2; y < 60; y += 8)
+            view_canvas_rect(decade_x[i], y, 1, 4, VIEW_INK_DIM);
+    for (i = 1; i < VIEW_LOOP_COLS; i += 6)
+        view_canvas_rect(1 + i, VIEW_LOOP_ZERO, 3, 1, VIEW_INK_DIM);
+    for (n = 1; n <= 8; n++) {                  /* FREQ, 1/128 of a semitone from 8.18 Hz: log2 of it over 20 Hz is FREQ / 1536 - 1.29 */
+        int32_t log = (int32_t)m->freq * 8 / 3 - 5286 + view_log2_q12((uint32_t)n), x = 1 + (log * (VIEW_LOOP_COLS - 1) + 20410) / 40820;
+        if (log < 0)
+            continue;
+        if (x > VIEW_LOOP_COLS)
+            break;
+        for (y = 2; y < 60; y += 3)
+            view_canvas_rect(x, y, 1, 1, VIEW_INK_GREY);
+    }
+    if (!view_same(hand, now, sizeof hand))
+        view_loop_curve(now, VIEW_INK_GREY);
+    view_loop_curve(hand, VIEW_INK_AMBER);
+    view_canvas_send(8, 30);
+}
+static int view_loop_new(const view_model_t *m, const view_model_t *shown)     /* the picture is not as it was drawn */
+{
+    int32_t at[4][4];
+    view_loop_values(m, 0, at[0]);
+    view_loop_values(m, 1, at[1]);
+    view_loop_values(shown, 0, at[2]);
+    view_loop_values(shown, 1, at[3]);
+    return m->freq != shown->freq || !view_same(at[0], at[2], sizeof at[0] * 2);
+}
+
 static void view_play(const view_model_t *m, const view_model_t *shown, int all)
 {
-    /* the voice's kind (panel_play_kind): a THROUGH voice in the second layer has OWN, a BOW has RING, BRIGHT and a fourth layer; the dials change with them */
+    /* the voice's kind (panel_play_kind): a THROUGH voice in the second layer has OWN, a BOW has RING, BRIGHT and a fourth and fifth layer; the dials change with them */
     int kind = panel_play_kind(m->layer == 1 ? m->link_kind[m->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW, m->style);
     int was_kind = panel_play_kind(shown->layer == 1 ? shown->link_kind[shown->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW, shown->style);
     int32_t touched = panel_play_knob(m->touched, m->layer, kind);
-    int band = m->layer == 2;                   /* the band's layer: no link there, its value line has the whole width ("POSITION 127") */
+    int band = m->layer == 2;
+    int wide = m->layer >= 2;                   /* the band's layer and a BOW's fourth and fifth: no link there, the value line has the whole width ("POSITION 127") */
+    int loop = m->layer == 4 && kind & PANEL_PLAY_BOW, was_loop = shown->layer == 4 && was_kind & PANEL_PLAY_BOW;     /* the loop's picture in the sound's place */
     int value_new = touched == PANEL_PLAY_FREQ ? m->freq != shown->freq : touched == PANEL_PLAY_GAIN ? view_play_gain(m) != view_play_gain(shown)
                   : touched >= 0 && m->knob[touched] != shown->knob[touched];
     int held = m->lfo_held != 0, held_new = all || held != (shown->lfo_held != 0);
     int amounts_new = held_new || view_bank_lfo(m) != view_bank_lfo(shown) || !view_same(m->bank_amount, shown->bank_amount, sizeof m->bank_amount);
     int graph = band && m->band_graph, was_graph = shown->layer == 2 && shown->band_graph;
     uint32_t n;
-    if (graph && (all || !was_graph || view_band_new(m, shown)))
+    if (loop) {
+        if (all || !was_loop || view_loop_new(m, shown))
+            view_loop_graph(m);
+    } else if (graph && (all || !was_graph || view_band_new(m, shown))) {
         view_band_graph(m);
-    else if (!graph && (all || was_graph || !view_same(m->scope[0], shown->scope[0], sizeof m->scope[0]))) {
+    } else if (!graph && (all || was_graph || was_loop || !view_same(m->scope[0], shown->scope[0], sizeof m->scope[0]))) {
         int32_t i, before = 31 - drone_limited(m->scope[0][0], 28);
         view_canvas_start(224, 62, 1, VIEW_INK_DIM);
         for (i = 8; i < 216; i += 8)
@@ -2386,7 +2545,7 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
         }
         view_canvas_send(8, 30);
     }
-    if (all || m->layer != shown->layer || panel_play_layers(kind) != panel_play_layers(was_kind))      /* a BOW has four layers, the others three */
+    if (all || m->layer != shown->layer || panel_play_layers(kind) != panel_play_layers(was_kind))      /* a BOW has five layers, the others three */
         view_layers(panel_play_layers(kind), m->layer);
     for (n = 0; n < 4u; n++) {
         int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, kind), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, kind);
@@ -2410,11 +2569,11 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
             view_amount_line_text(text, m);
         else
             view_play_value_text(text, m, touched);
-        view_text(8, VIEW_DIAL_VALUE_Y, band ? 224 : VIEW_DIAL_VALUE_W, 2, text, VIEW_WHITE, 0);
-        if (!band && shown->layer == 2)         /* from the band's layer: its wide line had more at the right */
+        view_text(8, VIEW_DIAL_VALUE_Y, wide ? 224 : VIEW_DIAL_VALUE_W, 2, text, VIEW_WHITE, 0);
+        if (!wide && shown->layer >= 2)         /* from a wide line's layer: it had more at the right */
             FONT_RECT(8 + VIEW_DIAL_VALUE_W, VIEW_DIAL_VALUE_Y, 224 - VIEW_DIAL_VALUE_W, 14, VIEW_BLACK);
     }
-    if (!band && (all || m->layer != shown->layer || m->selected != shown->selected || !view_same(m->link_kind, shown->link_kind, sizeof m->link_kind)))
+    if (!wide && (all || m->layer != shown->layer || m->selected != shown->selected || !view_same(m->link_kind, shown->link_kind, sizeof m->link_kind)))
         view_text(136, VIEW_DIAL_VALUE_Y, 96, 2, panel_link_name[m->link_kind[m->selected % DRONE_VOICES] < DRONE_NLINK
                                                                  ? m->link_kind[m->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW], VIEW_GREY, 1);
     if (held) {                                 /* the row of the twelve LFOs in the links' place */

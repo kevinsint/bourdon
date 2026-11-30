@@ -18,7 +18,7 @@
  *   - OCT- was the shift key until V0.35 (SELECT chose a block, PRESETS moved it, the encoders had their second
  *     values). It is the snap key now: held, a knob's click takes its value to the next of its places (its bottom,
  *     middle, value at power-on, top). The second sets are layers, on the leftmost white keys: the play page's three
- *     (white keys 1 to 3; a BOW voice has a fourth, key 4), the bank's page's four (white keys 1 to 4). No key opens a patch's page, so its second set has none
+ *     (white keys 1 to 3; a BOW voice has a fourth and a fifth, keys 4 and 5), the bank's page's four (white keys 1 to 4). No key opens a patch's page, so its second set has none
  *   - OCT+ moves the pitch of the oscillator under the cursor an octave up; with OCT- held, an octave down
  *   - the LFO key, pressed and let go, opens the bank's page (V0.32): the twelve LFOs for the whole instrument and
  *     the clock's tempo, white keys 1 to 4 the layer, the set of an LFO's values the right encoders hold; again, it
@@ -36,7 +36,7 @@
  *   - an FX block is a small reverb of the voice's own in the chain: its mix, decay and tone on the first three right
  *     encoders. The first FX block of a patch has it; a second one lets the sound through. The reverb at the end
  *     of the chain is the shared one, whatever the patches have
- *   - the SEL key, pressed, opens the SEL page and again goes back: the clock's tempo, the global key's ROOT, SCALE and MODE (the scale that a BOW's TUNE chords are in), the
+ *   - the SEL key, pressed, opens the SEL page and again goes back: the clock's tempo, the global key's ROOT, SCALE and MODE (the key the FREQ's note names are white in), the
  *     version and how much of its time the processor spends on the sound
  * The screen (view.h) shows the selected voice as its chain, each block a picture, and below it what the open page
  * is for. The load is also a thin line at the bottom, red above 80 %.
@@ -114,7 +114,7 @@ void fm1_alnk0_irq(void)
     fm1_audio_ack_aux(pending);
     if (pending & FM1_AUDIO_HALF) {
         uint32_t started = fm1_ticks(), took;
-        static drone_controls_t controls_now;   /* not on the interrupt's stack: 3.5 KB. This interrupt does not come inside itself */
+        static drone_controls_t controls_now;   /* not on the interrupt's stack: 4.3 KB. This interrupt does not come inside itself */
         controls_now = drone_controls;
         drone_render(&drone_engine, &controls_now, audio_buffer + fm1_audio_free_half() * AUDIO_HALF_WORDS,
                      DRONE_BLOCK_FRAMES);
@@ -338,7 +338,8 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
  * style a click. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
  * KNOB3 its GAIN (its level, the mixer's), KNOB4 a THROUGH voice's OWN (a BOW's BOUNCE), and ALGORITHM the kind of its link; KNOB2
  * holds a BOW's RING and nothing on another style. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
- * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its SYMPA and KNOB3 its TUNE (what its two sympathetic strings are tuned to). OCT- held (`snap`): a knob snaps. SELECT holds nothing here, nor ALGORITHM where it has no value: their clicks are dropped */
+ * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (its own loop's level); and a fifth,
+ * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. OCT- held (`snap`): a knob snaps. SELECT holds nothing here, nor ALGORITHM where it has no value: their clicks are dropped */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
     play_voice_t *play = &play_voice[v];
@@ -381,7 +382,7 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; in the second layer the FREQ, the
- * GAIN and a THROUGH voice's OWN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE, its SYMPA and its TUNE), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
+ * GAIN and a THROUGH voice's OWN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
  * 100. An encoder with no amount (ALGORITHM in the second layer): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)
@@ -659,7 +660,7 @@ static void controls_show(uint32_t now_ms)
     uint32_t i, v, buttons = fm1_in.buttons, released, pressed = fm1_input_edges(&released);
     uint32_t notes_pressed = fm1_input_note_edges();
     int32_t key_set = panel_layer_of_keys(notes_pressed, PANEL_BANK_NSET);      /* one of white keys 1 to 4 pressed: a layer of the bank's page */
-    int32_t key_layer;                                          /* or of the play page: white keys 1 to 3, and 4 on a BOW voice */
+    int32_t key_layer;                                          /* or of the play page: white keys 1 to 3, and 4 and 5 on a BOW voice */
     int play_kind;                                              /* the selected voice's kind (panel_play_kind): what layers it has */
     uint32_t keys_on = 0;
     uint32_t snap = buttons >> FM1_BTN_OCT_DOWN & 1u, lfo_down = buttons >> BTN_LFO & 1u;      /* OCT- held: a knob snaps to its places */
@@ -719,7 +720,7 @@ static void controls_show(uint32_t now_ms)
     key_layer = panel_layer_of_keys(notes_pressed, panel_play_layers(play_kind));
     if (panel.page == PANEL_PLAY && key_layer >= 0)
         panel.play_layer = (uint8_t)key_layer;
-    panel.play_layer = (uint8_t)panel_play_layer_in(panel.play_layer, play_kind);     /* a voice that is no BOW (its style changed, or another voice is selected) has no fourth */
+    panel.play_layer = (uint8_t)panel_play_layer_in(panel.play_layer, play_kind);     /* a voice that is no BOW (its style changed, or another voice is selected) has no fourth nor fifth */
     if (panel.page == PANEL_PLAY && lfo_down)
         amount_controls(selected_voice, panel.play_layer, (int)snap);
     else if (panel.page == PANEL_PLAY)

@@ -684,6 +684,111 @@ static void string_struck(uint32_t pitch, uint32_t structure)
     string_landings(&bow, SECOND / 2, 3 * SECOND - SECOND / 2, 0);
 }
 
+/* ---- a BOW's own feedback loop (FEEDBACK, COMB, COMB FREQ, CUTOFF, RESONANCE): the golden samples of the Bow Craft page's engine (makeBowCore, the knobs' path), which
+ * drone_string must give to the bit. Each case is run from rest in calls of 256 frames, 345 calls (2 s; one case fewer: LOOP_TO_RETURN), nothing coming in; a stage's values hold from its call on.
+ * `string`: PRESS, SPEED, POINT, BOUNCE, RING, BRIGHT, STRUCTURE (TUNE 64, SYMPA 0); `loop`: FEEDBACK, COMB, COMB FREQ, CUTOFF, RESONANCE, whole steps; `step`: the page's
+ * stepOf(hz). `hash`: FNV-1a over the four bytes of each sample; `samples`: 16 from call 86. Made by local/bow_loop_golden.js (git-ignored) from bow-craft's index.html:
+ *   node local/bow_loop_golden.js /Users/kevinfilteau/KevinSint/bow-craft/index.html
+ * which also prints the page's delay for each COMB FREQ step (drone_comb_delay) ---- */
+#define LOOP_CALLS 345u
+#define LOOP_TO_RETURN 170u    /* the case that turns the loop off and on: the page's samples up to the call the loop comes back on in. There the firmware starts the
+                                 * loop from a clear ring, comb line and low-pass (no click of stale frames: tests below); the page plays what its ring held */
+#define LOOP_SHOWN_CALL 86u
+#define LOOP_SHOWN 16u
+typedef struct {
+    const char *name;
+    uint32_t stages;
+    struct { uint32_t call, step; uint8_t string[DRONE_STRING_TUNE]; uint8_t loop[DRONE_LOOP_NCTL]; } stage[6];
+    int32_t peak;
+    uint32_t hash;
+    int32_t samples[LOOP_SHOWN];
+    uint32_t calls;                     /* the calls run: LOOP_CALLS, or fewer where the firmware leaves the page on purpose */
+} loop_golden_t;
+static const loop_golden_t loop_golden[] = {
+{ "FEEDBACK 64 alone", 1, { { 0, 9005115, { 64, 64, 64, 51, 78, 79, 64 }, { 64, 0, 0, 127, 0 } } },
+  16507, 0x6ab9f738, { -5700, -5927, -6199, -6488, -6754, -6953, -7121, -7284, -7339, -7227, -7267, -7897, -8887, -9711, -10245, -10442 }, LOOP_CALLS },
+{ "FEEDBACK 40, COMB 64 at step 64, CUTOFF 80, RESONANCE 64", 1, { { 0, 9005115, { 64, 64, 64, 51, 78, 79, 64 }, { 40, 64, 64, 80, 64 } } },
+  16858, 0x6b509c27, { -8076, -7952, -7821, -7687, -7561, -7450, -7358, -7290, -7246, -7234, -7261, -7330, -7444, -7599, -7793, -8021 }, LOOP_CALLS },
+{ "FEEDBACK 96, COMB and COMB FREQ at the top, CUTOFF 40, RESONANCE 127", 1, { { 0, 9005115, { 64, 64, 64, 51, 78, 79, 64 }, { 96, 127, 127, 40, 127 } } },
+  15601, 0xb72d925f, { 4367, 4065, 3696, 3302, 2951, 2703, 2589, 2609, 2743, 2947, 3171, 3332, 3338, 3138, 2730, 2135 }, LOOP_CALLS },
+{ "FEEDBACK 127, COMB 64 at 20 Hz (the longest line), low pitch, slow bow", 1, { { 0, 5354393, { 100, 30, 64, 51, 78, 79, 64 }, { 127, 64, 0, 127, 0 } } },
+  26933, 0x663c50d1, { 16038, 18402, 18707, 18227, 17495, 16696, 16128, 16189, 17587, 20770, 22494, 19362, 12223, 4440, -2665, -7435 }, LOOP_CALLS },
+{ "FEEDBACK 127, COMB 127, light press, fast bow near the bridge", 1, { { 0, 21417570, { 40, 127, 110, 51, 78, 79, 64 }, { 127, 127, 64, 80, 127 } } },
+  11626, 0x39f50c25, { 2530, 3178, 3434, 3272, 3054, 2929, 2781, 2377, 1723, 1021, 412, -97, -866, -2328, -3814, -4841 }, LOOP_CALLS },
+{ "FEEDBACK 64, COMB 127 at step 38, a slow bow on a high note", 1, { { 0, 42835140, { 64, 10, 64, 51, 78, 79, 64 }, { 64, 127, 38, 127, 64 } } },
+  15197, 0x5757d3b6, { -4387, -5377, -5724, -4721, -2943, -1527, -1145, -1833, -3031, -3688, -3167, -1657, -1114, -3178, -6032, -7486 }, LOOP_CALLS },
+{ "FEEDBACK 96 through CUTOFF 40, lowest note, brightest", 1, { { 0, 2920578, { 127, 100, 0, 51, 127, 127, 64 }, { 96, 0, 0, 40, 0 } } },
+  17624, 0x238eee13, { 2245, 2226, 2205, 2186, 2171, 2160, 2149, 2138, 2125, 2110, 2094, 2082, 2068, 2052, 2030, 2005 }, LOOP_CALLS },
+{ "everything at its top, highest note, darkest bridge", 1, { { 0, 77882074, { 64, 64, 64, 51, 127, 0, 64 }, { 127, 127, 127, 127, 127 } } },
+  4756, 0xcda87006, { 1, -1, -1, 1, -2, 0, -1, 0, -1, -1, -1, 2, 0, 0, 0, -1 }, LOOP_CALLS },
+{ "FEEDBACK 40 with STRUCTURE 96", 1, { { 0, 14294513, { 64, 64, 64, 51, 78, 79, 96 }, { 40, 64, 100, 80, 0 } } },
+  12094, 0xabd7b0c4, { -1625, -1747, -1705, -1492, -1169, -872, -793, -903, -945, -909, -787, -556, -230, 165, 591, 976 }, LOOP_CALLS },
+{ "changes between calls: the loop off and on, COMB off and on, COMB FREQ and CUTOFF steps", 6, { { 0, 10708785, { 64, 64, 64, 51, 78, 79, 64 }, { 64, 64, 50, 127, 0 } },
+    { 60, 10708785, { 64, 64, 64, 51, 78, 79, 64 }, { 64, 64, 90, 40, 0 } },
+    { 120, 16063178, { 64, 64, 64, 51, 78, 79, 64 }, { 0, 64, 90, 40, 0 } },
+    { 170, 16063178, { 64, 64, 64, 51, 78, 79, 64 }, { 96, 0, 90, 40, 64 } },
+    { 230, 16063178, { 64, 64, 64, 51, 78, 79, 64 }, { 96, 100, 20, 40, 127 } },
+    { 290, 16063178, { 64, 64, 64, 51, 78, 79, 64 }, { 96, 100, 20, 127, 127 } } },
+  18367, 0x8f00a4f6, { 9451, 9693, 9900, 10072, 10218, 10344, 10456, 10560, 10658, 10746, 10824, 10891, 10948, 10995, 11034, 11061 }, LOOP_TO_RETURN },
+{ "the bow stops and the loop keeps the string going", 2, { { 0, 9005115, { 64, 64, 64, 51, 78, 79, 64 }, { 127, 0, 0, 80, 64 } },
+    { 100, 9005115, { 64, 0, 64, 51, 78, 79, 64 }, { 127, 0, 0, 80, 64 } } },
+  22677, 0xe7e86f55, { 8367, 7511, 6427, 5247, 4057, 2533, -1335, -6066, -7572, -9396, -10699, -10203, -9888, -10629, -11401, -11836 }, LOOP_CALLS },
+{ "a bow in the air with FEEDBACK 127, after it bowed", 2, { { 0, 9005115, { 64, 64, 64, 51, 78, 79, 64 }, { 127, 64, 64, 80, 64 } },
+    { 100, 9005115, { 10, 64, 64, 51, 78, 79, 64 }, { 127, 64, 64, 80, 64 } } },
+  13628, 0x17064b57, { 4062, 936, 325, -330, -1459, -2440, -3383, -4647, -6409, -8687, -9422, -7634, -6020, -4151, -1807, -124 }, LOOP_CALLS },
+};
+static drone_string_t loop_string;     /* a string of its own, called as drone_chain calls it, with nothing coming in */
+/* one call of `loop_string`: the string's seven values and the loop's five, whole steps; the wave in `wave` */
+static void loop_call(uint32_t step, const uint8_t *string, const uint8_t *loop, int32_t *wave, uint32_t frames)
+{
+    static const drone_key_t key = { 0, DRONE_SCALE_MAJOR, 1 };
+    int32_t value_q8[DRONE_STRING_NCTL], loop_q8[DRONE_LOOP_NCTL];
+    uint32_t k, i;
+    for (k = 0; k < DRONE_STRING_NCTL; k++)
+        value_q8[k] = k < DRONE_STRING_TUNE ? string[k] * 256 : k == DRONE_STRING_TUNE ? 64 * 256 : 0;
+    for (k = 0; k < DRONE_LOOP_NCTL; k++)
+        loop_q8[k] = loop[k] * 256;
+    for (i = 0; i < frames; i++)
+        wave[i] = 0;
+    drone_string(&loop_string, step, 0, &key, wave, frames, 0, 0, value_q8, loop_q8);
+}
+static void loop_rest(void)
+{
+    memset(&loop_string, 0, sizeof loop_string);
+    drone_string_rest(&loop_string, 0);
+}
+/* a golden case from rest: its hash, its peak and the samples shown */
+static uint32_t loop_case(const loop_golden_t *g, int32_t *peak, int32_t *shown)
+{
+    int32_t wave[DRONE_BLOCK_FRAMES];
+    uint32_t call, at = 0, i, b, hash = 2166136261u;
+    loop_rest();
+    *peak = 0;
+    for (call = 0; call < g->calls; call++) {
+        while (at + 1u < g->stages && g->stage[at + 1u].call <= call)
+            at++;
+        loop_call(g->stage[at].step, g->stage[at].string, g->stage[at].loop, wave, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+            *peak = abs(wave[i]) > *peak ? abs(wave[i]) : *peak;
+            for (b = 0; b < 32u; b += 8u)
+                hash = (hash ^ ((uint32_t)wave[i] >> b & 255u)) * 16777619u;
+            if (call == LOOP_SHOWN_CALL && i < LOOP_SHOWN)
+                shown[i] = wave[i];
+        }
+    }
+    return hash;
+}
+static drone_loop_t comb_alone;
+static int32_t comb_wave[1024];
+static int comb_line_clear(void)
+{
+    uint32_t n;
+    for (n = 0; n < DRONE_COMB_LINE; n++)
+        if (comb_alone.comb[n])
+            return 0;
+    return 1;
+}
+
 int main(void)
 {
     drone_controls_t c;
@@ -3035,8 +3140,8 @@ int main(void)
         }
         check("bank values, amounts and a tempo out of their range: every output in its range, every value taken in its range", ok);
         printf("drone_test: the controls are %u bytes, the bank %u\n", (unsigned)sizeof(drone_controls_t), (unsigned)sizeof(drone_bank_t));
-        check("the controls, copied each call into a place of the interrupt's own (not on its stack), stay below 4200 bytes",
-              sizeof(drone_controls_t) < 4200u);
+        check("the controls, copied each call into a place of the interrupt's own (not on its stack), stay below 4400 bytes",
+              sizeof(drone_controls_t) < 4400u);
         {   /* the cables onto the MORE layer's values: PHASE, SLEW, PAD and RAND, each kept in its knob's range */
             uint8_t knob[DRONE_BANK_NPARAM], value[DRONE_BANK_NPARAM];
             int8_t amount[DRONE_BANK_NCABLED][DRONE_BANK_LFOS];
@@ -4077,6 +4182,31 @@ int main(void)
                 check("and a room less than the knob's: the value stops at the room's end", value_q8[k] == (end ? (knob + up) * 256 : (knob - down) * 256));
             }
         }
+        /* the same for the string's own loop's five (FEEDBACK, COMB, COMB FREQ, CUTOFF, RESONANCE): their own cables, over the knob's whole range and no further */
+        check("the bank reaches the loop's five values over their whole range, each way, in their own place before the routes",
+              drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK] == 127 && drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_COMB] == 127
+              && drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_COMB_FREQ] == 127 && drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_CUTOFF] == 127
+              && drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_RESONANCE] == 127 && DRONE_BANKED_LOOP == DRONE_BANKED_STRING + DRONE_STRING_NCTL
+              && DRONE_BANKED_ROUTE == DRONE_BANKED_LOOP + DRONE_LOOP_NCTL);
+        for (k = 0; k < DRONE_LOOP_NCTL; k++) {
+            int32_t knob = 40, top = (int32_t)drone_loop_spec[k].top, down = 10, up = 20, loop_q8[DRONE_LOOP_NCTL], others_ok = 1;
+            uint32_t j;
+            for (end = 0; end < 2u; end++) {
+                memset(&bow, 0, sizeof bow);
+                bow.voice[0].loop[k] = (uint8_t)knob;
+                bow.voice[0].bank_amount[DRONE_BANKED_LOOP + k][3] = 100;
+                bank_now[3] = end ? 32767 : -32767;
+                drone_loop_values(&bow.voice[0], bank_now, loop_q8);
+                for (j = 0; j < DRONE_LOOP_NCTL; j++)
+                    others_ok &= j == k || loop_q8[j] == 0;
+                check("the loop: a bank LFO's amount of 100 at its top goes to the top of the knob, at its bottom to the bottom; the four others stay",
+                      loop_q8[k] == (end ? top * 256 : 0) && others_ok);
+                bow.voice[0].bank_low[DRONE_BANKED_LOOP + k] = (int16_t)-down;
+                bow.voice[0].bank_high[DRONE_BANKED_LOOP + k] = (int16_t)up;
+                drone_loop_values(&bow.voice[0], bank_now, loop_q8);
+                check("the loop: a room less than the knob's: the value stops at the room's end", loop_q8[k] == (end ? (knob + up) * 256 : (knob - down) * 256));
+            }
+        }
 
         /* no click when a bank LFO moves a control fast (it steps PRESS, RING and BRIGHT once a call, and glides POINT and SPEED): no frame jumps more
          * than the steady wave's largest step at the control's ends, and half of it */
@@ -4203,7 +4333,7 @@ int main(void)
              * goes from 64 to 127 in one call of 64 frames (under L, so that only the constant is read), and the bridge line, where the nut's reflection goes, holds it a frame at a time: no step larger than 150 */
             static drone_string_t still;
             static const drone_key_t no_key = { 0, DRONE_SCALE_MAJOR, 1 };
-            int32_t value_q8[DRONE_STRING_NCTL], at, biggest = 0, first, last;
+            int32_t value_q8[DRONE_STRING_NCTL], loop_q8[DRONE_LOOP_NCTL] = { 0 }, at, biggest = 0, first, last;
             uint32_t j;
             for (j = 0; j < DRONE_STRING_NCTL; j++)
                 value_q8[j] = drone_string_spec[j].start * 256;
@@ -4211,11 +4341,11 @@ int main(void)
             value_q8[DRONE_STRING_SPEED] = 0;
             drone_string_rest(&still, 0);
             memset(out, 0, sizeof out);
-            drone_string(&still, drone_pitch_step(42, 64), 42 * 256, &no_key, out, 64, 0, 0, value_q8);
+            drone_string(&still, drone_pitch_step(42, 64), 42 * 256, &no_key, out, 64, 0, 0, value_q8, loop_q8);
             for (j = 0; j < DRONE_STRING_ALLPASS; j++)
                 still.allpass[j] = 8000;
             value_q8[DRONE_STRING_STRUCTURE] = 127 * 256;
-            drone_string(&still, drone_pitch_step(42, 64), 42 * 256, &no_key, out, 64, 0, 0, value_q8);
+            drone_string(&still, drone_pitch_step(42, 64), 42 * 256, &no_key, out, 64, 0, 0, value_q8, loop_q8);
             for (j = 0; j < 63u; j++) {
                 at = still.bridge[(still.bridge_at + DRONE_STRING_BRIDGE - 64u + j) % DRONE_STRING_BRIDGE] - still.bridge[(still.bridge_at + DRONE_STRING_BRIDGE - 63u + j) % DRONE_STRING_BRIDGE];
                 biggest = abs(at) > biggest ? abs(at) : biggest;
@@ -4874,6 +5004,205 @@ int main(void)
                   && string_at_rails(0, 3 * SECOND) == 0);
             check(k ? "fast, BOUNCE 127: more steps up than a few, and more contacts than steps (it bounces)" : "slow, BOUNCE 0: the bow lands once for each step up (within one), and there are some",
                   k ? steps >= 8u && landings >= steps + steps / 2u : steps >= 3u && landings + 1u >= steps && landings <= steps + 1u);
+        }
+    }
+
+    {   /* ---- a BOW's own feedback loop ---- */
+        static const uint8_t lit[DRONE_LOOP_NCTL] = { 127, 127, 64, 80, 127 }, off_but[DRONE_LOOP_NCTL] = { 0, 127, 13, 40, 127 };
+        static const uint8_t bowing[DRONE_STRING_TUNE] = { 64, 64, 64, 51, 78, 79, 64 };
+        uint32_t k, n, i, ok, same;
+        int32_t peak_got, shown[LOOP_SHOWN], top;
+
+        check("the loop's five values: FEEDBACK starts at 0 (off), COMB 0, CUTOFF 127 (no cut), RESONANCE 0; each goes to 127",
+              drone_loop_spec[DRONE_LOOP_FEEDBACK].start == 0 && drone_loop_spec[DRONE_LOOP_COMB].start == 0 && drone_loop_spec[DRONE_LOOP_CUTOFF].start == 127
+              && drone_loop_spec[DRONE_LOOP_RESONANCE].start == 0 && drone_loop_spec[DRONE_LOOP_FEEDBACK].top == 127 && drone_loop_spec[DRONE_LOOP_COMB].top == 127
+              && drone_loop_spec[DRONE_LOOP_COMB_FREQ].top == 127 && drone_loop_spec[DRONE_LOOP_CUTOFF].top == 127 && drone_loop_spec[DRONE_LOOP_RESONANCE].top == 127);
+
+        /* the page's samples, to the bit */
+        for (k = 0; k < sizeof loop_golden / sizeof loop_golden[0]; k++) {
+            uint32_t hash = loop_case(&loop_golden[k], &peak_got, shown);
+            for (n = 0, same = 1; n < LOOP_SHOWN; n++)
+                same &= shown[n] == loop_golden[k].samples[n];
+            if (hash != loop_golden[k].hash || peak_got != loop_golden[k].peak || !same)
+                printf("FAIL: the loop, %s: hash 0x%08x peak %d (the page's 0x%08x, %d), samples %s\n", loop_golden[k].name, hash, peak_got,
+                       loop_golden[k].hash, loop_golden[k].peak, same ? "the same" : "not the same");
+            check("the loop gives the Bow Craft page's samples, to the bit", hash == loop_golden[k].hash && peak_got == loop_golden[k].peak && same
+                  && loop_golden[k].peak > 4000);
+        }
+
+        /* COMB FREQ's delay: at a whole step the page's, between two steps on the line from one to the next */
+        check("COMB FREQ: 20 Hz at step 0 is the page's delay (2205.9 frames), 5 kHz at 127, and between two steps between them",
+              drone_comb_delay_at(0) == 144564706 && drone_comb_delay_at(127 * 256) == 578259 && drone_comb_delay_at(64 * 256) == 8946467
+              && drone_comb_delay_at(64 * 256 + 128) < 8946467 && drone_comb_delay_at(64 * 256 + 128) > 8565844
+              && (uint32_t)(drone_comb_delay_at(0) >> 16) + 2u <= DRONE_COMB_LINE);
+        check("COMB: 0 is no ring, 127 the top (0.94), 64 about half", drone_comb_gain_of(0) == 0 && drone_comb_gain_of(127 * 256) == DRONE_COMB_GAIN_TOP
+              && drone_comb_gain_of(64 * 256) == 15522);
+
+        /* the comb's product: g times what the line gives, over 32768, to the floor, in two 32-bit products: the same as the 64-bit one */
+        {
+            static const int32_t edge[] = { 0, 1, -1, 32767, 32768, -32768, -32769, 262143, 262144, -262143, -262144, 98304, -98305 };
+            static const int32_t gains[] = { 0, 1, 16384, 30801, DRONE_COMB_GAIN_TOP, 12345 };
+            uint32_t a, b2, r = 12345u;
+            for (a = 0, ok = 1; a < sizeof edge / sizeof edge[0]; a++)
+                for (b2 = 0; b2 < sizeof gains / sizeof gains[0]; b2++)
+                    ok &= drone_comb_times(gains[b2], edge[a]) == (int32_t)(((int64_t)gains[b2] * edge[a]) >> 15);
+            for (n = 0; n < 200000u; n++) {
+                int32_t g, h;
+                r = r * 1664525u + 1013904223u;
+                g = (int32_t)(r >> 17) % (DRONE_COMB_GAIN_TOP + 1);
+                r = r * 1664525u + 1013904223u;
+                h = (int32_t)(r >> 13) - 262144;
+                ok &= drone_comb_times(g, h) == (int32_t)(((int64_t)g * h) >> 15);
+            }
+            check("the comb's product is the 64-bit one's floor, at the edges and at 200000 random places", ok);
+        }
+
+        /* the comb alone: an impulse comes back D frames apart, g of it each time (to the floor); a delay between two frames is read on the line between them */
+        memset(&comb_alone, 0, sizeof comb_alone);
+        drone_comb_glide(&comb_alone, 100 << 16, 16384, 0);
+        memset(comb_wave, 0, sizeof comb_wave);
+        comb_wave[0] = 1000;
+        drone_comb_run(&comb_alone, comb_wave, 1024);
+        for (i = 0, ok = 1; i < 1024u; i++) {
+            int32_t want = i % 100u ? 0 : i / 100u < 10u ? 1000 >> (i / 100u) : 0;
+            ok &= comb_wave[i] == want;
+        }
+        check("the comb: an impulse comes back every D frames, halved at g 0.5, and nothing between", ok);
+        memset(&comb_alone, 0, sizeof comb_alone);
+        drone_comb_glide(&comb_alone, (100 << 16) + 32768, 16384, 0);
+        memset(comb_wave, 0, sizeof comb_wave);
+        comb_wave[0] = 1000;
+        drone_comb_run(&comb_alone, comb_wave, 300);
+        check("the comb: a delay of 100.5 frames gives the impulse half to frame 100 and half to 101", comb_wave[99] == 0 && comb_wave[100] == 250
+              && comb_wave[101] == 250 && comb_wave[102] == 0);
+        /* it stops at 2^18 each way, so nothing grows past it */
+        memset(&comb_alone, 0, sizeof comb_alone);
+        drone_comb_glide(&comb_alone, 10 << 16, DRONE_COMB_GAIN_TOP, 0);
+        for (n = 0, top = 0, ok = 1; n < 2u; n++) {
+            for (i = 0; i < 1024u; i++)
+                comb_wave[i] = n ? -100000 : 100000;
+            drone_comb_run(&comb_alone, comb_wave, 1024);
+            for (i = 0; i < 1024u; i++)
+                top = abs(comb_wave[i]) > top ? abs(comb_wave[i]) : top;
+            ok &= comb_wave[1023] == (n ? -DRONE_DJ_TOP : DRONE_DJ_TOP);
+        }
+        check("the comb stops at 2^18 each way and holds there", ok && top == DRONE_DJ_TOP);
+        /* the glide: D and g go to their new values over the frames given, in a straight line, and land on them */
+        memset(&comb_alone, 0, sizeof comb_alone);
+        drone_comb_glide(&comb_alone, 100 << 16, 16384, 0);
+        drone_comb_glide(&comb_alone, 200 << 16, 8192, 256);
+        memset(comb_wave, 0, sizeof comb_wave);
+        drone_comb_run(&comb_alone, comb_wave, 128);
+        ok = comb_alone.comb_delay == (150 << 16) && comb_alone.comb_gain == 12288;
+        drone_comb_run(&comb_alone, comb_wave, 128);
+        check("the comb's glide: half way at half the frames, on its new D and g at the end", ok && comb_alone.comb_delay == 200 << 16 && comb_alone.comb_gain == 8192);
+        /* down to 0 it does no work; when it comes back its line is clear, so nothing of before sounds */
+        drone_comb_glide(&comb_alone, 200 << 16, 0, 256);
+        for (i = 0; i < 256u; i++)
+            comb_wave[i] = 5000;
+        drone_comb_run(&comb_alone, comb_wave, 256);
+        ok = comb_alone.comb_gain == 0 && !comb_line_clear();
+        drone_comb_glide(&comb_alone, 50 << 16, 16384, 256);
+        ok &= comb_line_clear() && comb_alone.comb_delay == 50 << 16;
+        for (i = 0; i < 256u; i++)
+            comb_wave[i] = i ? 0 : 1000;
+        drone_comb_run(&comb_alone, comb_wave, 256);
+        check("the comb at 0 holds; back from 0 its line is clear and its D is the new one at once", ok && comb_wave[50] > 0 && comb_wave[49] == 0 && comb_wave[1] == 0);
+
+        /* FEEDBACK 0: the voice is as it was, sample for sample, whatever the four others hold, and the loop does no work (its ring is never written) */
+        {
+            drone_controls_t bow = bowed(42);
+            uint32_t plain_hash, other_hash;
+            drone_init(&engine);
+            plain_hash = heard(&bow, 200, DRONE_BLOCK_FRAMES, 2166136261u);
+            for (k = 0; k < DRONE_LOOP_NCTL; k++)
+                bow.voice[0].loop[k] = off_but[k];
+            drone_init(&engine);
+            other_hash = heard(&bow, 200, DRONE_BLOCK_FRAMES, 2166136261u);
+            for (n = 0, ok = 1; n < DRONE_FB_RING; n++)
+                ok &= engine.voice[0].string.loop.ring[n] == 0;
+            check("FEEDBACK 0: the same sound to the bit, whatever COMB, COMB FREQ, CUTOFF and RESONANCE hold; the loop's ring is not written, the comb is off",
+                  plain_hash == other_hash && ok && engine.voice[0].string.loop.comb_gain == 0 && engine.voice[0].string.loop.comb_gain_to == 0);
+            bow.voice[0].loop[DRONE_LOOP_FEEDBACK] = 127;
+            drone_init(&engine);
+            check("FEEDBACK 127 through the voice's controls: the sound is another one", heard(&bow, 200, DRONE_BLOCK_FRAMES, 2166136261u) != plain_hash);
+        }
+
+        /* bounded: the loop at its tops (FEEDBACK, COMB, RESONANCE 127, a fast bow pressed hard) while COMB FREQ and CUTOFF sweep: the comb's line and the low-pass's states stay
+         * inside their limits (the sound itself is bent to a full sample, so it cannot show a loop that runs away) */
+        {
+            uint8_t sweep[DRONE_LOOP_NCTL] = { 127, 127, 0, 0, 127 }, hard[DRONE_STRING_TUNE] = { 127, 127, 64, 51, 127, 127, 64 };
+            int32_t wave[DRONE_BLOCK_FRAMES], comb_top = 0, state_top = 0, sound_top = 0;
+            loop_rest();
+            for (n = 0; n < 256u; n++) {
+                sweep[DRONE_LOOP_COMB_FREQ] = (uint8_t)(n < 128u ? n : 255u - n);
+                sweep[DRONE_LOOP_CUTOFF] = (uint8_t)(n < 128u ? 127u - n / 2u : n / 2u);
+                loop_call(drone_pitch_step(n & 1u ? 30 : 54, 64), hard, sweep, wave, DRONE_BLOCK_FRAMES);
+                for (i = 0; i < DRONE_COMB_LINE; i++)
+                    comb_top = abs(loop_string.loop.comb[i]) > comb_top ? abs(loop_string.loop.comb[i]) : comb_top;
+                for (i = 0; i < 4u; i++)
+                    state_top = abs(loop_string.loop.cut[i]) > state_top ? abs(loop_string.loop.cut[i]) : state_top;
+                for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
+                    sound_top = abs(wave[i]) > sound_top ? abs(wave[i]) : sound_top;
+            }
+            printf("the loop at its tops, swept: the comb's line at %d (of %d), the low-pass's states at %d, the sound at %d\n", comb_top, DRONE_DJ_TOP, state_top, sound_top);
+            check("the loop at its tops, swept: the comb's line stays within 2^18, the low-pass's states under 2^30, and it sounds",
+                  comb_top <= DRONE_DJ_TOP && state_top < 1 << 30 && sound_top > 4000 && sound_top <= 32767);
+        }
+
+        /* a bow in the air adds nothing through the loop: from rest it is silence; after it bowed and lifted, the string rings out the same with FEEDBACK 127 as with none */
+        {
+            uint8_t air[DRONE_STRING_TUNE] = { 10, 64, 64, 51, 78, 79, 64 }, none[DRONE_LOOP_NCTL] = { 0 };
+            static int32_t rang[60u * DRONE_BLOCK_FRAMES];
+            int32_t wave[DRONE_BLOCK_FRAMES];
+            uint32_t pass, call, step = drone_pitch_step(42, 64);
+            loop_rest();
+            for (call = 0, top = 0; call < 100u; call++) {
+                loop_call(step, air, lit, wave, DRONE_BLOCK_FRAMES);
+                for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
+                    top = abs(wave[i]) > top ? abs(wave[i]) : top;
+            }
+            check("a bow in the air from rest, FEEDBACK 127: silence", top == 0);
+            for (pass = 0, same = 1; pass < 2u; pass++) {
+                loop_rest();
+                for (call = 0; call < 200u; call++)         /* bowed, then lifted at call 100; the loop comes on at 140, when the bow is in the air */
+                    loop_call(step, call < 100u ? bowing : air, pass && call >= 140u ? lit : none, wave, DRONE_BLOCK_FRAMES);
+                for (call = 0; call < 60u; call++) {
+                    loop_call(step, air, pass ? lit : none, wave, DRONE_BLOCK_FRAMES);
+                    for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+                        if (pass)
+                            same &= wave[i] == rang[call * DRONE_BLOCK_FRAMES + i];
+                        else
+                            rang[call * DRONE_BLOCK_FRAMES + i] = wave[i];
+                    }
+                }
+            }
+            for (i = 0, top = 0; i < 60u * DRONE_BLOCK_FRAMES; i++)
+                top = abs(rang[i]) > top ? abs(rang[i]) : top;
+            check("a bow lifted off a ringing string: FEEDBACK 127 adds nothing, sample for sample", same && top > 100);
+        }
+
+        /* back from off, the loop starts clear: what it held when it went off (its ring, its comb's line, its low-pass's states) does not come back as a click. So in the
+         * first piece of the call it comes back in (32 frames, what the ring held before the call) the bow pushes the string as if the loop had stayed off: the string's two
+         * lines after that piece are those of a string whose loop stayed off, to the bit (its sound shows the push only a bridge's way later) */
+        {
+            uint8_t on[DRONE_LOOP_NCTL] = { 96, 64, 60, 60, 64 }, off[DRONE_LOOP_NCTL] = { 0, 64, 60, 60, 64 };
+            static drone_string_t stayed_off;
+            int32_t wave[DRONE_BLOCK_FRAMES];
+            uint32_t pass, call, step = drone_pitch_step(42, 64);
+            for (pass = 0; pass < 2u; pass++) {
+                loop_rest();
+                for (call = 0; call < 140u; call++)         /* on for 100 calls, then off for 40 */
+                    loop_call(step, bowing, call < 100u ? on : off, wave, DRONE_BLOCK_FRAMES);
+                loop_call(step, bowing, pass ? on : off, wave, DRONE_FB_PIECE);
+                if (!pass)
+                    stayed_off = loop_string;
+            }
+            check("the loop back on after 40 calls off: in its first piece the string is pushed as if the loop had stayed off (no stale frames, no stale low-pass)",
+                  !memcmp(loop_string.neck, stayed_off.neck, sizeof stayed_off.neck) && !memcmp(loop_string.bridge, stayed_off.bridge, sizeof stayed_off.bridge)
+                  && loop_string.neck_at == stayed_off.neck_at);
+            loop_call(step, bowing, on, wave, DRONE_BLOCK_FRAMES);
+            check("and from its second piece the loop pushes the string again", memcmp(loop_string.neck, stayed_off.neck, sizeof stayed_off.neck) != 0);
         }
     }
 

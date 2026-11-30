@@ -8,13 +8,15 @@
  * LOW), POSITION moves the two. At power-on it is open: LOW 0, HIGH at the top, POSITION in the middle.
  * The voice's level, pan and sends are the mixer's (mixer.h): a style leaves them at 0.
  * (BOW is not as the others: it is a bowed string, and its knobs are the bow's and the string's: TONE is the bow's PRESS,
- * GRIT is its POINT, SPEED is the bow's speed, and six more that no other style has: BOUNCE (where OWN is on a THROUGH voice of another style),
- * RING and BRIGHT, in the second and the third layer, and in a fourth layer STRUCTURE, SYMPA (how much the two sympathetic strings ring) and TUNE (what they are tuned to: detuned, the same note, or chords of the global scale). They are the engine's string values, the knob's value as it is (drone.h: DRONE_STRING_...).
+ * GRIT is its POINT, SPEED is the bow's speed, and nine more that no other style has: BOUNCE (where OWN is on a THROUGH voice of another style),
+ * RING and BRIGHT, in the second and the third layer, and in a fourth layer STRUCTURE. They are the engine's string values, the knob's value as it is (drone.h: DRONE_STRING_...).
+ * The fourth layer also has FEEDBACK, and a fifth the rest of the string's own loop: COMB, COMB FREQ, CUTOFF and RESONANCE (drone.h: DRONE_LOOP_...), the knob's value as it is.
+ * SYMPA and TUNE (the two sympathetic strings) have no knob since the loop came: the strings are off.
  * On a BOW voice with a THROUGH link, the voice before plays the string and its own sound is not heard (the string replaces it): OWN has no job there.)
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
  * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
  * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way), LINK,
- * GAIN (its level, the mixer's), OWN, and the band's LOW, POSITION and HIGH (their whole range each way), and a BOW's BOUNCE, RING, BRIGHT, STRUCTURE, SYMPA and TUNE. They move its STYLE too (the whole list each way),
+ * GAIN (its level, the mixer's), OWN, and the band's LOW, POSITION and HIGH (their whole range each way), and a BOW's BOUNCE, RING, BRIGHT, STRUCTURE and its loop's five. They move its STYLE too (the whole list each way),
  * but not in the engine: a style is a whole patch, so the main loop gives the engine the patch of the style the
  * voice has now (style_pushed, style_now).
  * style_patch() makes the engine's controls for a voice from its style, its frequency and its knobs. */
@@ -23,7 +25,8 @@
 #include "drone.h"
 
 enum { STYLE_FLOOR, STYLE_REED, STYLE_GLASS, STYLE_GROWL, STYLE_TIDE, STYLE_PULSE, STYLE_BOW, STYLE_NSTYLE };
-enum { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_LINK, PLAY_SPEED, PLAY_OWN, PLAY_LOW, PLAY_POS, PLAY_HIGH, PLAY_RING, PLAY_BRIGHT, PLAY_BOUNCE, PLAY_STRUCTURE, PLAY_TUNE, PLAY_SYMPA, PLAY_NKNOB };
+enum { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_LINK, PLAY_SPEED, PLAY_OWN, PLAY_LOW, PLAY_POS, PLAY_HIGH, PLAY_RING, PLAY_BRIGHT, PLAY_BOUNCE, PLAY_STRUCTURE, PLAY_TUNE, PLAY_SYMPA,
+       PLAY_FEEDBACK, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, PLAY_NKNOB };
 #define PLAY_KNOB_MIDDLE 64
 static const param_spec_t play_knob_spec[PLAY_NKNOB] = {
     [PLAY_TONE] = { 127, 4, PLAY_KNOB_MIDDLE }, [PLAY_GRIT] = { 127, 4, PLAY_KNOB_MIDDLE },
@@ -34,15 +37,18 @@ static const param_spec_t play_knob_spec[PLAY_NKNOB] = {
     [PLAY_RING] = { 127, 4, DRONE_STRING_RING_START }, [PLAY_BRIGHT] = { 127, 4, DRONE_STRING_BRIGHT_START },    /* a BOW's, as the engine starts them */
     [PLAY_BOUNCE] = { 127, 4, DRONE_STRING_BOUNCE_START },
     [PLAY_STRUCTURE] = { 127, 4, PLAY_KNOB_MIDDLE },    /* a BOW's: 64 is a string in tune */
-    [PLAY_TUNE] = { 127, 4, 64 },                       /* a BOW's: 64 is a fifth and an octave; below 48 detuned, 48 to 63 the same note */
-    [PLAY_SYMPA] = { 127, 4, 0 },                       /* a BOW's: the two sympathetic strings off */
+    [PLAY_TUNE] = { 127, 4, 64 },                       /* a BOW's until its loop came: no knob any more (64 is a fifth and an octave) */
+    [PLAY_SYMPA] = { 127, 4, 0 },                       /* a BOW's until its loop came: no knob any more, the two sympathetic strings off (style_patch) */
+    /* a BOW's own loop, as the engine starts it (drone_loop_spec): FEEDBACK 0 (off), COMB 0, COMB FREQ 184 Hz, CUTOFF 127 (no cut), RESONANCE 0 */
+    [PLAY_FEEDBACK] = { 127, 4, 0 }, [PLAY_COMB] = { 127, 4, 0 }, [PLAY_COMB_FREQ] = { 127, 4, 51 }, [PLAY_CUTOFF] = { 127, 4, 127 }, [PLAY_RESONANCE] = { 127, 4, 0 },
 };
 /* the frequency of a voice's first oscillator, in 1/128 of a semitone from the engine's pitch 0 (8.2 Hz): no notes,
  * any value. Its other oscillators stay as far from the first one as the style has them */
 #define PLAY_FREQ_TOP (127u * 128u)
 #define PLAY_SPEED_REACH 24             /* SPEED at an end: the LFOs four times slower or faster */
 enum { PLAY_BANKED_FREQ, PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_LINK, PLAY_BANKED_SPEED, PLAY_BANKED_GAIN, PLAY_BANKED_OWN,
-       PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE, PLAY_BANKED_STRUCTURE, PLAY_BANKED_TUNE, PLAY_BANKED_SYMPA, PLAY_NBANKED };  /* what the bank moves */
+       PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE, PLAY_BANKED_STRUCTURE, PLAY_BANKED_TUNE, PLAY_BANKED_SYMPA,
+       PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE, PLAY_NBANKED };  /* what the bank moves */
 
 typedef struct {
     uint8_t link_kind;                  /* DRONE_LINK_...: what its LINK does */
@@ -180,9 +186,14 @@ static const uint8_t style_string_knob[DRONE_STRING_NCTL] = { PLAY_TONE, PLAY_SP
 static const uint8_t style_string_banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, PLAY_BANKED_BOUNCE, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT,
                                                                PLAY_BANKED_STRUCTURE, PLAY_BANKED_TUNE, PLAY_BANKED_SYMPA };
 
+/* the knob and the bank's amount that each of a BOW's own loop's values (DRONE_LOOP_...) is */
+static const uint8_t style_loop_knob[DRONE_LOOP_NCTL] = { PLAY_FEEDBACK, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE };
+static const uint8_t style_loop_banked[DRONE_LOOP_NCTL] = { PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE };
+
 /* the engine's controls for a voice: the patch of the style it has now, at its frequency, moved by its knobs. The
- * style's LFOs go as deep as the style has them. The patch is off. The string's nine values are the knobs' own, for any
- * style (a patch with no string leaves them be); the bank moves each over the knob's whole range and no further */
+ * style's LFOs go as deep as the style has them. The patch is off. The string's values are the knobs' own, for any
+ * style (a patch with no string leaves them be), but SYMPA: it has no knob, so the sympathetic strings are off whatever a voice saved before holds.
+ * The loop's five are the knobs' own on a BOW; on another style the loop is off (FEEDBACK 0). The bank moves each over the knob's whole range and no further */
 static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
 {
     const style_t *style = &style_list[style_now(play)];
@@ -222,10 +233,18 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
         style_knob_room(patch, DRONE_BANKED_ROUTE + r, route->reach, play->knob[knob]);
     }
     for (r = 0; r < DRONE_STRING_NCTL; r++) {
+        if (r == DRONE_STRING_SYMPA)            /* the style's: 0, no amount */
+            continue;
         patch->string[r] = play->knob[style_string_knob[r]] & 127u;
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             patch->bank_amount[DRONE_BANKED_STRING + r][l] = play->bank_amount[style_string_banked[r]][l];
         style_knob_room(patch, DRONE_BANKED_STRING + r, PLAY_KNOB_MIDDLE, play->knob[style_string_knob[r]]);
+    }
+    for (r = 0; r < DRONE_LOOP_NCTL && style_now(play) == STYLE_BOW; r++) {     /* another style's: all 0, no amount */
+        patch->loop[r] = play->knob[style_loop_knob[r]] & 127u;
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            patch->bank_amount[DRONE_BANKED_LOOP + r][l] = play->bank_amount[style_loop_banked[r]][l];
+        style_knob_room(patch, DRONE_BANKED_LOOP + r, PLAY_KNOB_MIDDLE, play->knob[style_loop_knob[r]]);
     }
     style_knob_room(patch, DRONE_BANKED_LFO_SPEED, PLAY_SPEED_REACH, play->knob[PLAY_SPEED]);
     for (l = 0; l < DRONE_LFOS; l++)
