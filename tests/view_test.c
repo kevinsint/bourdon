@@ -981,12 +981,29 @@ int main(int argc, char **argv)
     m = plain();
     m.page = PANEL_PLAY;
     m.style = STYLE_REED;
-    m.freq = 42u * 128u;
+    m.freq = 43u * 128u;
     m.touched = PANEL_ENC_VALUES;
     view_reset();
     view_show(&m);
-    check("the play page, the frequency on a note: the note's name in white at the right of the top line, and no hertz",
+    check("the play page, the frequency on a note of the key (G2 in C major): the note's name in white at the right of the top line, and no hertz",
           pixels_of(VIEW_WHITE, 196, 4, 36, 18) > 40 && pixels_of(VIEW_GREY, 140, 4, 92, 18) == 0);
+    m.freq = 42u * 128u;
+    view_reset();
+    view_show(&m);
+    check("a note that is not in the key (F#2 in C major) has its name in grey, and none of it in white",
+          pixels_of(VIEW_GREY, 180, 4, 52, 18) > 40 && pixels_of(VIEW_WHITE, 140, 4, 92, 18) == 0);
+    m.key_root = 7;
+    view_reset();
+    view_show(&m);
+    check("and in white again when the key has it (F#2 in G major)", pixels_of(VIEW_WHITE, 180, 4, 52, 18) > 40 && pixels_of(VIEW_GREY, 140, 4, 92, 18) == 0);
+    m.key_root = 0;
+    m.key_mode = 4;
+    view_reset();
+    view_show(&m);
+    check("the MODE counts: C major's mode 4 (C lydian) has F#", pixels_of(VIEW_WHITE, 180, 4, 52, 18) > 40 && pixels_of(VIEW_GREY, 140, 4, 92, 18) == 0);
+    m.key_mode = 0;
+    check("a pitch is in the key by its note alone, in any octave: C major has C, E and B, and no C# or A#",
+          view_pitch_in_key(&m, 0) && view_pitch_in_key(&m, 64) && view_pitch_in_key(&m, 71) && !view_pitch_in_key(&m, 61) && !view_pitch_in_key(&m, 70));
     m.freq = 42u * 128u + 3u;
     m.touched = PANEL_ENC_VALUES;
     for (i = 0; i < PLAY_NKNOB; i++)

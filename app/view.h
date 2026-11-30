@@ -1143,6 +1143,18 @@ static void view_freq_text(char *to, uint32_t freq)     /* "92.5 HZ"; from 1 kHz
     view_put(to, " HZ");
 }
 
+/* a pitch that is one of the seven notes of the global key (drone_scale_notes), in any octave */
+static int view_pitch_in_key(const view_model_t *m, uint32_t pitch)
+{
+    const drone_key_t key = { m->key_root, m->key_scale, m->key_mode };
+    int32_t note[7];
+    uint32_t n;
+    drone_scale_notes(&key, note);
+    for (n = 0; n < 7u; n++)
+        if ((uint32_t)note[n] % 12u == pitch % 12u)
+            return 1;
+    return 0;
+}
 /* a frequency that is on a note: the note's name, "A4" (pitch 69, 440 Hz); 0 when it is between two notes */
 static int view_freq_note_text(char *to, uint32_t freq)
 {
@@ -2902,11 +2914,11 @@ static void view_show(const view_model_t *m)
             font_draw_text(232u - font_text_width(wave, 2), 6, 2, wave, VIEW_GREY);
         } else if (play) {                      /* the voice's style and its frequency */
             char hz[12];
-            int on_note = view_freq_note_text(hz, m->freq);  /* on a note: its name, in white, in the place of the hertz */
+            int on_note = view_freq_note_text(hz, m->freq);  /* on a note: its name in the place of the hertz, in white when the global key has the note: a note out of the key is grey, and is taken as any other */
             if (!on_note)
                 view_freq_text(hz, m->freq);
             font_draw_text(56, 6, 2, style_list[m->style < STYLE_NSTYLE ? m->style : 0u].name, VIEW_WHITE);
-            font_draw_text(232u - font_text_width(hz, 2), 6, 2, hz, on_note ? VIEW_WHITE : VIEW_GREY);
+            font_draw_text(232u - font_text_width(hz, 2), 6, 2, hz, on_note && view_pitch_in_key(m, m->freq / 128u) ? VIEW_WHITE : VIEW_GREY);
         } else {
             const char *page_name = m->page == PANEL_VOICE ? "PATCH" : panel_page_name[m->page < PANEL_NPAGE ? m->page : PANEL_VOICE];
             font_draw_text(232u - font_text_width(page_name, 2), 6, 2, page_name, VIEW_GREY);
