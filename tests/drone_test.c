@@ -4301,14 +4301,14 @@ int main(void)
             { 72, 52, 64, 2, DRONE_SCALE_MAJOR, 1, { 3, 7 } },              /* D major, the bowed string on E */
             { 72, 48, 64, 0, DRONE_SCALE_MELODIC, 1, { 3, 7 } },
             { 72, 48, 64, 0, DRONE_SCALE_MAJOR, 2, { 3, 7 } },              /* ROOT C, MODE 2: C dorian (C D Eb F G A Bb), on C: a minor third; the ROOT is the mode's first note */
-            { 72, 51, 64, 0, DRONE_SCALE_MAJOR, 2, { 4, 7 } },              /* and on Eb, a note C major does not have: G and Bb */
             { 64, 50, 64, 0, DRONE_SCALE_MAJOR, 2, { 7, 12 } },
             { 120, 50, 64, 0, DRONE_SCALE_MAJOR, 2, { -12, 7 } },
-            { 88, 59, 64, 0, DRONE_SCALE_MAJOR, 7, { 3, 10 } },             /* MODE 7 (B locrian), on B: the notes are C major's, as ever: D and A */
+            { 88, 59, 64, 0, DRONE_SCALE_MAJOR, 7, { 3, 10 } },             /* MODE 7 (C locrian: C Db Eb F Gb Ab Bb), on B: the nearest note is Bb (the lower one on a tie), so Db and Ab */
             { 72, 48, 102, 0, DRONE_SCALE_MAJOR, 1, { 4, 7 } },             /* 30 cents above C: the strings are 30 cents above their chord notes, so the same intervals */
             { 64, 48, 26, 0, DRONE_SCALE_MAJOR, 1, { 7, 12 } },             /* 30 cents below C */
             { 64, 42, 64, 0, DRONE_SCALE_MAJOR, 1, { 7, 12 } },             /* the dark and the bright bridge's case: a fifth and an octave at pitch 42 */
             { 64, 50, 64, 0, DRONE_SCALE_MAJOR, 1, { 7, 12 } },             /* on D, a fifth and an octave: A and D */
+            { 72, 51, 64, 0, DRONE_SCALE_MAJOR, 2, { 4, 7 } },              /* C dorian on Eb, a note C major does not have: G and Bb (the last case: the tests above take cases by their place) */
         };
         drone_controls_t bow;
         uint32_t k, c, n, i, ok, same;
