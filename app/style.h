@@ -11,7 +11,7 @@
  * GRIT is its POINT, SPEED is the bow's speed, and nine more that no other style has: BOUNCE (where OWN is on a THROUGH voice of another style),
  * RING and BRIGHT, in the second and the third layer, and in a fourth layer STRUCTURE. They are the engine's string values, the knob's value as it is (drone.h: DRONE_STRING_...).
  * The fourth layer also has FEEDBACK, and a fifth the rest of the string's own loop: COMB, COMB FREQ, CUTOFF and RESONANCE (drone.h: DRONE_LOOP_...), the knob's value as it is.
- * SYMPA and TUNE (the two sympathetic strings) have no knob since the loop came: the strings are off.
+ * SYMPA and TUNE (the two sympathetic strings) have no knob since the loop came, and the engine has no such strings any more (drone.h: their places stay).
  * On a BOW voice with a THROUGH link, the voice before plays the string and its own sound is not heard (the string replaces it): OWN has no job there.)
  * RUNGLER, METAL and FORMULA (on the screen RUNG, METAL and FORM) are each a sound engine of its own (drone.h: a voice's source), then a low-pass and a level: TONE, GRIT, SPEED and LINK do what they do on
  * FLOOR (TONE opens the low-pass, GRIT its resonance, SPEED the one LFO that moves its cutoff a little). RUNGLER is two oscillators and a shift register that drive each
@@ -70,6 +70,21 @@ typedef struct {
     uint8_t dis_to[DRONE_DISRUPTORS];   /* DRONE_TO_...: where it takes it */
     int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];      /* the bank's cables onto it, -100 .. 100; 0: none */
 } play_voice_t;
+
+/* each voice's frequency at a start: 92, 159, 228, 292 and 360 Hz, about 67 Hz apart, so no chord: no two of them a unison, an octave, a fifth or a fourth
+ * apart (40 cents and more off), nor a third or a sixth (20 cents and more off). OP4's and OP5's go on from the first three's (V0.20's), as far apart in hertz */
+static const uint16_t play_freq_at_start[] = { 5376, 6577, 7377, 7923, 8387 };
+_Static_assert(sizeof play_freq_at_start / sizeof play_freq_at_start[0] == DRONE_VOICES, "a frequency for each voice");
+/* voice `v` as the instrument starts it with nothing saved (and as a record of fewer voices gives the ones it did not have): its own style (the v-th), its own
+ * frequency, its knobs at their start, its link FOLLOW, no disruptor, no LFO on it */
+static void play_voice_start(play_voice_t *play, uint32_t v)
+{
+    uint32_t k;
+    *play = (play_voice_t){ .freq = play_freq_at_start[v % DRONE_VOICES] };
+    for (k = 0; k < PLAY_NKNOB; k++)
+        play->knob[k] = (uint8_t)play_knob_spec[k].start;
+    play->knob[PLAY_STYLE] = (uint8_t)(v % STYLE_NSTYLE);
+}
 
 #define STYLE_ROUTES 3u
 #define STYLE_TO_FB DRONE_SLOTS         /* a route's block: not a block, the feedback cable's level */

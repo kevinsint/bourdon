@@ -5,12 +5,12 @@
  *   - the update entry: the installer (bsp/tools/fm1_install.py) replaces this firmware over USB-MIDI
  *   - update mode on request: the USB-MIDI command, or 'u' on the serial port
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
- * and the sound engine (drone.h), three voices, OP1 to OP3, on the first three black keys:
+ * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
  *   - a press of the voice's key selects it, on every page (in the mixer its channel too); the voices always run
  *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks slowly while its voice is muted
  *   - any button but OCT-, OCT+, SEL, the LFO key, FX, GLO, EDIT and SAVE mutes all the voices; the MASTER knob is the level
- *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP3 on the play page, selects it and opens its page; its white keys hit it, or a bank
+ *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP5 on the play page, selects it and opens its page; its white keys hit it, or a bank
  *     LFO (TRIG); OCT- and OP6 mute it; its channel is the mixer's sixth strip
  *   - SAVE writes all the values the player sets into the flash, and a start reads them back (store.h); EDIT opens a menu
  *     of four actions on the selected voice: random voice, random LFO amounts, reset LFO amounts, set the knobs (panel.h, style.h)
@@ -26,7 +26,7 @@
  *     the clock's tempo, white keys 1 to 4 the layer, the set of an LFO's values the right encoders hold; again, it
  *     goes back. Held there: a source LFO's amounts onto the shown one's values and the tempo. Held on the play
  *     page: the bank's amounts onto the selected voice. With OCT- held, a press of it holds it for us (assign mode) until LFO or HOME is pressed
- *   - on the play page SELECT chooses the voice (OP1 to OP3), a click each; with the LFO key held or latched, the bank's LFO
+ *   - on the play page SELECT chooses the voice (OP1 to OP5), a click each; with the LFO key held or latched, the bank's LFO
  *     (The patch's LFO and feedback pages have no key from V0.20.) On an LFO's page ALGORITHM is its wave, the first
  *     right encoder its speed and the second its depth. On the feedback's page the four right encoders are its two
  *     blocks, its level and its time
@@ -166,7 +166,7 @@ static void boot_guard_pass(void)               /* this start is good, or the re
 
 static play_voice_t play_voice[DRONE_VOICES];   /* what each voice is played with: its style, its frequency, its knobs */
 static mixer_channel_t mixer_channels[DRONE_VOICES];    /* and its channel in the mixer */
-static uint32_t mixer_selected;                 /* the channel selected on the mixer's page: 0 none, 1 .. the voices' */
+static uint32_t mixer_selected;                 /* the channel selected on the mixer's page: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
 static uint32_t mixer_muted = MIXER_ALL_MUTED;  /* bit n: voice n's channel is muted, bit MIXER_KICK the kick's. SAVE keeps it; a start has voice 1 heard at least (mixer_muted_at_start) */
 static mixer_channel_t kick_channel;            /* the kick's channel in the mixer, its sixth strip (MIXER_KICK); its knobs, TRIG and amounts are drone_controls.kick's */
 static uint32_t enc_turned_ms[FM1_NENC];        /* when each encoder gave its last click: a fast turn moves a value further */
@@ -623,10 +623,12 @@ static void mixer_controls(int snap, int oct_up)
  * The flash driver stops every interrupt while it erases the slot and while it writes each page: no new sound is
  * made for that long, so a save can be heard. */
 #define STORE_ERR_VERIFY (-7)                   /* after the flash driver's own errors (FL_ERR_...): what was read back is not what was written */
+#define STORE_ERR_FULL (-8)                     /* the values do not pack into a slot (store_seal): nothing is written */
 #define SAVED_LIGHT_MS 1000u
 static uint8_t update_allowed;                  /* the flash part is one the flash driver is known to work with */
 static store_record_t store_record[STORE_SLOTS];        /* in RAM, as the flash driver wants: at a start the two slots; at a save
                                                          * the record to write, and what is read back */
+static store_values_t store_values;             /* the values, not packed: taken out of the newest record at a start, put into one at a save (4.4 KB) */
 static int32_t store_slot = -1;                 /* the slot of the newest record in the flash; -1: none */
 static uint32_t store_count;                    /* that record's count */
 static int store_error;                         /* not 0: the last save failed (FL_ERR_..., STORE_ERR_VERIFY) */
@@ -706,20 +708,23 @@ static void store_load(void)
     if (store_slot < 0)
         return;
     store_count = store_record[store_slot].count;
-    /* its values, of this layout or V0.38's, into the other slot's room: a save reads and writes both again */
-    store_values_take(&store_record[store_slot], &store_record[store_slot ^ 1].values);
-    store_values_at_start(&store_record[store_slot ^ 1].values);
-    values_move(&store_record[store_slot ^ 1].values, 1);
+    /* its values, of this layout or an older one */
+    store_values_take(&store_record[store_slot], &store_values);
+    store_values_at_start(&store_values);
+    values_move(&store_values, 1);
 }
 
-/* SAVE: the values into the slot that does not hold the newest record, then read back. A save that fails leaves the
- * record before it; SAVE's light and the serial port's line say that it failed */
+/* SAVE: the values packed into the slot that does not hold the newest record, then read back. A save that fails (values that do not pack into
+ * the slot too: then nothing is written) leaves the record before it; SAVE's light and the serial port's line say that it failed */
 static void store_save(uint32_t now_ms)
 {
     store_record_t *record = &store_record[0], *back = &store_record[1];
     uint32_t slot = store_slot == 0, at = STORE_SLOT_AT(slot);
-    values_move(&record->values, 0);
-    store_seal(record, store_count + 1u);
+    values_move(&store_values, 0);
+    if (!store_seal(record, &store_values, store_count + 1u)) {
+        store_error = STORE_ERR_FULL;
+        return;
+    }
     fm1_wdt_feed();
     store_error = update_allowed ? fl_erase4k(at, &store_erase_us) : FL_ERR_MODE;
     if (!store_error)
@@ -906,11 +911,11 @@ static void controls_show(uint32_t now_ms)
     model.selected = (uint8_t)(panel.page == PANEL_MIXER && !mixer_selected ? DRONE_VOICES
                                : panel.kick && panel.page != PANEL_PLAY && panel_page_dis(panel.page) < 0 ? PANEL_KICK_OP : selected_voice);
     model.channel = (uint8_t)mixer_selected;
-    for (v = 0; v < PANEL_CHANNELS; v++) {      /* OP4's and OP5's: no channel, at 0 */
-        const mixer_channel_t *channel = v < DRONE_VOICES || v == MIXER_KICK ? strip_channel(v) : 0;
-        model.post[v] = channel ? channel->post : 0u;
+    for (v = 0; v < PANEL_CHANNELS; v++) {      /* the five voices' channels, then the kick's */
+        const mixer_channel_t *channel = strip_channel(v);
+        model.post[v] = channel->post;
         for (i = 0; i < MIXER_NVALUE; i++)
-            model.mixer[v][i] = channel ? channel->value[i] : 0u;
+            model.mixer[v][i] = channel->value[i];
     }
     if (panel.page == PANEL_KICK) {             /* the kick's last hit: take the picture that is ready, and ask for the next, as for the scope; the render gives it each call it is asked */
         drone_kick_view_t *view = &drone_engine.kick.view;
@@ -1143,13 +1148,9 @@ static void app_main(void)
     if (update_allowed)
         ota_boot_cleanup();                     /* what a stopped update left in the staging area */
     mixer_muted = mixer_muted_at_start(mixer_muted);    /* a record read below has its own mutes, with the same rule */
-    for (v = 0; v < DRONE_VOICES; v++) {        /* each voice starts with its own style, at its own frequency: 92, 159 and 228 Hz, no chord */
-        static const uint16_t freq_at_start[DRONE_VOICES] = { 5376, 6577, 7377 };
-        play_voice[v].freq = freq_at_start[v];
+    for (v = 0; v < DRONE_VOICES; v++) {        /* each voice starts with its own style, at its own frequency (92, 159, 228, 292 and 360 Hz, no chord): play_voice_start */
+        play_voice_start(&play_voice[v], v);
         mixer_channels[v] = mixer_channel_new();
-        for (i = 0; i < PLAY_NKNOB; i++)
-            play_voice[v].knob[i] = play_knob_spec[i].start;
-        play_voice[v].knob[PLAY_STYLE] = (uint8_t)(v % STYLE_NSTYLE);
         play_apply(v);
     }
     for (i = 0; i < DRONE_KICK_NKNOB; i++)      /* the kick at its start, hit by nothing (TRIG OFF), its channel as a voice's */

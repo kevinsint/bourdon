@@ -4,7 +4,7 @@
  * each one's values, V0.33) from any page, and from there goes back to the page that was open before. Held on the
  * bank's page, it is the amounts of one bank LFO onto the shown one's values and onto the tempo; held on the play
  * page, the amounts of the bank's LFOs onto the selected voice. With OCT- held, a press of it holds the key for us (assign mode, panel_lfo_button) until LFO or HOME is pressed.
- * On the play page SELECT chooses the voice, OP1 to OP3, unless the LFO key is held or latched (then it chooses the bank's LFO).
+ * On the play page SELECT chooses the voice, OP1 to OP5, unless the LFO key is held or latched (then it chooses the bank's LFO).
  * The SEL key, pressed, opens the SEL page: the clock's tempo and the global key (ROOT, SCALE and MODE: the key the FREQ's note names are white in), with the version and the
  * load; pressed again, it goes back to the page that was open before. The LFO key held there: the amounts of a bank LFO onto the tempo.
  * The GLO key opens the end of the chain (EOC), what is after the voices: the delay, the reverb, the DJ filter and
@@ -12,7 +12,7 @@
  * again goes back to the patch.
  * The FX key opens the disruptors (drone.h), each a page: the noise, the pulse (CHOP), the sine (RING), then the
  * play page again.
- * The kick (OP6, drone.h's KICK) has a page of its own (PANEL_KICK): OP6, or SELECT past OP3 on the play page, selects it and opens it. While it is
+ * The kick (OP6, drone.h's KICK) has a page of its own (PANEL_KICK): OP6, or SELECT past OP5 on the play page, selects it and opens it. While it is
  * selected, HOME, GLO and FX go back to its page, as they go back to the play page for a voice (panel_home_page).
  *
  * A voice is a patch (drone.h) and has its chain on its page: the SELECT encoder moves along the places of the
@@ -434,15 +434,17 @@ static int32_t panel_layer_of_keys(uint32_t notes, uint32_t layers)    /* the la
             return (int32_t)l;
     return -1;
 }
-#define PANEL_CHANNELS 6u               /* the mixer's channels: OP4 and OP5 have no voice yet; OP6's is the kick's */
+#define PANEL_CHANNELS 6u               /* the mixer's channels: OP1 to OP5's, the voices', and OP6's, the kick's */
+_Static_assert(DRONE_VOICES == MIXER_KICK, "a channel for each voice, then the kick's");
 _Static_assert(MIXER_KICK == PANEL_CHANNELS - 1u, "the kick's channel is OP6's, the last strip");
 /* ---- the OP keys ----
- * Each voice's key, as felucca-bsp numbers the 27 note keys from the left: 0 is F, so these are the first three black
- * keys, the ones the panel labels OP1 to OP3 (F sharp, G sharp, A sharp). A press selects its voice. With OCT- held
+ * Each voice's key, as felucca-bsp numbers the 27 note keys from the left: 0 is F, so these are the first five black
+ * keys, the ones the panel labels OP1 to OP5 (F sharp, G sharp, A sharp, C sharp, D sharp; OP4's 8 and OP5's 10 are "assumed": pannel-description.md). A press selects its voice. With OCT- held
  * (the shift key) it changes the voice's mute, on every page, and selects nothing: the one way to mute a voice (until
  * V0.39 the white key at the left of each OP key did it in the end of the chain). Its light is always on; a muted
  * voice's blinks: on for 1.9 s, off for 0.1 s */
-static const uint8_t panel_op_key[DRONE_VOICES] = { 1, 3, 5 };
+static const uint8_t panel_op_key[] = { 1, 3, 5, 8, 10 };
+_Static_assert(sizeof panel_op_key == DRONE_VOICES, "a key for each voice");
 /* OP6 (F sharp, key 13, "assumed": pannel-description.md) is the kick's key: it selects it, and with OCT- held changes its mute, as an OP key does a
  * voice's. In the lists of the OP keys and SELECT's stops the kick comes after the voices: PANEL_KICK_OP */
 #define PANEL_KICK_KEY 13u
@@ -483,7 +485,7 @@ static void panel_select_op(panel_t *panel, uint32_t *voice, uint32_t op)
         panel->page = PANEL_PLAY;
 }
 
-/* SELECT on the play page and the kick's, with the LFO key not held and EDIT's menu closed: OP1 to OP3, then the kick (PANEL_KICK_OP), a click each, as the OP keys
+/* SELECT on the play page and the kick's, with the LFO key not held and EDIT's menu closed: OP1 to OP5, then the kick (PANEL_KICK_OP), a click each, as the OP keys
  * choose them; it stops at the ends */
 static uint32_t panel_voice_select(uint32_t voice, int32_t clicks)
 {
@@ -665,7 +667,7 @@ static uint32_t panel_play_layer_in(uint32_t layer, int kind)
 
 /* ---- the mixer: the end of the chain's first module ----
  * The end of the chain's first module. SELECT's stops there are its channels: 0 none, then 1 .. for each voice
- * (panel_eoc_select), and the kick's (OP6's strip). With none, KNOB1 to KNOB3 are the three voices' levels and KNOB4 the kick's. With a channel, the four right encoders
+ * (panel_eoc_select), and the kick's (OP6's strip). With none, KNOB1 to KNOB4 are the levels of OP1 to OP4 (OP5's and the kick's are set with their channel). With a channel, the four right encoders
  * are its level, its send 1, its send 2 and its pan, and OCT+ changes its sends from PRE to POST and back. */
 
 /* the value (MIXER_...) each of the four right encoders holds, not in the order of mixer_channel_t's values: that is
@@ -674,13 +676,13 @@ static const uint8_t panel_mixer_knob[4] = { MIXER_LEVEL, MIXER_SEND_DELAY, MIXE
 _Static_assert(sizeof panel_mixer_knob == MIXER_NVALUE, "a knob for each value of a channel");
 
 /* the value an encoder holds on the mixer's page: whose channel (`strip`: a voice, 0 .., or MIXER_KICK) and which of its values; 0: the encoder has none.
- * With no channel, KNOB4 is the kick's level, after the three voices' */
+ * With no channel, the four are the first four voices' levels */
 static int panel_mixer_value(uint32_t channel, uint32_t encoder, uint32_t *strip, uint32_t *value)
 {
     uint32_t n = encoder - PANEL_ENC_VALUES;
     if (encoder < PANEL_ENC_VALUES || n >= MIXER_NVALUE || (channel > DRONE_VOICES && channel != MIXER_KICK + 1u))
         return 0;
-    *strip = channel ? channel - 1u : n < DRONE_VOICES ? n : MIXER_KICK;
+    *strip = channel ? channel - 1u : n;
     *value = channel ? panel_mixer_knob[n] : MIXER_LEVEL;
     return 1;
 }

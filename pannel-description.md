@@ -58,15 +58,15 @@ KNOB2 3, KNOB3 4, KNOB4 5, PRESETS 6.
 
 ### The play page (V0.20)
 
-From V0.20 the instrument is played, not built. There are three voices, OP1 to OP3. Each voice has a style: a patch
+From V0.20 the instrument is played, not built. There are five voices, OP1 to OP5 (three, OP1 to OP3, until store layout 13). Each voice has a style: a patch
 made in advance (`app/style.h`: FLOOR, REED, GLASS, GROWL, TIDE, PULSE, BOW, RUNG, METAL, FORM). There are no notes: a voice's frequency is
 free, in steps of 1/128 of a semitone, and the screen shows it in Hz.
 
 | Control | Layer 1 (white key 1; at power-on) | Layer 2 (white key 2) |
 |---|---|---|
 | White keys 1 to 3, the three leftmost (keys 0, 2, 4; until V0.38 only 1 and 2; until V0.36: white keys 13 and 14); a BOW voice has a fourth and a fifth layer on white keys 4 and 5 (keys 6 and 7); a RUNG, METAL or FORM voice has a fourth on white key 4 (key 6) | the layer in hand: what the four right knobs and ALGORITHM hold. The keys are lit; the one in hand blinks. A voice of another style has three layers and the keys past its layers do nothing; when the voice in hand on a layer stops having it (its style changes, an LFO on STYLE too: a BOW's fifth on a RUNG, or any fourth on FLOOR) or another voice is selected, layer 1 is in hand. On the screen, at the left of the dials: a small square for each layer, layer 1 at the top, the layer in hand's in amber (V0.37) | the same |
-| OP1, OP2, OP3 keys | a press selects the voice (from V0.39; until V0.38 a short press turned it on or off, and a hold of 1 s selected it). The voices always run: a voice is silenced by its mute in the mixer | the same |
-| SELECT (encoder 0) | the voice: the next or the one before, OP1 to OP3, a click each, stopping at the ends, as an OP key selects it (`panel_voice_select` in `app/panel.h`; `controls_show` in `app/main.c`). It held the FREQ until V0.35; the FREQ is on KNOB1 of layer 2 now. With the LFO key held or latched (assign mode): the LFO, see the bank's page. While EDIT's menu is open: the action | the same |
+| OP1 to OP5 keys | a press selects the voice (from V0.39; until V0.38 a short press turned it on or off, and a hold of 1 s selected it). The voices always run: a voice is silenced by its mute in the mixer | the same |
+| SELECT (encoder 0) | the voice: the next or the one before, OP1 to OP5, then the kick (OP6), a click each, stopping at the ends, as an OP key selects it (`panel_voice_select` in `app/panel.h`; `controls_show` in `app/main.c`). It held the FREQ until V0.35; the FREQ is on KNOB1 of layer 2 now. With the LFO key held or latched (assign mode): the LFO, see the bank's page. While EDIT's menu is open: the action | the same |
 | ALGORITHM (encoder 1) | STYLE: the voice's style, one a click (FLOOR, REED, GLASS, GROWL, TIDE, PULSE, BOW, RUNG, METAL, FORM); it stops at the ends. It has no dial: the value line shows the style's name ("GROWL"), and the top line the style the voice sounds in now. An LFO can move it: with the LFO key held, ALGORITHM is the amount ("STYLE +40") | the kind of the voice's link (V0.22): FOLLOW, THROUGH, FM (V0.28) |
 | KNOB1 (encoder 2) | TONE: dark to bright (the screen: 0 to 100 %, as the style moves a cutoff, a resonance or a cable with it). On a BOW voice: PRESS, where the bow is and how hard it presses. From 32 up the bow is on the string, with a force: 0 at 32, half at 64 (power-on: the sound PRESS 64 always had), all of it at 127, in two straight lines; the friction's slope comes from the force, 6 to 0.4 (up the knob is a heavier bow). The screen: the force, "PRESS 50%" (0 % at 32, 100 % at 127). Under 32 the bow is in the air, at a height of the top one (0: all of it, 31: a 32nd), and does not touch the string: the screen says "AIR 60%". The bow has a body (a mass on a soft spring, 3.5 Hz, to the place PRESS gives, and a stiff one-sided spring, 150 Hz, under the string's line): when PRESS goes from the air to the string the bow lands, and a short hit (a half sine of 1 ms, as big as the speed of the landing) goes into the string at the bow; the bow jumps again, each time lower, as BOUNCE says, and when PRESS goes back to the air the bow lifts and its force on the string is 0 within a few ms, then the string rings by RING. The bow's push goes from 0 to all of it over the first 5 % of the force: no hard switch. A landing with SPEED 0 is a struck string, the one sound a still bow can make. The bow never jumps at a start or at a style change: it starts at rest on the place PRESS gives | FREQ: the voice's frequency (V0.31's steps): a very slow click (250 ms or more) is 1/128 semitone; turned faster, a click is 1/64, 1/16, 1/4, 1, then 2 semitones (a click in less than 15 ms): a quarter of a turn, 6 clicks, is then an octave. With OCT+ held: an octave a click. With OCT- held: by notes, the first click to the nearest note that way, then a semitone a click. An LFO can move it (its dial shows the range) |
 | KNOB2 (encoder 3) | SPEED: the speed of the style's own LFOs, four times slower to four times faster; the screen shows the factor, X0.3 to X3.8, X1.0 in the middle. On a BOW voice it is the bow's speed: 0 to a quarter of a full sample, 64 an eighth; the screen: 0 to 100 %. Below 0.02 of a full sample the bow comes off the string, so at 0 the string rings free for its RING time (a bow that rested on it would mute it); BOW has no LFO of its own. An LFO of the bank can move it (its dial shows the range), no further than the knob's two ends (V0.37). Until V0.35 this knob was MOVE, the depth of the style's own LFOs: they go as deep as the style has them now | none: it held the SPEED until V0.35; the SPEED is in layer 1 now, with the knobs to play. On a BOW voice: RING, how long the string keeps its sound: the time of a fall of 60 dB, 0.3 s to 20 s, the same at every pitch (a high pitch with a dark bridge falls faster than RING says: the low-pass itself takes more from it); 78, about 4 s, at power-on; the screen: seconds. The string loses its level in steps of 16 bits, so a very long RING is exact only for the first 30 dB or so |
@@ -154,13 +154,13 @@ amber arc on the ring shows the range the LFOs move it over, and a lit dot on th
 is made of what each LFO gives, as its RANGE, LEVEL and OFFSET are set (not as another LFO moves them), times its
 amount: an LFO that goes up only moves the value to one side of the knob's line only.
 
-The links (V0.21) go round a ring: OP2 listens to OP1, OP3 to OP2, OP1 to OP3. Each voice's link has a kind (V0.22):
+The links (V0.21) go round a ring: OP2 listens to OP1, OP3 to OP2, OP4 to OP3, OP5 to OP4, OP1 to OP5. Each voice's link has a kind (V0.22):
 
 - FOLLOW (at power-on): the louder the other voice is (after its fade, before its LEVEL), the higher this voice's
   cutoff, up to 3 octaves. It is one render call late (5.8 ms).
 - THROUGH: the other voice's sound (after its fade, before its LEVEL) goes down this voice's chain with this voice's
-  own oscillators: through its filter, its feedback cable and its level. OP2 and OP3 get it with no delay; OP1 gets
-  OP3's sound one render call late (5.8 ms), which closes the ring. This voice must be on to let it through. OWN
+  own oscillators: through its filter, its feedback cable and its level. OP2 to OP5 get it with no delay; OP1 gets
+  OP5's sound one render call late (5.8 ms), which closes the ring. This voice must be on to let it through. OWN
   makes this voice's own oscillators quieter, down to nothing. On a BOW voice (a STRING oscillator) the sound that comes
   in only pushes the string (as the bow's push does, 1/128 of it): it is not passed on, so the string alone is heard and the voice is a
   resonator that the voice before plays. LINK is how hard it plays it. With SPEED 0, LINK 0 is silence, and with LINK up the string rings
@@ -196,17 +196,15 @@ when a turn goes over the centre; the next turn leaves it.
 
 | Control | Alone | With OCT- held (snap) |
 |---|---|---|
-| SELECT (encoder 0) | the end of the chain's stops: MIX (no channel, at power-on), MIX OP1, MIX OP2, MIX OP3, then the delay, the reverb, the DJ filter, the compressor. A selected channel's voice is the selected voice; leaving the mixer keeps its channel | the same |
-| OP1, OP2, OP3 keys | as on the play page; the voice it selects is the selected channel too. Its light is always on, and goes off for 0.1 s every 2 s (1.9 s on) while its voice is muted (`panel_op_lights` in `app/panel.h`) | on every page: the voice's mute, or not; it selects nothing (`panel_op_mutes`) |
-| KNOB1 to KNOB3, no channel selected | the levels of OP1, OP2, OP3 | each click to the next of the value's places |
-| KNOB4, no channel selected | none | none |
+| SELECT (encoder 0) | the end of the chain's stops: MIX (no channel, at power-on), MIX OP1 to MIX OP5, MIX OP6 (the kick), then the delay, the reverb, the DJ filter, the compressor. A selected channel's voice is the selected voice; leaving the mixer keeps its channel | the same |
+| OP1 to OP5 keys | as on the play page; the voice it selects is the selected channel too. Its light is always on, and goes off for 0.1 s every 2 s (1.9 s on) while its voice is muted (`panel_op_lights` in `app/panel.h`) | on every page: the voice's mute, or not; it selects nothing (`panel_op_mutes`) |
+| KNOB1 to KNOB4, no channel selected | the levels of OP1, OP2, OP3, OP4 (OP5's and the kick's are set on their channel) | each click to the next of the value's places |
 | KNOB1 to KNOB4, a channel selected | its LEVEL, its SEND 1, its SEND 2, its PAN (`panel_mixer_knob` in `app/panel.h`; the saved record keeps `mixer_channel_t`'s order: level, pan, send 1, send 2) | each click to the next of the value's places |
 | OCT+ | the selected channel's sends: PRE or POST | the same |
 
 The pan in the centre has all of the voice at both sides; to one side, the other side goes down to nothing. The
 screen has the end of the chain's row at the top, MIX in the amber frame, and below it six strips (V0.39): one for
-each voice (the pan's mark, the level's fader, the two sends as thin bars, PRE or POST), and three empty ones for OP4 to
-OP6, kept for later voices. The selected channel's strip has the amber frame; a muted channel's marks are red. Below
+each voice (the pan's mark, the level's fader, the two sends as thin bars, PRE or POST), OP1 to OP5, and the kick's, OP6. The selected channel's strip has the amber frame; a muted channel's marks are red. Below
 them a row with the name and the value of what each right knob holds. At the bottom, as the keys are: a box for each
 OP key (the selected one's with the amber frame); a muted voice's box is red. A voice's mute is its OP key with OCT-
 held, on every page (the white keys at the left of the OP keys muted in the end of the chain for a time in V0.39's
@@ -300,7 +298,7 @@ the bank's page. GLO and FX there open their pages as from the play page.
 | ALGORITHM | SHAPE: GATE, RATCHET 2, RATCHET 4, SOFT GATE, TRIANGLE, TRAPEZOID, SINE, HUMP, EXP, SOFT EXP, LOG, SOFT LOG, RANDOM, SOFT RANDOM. A new shape sets the RANGE that fits it. In layer 4: the RANGE, BOTH (up and down from the value) or UP (up only) | the same |
 | OCT+ | SYNC on or off | the same |
 | PRESETS | nothing (it was the tempo, now KNOB1 of the SEL page) | nothing |
-| OP1 to OP3 keys | as on the play page | the same |
+| OP1 to OP5 keys | as on the play page | the same |
 | LFO key | pressed and let go: back to the page before; held: the amounts onto this LFO (below) | the same |
 
 The four right knobs, by layer:
@@ -426,7 +424,7 @@ The GLO button goes from the play page to the end of the chain, on the module op
 its light blinks there. GLO again goes back to the play page. The screen shows EOC in the place of OP1, and the path as
 a row (V0.38): the mixer (MIX), whose sends go into the delay (DLY), the delay into the reverb (REV); the mixer's dry
 sound (DRY) joins them before the DJ filter (FILT, V0.39), then the compressor (COMP), then OUT. SELECT moves the cursor
-over eight stops: MIX, MIX OP1, MIX OP2, MIX OP3 (see the mixer above), DLY, REV, FILT, COMP; it stops at the ends. KNOB1 to KNOB4 are the open effect's values;
+over eleven stops: MIX, MIX OP1 to MIX OP5, MIX OP6 (see the mixer above), DLY, REV, FILT, COMP; it stops at the ends. KNOB1 to KNOB4 are the open effect's values;
 with OCT- held they move in the smallest steps. The LFO key does nothing there.
 
 | Effect | KNOB1 | KNOB2 | KNOB3 | KNOB4 |
@@ -513,11 +511,11 @@ The black keys and their labels:
 
 | Label | Note | Code reference | Sure? | Use in BOURDON today |
 |---|---|---|---|---|
-| OP1 | F sharp | key 1: `voice_key[0]` in `app/main.c` | measured | voice 1: a press selects it (V0.39), and in the mixer its channel |
-| OP2 | G sharp | key 3: `voice_key[1]` | measured (in use) | voice 2 |
-| OP3 | A sharp | key 5: `voice_key[2]` | measured (in use) | voice 3 |
-| OP4 | C sharp | key 8 | assumed | none from V0.17: no voice, its light stays off. The mixer has a strip for it (V0.39), kept for later |
-| OP5 | D sharp | key 10 | assumed | none from V0.17 |
+| OP1 | F sharp | key 1: `panel_op_key[0]` in `app/panel.h` | measured | voice 1: a press selects it (V0.39), and in the mixer its channel |
+| OP2 | G sharp | key 3: `panel_op_key[1]` | measured (in use) | voice 2 |
+| OP3 | A sharp | key 5: `panel_op_key[2]` | measured (in use) | voice 3 |
+| OP4 | C sharp | key 8: `panel_op_key[3]` in `app/panel.h` | assumed | voice 4: as OP1 (a press selects it, with OCT- held its mute; its light), the mixer's fourth strip (store layout 13) |
+| OP5 | D sharp | key 10: `panel_op_key[4]` | assumed | voice 5: as OP1, the mixer's fifth strip (store layout 13) |
 | OP6 | F sharp | key 13: `PANEL_KICK_KEY` in `app/panel.h` | assumed | the KICK: a press selects it and opens its page (`PANEL_KICK`, `panel_select_op`); with OCT- held, its mute (`panel_op_mutes`, bit `MIXER_KICK`); its light as an OP key's. The mixer's sixth strip is its channel |
 | PIT (pitch) | G sharp | key 15 | assumed | none |
 | GLO (global) | A sharp | key 17 | assumed | none |

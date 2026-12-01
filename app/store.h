@@ -5,7 +5,7 @@
  * amounts and bank amounts, the mixer, the end of the chain, the disruptors, the bank's LFOs with their cables, and
  * the tempo, and which voices are muted (and a BOW's RING and BRIGHT, with their LFO amounts: layout 5; its BOUNCE: layout 6; its STRUCTURE: layout 7; its SYMPA and CHORD: layout 8; the global key, and TUNE in the place of CHORD: layout 9;
  * its loop, FEEDBACK, COMB, COMB FREQ, CUTOFF and RESONANCE: layout 10; the four SOURCE knobs of RUNGLER, METAL and FORMULA: layout 11; the kick, its eight knobs, its TRIG,
- * their amounts, its channel of the mixer and its mute: layout 12). Not in it: the open page, the MASTER
+ * their amounts, its channel of the mixer and its mute: layout 12; five voices, OP4 and OP5 with OP1 to OP3, written packed: layout 13). Not in it: the open page, the MASTER
  * knob (it has its own place).
  * The flash has two slots, the two sectors of the board's autosave area (bsp/docs/FLASH.md). A save goes into the
  * slot that does not hold the newest record, so a save that the power cuts leaves the one before it whole. A record
@@ -13,14 +13,20 @@
  * the instrument starts with its own values. A record of before is taken too: of V0.38 (layout 1, its voices with no
  * band), of layout 2 (no DJ filter; a synced LFO's RATIO was one of twelve), of layout 3 (no mutes), of layout 4 (no RING
  * and BRIGHT), of layout 5 (no BOUNCE), of layout 6 (no STRUCTURE), of layout 7 (no SYMPA, no CHORD), of layout 8 (no key; its CHORD is dropped), of layout 9 (no loop) and
- * of layout 10 (no SOURCE knobs) and of layout 11 (no kick: it is at its start, not muted).
+ * of layout 10 (no SOURCE knobs), of layout 11 (no kick: it is at its start, not muted) and of layout 12 (three voices: OP4 and OP5 are as at a start, muted).
  * store_values_take gives its values, with each voice's band open, the DJ filter in its middle, each LFO's
  * ratio the one it was, all the voices muted, each voice's RING and BRIGHT at their start with no LFO on them, and its BOUNCE, its STRUCTURE, its loop and its four
  * SOURCE knobs at their start with no LFO on them, and the key at C major, mode 1. SYMPA and TUNE have no knob since layout 10: a record of before has them at their start (SYMPA 0: the sympathetic
  * strings off) with no LFO on them, whatever it saved.
  * A BOW's PRESS (its TONE) of layout 5 is taken as it is, with no change: layout 5 was never released, and PRESS's meaning (the air below its middle) came after it.
  * store_values_at_start then makes the values a start takes: see it.
- * A record stays below byte 0xF00 of its sector: the update loader looks for its own records above that. */
+ * A record stays below byte 0xF00 of its sector: the update loader looks for its own records above that.
+ *
+ * Layout 13's record (store_record_t) is all of that room: the header as before (magic, check, layout, count), then the values packed, then zeros to the room's end; the
+ * check is of all of it. Five voices' values are 4.4 KB, more than the room, but most of them are 0 (the LFO amounts above all), so they are packed by one rule
+ * (store_pack): a byte that is not 0 is itself; a 0 byte is followed by a count, 1 .. 255, and the two stand for that many zeros. The packed values end where the values
+ * are whole; a stream that ends before, or that says more than they hold, is no record. A save whose values do not pack into the room fails as a failed write
+ * does (nothing is written, SAVE's light says it): only values with very many bytes that are not 0 can, more than STORE_NONZERO_FIT of them. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -31,7 +37,7 @@
 #define STORE_SLOT_AT(slot) (0xE5000u + (slot) * 0x1000u)      /* the flash offset of a slot */
 #define STORE_SLOT_ROOM 0xF00u
 #define STORE_MAGIC 0x4E445242u         /* "BRDN" */
-#define STORE_LAYOUT 12u                /* a change to store_values_t, or to what one of its values means: the next
+#define STORE_LAYOUT 13u                /* a change to store_values_t, or to what one of its values means: the next
                                          * number, and a record of the old layout is left, or taken by store_values_take */
 typedef struct {
     play_voice_t play[DRONE_VOICES];
@@ -54,8 +60,39 @@ typedef struct {
     int8_t kick_amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];
     mixer_channel_t kick_mixer;
 } store_values_t;
-_Static_assert(DRONE_VOICES <= 8 && MIXER_KICK < 8, "the mutes are a byte");
-#define STORE_VALUES_V11 offsetof(store_values_t, kick)    /* layout 11's values: all of these before the kick */
+_Static_assert(DRONE_VOICES <= MIXER_KICK && MIXER_KICK < 8, "the mutes are a byte: the voices', then the kick's");
+
+/* layout 12: three voices, OP1 to OP3, and their channels; all after them is as now (store_take_after_voices). Layouts 1 to 11 had three voices too */
+#define STORE_V12_VOICES 3u
+typedef struct {
+    play_voice_t play[STORE_V12_VOICES];
+    mixer_channel_t mixer[STORE_V12_VOICES];
+    uint8_t reverb[DRONE_REVERB_NPARAM];
+    uint8_t delay[DRONE_DELAY_NPARAM];
+    uint8_t comp[DRONE_COMP_NPARAM];
+    uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];
+    uint8_t bank[DRONE_BANK_LFOS][DRONE_BANK_NPARAM];
+    int8_t bank_amount[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][DRONE_BANK_LFOS];
+    int8_t tempo_amount[DRONE_BANK_LFOS];
+    uint16_t tempo;
+    uint8_t dj[DRONE_DJ_NKNOB];
+    uint8_t muted;
+    uint8_t root, scale, mode;
+    uint8_t kick[DRONE_KICK_NKNOB];
+    uint8_t kick_trig;
+    int8_t kick_amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];
+    mixer_channel_t kick_mixer;
+} store_values_v12_t;
+typedef struct {
+    uint32_t magic, check, layout, count;
+    store_values_v12_t values;
+} store_record_v12_t;
+_Static_assert(offsetof(store_values_v12_t, reverb) == offsetof(store_values_v12_t, mixer) + STORE_V12_VOICES * sizeof(mixer_channel_t)
+               && sizeof(store_values_v12_t) - offsetof(store_values_v12_t, reverb) == sizeof(store_values_t) - offsetof(store_values_t, reverb)
+               && offsetof(store_values_v12_t, tempo) - offsetof(store_values_v12_t, reverb) == offsetof(store_values_t, tempo) - offsetof(store_values_t, reverb)
+               && offsetof(store_values_v12_t, kick_mixer) - offsetof(store_values_v12_t, reverb) == offsetof(store_values_t, kick_mixer) - offsetof(store_values_t, reverb),
+               "after the voices' channels, layout 12's values are as now, byte for byte");
+#define STORE_VALUES_V11 offsetof(store_values_v12_t, kick)    /* layout 11's values: all of layout 12's before the kick */
 
 /* layout 10: a play voice had 20 knobs and 22 amounts (no SOURCE knobs); all after the voices is as now */
 typedef struct {
@@ -68,8 +105,8 @@ typedef struct {
     int8_t bank_amount[PLAY_BANKED_RESONANCE + 1][DRONE_BANK_LFOS];
 } store_play_v10_t;
 typedef struct {
-    store_play_v10_t play[DRONE_VOICES];
-    mixer_channel_t mixer[DRONE_VOICES];
+    store_play_v10_t play[STORE_V12_VOICES];
+    mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
@@ -86,7 +123,7 @@ typedef struct {
     uint32_t magic, check, layout, count;
     store_values_v10_t values;
 } store_record_v10_t;
-_Static_assert(offsetof(store_values_v10_t, mode) - offsetof(store_values_v10_t, mixer) == offsetof(store_values_t, mode) - offsetof(store_values_t, mixer),
+_Static_assert(offsetof(store_values_v10_t, mode) - offsetof(store_values_v10_t, mixer) == offsetof(store_values_v12_t, mode) - offsetof(store_values_v12_t, mixer),
                "all after the voices, up to the kick, is as layout 10 has it");
 
 /* layouts 8 and 9: a play voice had 15 knobs and 17 amounts (no loop); layout 9's values are all after the voices as now */
@@ -100,8 +137,8 @@ typedef struct {
     int8_t bank_amount[PLAY_BANKED_SYMPA + 1][DRONE_BANK_LFOS];
 } store_play_v9_t;
 typedef struct {
-    store_play_v9_t play[DRONE_VOICES];
-    mixer_channel_t mixer[DRONE_VOICES];
+    store_play_v9_t play[STORE_V12_VOICES];
+    mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
@@ -118,15 +155,15 @@ typedef struct {
     uint32_t magic, check, layout, count;
     store_values_v9_t values;
 } store_record_v9_t;
-_Static_assert(offsetof(store_values_v9_t, mode) - offsetof(store_values_v9_t, mixer) == offsetof(store_values_t, mode) - offsetof(store_values_t, mixer)
-               && offsetof(store_values_v9_t, root) - offsetof(store_values_v9_t, mixer) == offsetof(store_values_t, root) - offsetof(store_values_t, mixer),
+_Static_assert(offsetof(store_values_v9_t, mode) - offsetof(store_values_v9_t, mixer) == offsetof(store_values_v12_t, mode) - offsetof(store_values_v12_t, mixer)
+               && offsetof(store_values_v9_t, root) - offsetof(store_values_v9_t, mixer) == offsetof(store_values_v12_t, root) - offsetof(store_values_v12_t, mixer),
                "all after the voices, up to the kick, is as layout 9 has it");
 #define STORE_VALUES_V8 offsetof(store_values_v9_t, root)   /* layout 8's values: all of layout 9's before the key */
 
 /* layout 8: all as layout 9, but for the key (a voice's TUNE was its CHORD: 0 .. 7) */
 typedef struct {
-    store_play_v9_t play[DRONE_VOICES];
-    mixer_channel_t mixer[DRONE_VOICES];
+    store_play_v9_t play[STORE_V12_VOICES];
+    mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
@@ -156,8 +193,8 @@ typedef struct {
     int8_t bank_amount[PLAY_BANKED_HIGH + 1][DRONE_BANK_LFOS];
 } store_play_v4_t;
 typedef struct {                               /* layouts 2 to 4's values: store_values_t with those voices */
-    store_play_v4_t play[DRONE_VOICES];
-    mixer_channel_t mixer[DRONE_VOICES];
+    store_play_v4_t play[STORE_V12_VOICES];
+    mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
@@ -188,8 +225,8 @@ typedef struct {
     int8_t bank_amount[PLAY_BANKED_BRIGHT + 1][DRONE_BANK_LFOS];
 } store_play_v5_t;
 typedef struct {
-    store_play_v5_t play[DRONE_VOICES];
-    mixer_channel_t mixer[DRONE_VOICES];
+    store_play_v5_t play[STORE_V12_VOICES];
+    mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
@@ -218,8 +255,8 @@ typedef struct {
     int8_t bank_amount[PLAY_BANKED_BOUNCE + 1][DRONE_BANK_LFOS];
 } store_play_v6_t;
 typedef struct {
-    store_play_v6_t play[DRONE_VOICES];
-    mixer_channel_t mixer[DRONE_VOICES];
+    store_play_v6_t play[STORE_V12_VOICES];
+    mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
@@ -248,8 +285,8 @@ typedef struct {
     int8_t bank_amount[PLAY_BANKED_STRUCTURE + 1][DRONE_BANK_LFOS];
 } store_play_v7_t;
 typedef struct {
-    store_play_v7_t play[DRONE_VOICES];
-    mixer_channel_t mixer[DRONE_VOICES];
+    store_play_v7_t play[STORE_V12_VOICES];
+    mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
@@ -271,12 +308,20 @@ _Static_assert(sizeof(store_values_v7_t) - offsetof(store_values_v7_t, mixer) ==
 #define STORE_VALUES_V3 offsetof(store_values_v4_t, muted)  /* layout 3's: all of these before the mutes */
 #define STORE_VALUES_V4 sizeof(store_values_v4_t)           /* layout 4's: all */
 
+/* a slot as the flash has it: a record of this layout fills it (its values packed, then zeros), one of an older layout is shorter */
+#define STORE_PACKED_ROOM (STORE_SLOT_ROOM - 16u)     /* after the header's four words */
 typedef struct {
     uint32_t magic, check;              /* the check is of all that follows it */
     uint32_t layout, count;             /* the count: one more at each save, so the highest is the newest */
-    store_values_t values;
+    uint8_t values[STORE_PACKED_ROOM];  /* this layout's: packed (store_pack), then zeros; an older layout's: as it has them (store_values_v12_t ...) */
 } store_record_t;
-_Static_assert(sizeof(store_record_t) <= STORE_SLOT_ROOM, "a record fits in a slot");
+_Static_assert(sizeof(store_record_t) == STORE_SLOT_ROOM && sizeof(store_record_v12_t) <= STORE_SLOT_ROOM, "a record fits in a slot");
+/* the most bytes `nonzero` bytes that are not 0 can pack into: each one alone between two runs of zeros (a run is 2 bytes), and the zeros left in the last run, 2 bytes
+ * each 255. With no more than STORE_NONZERO_FIT bytes that are not 0, the values always fit; one more each alone does not */
+#define STORE_PACKED_WORST(nonzero) ((nonzero) + 2u * ((nonzero) + (sizeof(store_values_t) - 2u * (nonzero) + 254u) / 255u))
+#define STORE_NONZERO_FIT 1269u
+_Static_assert(STORE_PACKED_WORST(STORE_NONZERO_FIT) <= STORE_PACKED_ROOM && STORE_PACKED_WORST(STORE_NONZERO_FIT + 1u) > STORE_PACKED_ROOM,
+               "STORE_NONZERO_FIT bytes that are not 0 always fit, and no more");
 
 /* layout 1, V0.38's: a play voice had 6 knobs and 8 amounts (no band); all after the voices is as now */
 typedef struct {
@@ -289,8 +334,8 @@ typedef struct {
     int8_t bank_amount[PLAY_BANKED_OWN + 1][DRONE_BANK_LFOS];
 } store_play_v1_t;
 typedef struct {
-    store_play_v1_t play[DRONE_VOICES];
-    mixer_channel_t mixer[DRONE_VOICES];
+    store_play_v1_t play[STORE_V12_VOICES];
+    mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
@@ -312,7 +357,7 @@ _Static_assert(sizeof(store_values_v1_t) - offsetof(store_values_v1_t, mixer) ==
 #define STORE_RECORD_V3 ((offsetof(store_record_t, values) + STORE_VALUES_V3 + 3u) & ~3u)
 #define STORE_RECORD_V4 ((offsetof(store_record_t, values) + STORE_VALUES_V4 + 3u) & ~3u)
 /* layout 11's record: the header and its values, 3656 bytes */
-#define STORE_RECORD_V11 ((offsetof(store_record_t, values) + STORE_VALUES_V11 + 3u) & ~3u)
+#define STORE_RECORD_V11 ((offsetof(store_record_v12_t, values) + STORE_VALUES_V11 + 3u) & ~3u)
 
 /* CRC-32 (0xEDB88320) of a record of `size` bytes: of its layout, its count and its values */
 static uint32_t store_crc(const void *record, uint32_t size)
@@ -326,26 +371,81 @@ static uint32_t store_crc(const void *record, uint32_t size)
 }
 static uint32_t store_size(uint32_t layout)     /* a record's bytes in a layout; 0: a layout not known */
 {
-    return layout == STORE_LAYOUT ? sizeof(store_record_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
+    return layout == STORE_LAYOUT ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
 }
-static uint32_t store_check(const store_record_t *record)
+/* `size` bytes of `values` packed into `packed` (of `room` bytes): a byte that is not 0 is itself; a run of 0 bytes is a 0 and its count, 1 .. 255, a run longer than
+ * that is cut in pieces of 255. The packed bytes' count, or 0: they do not fit in the room */
+static uint32_t store_pack(const void *values, uint32_t size, uint8_t *packed, uint32_t room)
 {
-    return store_crc(record, sizeof *record);
+    const uint8_t *byte = values;
+    uint32_t at = 0, i = 0, run;
+    while (i < size) {
+        if (byte[i]) {
+            if (at >= room)
+                return 0;
+            packed[at++] = byte[i++];
+            continue;
+        }
+        for (run = 0; i < size && !byte[i] && run < 255u; i++)
+            run++;
+        if (at + 2u > room)
+            return 0;
+        packed[at++] = 0;
+        packed[at++] = (uint8_t)run;
+    }
+    return at;
+}
+/* the packed bytes back into `size` bytes of `values` (none: `values` 0, a check only). 1: they are whole, the values exactly, within the room; 0: they end before,
+ * a run goes past the values' end, or a run's count is 0. It never reads past the room nor writes past the values */
+static int store_unpack(const uint8_t *packed, uint32_t room, void *values, uint32_t size)
+{
+    uint8_t *byte = values;
+    uint32_t at = 0, i = 0, run;
+    while (i < size) {
+        if (at >= room)
+            return 0;
+        if (packed[at]) {
+            if (byte)
+                byte[i] = packed[at];
+            i++;
+            at++;
+            continue;
+        }
+        if (at + 1u >= room)
+            return 0;
+        run = packed[at + 1u];
+        if (!run || run > size - i)
+            return 0;
+        for (; run; run--, i++)
+            if (byte)
+                byte[i] = 0;
+        at += 2u;
+    }
+    return 1;
 }
 
-/* make the record, with its values in it, the save number `count` */
-static void store_seal(store_record_t *record, uint32_t count)
+/* make the record, with `values` packed in it, the save number `count`. 0: the values do not pack into the room, and the record is no saved one (nothing to write) */
+static int store_seal(store_record_t *record, const store_values_t *values, uint32_t count)
 {
+    uint32_t size = store_pack(values, sizeof *values, record->values, sizeof record->values), i;
+    if (!size) {
+        record->magic = 0;
+        return 0;
+    }
+    for (i = size; i < sizeof record->values; i++)
+        record->values[i] = 0;
     record->magic = STORE_MAGIC;
     record->layout = STORE_LAYOUT;
     record->count = count;
-    record->check = store_check(record);
+    record->check = store_crc(record, sizeof *record);
+    return 1;
 }
 
-static int store_valid(const store_record_t *record)    /* of this layout, or of layout 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 or 11 */
+static int store_valid(const store_record_t *record)    /* of this layout (its values whole when unpacked), or of layout 1 to 12 */
 {
     uint32_t size = store_size(record->layout);
-    return record->magic == STORE_MAGIC && size && record->check == store_crc(record, size);
+    return record->magic == STORE_MAGIC && size && record->check == store_crc(record, size)
+           && (record->layout != STORE_LAYOUT || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)));
 }
 
 static void store_bytes(void *to, const void *from, uint32_t count)
@@ -354,6 +454,13 @@ static void store_bytes(void *to, const void *from, uint32_t count)
     const uint8_t *f = from;
     while (count--)
         *t++ = *f++;
+}
+/* what follows the three voices in a record of layout 12 or before (`after`: their channels, then the rest, `size` bytes in all): the three channels, then the rest
+ * where it is now, from the reverb on (it is as it was, byte for byte: store_values_v12_t) */
+static void store_take_after_voices(store_values_t *values, const uint8_t *after, uint32_t size)
+{
+    store_bytes(values->mixer, after, sizeof(mixer_channel_t) * STORE_V12_VOICES);
+    store_bytes(values->reverb, after + sizeof(mixer_channel_t) * STORE_V12_VOICES, size - sizeof(mixer_channel_t) * STORE_V12_VOICES);
 }
 /* what layouts 1 and 2 did not have, after their values are in: the DJ filter's knobs at their start, and each bank
  * LFO's RATIO, then one of twelve, at the same ratio's place in the list now; and all of them the mutes */
@@ -390,85 +497,86 @@ static void store_play_take(play_voice_t *play, uint8_t link_kind, int8_t style_
  * start with no LFO on it; of layouts 1 to 10, the four SOURCE knobs at their start with no LFO on them */
 static void store_values_take_old(const store_record_t *record, store_values_t *values)
 {
-    const uint8_t *from = (const uint8_t *)&record->values;
+    const uint8_t *from = record->values;
     uint32_t v, size;
     if (record->layout == 11u) {                /* all but the kick */
-        store_bytes(values, from, STORE_VALUES_V11);
+        store_bytes(values->play, from, sizeof(play_voice_t) * STORE_V12_VOICES);
+        store_take_after_voices(values, from + offsetof(store_values_v12_t, mixer), STORE_VALUES_V11 - offsetof(store_values_v12_t, mixer));
         return;
     }
     values->root = 0;                           /* layouts 1 to 8 had no key */
     values->scale = DRONE_SCALE_MAJOR;
     values->mode = 1;
     if (record->layout == 10u) {
-        for (v = 0; v < DRONE_VOICES; v++) {
+        for (v = 0; v < STORE_V12_VOICES; v++) {
             store_play_v10_t old;
             store_bytes(&old, from + v * sizeof old, sizeof old);
             store_play_take(&values->play[v], old.link_kind, old.style_push, old.freq, old.knob, sizeof old.knob, old.dis, old.dis_to,
                             old.bank_amount, sizeof old.bank_amount / sizeof old.bank_amount[0]);
         }
-        store_bytes(values->mixer, from + offsetof(store_values_v10_t, mixer), offsetof(store_values_v10_t, mode) + 1u - offsetof(store_values_v10_t, mixer));
+        store_take_after_voices(values, from + offsetof(store_values_v10_t, mixer), offsetof(store_values_v10_t, mode) + 1u - offsetof(store_values_v10_t, mixer));
         return;
     }
     if (record->layout == 9u || record->layout == 8u) {
-        for (v = 0; v < DRONE_VOICES; v++) {
+        for (v = 0; v < STORE_V12_VOICES; v++) {
             store_play_v9_t old;
             store_bytes(&old, from + v * sizeof old, sizeof old);
             store_play_take(&values->play[v], old.link_kind, old.style_push, old.freq, old.knob, sizeof old.knob, old.dis, old.dis_to,
                             old.bank_amount, sizeof old.bank_amount / sizeof old.bank_amount[0]);
         }
         size = record->layout == 9u ? offsetof(store_values_v9_t, mode) + 1u : STORE_VALUES_V8;
-        store_bytes(values->mixer, from + offsetof(store_values_v9_t, mixer), size - offsetof(store_values_v9_t, mixer));
+        store_take_after_voices(values, from + offsetof(store_values_v9_t, mixer), size - offsetof(store_values_v9_t, mixer));
         return;
     }
     if (record->layout == 1u) {
-        for (v = 0; v < DRONE_VOICES; v++) {
+        for (v = 0; v < STORE_V12_VOICES; v++) {
             store_play_v1_t old;
             store_bytes(&old, from + v * sizeof old, sizeof old);
             store_play_take(&values->play[v], old.link_kind, old.style_push, old.freq, old.knob, sizeof old.knob, old.dis, old.dis_to,
                             old.bank_amount, sizeof old.bank_amount / sizeof old.bank_amount[0]);
         }
-        store_bytes(values->mixer, from + offsetof(store_values_v1_t, mixer), STORE_VALUES_V2 - offsetof(store_values_v4_t, mixer));
+        store_take_after_voices(values, from + offsetof(store_values_v1_t, mixer), STORE_VALUES_V2 - offsetof(store_values_v4_t, mixer));
         store_values_from_before(values);
         return;
     }
     if (record->layout == 7u) {
-        for (v = 0; v < DRONE_VOICES; v++) {
+        for (v = 0; v < STORE_V12_VOICES; v++) {
             store_play_v7_t old;
             store_bytes(&old, from + v * sizeof old, sizeof old);
             store_play_take(&values->play[v], old.link_kind, old.style_push, old.freq, old.knob, sizeof old.knob, old.dis, old.dis_to,
                             old.bank_amount, sizeof old.bank_amount / sizeof old.bank_amount[0]);
         }
-        store_bytes(values->mixer, from + offsetof(store_values_v7_t, mixer), sizeof(store_values_v7_t) - offsetof(store_values_v7_t, mixer));
+        store_take_after_voices(values, from + offsetof(store_values_v7_t, mixer), sizeof(store_values_v7_t) - offsetof(store_values_v7_t, mixer));
         return;
     }
     if (record->layout == 6u) {
-        for (v = 0; v < DRONE_VOICES; v++) {
+        for (v = 0; v < STORE_V12_VOICES; v++) {
             store_play_v6_t old;
             store_bytes(&old, from + v * sizeof old, sizeof old);
             store_play_take(&values->play[v], old.link_kind, old.style_push, old.freq, old.knob, sizeof old.knob, old.dis, old.dis_to,
                             old.bank_amount, sizeof old.bank_amount / sizeof old.bank_amount[0]);
         }
-        store_bytes(values->mixer, from + offsetof(store_values_v6_t, mixer), sizeof(store_values_v6_t) - offsetof(store_values_v6_t, mixer));
+        store_take_after_voices(values, from + offsetof(store_values_v6_t, mixer), sizeof(store_values_v6_t) - offsetof(store_values_v6_t, mixer));
         return;
     }
     if (record->layout == 5u) {
-        for (v = 0; v < DRONE_VOICES; v++) {
+        for (v = 0; v < STORE_V12_VOICES; v++) {
             store_play_v5_t old;
             store_bytes(&old, from + v * sizeof old, sizeof old);
             store_play_take(&values->play[v], old.link_kind, old.style_push, old.freq, old.knob, sizeof old.knob, old.dis, old.dis_to,
                             old.bank_amount, sizeof old.bank_amount / sizeof old.bank_amount[0]);
         }
-        store_bytes(values->mixer, from + offsetof(store_values_v5_t, mixer), sizeof(store_values_v5_t) - offsetof(store_values_v5_t, mixer));
+        store_take_after_voices(values, from + offsetof(store_values_v5_t, mixer), sizeof(store_values_v5_t) - offsetof(store_values_v5_t, mixer));
         return;
     }
-    for (v = 0; v < DRONE_VOICES; v++) {
+    for (v = 0; v < STORE_V12_VOICES; v++) {
         store_play_v4_t old;
         store_bytes(&old, from + v * sizeof old, sizeof old);
         store_play_take(&values->play[v], old.link_kind, old.style_push, old.freq, old.knob, sizeof old.knob, old.dis, old.dis_to,
                         old.bank_amount, sizeof old.bank_amount / sizeof old.bank_amount[0]);
     }
     size = record->layout == 4u ? STORE_VALUES_V4 : record->layout == 3u ? STORE_VALUES_V3 : STORE_VALUES_V2;
-    store_bytes(values->mixer, from + offsetof(store_values_v4_t, mixer), size - offsetof(store_values_v4_t, mixer));
+    store_take_after_voices(values, from + offsetof(store_values_v4_t, mixer), size - offsetof(store_values_v4_t, mixer));
     if (record->layout == 3u)
         values->muted = MIXER_ALL_MUTED;
     else if (record->layout == 2u)
@@ -487,17 +595,28 @@ static void store_kick_at_start(store_values_t *values)
     values->kick_mixer = mixer_channel_new();
     values->muted &= ~MIXER_KICK_MUTED;
 }
-/* the values of a valid record into `values` (not in the record): of this layout as they are; of an older one, store_values_take_old, the kick at its start, and SYMPA
- * and TUNE at their start with no LFO on them (no knob holds them since layout 10: a SYMPA saved up would ring strings nobody can reach; layout 8's TUNE was its CHORD) */
+/* the values of a valid record into `values` (not in the record): of this layout unpacked; of layout 12 its three voices and all the rest as they are; of an older one,
+ * store_values_take_old and the kick at its start. Of layouts 1 to 12: OP4 and OP5, which they did not have, as at a start (play_voice_start), their channels new, muted;
+ * and SYMPA and TUNE at their start with no LFO on them (no knob holds them since layout 10; layout 8's TUNE was its CHORD) */
 static void store_values_take(const store_record_t *record, store_values_t *values)
 {
     uint32_t v, l;
     if (record->layout == STORE_LAYOUT) {
-        store_bytes(values, &record->values, sizeof *values);
+        store_unpack(record->values, sizeof record->values, values, sizeof *values);
         return;
     }
-    store_values_take_old(record, values);
-    store_kick_at_start(values);
+    if (record->layout == 12u) {
+        store_bytes(values->play, record->values, sizeof(play_voice_t) * STORE_V12_VOICES);
+        store_take_after_voices(values, record->values + offsetof(store_values_v12_t, mixer), sizeof(store_values_v12_t) - offsetof(store_values_v12_t, mixer));
+    } else {
+        store_values_take_old(record, values);
+        store_kick_at_start(values);
+    }
+    for (v = STORE_V12_VOICES; v < DRONE_VOICES; v++) {
+        play_voice_start(&values->play[v], v);
+        values->mixer[v] = mixer_channel_new();
+        values->muted |= (uint8_t)(1u << v);
+    }
     for (v = 0; v < DRONE_VOICES; v++) {
         values->play[v].knob[PLAY_SYMPA] = (uint8_t)play_knob_spec[PLAY_SYMPA].start;
         values->play[v].knob[PLAY_TUNE] = (uint8_t)play_knob_spec[PLAY_TUNE].start;

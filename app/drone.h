@@ -11,14 +11,15 @@
  *         the screen). The reverb at the end of the chain is the shared one, always, and it hears the voices' sends.
  * The STRING wave is a bowed string that sounds by itself: a loop of two delay lines (the voice's own, 5760 frames in all,
  * 11.3 KB, and an allpass line of 1020 more, 2 KB) with a bow, a friction that falls as the string slips, a low-pass at the bridge and an allpass at the nut.
- * Two more strings with no bow, each a line of 4080 frames (8 KB each), ring through the bridge, tuned from the bowed string's pitch by TUNE (detuned, the same note, or chords of the global scale). What comes in only pushes
+ * What comes in only pushes
  * the string: the string's sound replaces it, so a voice after another one with a THROUGH link is a resonator that the voice
  * before plays. A voice has one string, the chain's first STRING oscillator's: a second one lets the sound through. Nine
  * values of the voice (drone_voice_controls_t's `string`) are the bow's and the string's: PRESS (the height of the bow in
  * the air, and how hard it presses on the string), SPEED (how fast it goes), POINT (where it touches, from the bridge),
  * BOUNCE (how much the bow jumps when it lands), RING (how long the string keeps its sound) and BRIGHT (what the bridge
- * keeps of the highs), STRUCTURE (a long allpass in the loop that pulls the partials out of tune), and the two sympathetic strings' TUNE (what they are tuned to, from the pitch)
- * and SYMPA (how much they ring and are heard). The bank's cables reach each one (DRONE_BANKED_STRING).
+ * keeps of the highs) and STRUCTURE (a long allpass in the loop that pulls the partials out of tune). TUNE and SYMPA, the two last, were two sympathetic strings'
+ * (8 KB of line each, a voice): their knobs left with the loop, and the strings with them; the two values keep their places and do nothing. The bank's cables reach
+ * each one (DRONE_BANKED_STRING).
  * The string also has a feedback loop of its own (drone_loop_piece, 9.7 KB): its sound goes back into the bow's speed through FEEDBACK, a comb filter (COMB, COMB FREQ) and a
  * low-pass of four poles (CUTOFF, RESONANCE), five values of the voice (drone_voice_controls_t's `loop`); FEEDBACK 0 is off. The bank's cables reach each one (DRONE_BANKED_LOOP).
  * The RUNGLER, METAL and FORMULA waves are three engines of their own (rungler.h: two oscillators and a shift register that drive each other; metal.h: eight
@@ -101,7 +102,7 @@
 #include "formula.h"
 #include "kick.h"
 
-#define DRONE_VOICES 3u
+#define DRONE_VOICES 5u
 #define DRONE_LFOS 3u
 #define DRONE_BLOCK_FRAMES 256u         /* the most frames a call renders */
 #define DRONE_MASTER_MAX 256u
@@ -124,8 +125,8 @@ enum { DRONE_FX_MIX, DRONE_FX_DECAY, DRONE_FX_TONE };
  * heavier bow up the knob), SPEED (0 .. a quarter of a full sample), POINT (where it touches: 0.40 of the string from the
  * bridge .. 0.03) and BOUNCE (how much the bow jumps when it lands: none .. a ricochet), then the string's RING (the time
  * of a fall of 60 dB, 0.3 s .. 20 s) and BRIGHT (what the bridge keeps of the highs: the low-pass at 500 Hz .. 12 kHz), and STRUCTURE (a long allpass in the loop that
- * pulls the partials out of tune: 64 none, up toward a bell or metal, down toward a gong; the pitch stays), then TUNE (what the two sympathetic strings are tuned to: detuned, the same note, or chords of the global scale: drone_tune_intervals)
- * and SYMPA (how much the two strings ring and are heard: 0 and they do no work) */
+ * pulls the partials out of tune: 64 none, up toward a bell or metal, down toward a gong; the pitch stays), then TUNE and SYMPA, which do nothing: the two sympathetic
+ * strings they were for are gone (their places stay, so that the values after them, the bank's cables and the saved records do not move) */
 enum { DRONE_STRING_PRESS, DRONE_STRING_SPEED, DRONE_STRING_POINT, DRONE_STRING_BOUNCE, DRONE_STRING_RING, DRONE_STRING_BRIGHT, DRONE_STRING_STRUCTURE,
        DRONE_STRING_TUNE, DRONE_STRING_SYMPA, DRONE_STRING_NCTL };
 enum { DRONE_OUT_LEVEL, DRONE_OUT_SEND, DRONE_OUT_NCABLED };   /* what of a patch's end the LFOs can move */
@@ -142,7 +143,6 @@ enum { DRONE_FB_FROM, DRONE_FB_TO, DRONE_FB_LEVEL, DRONE_FB_TIME, DRONE_FB_NPARA
 #define DRONE_STRING_MIN (16u << 8)     /* the shortest period, q8: a higher pitch sounds an octave or more down */
 #define DRONE_STRING_MAX (4080u << 8)   /* the longest, q8: a lower pitch sounds an octave or more up */
 #define DRONE_STRING_ALLPASS ((DRONE_STRING_MAX >> 8) / 4u)     /* STRUCTURE's allpass line: a quarter of the longest period, read at whole frames (2 KB) */
-#define DRONE_STRING_SYMPA_LINE (DRONE_STRING_MAX >> 8)     /* a sympathetic string's line: the longest period, in whole frames (8 KB each, two for a voice) */
 #define DRONE_STRING_HIT 44u            /* the frames of a hit when the bow lands: 1 ms */
 /* a BOW's own feedback loop (drone_loop_call, drone_loop_piece), apart from the patch's feedback cable: the string's sound goes back into the bow's speed. Its five values
  * (drone_voice_controls_t's `loop`), each of a knob's 0 .. 127: FEEDBACK (the level of what goes back, as the feedback cable's: 0 off, 64 as loud as it came, 127 nearly
@@ -156,11 +156,9 @@ _Static_assert(RUNGLER_NVALUE == DRONE_SOURCE_NCTL && METAL_NVALUE == DRONE_SOUR
 #define DRONE_COMB_LINE 2208u           /* the comb's line: its longest delay (20 Hz, 2205.9 frames) and a frame to read between two, in 32 bits (8.6 KB) */
 #define DRONE_COMB_GAIN_TOP 30802       /* COMB 127: g 0.94 of 32768, peaks of 1 / (1 - g), 24 dB */
 #define DRONE_LOOP_RANGE 16384          /* what comes back moves the bow's speed at most this much each way: twice its top speed */
-/* the global scale, which the chords of TUNE are in: ROOT 0 .. 11 (C .. B), the SCALE and the MODE 1 .. 7 (which note of the scale is its first). A key that is all zeros is C major, mode 1 */
+/* the global scale, which the FREQ's note names are white in (view.h): ROOT 0 .. 11 (C .. B), the SCALE and the MODE 1 .. 7 (which note of the scale is its first). A key that is all zeros is C major, mode 1 */
 enum { DRONE_SCALE_MAJOR, DRONE_SCALE_HARMONIC, DRONE_SCALE_MELODIC, DRONE_NSCALE };
 typedef struct { uint8_t root, scale, mode; } drone_key_t;
-#define DRONE_TUNE_SAME 48              /* TUNE below this is detuned; from here to DRONE_TUNE_CHORDS the same note; from there eight chords of 8 steps */
-#define DRONE_TUNE_CHORDS 64
 _Static_assert((DRONE_STRING_MAX >> 8) * 2u / 5u + 3u <= DRONE_STRING_BRIDGE && (DRONE_STRING_MAX >> 8) + 2u <= DRONE_STRING_NECK,
                "the bridge's line holds 0.40 of the longest period, the neck's line all of it, each with two frames to read between");
 #define DRONE_REVERB_LINES 8u
@@ -253,8 +251,8 @@ static const param_spec_t drone_string_spec[DRONE_STRING_NCTL] = {
     [DRONE_STRING_BOUNCE] = { 127, 4, DRONE_STRING_BOUNCE_START },
     [DRONE_STRING_RING] = { 127, 4, DRONE_STRING_RING_START }, [DRONE_STRING_BRIGHT] = { 127, 4, DRONE_STRING_BRIGHT_START },
     [DRONE_STRING_STRUCTURE] = { 127, 4, 64 },
-    [DRONE_STRING_TUNE] = { 127, 4, 64 },                           /* 0 detuned, 48 .. 63 the same note, 64 up eight chords */
-    [DRONE_STRING_SYMPA] = { 127, 4, 0 },                           /* off: the two strings do no work */
+    [DRONE_STRING_TUNE] = { 127, 4, 64 },                           /* no effect: the sympathetic strings are gone */
+    [DRONE_STRING_SYMPA] = { 127, 4, 0 },
 };
 static const param_spec_t drone_loop_spec[DRONE_LOOP_NCTL] = {
     [DRONE_LOOP_FEEDBACK] = { 127, 4, 0 },                          /* off: the loop does no work */
@@ -497,7 +495,7 @@ typedef struct {
     int8_t bank_amount[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][DRONE_BANK_LFOS];   /* the bank's cables onto its own LFOs: [to][what][from] */
     int8_t tempo_amount[DRONE_BANK_LFOS];       /* and onto the tempo: 100 at full output is twice the tempo, -100 half */
     uint16_t tempo;                     /* BPM: DRONE_TEMPO_LOW .. DRONE_TEMPO_HIGH */
-    drone_key_t key;                    /* the global scale: the chords of every BOW's TUNE are in it */
+    drone_key_t key;                    /* the global scale: the FREQ's note names are white in it (view.h); the engine does not take it */
     uint16_t master;                    /* 0..DRONE_MASTER_MAX */
 } drone_controls_t;
 
@@ -547,12 +545,6 @@ typedef struct {                        /* a bowed string, as a waveguide: what 
     int32_t bow;                        /* the bow's speed now, of a full sample 32768: it glides over a call, as the period does */
     int32_t bridge_delay;               /* and the bridge's line's delay, 1/65536 frame: where the bow touches */
     int32_t structure, tau;             /* the allpass's gain g (1/2^24) and the part of the period that it delays the pitch by (1/2^24): they glide over a call as the period does */
-    int16_t sympa[2][DRONE_STRING_SYMPA_LINE];  /* the two sympathetic strings' lines: not cleared while they are off, but when they start (drone_string) */
-    uint16_t sympa_at;                  /* where the next frame goes in both */
-    int32_t sympa_amount;               /* SYMPA now, 1/256 of a step (0 .. 127 * 256): it glides over a call; 0: the strings are off (they do no work) */
-    int32_t sympa_delay[2];             /* each one's read delay, 1/65536 frame: it glides over a call, as the period does, so that a changed chord does not click */
-    int32_t sympa_low[2];               /* each one's low-pass at the bridge: its last output */
-    int32_t sympa_slow;                 /* the push's slow low-pass, which is taken off the push (drone_sympa_frame) */
     drone_tip_t tip;                    /* the bow's tip, on the arm that PRESS moves */
     int32_t arm;                        /* where PRESS holds it, 1/2^24 of the top height (drone_string_arm): it glides over a call, as the bow's speed does */
     int16_t hit_size;                   /* the hit's top, of a full sample 32768 */
@@ -992,10 +984,6 @@ static const uint16_t drone_string_structure_second_q12[128] = {
 static const uint8_t drone_scale_step[DRONE_NSCALE][7] = {
     { 2, 2, 1, 2, 2, 2, 1 }, { 2, 1, 2, 2, 1, 3, 1 }, { 2, 1, 2, 2, 2, 2, 1 },
 };
-/* TUNE's eight chords (64 .. 127, 8 steps of the knob each): the two strings' notes, in steps of the scale above the bowed string's note (+4 is a fifth, +7 an octave): a fifth and
- * an octave, a third and a fifth, a fourth and a fifth, a third and a seventh, a fifth and a ninth, a sixth and an octave, a third and a sixth, an octave below and a fifth */
-static const int8_t drone_tune_chord[8][2] = { { 4, 7 }, { 2, 4 }, { 3, 4 }, { 2, 6 }, { 4, 8 }, { 5, 7 }, { 2, 5 }, { -7, 4 } };
-
 /* the seven notes of the key in rising order, in semitones from C. The first is the ROOT, and the MODE says at which step of the scale the way up from it starts: ROOT C, MAJOR,
  * MODE 2 is C dorian (C D Eb F G A Bb). So a mode changes the notes, and the ROOT stays the first one */
 static void drone_scale_notes(const drone_key_t *key, int32_t *note)
@@ -1008,58 +996,6 @@ static void drone_scale_notes(const drone_key_t *key, int32_t *note)
         at += step[(mode + n) % 7u];
     }
 }
-/* the note `at` steps from the first, any whole number from -70 up (below 0 is under the first note), in semitones from C */
-static int32_t drone_scale_note(const int32_t *note, int32_t at)
-{
-    return note[(at + 70) % 7] + 12 * ((at + 70) / 7 - 10);
-}
-
-/* what the two sympathetic strings are tuned to, as each one's distance from the bowed string's pitch `pitch_q8` (the engine's pitch: the MIDI note, 1/256 semitone), for a TUNE
- * of `tune_q8` (1/256 of a step), in 1/256 semitone. Below 48: detuned, string 1 above and string 2 below by the same distance, 100 cents at 0 down to none by a square law
- * (100 cents * ((48 - TUNE) / 48)^2, so the small detunes that beat have room). 48 up to 64: both at the pitch. From 64: eight chords (drone_tune_chord): the nearest note of the
- * key to the pitch (the lower one on a tie), then the scale's notes that many steps above it; the intervals are from that note to those, put on the bowed string's own pitch, so a
- * bowed string that is a little off the scale has its strings that much off with it, and they ring with it. */
-static void drone_tune_intervals(int32_t tune_q8, int32_t pitch_q8, const drone_key_t *key, int32_t *interval_q8)
-{
-    int32_t note[7], near_at = 0, best = 0x7FFFFFFF, at, chord;
-    uint32_t n;
-    if (tune_q8 < DRONE_TUNE_CHORDS * 256) {
-        int32_t away = tune_q8 < DRONE_TUNE_SAME * 256 ? DRONE_TUNE_SAME * 256 - (tune_q8 < 0 ? 0 : tune_q8) : 0;     /* 0 .. 12288 */
-        interval_q8[0] = (away * away + 294912) / 589824;               /* 256 (100 cents) at 12288 */
-        interval_q8[1] = -interval_q8[0];
-        return;
-    }
-    chord = (tune_q8 - DRONE_TUNE_CHORDS * 256) >> 11;                   /* a stop is 8 steps of the knob */
-    chord = chord > 7 ? 7 : chord;
-    pitch_q8 = pitch_q8 < 0 ? 0 : pitch_q8;
-    drone_scale_notes(key, note);
-    for (at = 7 * (pitch_q8 / (12 * 256)) - 21; at <= 7 * (pitch_q8 / (12 * 256)) + 21; at++) {      /* three octaves each way */
-        int32_t away = drone_scale_note(note, at) * 256 - pitch_q8;
-        away = away < 0 ? -away : away;
-        if (away < best) {
-            best = away;
-            near_at = at;
-        }
-    }
-    for (n = 0; n < 2u; n++)
-        interval_q8[n] = (drone_scale_note(note, near_at + drone_tune_chord[chord][n]) - drone_scale_note(note, near_at)) * 256;
-}
-/* how much of the bowed string's sound a sympathetic string at that interval from it is given, 1/256. A string rings with the bowed string where its partials meet the bowed
- * string's, and how hard it is pushed there depends on how low those partials are: the string a fifth up (3 : 2) meets the bowed string's third partial with its second, an octave
- * up (2 : 1) the second with its first, and the same note or the octave below the first with its first or second: the bowed string's strongest. By the lowest partial `p` of the
- * bowed string that the other's first partial meets (the interval's ratio over a just one, with its numerator after the octaves: unison 1, octave 2, fifth 3), the push of a
- * string is p / 3 of a fifth's at the most, 1 from the fifth up. A detune that is not a whole semitone is the same note. Whole semitones only otherwise: a chord's */
-static const uint8_t drone_sympa_meet[12] = { 1, 16, 9, 6, 5, 4, 7, 3, 8, 5, 7, 15 };      /* the numerators of 1, 16/15, 9/8, 6/5, 5/4, 4/3, 7/5, 3/2, 8/5, 5/3, 7/4, 15/8 */
-static int32_t drone_sympa_weight_q8(int32_t interval_q8)
-{
-    int32_t semis = interval_q8 >> 8, octaves = semis >= 0 ? semis / 12 : -((11 - semis) / 12), meet;
-    if (interval_q8 & 255)
-        semis = octaves = 0;
-    meet = drone_sympa_meet[semis - 12 * octaves];
-    meet <<= octaves > 0 ? (octaves > 4 ? 4 : octaves) : 0;
-    return meet >= 3 ? 256 : meet * 256 / 3;
-}
-
 /* and the delay that low-pass puts in the loop, which the neck's line leaves out so that the string stays in tune, in 1/4096 frame.
  * Measured, not (1 - pole) / pole: a string has more than its first harmonic, so at 500 Hz it is 11.3 frames and not 13.5. How: a
  * floating-point model of this loop (STK's Bowed, the same lines and low-pass), at pitches 36 .. 72, found the delay that puts the period
@@ -1257,85 +1193,6 @@ static int32_t drone_string_loss(int32_t period, int32_t ring_ms, int32_t pole)
     uint32_t takes = drone_string_takes(period, pole), bits = drone_string_loses(period, ring_ms);
     return bits <= takes ? 65535 : drone_string_halved(bits - takes);
 }
-/* what a round of the string keeps at its pitch in all, the loss and the low-pass (drone_string_takes), 1/65536, for the `loss` that a round keeps */
-static int32_t drone_string_round(int32_t period, int32_t pole, int32_t loss)
-{
-    return (int32_t)((((uint32_t)loss >> 1) * ((uint32_t)drone_string_halved(drone_string_takes(period, pole)) >> 1)) >> 14);
-}
-
-/* one of the two sympathetic strings' period, for the bowed string's pitch (1/256 semitone) and the string's interval from it (drone_tune_intervals): the period of that pitch, folded
- * by whole octaves into the room of the lines as drone_string_period folds a pitch (a pitch below the room's folds up). The pitch is moved by whole octaves into the engine's
- * 0 .. 127 first, where the phase step stops, so that the octave below a low note is still an octave below */
-static int32_t drone_sympa_period(int32_t pitch_q8, int32_t interval_q8)
-{
-    int32_t at = pitch_q8 + interval_q8;
-    while (at < 0)
-        at += 12 * 256;
-    while (at > 127 * 256)
-        at -= 12 * 256;
-    return drone_string_period(drone_step_q8(at));
-}
-
-/* the delay of the bridge's low-pass in a sympathetic string's loop, at the string's own pitch (1/65536 frame), for its `period` and the low-pass's `pole` (1/32768). A lone
- * loop has not the bowed string's many partials: it is the low-pass's phase delay at its pitch that the line leaves out, and drone_string_loop_q12 (measured on the bowed
- * string, 11.3 frames at 500 Hz) is 2 frames short of it at the darkest bridge. The phase delay is (1 - a) / a frames at low pitch, less as the pitch goes up:
- * that over 1 + x x / 3, x the pitch's w times it (a series of the arc tangent): within 0.05 % of the period from a period of 60 frames at every bridge, and a period
- * under 20 with the darkest bridge is not in tune. Once a call: it divides */
-static int32_t drone_sympa_low_delay(int32_t period, int32_t pole)
-{
-    uint32_t dc = ((uint32_t)(32768 - pole) << 16) / (uint32_t)pole;            /* (1 - a) / a, 1/65536 frame */
-    uint32_t omega = 1686629713u / ((uint32_t)period >> 4);                     /* 2 pi / period, 1/65536 radian a frame */
-    uint32_t x = (omega * (dc >> 8)) >> 8;                                      /* its product, 1/65536 */
-    uint32_t square = ((x >> 4) * (x >> 4)) >> 8;                               /* x x, 1/65536 */
-    return (int32_t)((dc << 8) / ((65536u + square / 3u) >> 8));
-}
-
-/* the two sympathetic strings: each a loop of its own period (an interpolated delay, the bridge's low-pass and a loss, as the bowed string's loop), pushed by the bowed
- * string's sound at the bridge, which is all of the way in: the two do not push the bowed string back. What the call holds still is here */
-typedef struct {
-    int32_t loss[2];                    /* what a round of each keeps, 1/65536 (drone_string_loss for its own period) */
-    int32_t couple[2];                  /* how much of the bowed string's sound goes into each, 1/65536 */
-    int32_t delay_change[2];            /* how much each one's delay changes in a frame, over the call */
-    int32_t amount_change;              /* and SYMPA's */
-    int32_t slow;                       /* the push's high-pass: how far its slow low-pass goes to the push in a frame, 1/65536 */
-} drone_sympa_call_t;
-/* the coupling and the level, with SYMPA all the way up. A string that a sound pushes at its own pitch builds up, round after round, to the push over what a round loses
- * at that pitch, and that is 50 times more at the default RING than at 0.3 s, and more again at a higher pitch (a shorter round loses less): a coupling that is the same for
- * all would clip the line at a long RING and be too soft at a short one. So the coupling is what a round loses at the pitch (1 - drone_string_round) times
- * DRONE_SYMPA_COUPLING / 256: the string comes up to that part of the bowed string's own sound at its pitch, at any RING and pitch (the low-pass at the bridge counts: at a high
- * pitch it takes more than RING asks, and the string would have gone silent). The two strings are heard at 1/2^DRONE_SYMPA_LEVEL of their sum, 4 times as loud as the
- * lines. Both go with SYMPA, as its amount is (the prototype's s.amount) */
-#define DRONE_SYMPA_COUPLING 500
-#define DRONE_SYMPA_LEVEL 14
-/* A string whose low-pass takes more than RING asks (a high pitch, a dark bridge: drone_string_loss is nearly all) loses nothing at the frequencies below its pitch. The push has
- * what is below the strings' pitch taken off (drone_sympa_frame), but the little that is left (a hit, a one-sided push) would add up in such a loop without end and sit at the ends
- * of its line. So a round of a sympathetic string never keeps more than all but 1/2^DRONE_SYMPA_LEAK: it dies in that many rounds, and the pitch is not moved (a loss is a level, not
- * a delay). At the default RING and a low pitch the loss is already more than that, and nothing changes */
-#define DRONE_SYMPA_LEAK 8
-
-/* one frame of the two strings, for `heard`, the bowed string's sound (its mean left out: the lines would add up a steady push, and at RING 127 grow). It gives what they add to the
- * voice's sound. 11 multiplies, all 32 bits: the push's high-pass (1), the read between two frames (2), the loss (2), the low-pass (2), the coupling (3) and the level (1) */
-static inline int32_t drone_sympa_frame(drone_string_t *s, int32_t heard, int32_t pole, const drone_sympa_call_t *call)
-{
-    int32_t amount_half, push, drive, added = 0;
-    uint32_t n;
-    s->sympa_amount += call->amount_change;
-    amount_half = s->sympa_amount >> 1;                 /* up to 63.5 * 256: heard (61000 at the most) times it stays under 2^31 */
-    s->sympa_slow += ((heard - s->sympa_slow) * call->slow) >> 16;      /* its slow low-pass: heard less it (122000 at the most) times call->slow (6433 at the most) stays under 2^31 */
-    push = drone_limited(heard - s->sympa_slow, 61000);                 /* the push without what is under the strings' pitch: it can be twice heard, and the products below are made for 61000 */
-    drive = (push * amount_half) >> 14;                 /* the push times SYMPA's part of the whole: the most is 61000 */
-    for (n = 0; n < 2u; n++) {
-        int32_t back;
-        s->sympa_delay[n] += call->delay_change[n];
-        back = drone_string_read(s->sympa[n], DRONE_STRING_SYMPA_LINE, s->sympa_at, (uint32_t)s->sympa_delay[n]);
-        s->sympa_low[n] += ((((back * call->loss[n] + 32768) >> 16) - s->sympa_low[n]) * pole + 16384) >> 15;
-        s->sympa[n][s->sympa_at] = (int16_t)drone_string_saturated(s->sympa_low[n] + ((drive * call->couple[n]) >> 16));
-        added += back;
-    }
-    s->sympa_at = s->sympa_at + 1u == DRONE_STRING_SYMPA_LINE ? 0u : s->sympa_at + 1u;
-    return (added * amount_half) >> (DRONE_SYMPA_LEVEL - 1);
-}
-
 /* a BOW's own feedback loop: further down, after the DJ filter, whose low-pass it takes */
 static void drone_loop_call(drone_loop_t *loop, const int32_t *loop_q8, uint32_t frames);
 static void drone_loop_back(drone_loop_t *loop);
@@ -1356,7 +1213,7 @@ static void drone_loop_piece(drone_loop_t *loop, int32_t *back, uint32_t at, uin
  * how much of the bow's push is there (it is none in the air, and all of it from a small force), and a landing makes a hit on the string.
  * `loop_q8`: its own feedback loop's five values in 1/256 of a step (DRONE_LOOP_...). With FEEDBACK above 0, the string's sound goes back into the bow's speed, 32 frames
  * late, a piece at a time (drone_loop_piece): the whole speed grips and slips, so a still bow on the string can keep it going. With FEEDBACK 0 the loop does no work */
-static void drone_string(drone_string_t *s, uint32_t step_to, int32_t pitch_q8, const drone_key_t *key, int32_t *out, uint32_t frames,
+static void drone_string(drone_string_t *s, uint32_t step_to, int32_t *out, uint32_t frames,
                          const int16_t *bend, int32_t bend_depth, const int32_t *value_q8, const int32_t *loop_q8)
 {
     int32_t to = drone_string_period(step_to), change, bow_to = drone_string_speed(value_q8[DRONE_STRING_SPEED]), bow_change, bridge_change;
@@ -1373,9 +1230,6 @@ static void drone_string(drone_string_t *s, uint32_t step_to, int32_t pitch_q8, 
     /* the bridge line's delay at the end of the call: the period times POINT, in two parts so that no product is 64 bits */
     int32_t bridge_to = (to >> 16) * point + ((((to & 0xFFFF) * point) >> 16));
     uint32_t i;
-    int32_t sympa_to = value_q8[DRONE_STRING_SYMPA];     /* 0 .. 127 * 256 */
-    drone_sympa_call_t sympa = { { 0, 0 }, { 0, 0 }, { 0, 0 }, 0, 0 };
-    int sympa_on = sympa_to > 0 || s->sympa_amount > 0;
     drone_loop_t *bow_loop = &s->loop;
     int loop_on = loop_q8[DRONE_LOOP_FEEDBACK] > 0;
     uint32_t resonance = (uint32_t)(loop_q8[DRONE_LOOP_RESONANCE] + 128) >> 8;        /* the low-pass takes whole steps */
@@ -1396,35 +1250,6 @@ static void drone_string(drone_string_t *s, uint32_t step_to, int32_t pitch_q8, 
     arm_change = (arm_to - s->arm) / (int32_t)frames;
     structure_change = (structure_to - s->structure) / (int32_t)frames;
     tau_change = (tau_to - s->tau) / (int32_t)frames;
-    if (sympa_on) {                                     /* the two strings are on (SYMPA above 0, or gliding down to it): each one's loss, and its delay's glide to its pitch */
-        int32_t interval[2];
-        int32_t longest = 0;
-        uint32_t n;
-        pitch_q8 = pitch_q8 < 0 ? 0 : pitch_q8 > 127 * 256 ? 127 * 256 : pitch_q8;      /* where the phase step stops: the bowed string's pitch is no other */
-        drone_tune_intervals(value_q8[DRONE_STRING_TUNE], pitch_q8, key, interval);
-        int32_t ring = drone_between(drone_string_ring_ms, value_q8[DRONE_STRING_RING]);
-        if (!s->sympa_amount) {                         /* leaving 0: the two strings start from rest */
-            for (n = 0; n < DRONE_STRING_SYMPA_LINE; n++)
-                s->sympa[0][n] = s->sympa[1][n] = 0;
-            s->sympa_at = 0;
-            s->sympa_low[0] = s->sympa_low[1] = 0;
-            s->sympa_slow = 0;
-        }
-        for (n = 0; n < 2u; n++) {
-            int32_t period = drone_sympa_period(pitch_q8, interval[n]), delay = period - drone_sympa_low_delay(period, pole);     /* the low-pass's delay is left out of the line, so that it is in tune */
-            delay = delay < 2 << 16 ? 2 << 16 : delay > (int32_t)((DRONE_STRING_SYMPA_LINE - 1u) << 16) ? (int32_t)((DRONE_STRING_SYMPA_LINE - 1u) << 16) : delay;
-            sympa.loss[n] = drone_string_loss(period, ring, pole);
-            sympa.loss[n] = sympa.loss[n] > 65536 - (65536 >> DRONE_SYMPA_LEAK) ? 65536 - (65536 >> DRONE_SYMPA_LEAK) : sympa.loss[n];
-            sympa.couple[n] = (int32_t)((((65536 - drone_string_round(period, pole, sympa.loss[n])) * DRONE_SYMPA_COUPLING) >> 8) * drone_sympa_weight_q8(interval[n]) >> 8);
-            sympa.couple[n] = sympa.couple[n] > 32767 ? 32767 : sympa.couple[n];     /* the push's drive (61000 at most) times it stays under 2^31 */
-            if (!s->sympa_amount)
-                s->sympa_delay[n] = delay;
-            sympa.delay_change[n] = (delay - s->sympa_delay[n]) / (int32_t)frames;
-            longest = period > longest ? period : longest;
-        }
-        sympa.amount_change = (sympa_to - s->sympa_amount) / (int32_t)frames;
-        sympa.slow = (int32_t)(1686629713u / ((uint32_t)(longest >> 4)) >> 2);        /* a quarter of the lower string's pitch, radians a frame */
-    }
     if (loop_on && !bow_loop->on)
         drone_loop_back(bow_loop);
     bow_loop->on = (uint8_t)loop_on;
@@ -1505,14 +1330,10 @@ static void drone_string(drone_string_t *s, uint32_t step_to, int32_t pitch_q8, 
         sample = (bridge_out * DRONE_STRING_OUT) >> 8;
         s->mean += sample - (s->mean >> 10);
         sample -= s->mean >> 10;
-        if (sympa_on)
-            sample += drone_sympa_frame(s, sample, pole, &sympa);
         out[i] = drone_soft(sample);                    /* a bow fast, near the neck, goes over a full sample: bent, not wrapped */
         if (loop_on)                                    /* bent softly to a full sample again, as the feedback cable's, so a loop does not grow */
             bow_loop->ring[(bow_loop->ring_at + i) % DRONE_FB_RING] = (int16_t)drone_soft(out[i]);
     }
-    if (sympa_on)
-        s->sympa_amount = sympa_to;                     /* the division left a little of the glide: it ends where SYMPA is, and 0 is off */
     bow_loop->ring_at = (uint16_t)((bow_loop->ring_at + frames) % DRONE_FB_RING);
     bow_loop->moving = 1;
 }
@@ -1901,7 +1722,6 @@ static void drone_string_rest(drone_string_t *string, uint32_t slot)     /* the 
         string->allpass[n] = 0;
     string->neck_at = string->bridge_at = string->allpass_at = 0;
     string->low = string->mean = string->period = string->bow = string->bridge_delay = string->arm = string->structure = string->tau = 0;
-    string->sympa_amount = 0;                   /* the two strings off: their lines are cleared when they start, not here (8 KB each, a call of a silent voice) */
     string->tip = (drone_tip_t){ 0 };
     string->hit_size = 0;
     string->hit_at = DRONE_STRING_HIT;
@@ -2850,12 +2670,12 @@ static int drone_fb_on(const drone_voice_controls_t *c)     /* the feedback cabl
  * `own`: how much of its oscillators is heard, of 128 (a STRING's sound is all of it: what comes in only pushes the string).
  * `banked_q8`: what the bank adds to each block's values and to the feedback's level (drone_bank_voice).
  * `string_q8`: the string's nine values, in 1/256 of a step (drone_string_values); `loop_q8`: its own loop's five (drone_loop_values).
- * `source`: its source's four values, 0 .. 127 (drone_source_values, to the nearest step); `source_wave`: `frames` of room for a source's sound. `key`: the global scale.
+ * `source`: its source's four values, 0 .. 127 (drone_source_values, to the nearest step); `source_wave`: `frames` of room for a source's sound.
  * With six oscillators and the feedback the sum is 8 full samples: every product here has room for that */
 static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls, const int32_t *lfo_now, int32_t *wave, uint32_t frames,
                         drone_scope_t *scope, int32_t link_q8,
                         const int16_t *bend, int32_t bend_depth, int32_t own, int32_t (*banked_q8)[DRONE_BLOCK_NPARAM], const int32_t *string_q8,
-                        const int32_t *loop_q8, const uint8_t *source, int32_t *source_wave, const drone_key_t *key)
+                        const int32_t *loop_q8, const uint8_t *source, int32_t *source_wave)
 {
     const drone_block_controls_t *blocks = controls->block;
     uint32_t s, i, fb_on = (uint32_t)drone_fb_on(controls);
@@ -2904,7 +2724,7 @@ static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls
                 b->phase_step = step;
             if (kind == DRONE_STRING) {         /* a second one lets the sound through */
                 if (s == string_slot)
-                    drone_string(&v->string, step, pitch_q8, key, wave, frames, bend, bend_depth, string_q8, loop_q8);
+                    drone_string(&v->string, step, wave, frames, bend, bend_depth, string_q8, loop_q8);
                 b->phase_step = step;           /* so that a wave after it starts at the pitch */
             } else if (kind >= DRONE_RUNGLER) { /* a source: added as an oscillator's wave; a second one of the same lets the sound through */
                 if (s == v->source_slot[kind - DRONE_RUNGLER]) {
@@ -3228,7 +3048,7 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
             v->lfo_was[l] = lfo_now[l];
         for (at = 0; at < frames; at += piece)
             drone_chain(v, controls, lfo_now, wave + at, frames - at < piece ? frames - at : piece, scope && !scope->out ? scope : 0,
-                        link_q8, bend ? bend + at : 0, bend_depth, own, banked_q8, string_q8, loop_q8, source, d->source_wave, &c->key);
+                        link_q8, bend ? bend + at : 0, bend_depth, own, banked_q8, string_q8, loop_q8, source, d->source_wave);
         for (k = DRONE_DIS_CHOP; k < DRONE_DISRUPTORS; k++) {   /* into its sound, after its chain: the pulse cuts it, the sine multiplies it */
             int32_t amount = controls->dis[k] & 127;
             const int16_t *source = d->dis_out[k];

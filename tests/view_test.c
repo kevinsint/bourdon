@@ -179,6 +179,11 @@ static int contour_of(uint32_t n)               /* dial n's ring is there: its c
 }
 
 /* the first voice: oscillator, filter, level; the cursor on the filter, its cutoff turned last */
+/* the bottom row: the five voices' boxes, then the kick's, of one width with gaps of 4 between them (view.h's VIEW_VOICE_STEP and VIEW_VOICE_W) */
+#define BOX_X(i) (8 + (int)(i) * (int)VIEW_VOICE_STEP)
+#define BOX_W ((int)VIEW_VOICE_W)
+#define BOX_MID(i) (BOX_X(i) + BOX_W / 2)
+#define BOX_FILLED (BOX_W * 18 * 85 / 100)     /* a box filled white, but for its digit */
 static view_model_t plain(void)
 {
     view_model_t m;
@@ -425,23 +430,34 @@ int main(int argc, char **argv)
     check("no voice on: the voices' boxes are outlines", pixels_of(VIEW_WHITE, 8, 212, 224, 18) == 0 && pixels_of(VIEW_DIM, 8, 212, 224, 18) > 300);
     m.voices_heard = 1;
     view_show(&m);
-    check("the first voice on: its box is filled", pixels_of(VIEW_WHITE, 8, 212, 53, 18) > 850 && pixels_of(VIEW_WHITE, 65, 212, 167, 18) == 0);
-    m.voices_heard = 7 | 1u << MIXER_KICK;
+    check("the first voice on: its box is filled", pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED && pixels_of(VIEW_WHITE, BOX_X(1), 212, 232 - BOX_X(1), 18) == 0);
+    m.voices_heard = 0x1F | 1u << MIXER_KICK;
     m.selected = 2;
     view_show(&m);
-    check("three voices and the kick: four boxes of one width across the row, with a gap between them",
-          pixels_of(VIEW_WHITE, 8, 212, 53, 18) > 850 && pixels_of(VIEW_WHITE, 65, 212, 53, 18) > 850 && pixels_of(VIEW_WHITE, 122, 212, 53, 18) > 850
-          && pixels_of(VIEW_WHITE, 179, 212, 53, 18) > 850 && pixels_of(VIEW_BLACK, 61, 212, 4, 18) == 4 * 18 && pixels_of(VIEW_BLACK, 175, 212, 4, 18) == 4 * 18
-          && pixels_of(VIEW_WHITE, 0, 212, 8, 18) == 0 && pixels_of(VIEW_WHITE, 232, 212, 8, 18) == 0);
-    check("the selected voice has the amber mark under its box", pixels_of(VIEW_AMBER, 122, 232, 53, 4) == 53 * 4
-          && pixels_of(VIEW_AMBER, 0, 232, 122, 4) == 0 && pixels_of(VIEW_AMBER, 175, 232, 65, 4) == 0);
+    {
+        int boxes_ok = 1;
+        for (i = 0; i < VIEW_BOXES; i++)
+            boxes_ok &= pixels_of(VIEW_WHITE, BOX_X(i), 212, BOX_W, 18) > BOX_FILLED && (i + 1u == VIEW_BOXES || pixels_of(VIEW_BLACK, BOX_X(i) + BOX_W, 212, 4, 18) == 4 * 18);
+        check("five voices and the kick: six boxes of one width across the row, 34 wide, with a gap of 4 between them", boxes_ok && VIEW_BOXES == 6u && BOX_W == 34
+              && BOX_X(5) + BOX_W == 232 && pixels_of(VIEW_WHITE, 0, 212, 8, 18) == 0 && pixels_of(VIEW_WHITE, 232, 212, 8, 18) == 0);
+    }
+    check("the selected voice has the amber mark under its box", pixels_of(VIEW_AMBER, BOX_X(2), 232, BOX_W, 4) == BOX_W * 4
+          && pixels_of(VIEW_AMBER, 0, 232, BOX_X(2), 4) == 0 && pixels_of(VIEW_AMBER, BOX_X(3), 232, 240 - BOX_X(3), 4) == 0);
     save(directory, "2_voices");
-    m.voices_heard = 7;
+    m.voices_heard = 0x1F;
     view_show(&m);
-    check("the kick muted: its box, the fourth, is an outline", pixels_of(VIEW_WHITE, 179, 212, 53, 18) < 60 && pixels_of(VIEW_DIM, 179, 212, 53, 18) > 100);
+    check("the kick muted: its box, the sixth, is an outline", pixels_of(VIEW_WHITE, BOX_X(5), 212, BOX_W, 18) < 60 && pixels_of(VIEW_DIM, BOX_X(5), 212, BOX_W, 18) > 100);
     m.voices_heard = 0x18;
+    m.selected = 4;
     view_show(&m);
-    check("no box for a fourth or fifth voice", pixels_of(VIEW_WHITE, 0, 212, 240, 18) == 0);
+    check("OP4 and OP5 heard alone: their boxes, the fourth and the fifth, filled, the others outlines; OP5 selected: the amber mark under the fifth",
+          pixels_of(VIEW_WHITE, BOX_X(3), 212, BOX_W, 18) > BOX_FILLED && pixels_of(VIEW_WHITE, BOX_X(4), 212, BOX_W, 18) > BOX_FILLED
+          && pixels_of(VIEW_WHITE, 0, 212, BOX_X(3), 18) == 0 && pixels_of(VIEW_WHITE, BOX_X(5), 212, BOX_W, 18) == 0
+          && pixels_of(VIEW_AMBER, BOX_X(4), 232, BOX_W, 4) == BOX_W * 4 && pixels_of(VIEW_AMBER, 0, 232, BOX_X(4), 4) == 0 && as_if_drawn_again(&m));
+    save(directory, "2b_voices_op4_op5");
+    watch();
+    view_show(&m);
+    check("shown again with nothing new: nothing is drawn", draws == 0);
     m = plain();
 
     /* ---- the end of the chain ---- */
@@ -1054,7 +1070,7 @@ int main(int argc, char **argv)
     check("the knob turned last has its name in white, the others in grey; its name and value are below, large",
           pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 66, 150, 52, 7) == 0
           && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 100);
-    check("the voices' boxes are below, as on the other pages", pixels_of(VIEW_WHITE, 8, 212, 53, 18) > 850);
+    check("the voices' boxes are below, as on the other pages", pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED);
     save(directory, "8_play");
     view_show(&m);
     watch();
@@ -1083,33 +1099,41 @@ int main(int argc, char **argv)
     m.link[1] = 20;
     watch();
     view_show(&m);
-    i = (uint32_t)pixels_of(VIEW_AMBER, 48, 190, 36, 22);       /* between box 1 (8 .. 60) and box 2 (65 .. 117): four boxes, the kick's the last */
+    i = (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22);       /* between the middles of box 1 and box 2: six boxes, the kick's the last */
     check("the selected voice's link: an amber arrow from the voice before it, between their boxes",
-          i > 40 && pixels_of(VIEW_AMBER, 84, 190, 156, 22) == 0 && pixels_of(VIEW_AMBER, 0, 190, 48, 22) == 0);
+          i > 35 && pixels_of(VIEW_AMBER, BOX_MID(1), 190, 240 - BOX_MID(1), 22) == 0 && pixels_of(VIEW_AMBER, 0, 190, BOX_MID(0) + 1, 22) == 0);
     m.link[1] = 127;
     view_show(&m);
-    check("LINK more open: a thicker arrow", (uint32_t)pixels_of(VIEW_AMBER, 48, 190, 36, 22) > i + 40);
+    check("LINK more open: a thicker arrow", (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22) > i + 25);
     check("the selected voice's kind of link has its name at the right of the knob's value", pixels_of(VIEW_GREY, 136, 172, 96, 14) > 80);
-    i = (uint32_t)pixels_of(VIEW_AMBER, 48, 190, 36, 22);
+    i = (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22);
     m.link_kind[1] = DRONE_LINK_THROUGH;
     watch();
     view_show(&m);
-    check("THROUGH: the arrow's line is whole, FOLLOW's is in dashes", (uint32_t)pixels_of(VIEW_AMBER, 48, 190, 36, 22) > i + 20
-          && pixels_of(VIEW_AMBER, 50, 201, 25, 4) == 25 * 4);
+    check("THROUGH: the arrow's line is whole (14 long from 8 past the middle of the box before), FOLLOW's is in dashes",
+          (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22) > i + 10 && pixels_of(VIEW_AMBER, BOX_MID(0) + 8, 201, 14, 4) == 14 * 4);
     check("and only the links and the kind's name are drawn again", top_drawn >= 172);
     m.link_kind[1] = DRONE_LINK_FOLLOW;
     m.link[2] = 64;
     view_show(&m);
-    check("another voice's link: a grey arrow", pixels_of(VIEW_GREY, 105, 190, 36, 22) > 40 && pixels_of(VIEW_AMBER, 105, 190, 36, 22) == 0);
+    check("another voice's link: a grey arrow", pixels_of(VIEW_GREY, BOX_MID(1) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40
+          && pixels_of(VIEW_AMBER, BOX_MID(1) + 1, 190, VIEW_VOICE_STEP - 1, 22) == 0);
+    m.link[3] = 64;
+    m.link[4] = 100;
+    view_show(&m);
+    check("OP4's and OP5's links: grey arrows from the box before each", pixels_of(VIEW_GREY, BOX_MID(2) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40
+          && pixels_of(VIEW_GREY, BOX_MID(3) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40 && pixels_of(VIEW_GREY, BOX_MID(4) + 1, 190, 240 - BOX_MID(4) - 1, 22) == 0);
     m.link[0] = 64;
     view_show(&m);
-    check("the first voice listens to the third: the arrow goes back over the two others, and comes down on its box",
-          pixels_of(VIEW_GREY, 34, 190, 116, 8) > 200 && pixels_of(VIEW_GREY, 25, 198, 17, 13) > 20);
+    check("the first voice listens to the fifth (OP5): the arrow goes up from OP5's box, back over the others, and comes down on its box",
+          pixels_of(VIEW_GREY, 34, 190, 116, 8) > 200 && pixels_of(VIEW_GREY, BOX_MID(0) - 8, 198, 17, 13) > 20 && pixels_of(VIEW_GREY, BOX_MID(4), 196, 3, 10) == 30
+          && pixels_of(VIEW_GREY, BOX_MID(5) - 8, 190, 240 - BOX_MID(5) + 8, 22) == 0 && as_if_drawn_again(&m));
     save(directory, "9_play_links");
     m.selected = 0;
     view_show(&m);
-    check("that voice selected: its arrow is the amber one", pixels_of(VIEW_AMBER, 34, 190, 116, 8) > 200 && pixels_of(VIEW_AMBER, 48, 198, 36, 14) == 0);
-    m.link[0] = m.link[1] = m.link[2] = 0;
+    check("that voice selected: its arrow is the amber one, the others' grey", pixels_of(VIEW_AMBER, 34, 190, 116, 8) > 200
+          && pixels_of(VIEW_AMBER, BOX_MID(0) + 5, 198, BOX_MID(4) - BOX_MID(0) - 5, 14) == 0 && pixels_of(VIEW_GREY, BOX_MID(3) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40);
+    memset(m.link, 0, sizeof m.link);
     view_show(&m);
     check("the links closed again: no arrow left", pixels_of(VIEW_BLACK, 0, 190, 240, 22) == 240 * 22);
     {   /* ALGORITHM is the STYLE in the first layer: it has no dial, so the value line shows the style its knob is on */
@@ -1820,11 +1844,11 @@ int main(int argc, char **argv)
     m.link[0] = 64;
     m.link_kind[1] = DRONE_LINK_FOLLOW;
     view_show(&m);
-    i = (uint32_t)pixels_of(VIEW_AMBER, 50, 201, 25, 4);        /* the line: 25 pixels between two boxes of four */
+    i = (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 8, 201, 14, 4);        /* the line: 14 pixels between two boxes of six */
     m.link_kind[1] = DRONE_LINK_FM;
     view_show(&m);
-    check("FM: the arrow's line is in dots, shorter than FOLLOW's dashes", pixels_of(VIEW_AMBER, 50, 201, 25, 4) >= 44
-          && pixels_of(VIEW_AMBER, 50, 201, 25, 4) <= 56 && i > 60 && i < 25 * 4);
+    check("FM: the arrow's line is in dots (4 of 2), shorter than FOLLOW's dashes (2 of 6)", pixels_of(VIEW_AMBER, BOX_MID(0) + 8, 201, 14, 4) == 8 * 4
+          && i == 11u * 4u);
     check("and its name is at the right of the knob's value", pixels_of(VIEW_GREY, 136, 172, 96, 14) > 30);
     save(directory, "9_play_fm");
     m.selected = 0;
@@ -1865,20 +1889,21 @@ int main(int argc, char **argv)
     check("the mixer: the end of the chain, EOC in the voice's place and MIX at the right; its cell, the first of the chain, in the amber frame",
           pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_GREY, 190, 4, 42, 18) > 30 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 35, 28, 2) == 28 * 2
           && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 0 && eoc_x(VIEW_EOC_OUT) + 28 <= 232);
-    check("below the chain six strips: the three voices' and the kick's (OP6) in a dim frame, OP4's and OP5's empty and fainter; nothing amber",
-          pixels_of(VIEW_DIM, 8, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 84, 76, 34, 1) == 34 && pixels_of(VIEW_FAINT, 122, 76, 34, 1) == 34
+    check("below the chain six strips: the five voices' and the kick's (OP6) in a dim frame, OP4's and OP5's live (muted: red marks); nothing amber",
+          pixels_of(VIEW_DIM, 8, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 84, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 122, 76, 34, 1) == 34
+          && pixels_of(VIEW_DIM, 160, 76, 34, 1) == 34 && pixels_of(VIEW_RED, 122, 76, 34, 86) > 60 && pixels_of(VIEW_RED, 160, 76, 34, 86) > 60
           && pixels_of(VIEW_DIM, 198, 76, 34, 1) == 34 && pixels_of(VIEW_WHITE, 122, 76, 72, 86) == 0 && pixels_of(VIEW_WHITE, 198, 76, 34, 86) > 60
           && pixels_of(VIEW_AMBER, 0, 74, 240, 166) == 0);
-    check("at the bottom, as the keys: the OP boxes 1, 3 and 6 white, OP2's red (muted), 4 and 5 empty; no mute boxes under them",
+    check("at the bottom, as the keys: the OP boxes 1, 3 and 6 white, OP2's, OP4's and OP5's red (muted); no mute boxes under them",
           pixels_of(VIEW_WHITE, 8, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 84, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 122, 195, 72, 16) == 0
-          && pixels_of(VIEW_WHITE, 198, 195, 34, 16) > 300
+          && pixels_of(VIEW_RED, 122, 195, 34, 16) > 300 && pixels_of(VIEW_RED, 160, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 198, 195, 34, 16) > 300
           && pixels_of(VIEW_RED, 46, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 46, 195, 34, 16) == 0 && pixels_of(VIEW_RED, 8, 195, 34, 16) == 0
           && pixels_of(VIEW_BLACK, 0, 212, 240, 18) == 240 * 18);
     check("a muted voice's strip has its marks in red; the others' in white", pixels_of(VIEW_RED, 46, 76, 34, 86) > 60
           && pixels_of(VIEW_RED, 8, 76, 34, 86) == 0 && pixels_of(VIEW_WHITE, 8, 76, 34, 86) > 60);
     check("no voices' boxes of the other pages under them", pixels_of(VIEW_BLACK, 0, 230, 240, 8) == 240 * 8);
-    check("no channel selected: the three levels and the kick's in the row below the strips, OP6 over the kick's", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
-          && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30 && pixels_of(VIEW_GREY, 182, 166, 56, 7) == (int)glyph_pixels("OP6"));
+    check("no channel selected: the levels of OP1 to OP4 in the row below the strips, OP4 over the last", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
+          && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30 && pixels_of(VIEW_GREY, 182, 166, 56, 7) == (int)glyph_pixels("OP4"));
     save(directory, "10_mixer");
     watch();
     view_show(&m);
@@ -1925,7 +1950,7 @@ int main(int argc, char **argv)
     m.page = PANEL_DELAY;
     view_show(&m);
     check("SELECT on to the delay: no strip and no mixer's keys left, the voices' boxes again, the amber frame on its cell",
-          pixels_of(VIEW_AMBER, 46, 100, 34, 56) == 0 && pixels_of(VIEW_WHITE, 8, 212, 53, 18) > 850
+          pixels_of(VIEW_AMBER, 46, 100, 34, 56) == 0 && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED
           && pixels_of(VIEW_BLACK, 8, 4, 40, 18) > 60 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
           && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 35, 28, 2) == 0 && as_if_drawn_again(&m));
     m.page = PANEL_MIXER;
@@ -1940,7 +1965,7 @@ int main(int argc, char **argv)
             m.page = (uint8_t)to[t];
             view_show(&m);
             check("from the mixer to another page: drawn as if all at once, the voices' boxes back", as_if_drawn_again(&m)
-                  && pixels_of(VIEW_WHITE, 8, 212, 53, 18) > 850 && pixels_of(VIEW_RED, 0, 195, 240, 35) == 0);
+                  && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED && pixels_of(VIEW_RED, 0, 195, 240, 35) == 0);
         }
         m.page = PANEL_MIXER;
     }
@@ -2005,7 +2030,7 @@ int main(int argc, char **argv)
     check("RATE and BITS at the top: their lines at the end; DUST and the amount at 0: at the start; no LFO: no arc",
           near(knob_line(0), 192) && near(knob_line(1), 192) && near(knob_line(2), 0) && near(knob_line(3), 0)
           && no_arc(0) && no_arc(1) && no_arc(2) && no_arc(3));
-    check("no amount: a faint line over each voice's box, no bar and no arrow", pixels_of(VIEW_FAINT, 8, 190, 224, 22) == 3 * 37 * 5
+    check("no amount: a faint line over each voice's box, no bar and no arrow", pixels_of(VIEW_FAINT, 8, 190, 224, 22) == (int)DRONE_VOICES * (BOX_W - 16) * 5
           && pixels_of(VIEW_AMBER, 0, 190, 240, 22) == 0 && pixels_of(VIEW_GREY, 0, 190, 240, 22) == 0);
     check("the amount's name and value below, large, and where the voice takes it at the right",
           pixels_of(VIEW_WHITE, 8, 172, 136, 14) > 100 && pixels_of(VIEW_GREY, 148, 172, 84, 14) > 60);
@@ -2016,7 +2041,7 @@ int main(int argc, char **argv)
     m.dis_send[DRONE_DIS_NOISE][1] = 46;
     view_show(&m);
     check("an amount into a voice that is off: still OFF, but its bar and its arrow are there, in amber: it is the selected one",
-          pixels_of(VIEW_GREEN, 0, 0, 240, 24) == 0 && pixels_of(VIEW_AMBER, 65, 190, 53, 22) > 100 && near(knob_line(3), 70));
+          pixels_of(VIEW_GREEN, 0, 0, 240, 24) == 0 && pixels_of(VIEW_AMBER, BOX_X(1), 190, BOX_W, 22) > 80 && near(knob_line(3), 70));
     m.voices_heard |= 1u << 1;
     view_show(&m);
     check("that voice on: ON in green, and the picture in amber", pixels_of(VIEW_GREEN, 190, 4, 42, 18) > 30
@@ -2033,8 +2058,8 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     check("a slow RATE: the picture has long steps, so less ink", pixels_of(VIEW_AMBER, 8, 30, 224, 62) < low_edge / 2);
-    check("the other voices' amounts: bars and arrows in grey, longer for more", pixels_of(VIEW_GREY, 122, 196, 37, 5) > 2 * pixels_of(VIEW_GREY, 8, 196, 37, 5)
-          && pixels_of(VIEW_GREY, 8, 196, 37, 5) > 0);
+    check("the other voices' amounts: bars and arrows in grey, longer for more", pixels_of(VIEW_GREY, BOX_X(2), 196, BOX_W - 16, 5) > 2 * pixels_of(VIEW_GREY, BOX_X(0), 196, BOX_W - 16, 5)
+          && pixels_of(VIEW_GREY, BOX_X(0), 196, BOX_W - 16, 5) > 0);
     check("the voices' boxes and the top line are not drawn again", top_drawn >= 30 && bottom_drawn <= 212);
     save(directory, "12_noise_gritty");
     m.page = PANEL_PLAY;
@@ -2223,7 +2248,7 @@ int main(int argc, char **argv)
     view_reset();
     view_show(&m);
     check("the pulse's page: DS2, CHOP, ON; only its own amounts over the voices' boxes", pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300
-          && pixels_of(VIEW_GREEN, 190, 4, 42, 18) > 30 && pixels_of(VIEW_AMBER, 84, 190, 72, 22) > 100 && pixels_of(VIEW_GREY, 8, 190, 72, 22) == 0);
+          && pixels_of(VIEW_GREEN, 190, 4, 42, 18) > 30 && pixels_of(VIEW_AMBER, BOX_X(1), 190, BOX_W, 22) > 80 && pixels_of(VIEW_GREY, 0, 190, 240, 22) == 0);
     check("its picture: pulses, open half of the time: the top line and the bottom line have as much ink",
           pixels_of(VIEW_AMBER, 16, 38, 208, 2) > 60 && abs(pixels_of(VIEW_AMBER, 16, 38, 208, 2) - pixels_of(VIEW_AMBER, 16, 82, 208, 2)) < 40
           && pixels_of(VIEW_DIM, 16, 45, 208, 10) == 0);
@@ -2387,7 +2412,7 @@ int main(int argc, char **argv)
     check("an LFO a voice has an amount of: its number brighter", pixels_of(VIEW_WHITE, 8 + 3 * 19, VIEW_BANK_ROW_Y + 2, 18, 7) > 10
           && pixels_of(VIEW_WHITE, 8 + 4 * 19, VIEW_BANK_ROW_Y + 2, 18, 7) == 0 && pixels_of(VIEW_GREY, 8 + 4 * 19, VIEW_BANK_ROW_Y + 2, 18, 7) > 10);
     check("a free LFO: no line under it", pixels_of(VIEW_WHITE, 8, VIEW_BANK_ROW_Y + 18, 224, 2) == 0);
-    check("the voices' boxes below, as on every page", pixels_of(VIEW_WHITE, 8, 212, 53, 18) > 850 && !outside);
+    check("the voices' boxes below, as on every page", pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED && !outside);
     save(directory, "10_bank");
     watch();
     view_show(&m);
@@ -2980,7 +3005,7 @@ int main(int argc, char **argv)
     check("the value line: the knob's name and the signed amount", pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60);
     check("the row of the twelve LFOs in the links' band, the cyan frame on the current one", pixels_of(VIEW_CYAN, 7 + 2 * 19, 190, 19, 1) == 19
           && pixels_of(VIEW_CYAN, 7 + 2 * 19, 210, 19, 1) == 19 && pixels_of(VIEW_CYAN, 0, 211, 240, 1) == 0 && pixels_of(VIEW_GREY, 8, 192, 224, 7) > 60
-          && pixels_of(VIEW_WHITE, 8, 212, 53, 18) > 850);
+          && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED);
     save(directory, "11_play_amounts");
     view_amount_line_text(text, &m);
     check("TONE +40", same(text, "TONE +40"));
@@ -3234,7 +3259,7 @@ int main(int argc, char **argv)
         watch();
         view_show(&sel);
         check("the SEL page shown again with nothing new: nothing is drawn (no flicker)", draws == 0);
-        check("the value line: ROOT G, the whole width; the voices' boxes below", pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 40 && pixels_of(VIEW_WHITE, 8, 212, 53, 18) > 850
+        check("the value line: ROOT G, the whole width; the voices' boxes below", pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 40 && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED
               && as_if_drawn_again(&sel));
         save(directory, "9j_sel_page");
         save(directory, "6_info");               /* the website's page asks for this name (RELEASING.md): the version and the load, which the SEL page shows now (it was SEL held on the play page) */
@@ -3298,8 +3323,9 @@ int main(int argc, char **argv)
         view_reset();
         view_show(&k);
         view_kick_value_text(text, &k);
-        check("the kick's page: OP6 in the white box, BODY 50% on the value line, its box (the fourth) with the amber mark",
-              same(text, "BODY 50%") && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_AMBER, 179, 232, 53, 4) == 53 * 4);
+        check("the kick's page: OP6 in the white box, BODY 50% on the value line, its box (the sixth) with the amber mark",
+              same(text, "BODY 50%") && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_AMBER, BOX_X(5), 232, BOX_W, 4) == BOX_W * 4
+              && pixels_of(VIEW_AMBER, 0, 232, BOX_X(5), 4) == 0);
         save(directory, "9m_kick");
         watch();
         view_show(&k);

@@ -5,7 +5,7 @@
  *   OP1                        PATCH      the voice, the open page
  *   [VCO] [VCF] [VCA] [ + ] [OUT]         a picture for each block, then the empty place while there is room, then OUT
  *   below the row: the place where the cursor is, large, with its values; or what the open page shows
- *   [    1    ] [    2    ] [    3    ]   the voices: filled is on, the amber mark is the selected one
+ *   [ 1 ] [ 2 ] [ 3 ] [ 4 ] [ 5 ] [ 6 ]  the voices, then the kick: filled is heard, the amber mark is the selected one
  *
  * The place where the cursor is has the amber frame. While a block is chosen for it (OCT- held): the blocks to
  * choose from. Above each picture, three small marks: the LFOs with a cable to it, the open LFO's brighter. On an
@@ -81,7 +81,7 @@ typedef struct {                        /* all that the screen shows */
     uint8_t knob[PLAY_NKNOB];
     uint8_t link[DRONE_VOICES];         /* each voice's LINK: the arrows between the voices' boxes */
     uint8_t link_kind[DRONE_VOICES];    /* and its kind: FOLLOW's line is in dashes, THROUGH's is whole */
-    uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK); OP4's and OP5's none */
+    uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK) */
     uint8_t post[PANEL_CHANNELS];       /* its sends are taken after its level */
     uint8_t channel;                    /* the channel selected there: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
     uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];    /* the disruptors' pages: each one's values */
@@ -1416,9 +1416,10 @@ static void view_links(const view_model_t *m)
         uint32_t kind = m->link_kind[v] < DRONE_NLINK ? m->link_kind[v] : DRONE_LINK_FOLLOW;
         if (!(m->link[v] & 127u))
             continue;
-        if (v) {                                /* from the box at its left: a line, and a head that points right */
+        if (v) {                                /* from the box at its left: a line, and a head that points right. The line starts 8 past the middle of that box, so that
+                                                 * with six boxes it is 14 long: FOLLOW's dashes and FM's dots still show */
             uint32_t tip = to - 10u, y = VIEW_LINKS_Y + 13u;
-            view_link_line(to - VIEW_VOICE_STEP + 16u, y - thick / 2u, VIEW_VOICE_STEP - 32u, thick, colour, kind);
+            view_link_line(to - VIEW_VOICE_STEP + 8u, y - thick / 2u, VIEW_VOICE_STEP - 24u, thick, colour, kind);
             FONT_RECT(tip - 6u, y - 4u, 2, 9, colour);
             FONT_RECT(tip - 4u, y - 2u, 2, 5, colour);
             FONT_RECT(tip - 2u, y, 2, 1, colour);
@@ -2829,9 +2830,9 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
 
 /* ---- the mixer: the end of the chain's first module ----
  * Below the chain's row, a strip for each of the six channels: its pan as a mark on a line, its level as a fader,
- * its two sends as two thin bars, and PRE or POST for where its sends are taken. OP6's is the kick's; OP4 and OP5 have no voice yet: an
- * empty dim strip. The selected channel's strip has the amber frame; a muted one's marks are red. Below the strips, a
- * row for the four right encoders: the selected channel's four values, or the three voices' levels. At the bottom,
+ * its two sends as two thin bars, and PRE or POST for where its sends are taken. OP1 to OP5's are the voices', OP6's the kick's.
+ * The selected channel's strip has the amber frame; a muted one's marks are red. Below the strips, a
+ * row for the four right encoders: the selected channel's four values, or the levels of OP1 to OP4. At the bottom,
  * as the keys are: a box for each OP key, red while its voice is muted. */
 #define VIEW_STRIP_Y 76u
 #define VIEW_STRIP_H 86u
@@ -2852,10 +2853,6 @@ static void view_strip(const view_model_t *m, uint32_t c)
 {
     uint32_t x = VIEW_STRIP_X(c), on = m->channel == c + 1u, send, line = VIEW_STRIP_H - 30u;
     FONT_RECT(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, VIEW_BLACK);
-    if (c >= DRONE_VOICES && c != MIXER_KICK) { /* no voice yet */
-        view_frame(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, 1, VIEW_FAINT);
-        return;
-    }
     {
         const uint8_t *value = m->mixer[c];
         uint32_t pan = value[MIXER_PAN] > mixer_spec[MIXER_PAN].top ? mixer_spec[MIXER_PAN].top : value[MIXER_PAN];
@@ -2879,12 +2876,11 @@ static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes: wh
 {
     uint32_t c;
     for (c = 0; c < PANEL_CHANNELS; c++) {
-        uint32_t x = VIEW_STRIP_X(c), voice = c < DRONE_VOICES || c == MIXER_KICK, on = m->channel == c + 1u, heard = m->voices_heard >> c & 1u;
+        uint32_t x = VIEW_STRIP_X(c), on = m->channel == c + 1u, heard = m->voices_heard >> c & 1u;
         char digit[2] = { (char)('1' + c), 0 };
-        FONT_RECT(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, !voice || on ? VIEW_BLACK : heard ? VIEW_WHITE : VIEW_RED);
-        view_frame(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? 2 : 1, on ? VIEW_AMBER : !voice ? VIEW_FAINT : heard ? VIEW_WHITE : VIEW_RED);
-        font_draw_text(x + (VIEW_STRIP_W - font_text_width(digit, 2)) / 2u, VIEW_MIXER_OP_Y + 1u, 2, digit,
-                       !voice ? VIEW_FAINT : !on ? VIEW_BLACK : heard ? VIEW_AMBER : VIEW_RED);
+        FONT_RECT(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? VIEW_BLACK : heard ? VIEW_WHITE : VIEW_RED);
+        view_frame(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? 2 : 1, on ? VIEW_AMBER : heard ? VIEW_WHITE : VIEW_RED);
+        font_draw_text(x + (VIEW_STRIP_W - font_text_width(digit, 2)) / 2u, VIEW_MIXER_OP_Y + 1u, 2, digit, !on ? VIEW_BLACK : heard ? VIEW_AMBER : VIEW_RED);
     }
 }
 
@@ -2903,8 +2899,8 @@ static void view_mixer(const view_model_t *m, const view_model_t *shown, int all
     static const char *const value_name[MIXER_NVALUE] = { "LEVEL", "PAN", "SEND 1", "SEND 2" };
     uint32_t v, n, channel = m->channel <= DRONE_VOICES || m->channel == MIXER_KICK + 1u ? m->channel : 0u;
     for (v = 0; v < PANEL_CHANNELS; v++)
-        if (all || ((v < DRONE_VOICES || v == MIXER_KICK) && (m->channel != shown->channel || m->post[v] != shown->post[v] || (m->voices_heard ^ shown->voices_heard) >> v & 1u
-                                         || !view_same(m->mixer[v], shown->mixer[v], sizeof m->mixer[v]))))
+        if (all || m->channel != shown->channel || m->post[v] != shown->post[v] || (m->voices_heard ^ shown->voices_heard) >> v & 1u
+            || !view_same(m->mixer[v], shown->mixer[v], sizeof m->mixer[v]))
             view_strip(m, v);
     if (all || m->channel != shown->channel || m->voices_heard != shown->voices_heard)
         view_mixer_keys(m);
@@ -2914,7 +2910,7 @@ static void view_mixer(const view_model_t *m, const view_model_t *shown, int all
         char name[8] = "OP1", text[8] = "";
         uint32_t voice, value, x = 8u + n * 58u;
         int held = panel_mixer_value(channel, PANEL_ENC_VALUES + n, &voice, &value);
-        name[2] = (char)('1' + voice);              /* with no channel: OP1 to OP3, and OP6 the kick */
+        name[2] = (char)('1' + voice);              /* with no channel: OP1 to OP4 */
         if (held)
             view_mixer_text(text, m, voice, value);
         view_text(x, VIEW_MIXER_ROW_Y, 56, 1, !held ? "" : channel ? value_name[value] : name, VIEW_GREY, 0);

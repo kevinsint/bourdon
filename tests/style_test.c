@@ -759,6 +759,35 @@ int main(void)
     check("a style number that does not exist: the last style, in range", in_range(&patch) && patch.block[0].type == DRONE_BLOCK_VCO
           && style_now(&play) == STYLE_NSTYLE - 1);
 
+    /* ---- each voice at a start (play_voice_start, main.c's app_main): its own style, its own frequency, its knobs at their start, no LFO on it, no disruptor ---- */
+    {
+        static const double hz_at_start[5] = { 92.5, 159.1, 228.3, 292.0, 360.1 };       /* as the screen shows them */
+        play_voice_t voice[DRONE_VOICES], plain_voice;
+        uint32_t v, w, k, l, ok = 1, apart = 1;
+        memset(voice, 0x55, sizeof voice);
+        for (v = 0; v < DRONE_VOICES; v++) {
+            play_voice_start(&voice[v], v);
+            plain_voice = plain(v % STYLE_NSTYLE);
+            plain_voice.freq = voice[v].freq;
+            ok &= !memcmp(&plain_voice, &voice[v], sizeof plain_voice) && voice[v].knob[PLAY_STYLE] == v;
+            ok &= (double)style_freq_hz10(voice[v].freq) > hz_at_start[v] * 10.0 - 1.0 && (double)style_freq_hz10(voice[v].freq) < hz_at_start[v] * 10.0 + 1.0;
+            for (k = 0; k < PLAY_NBANKED; k++)
+                for (l = 0; l < DRONE_BANK_LFOS; l++)
+                    ok &= !voice[v].bank_amount[k][l];
+        }
+        check("each voice starts with its own style (FLOOR, REED, GLASS, GROWL, TIDE), its knobs at their start, no LFO on it, and its own frequency: 92, 159, 228, 292 and 360 Hz",
+              ok && DRONE_VOICES == 5u);
+        /* no chord: no two of the five a unison, an octave, a fifth or a fourth apart (within 40 cents, by whole octaves), nor a major or a minor third (within 20) */
+        for (v = 0; v < DRONE_VOICES; v++)
+            for (w = v + 1u; w < DRONE_VOICES; w++) {
+                int32_t cents = (int32_t)(voice[w].freq - voice[v].freq) * 100 / 128 % 1200, n;
+                static const int32_t near[7][2] = { { 0, 40 }, { 1200, 40 }, { 702, 40 }, { 498, 40 }, { 386, 20 }, { 316, 20 }, { 814, 20 } };
+                for (n = 0; n < 7; n++)
+                    apart &= cents < near[n][0] - near[n][1] || cents > near[n][0] + near[n][1];
+            }
+        check("and the five are no chord: no two a unison, an octave, a fifth or a fourth apart (40 cents), nor a third or a sixth (20)", apart);
+    }
+
     printf(failed ? "style_test: FAILED\n" : "style_test: ok\n");
     return failed;
 }
