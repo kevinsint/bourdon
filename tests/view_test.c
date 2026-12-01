@@ -1332,9 +1332,9 @@ int main(int argc, char **argv)
                   && near(knob_line(0), 102 * 192 / 127) && near(knob_line(1), 59 * 192 / 127) && near(knob_line(2), 60 * 192 / 127) && near(knob_line(3), 31 * 192 / 127)
                   && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 10 && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 10
                   && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 10 && pixels_of(VIEW_GREY, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
-            check("its dials' names: COMB, C.FREQ, CUTOFF, RESO; the fourth layer's FEEDBACK", same(view_play_name(PLAY_COMB, PANEL_PLAY_BOW), "COMB")
-                  && same(view_play_name(PLAY_COMB_FREQ, PANEL_PLAY_BOW), "C.FREQ") && same(view_play_name(PLAY_CUTOFF, PANEL_PLAY_BOW), "CUTOFF")
-                  && same(view_play_name(PLAY_RESONANCE, PANEL_PLAY_BOW), "RESO") && same(view_play_name(PLAY_FEEDBACK, PANEL_PLAY_BOW), "FEEDBACK"));
+            check("its dials' names: COMB, C.FREQ, CUTOFF, RESO; the fourth layer's FEEDBACK", same(view_play_name(PLAY_COMB, PANEL_PLAY_BOW, STYLE_BOW), "COMB")
+                  && same(view_play_name(PLAY_COMB_FREQ, PANEL_PLAY_BOW, STYLE_BOW), "C.FREQ") && same(view_play_name(PLAY_CUTOFF, PANEL_PLAY_BOW, STYLE_BOW), "CUTOFF")
+                  && same(view_play_name(PLAY_RESONANCE, PANEL_PLAY_BOW, STYLE_BOW), "RESO") && same(view_play_name(PLAY_FEEDBACK, PANEL_PLAY_BOW, STYLE_BOW), "FEEDBACK"));
             check("the picture in the sound's place: the loop's curve in amber, and no sound's line (its scope is not drawn)",
                   pixels_of(VIEW_AMBER, 9, 31, 222, 60) > 222 && pixels_of(VIEW_DIM, 9, 31, 222, 60) > 20);
             check("the comb's teeth stand above the 0 dB line (at 26 in the picture) below the cut, and the low-pass takes the top down to the bottom",
@@ -1372,7 +1372,7 @@ int main(int argc, char **argv)
                     if (!drawn)
                         printf("  with %u: %d draws from row %d\n", n, draws, top_drawn);
                     if (!differs)
-                        printf("  the picture did not change with %s\n", n < 4u ? view_play_name(knob[n], PANEL_PLAY_BOW) : "FREQ");
+                        printf("  the picture did not change with %s\n", n < 4u ? view_play_name(knob[n], PANEL_PLAY_BOW, STYLE_BOW) : "FREQ");
                     view_show(&bow);
                 }
                 check("COMB, COMB FREQ, CUTOFF, RESONANCE and the voice's FREQ each change the picture", ok);
@@ -1407,6 +1407,175 @@ int main(int argc, char **argv)
             view_show(&bow);
             check("a voice on the fifth layer that stops being a BOW: the first layer, the sound's picture", as_if_drawn_again(&bow));
         }
+        view_show(&m);
+    }
+    {   /* RUNGLER, METAL and FORMULA: a fourth layer, the source's four values; each dial's name is the source's own, and the value line says what each sets */
+#define SOURCE_TEXTS 12u
+        static const struct { uint8_t style, n; const char *name; const char *at[3]; } source[SOURCE_TEXTS] = {
+            { STYLE_RUNGLER, 0, "RATE", { "RATE 0.2 HZ", "RATE 20.7 HZ", "RATE 2.0 KHZ" } },     /* B's clock: 0.2 Hz * 10000^(v / 127) */
+            { STYLE_RUNGLER, 1, "RUNG", { "RUNG OFF", "RUNG 18.1 ST", "RUNG 36.0 ST" } },         /* how far a full rung bends: three octaves at the top */
+            { STYLE_RUNGLER, 2, "LOOP", { "LOOP 0%", "LOOP 50%", "LOOP 100%" } },
+            { STYLE_RUNGLER, 3, "XOR", { "XOR 0%", "XOR 50%", "XOR 100%" } },                   /* the page's TONE: A's triangle to the squares' exclusive-or */
+            { STYLE_METAL, 0, "SHAPE", { "SHAPE STRING", "SHAPE BAR", "SHAPE BELL" } },
+            { STYLE_METAL, 1, "RING", { "RING 50 MS", "RING 1.0 S", "RING 20 S" } },              /* to -60 dB: 50 ms * 400^(v / 127) */
+            { STYLE_METAL, 2, "DUST", { "DUST 0.5 HZ", "DUST 32.7 HZ", "DUST 2.0 KHZ" } },        /* hits a second: 0.5 * 4000^(v / 127) */
+            { STYLE_METAL, 3, "HIT", { "HIT 0%", "HIT 50%", "HIT 100%" } },
+            { STYLE_FORMULA, 0, "FORM", { "t*(A+1)", "t*(t>>A)&t*(t>>B)", "t*(t^t>>(A+1))>>B" } },     /* the formula's own text, alone as the STYLE's name */
+            { STYLE_FORMULA, 1, "A", { "A 0", "A 8", "A 15" } },
+            { STYLE_FORMULA, 2, "B", { "B 0", "B 8", "B 15" } },
+            { STYLE_FORMULA, 3, "LOOP", { "LOOP 256", "LOOP 65536", "LOOP ENDLESS" } },          /* steps of t, then it starts again */
+        };
+        static const uint8_t place[3] = { 0, 64, 127 };
+        view_model_t src = m, other_style = m;
+        uint32_t who, at, width_ok = 1, f;
+        for (who = 0; who < SOURCE_TEXTS; who++) {
+            src.style = source[who].style;
+            src.layer = 3;
+            src.touched = PANEL_ENC_VALUES + source[who].n;
+            check("the fourth layer's KNOB n holds SOURCE n, and its name under the dial is the source's own",
+                  panel_play_knob(src.touched, 3, PANEL_PLAY_SOURCE) == PLAY_SOURCE1 + source[who].n
+                  && same(view_play_name(PLAY_SOURCE1 + source[who].n, PANEL_PLAY_SOURCE, source[who].style), source[who].name));
+            for (at = 0; at < 3u; at++) {
+                src.knob[PLAY_SOURCE1 + source[who].n] = place[at];
+                view_play_value_text(text, &src, PLAY_SOURCE1 + source[who].n);
+                if (!same(text, source[who].at[at]))
+                    printf("  the value line of %s at %u is \"%s\", wanted \"%s\"\n", source[who].name, place[at], text, source[who].at[at]);
+                check("RUNGLER's, METAL's and FORMULA's value lines at 0, 64 and 127: what the knob sets (Hz, semitones, %, s, the formula), not its place",
+                      same(text, source[who].at[at]));
+            }
+            for (at = 0; at < 128u; at++) {
+                src.knob[PLAY_SOURCE1 + source[who].n] = (uint8_t)at;
+                view_play_value_text(text, &src, PLAY_SOURCE1 + source[who].n);
+                width_ok &= text[0] != 0 && font_text_width(text, source[who].style == STYLE_FORMULA && source[who].n == 0 ? 1 : 2) <= 224u;
+            }
+            src.lfo_held = 0;
+            src.amount_touched = src.touched;
+            src.bank_lfo = 4;
+            src.bank_amount[PLAY_BANKED_SOURCE1 + source[who].n][4] = 38;
+            view_amount_line_text(text, &src);
+            {
+                char want[16];
+                view_put(view_put(want, source[who].name), " +38");
+                check("the LFO key held: the source's own name and the amount, RATE +38, SHAPE +38, FORM +38", same(text, want));
+            }
+            other_style.layer = 3;
+            other_style.style = STYLE_REED;
+            other_style.amount_touched = src.touched;
+            other_style.bank_amount[PLAY_BANKED_SOURCE1 + source[who].n][4] = 38;
+            view_amount_line_text(text, &other_style);
+            check("another style has no fourth layer: no amount line there", same(text, ""));
+            src.bank_amount[PLAY_BANKED_SOURCE1 + source[who].n][4] = 0;
+        }
+        check("all 128 places of each: a line, and it fits the wide line (the formula's own text at the small size)", width_ok);
+        {   /* METAL's SHAPE between its three places: a part of the way, string 0 % .. bell 100 % */
+            src.style = STYLE_METAL;
+            src.knob[PLAY_SOURCE1] = 32;
+            view_play_value_text(text, &src, PLAY_SOURCE1);
+            check("SHAPE at 32: SHAPE 25%", same(text, "SHAPE 25%"));
+            src.knob[PLAY_SOURCE1] = 63;
+            view_play_value_text(text, &src, PLAY_SOURCE1);
+            check("SHAPE at 63, one before the bar: SHAPE 50%, not BAR", same(text, "SHAPE 50%"));
+        }
+        for (f = 0; f < FORMULA_COUNT; f++) {     /* each formula's text has its glyphs, and is drawn on the value line */
+            const char *c;
+            int glyphs = 1;
+            for (c = formula_text(f); *c; c++)
+                glyphs &= font_rows(*c) != 0;
+            src = m;
+            src.style = STYLE_FORMULA;
+            src.layer = 3;
+            src.touched = PANEL_ENC_VALUES;
+            src.knob[PLAY_SOURCE1] = (uint8_t)(f * 8u + 4u);
+            view_show(&src);
+            if (!glyphs || pixels_of(VIEW_WHITE, 8, 172, 224, 14) < 30)
+                printf("  formula %u, \"%s\": glyphs %d, %d white pixels\n", f, formula_text(f), glyphs, pixels_of(VIEW_WHITE, 8, 172, 224, 14));
+            check("each of the 16 formulas: the font has its characters, and its text is drawn on the value line, inside the screen",
+                  glyphs && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 30 && pixels_of(VIEW_WHITE, 0, 172, 8, 14) == 0 && pixels_of(VIEW_WHITE, 232, 172, 8, 14) == 0
+                  && !outside && as_if_drawn_again(&src));
+            if (f == 3u)
+                save(directory, "30e_play_formula_form");
+            if (f == 12u)
+                save(directory, "30f_play_formula_form_long");
+        }
+        {   /* the screens of the three: four squares, the fourth in hand; four dials with the source's names; the scope in the sound's place */
+            static const uint8_t styles[3] = { STYLE_RUNGLER, STYLE_METAL, STYLE_FORMULA };
+            static const char *const layer4[3] = { "30a_play_rungler_layer4", "30b_play_metal_layer4", "30c_play_formula_layer4" };
+            static const char *const layer1[3] = { "30g_play_rungler_layer1", "30h_play_metal_layer1", "30i_play_formula_layer1" };
+            static const uint8_t in_hand[3] = { 1, 2, 3 };
+            uint32_t st, k;
+            for (st = 0; st < 3u; st++) {
+                src = m;
+                src.style = styles[st];
+                for (k = 0; k < DRONE_SOURCE_NCTL; k++)
+                    src.knob[PLAY_SOURCE1 + k] = (uint8_t)play_knob_spec[PLAY_SOURCE1 + k].start;
+                for (k = 0; k < DRONE_SCOPE_POINTS; k++)
+                    src.scope[0][k] = (int8_t)((k * 7u + st * 5u) % 40u) - 20;
+                src.layer = 0;
+                src.touched = PANEL_ENC_VALUES;
+                view_show(&src);
+                check("RUNGLER, METAL, FORMULA in the first layer: four squares, the first amber, the fourth a grey frame, the fifth place clear",
+                      pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 141, 5, 5) == 16 && pixels_of(VIEW_BLACK, 0, 147, 10, 8) == 80
+                      && as_if_drawn_again(&src));
+                save(directory, layer1[st]);
+                src.layer = 3;
+                src.touched = PANEL_ENC_VALUES + in_hand[st];
+                src.knob[PLAY_SOURCE1 + in_hand[st]] = 100;
+                src.bank_amount[PLAY_BANKED_SOURCE1 + in_hand[st]][2] = 60;      /* an LFO on the knob in hand: its marks and its range */
+                src.bank_lfo = 2;
+                src.bank_low[2] = -32767;
+                src.bank_high[2] = 32767;
+                view_show(&src);
+                check("the fourth layer: the fourth square amber; four dials with their lines; the one in hand's name white, the others' grey; its LFO's marks and range; no link's name",
+                      pixels_of(VIEW_AMBER, 4, 141, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 117, 5, 5) == 16 && knob_line(0) >= 0 && knob_line(1) >= 0
+                      && knob_line(2) >= 0 && knob_line(3) >= 0 && near(knob_line(in_hand[st]), 100 * 192 / 127)
+                      && pixels_of(VIEW_WHITE, 8 + 56 * (int)in_hand[st], 150, 52, 7) > 3 && pixels_of(VIEW_GREY, 8 + 56 * (int)((in_hand[st] + 1u) % 4u), 150, 52, 7) > 3
+                      && !no_arc(in_hand[st]) && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 30 && pixels_of(VIEW_AMBER, 9, 31, 222, 60) > 0 && as_if_drawn_again(&src));
+                save(directory, layer4[st]);
+                src.lfo_held = 1;
+                src.amount_touched = src.touched;
+                view_show(&src);
+                check("the LFO key held in the fourth layer: the amount line, in cyan the range", pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 30 && as_if_drawn_again(&src));
+                src.lfo_held = 0;
+                src.style = STYLE_REED;
+                src.layer = 0;
+                view_show(&src);
+                check("from the fourth layer to a style of three: three squares, the fourth place cleared", pixels_of(VIEW_BLACK, 0, 139, 10, 16) == 160 && as_if_drawn_again(&src));
+            }
+            src.layer = 3;                      /* from one of the three to another in the fourth layer: the same kind, other names and another value line */
+            src.touched = PANEL_ENC_VALUES + 1;
+            for (st = 0; st < 3u; st++) {
+                src.style = styles[st];
+                view_show(&src);
+                check("RUNGLER to METAL to FORMULA in the fourth layer: the names under the dials and the value line are the new style's, as if drawn from the start",
+                      as_if_drawn_again(&src));
+            }
+        }
+        {   /* the top line: the three's names (METAL, the longest, five letters) and the widest frequency texts, 8 characters ("159.1 HZ", "12539 HZ"), a space apart */
+            static const uint8_t styles[3] = { STYLE_RUNGLER, STYLE_METAL, STYLE_FORMULA };
+            static const uint16_t freqs[3] = { 6577, 127u * 128u - 1u, 42u * 128u };     /* OP2's at power-on (159.1 HZ), the highest that is not a note, a note (F#2) */
+            uint32_t st, f;
+            int apart = 1;
+            for (st = 0; st < 3u; st++)
+                for (f = 0; f < 3u; f++) {
+                    src = m;
+                    src.style = styles[st];
+                    src.freq = freqs[f];
+                    view_show(&src);
+                    apart &= last_column_of(VIEW_WHITE, 56, 4, 120, 18) + 12 < first_column_of(VIEW_GREY, 100, 4, 140, 18)    /* F#2 is not in C major: grey too */
+                          && last_column_of(VIEW_WHITE, 56, 4, 120, 18) >= 56 + 40 && as_if_drawn_again(&src);
+                    if (st == 1u && f == 0u)
+                        save(directory, "30d_play_metal_top");
+                }
+            view_freq_text(text, 6577);
+            check("the top line: RUNG, METAL and FORM, and the frequency at its widest (\"159.1 HZ\"), a space apart", apart && same(text, "159.1 HZ"));
+            src.layer = 0;
+            src.touched = PANEL_ENC_KIND;
+            src.knob[PLAY_STYLE] = STYLE_FORMULA;
+            view_play_value_text(text, &src, PLAY_STYLE);
+            check("ALGORITHM on FORMULA: its name on the value line, FORM", same(text, "FORM"));
+        }
+        check("the VCO's waves have names for the PATCH page: RUNGLER, METAL, FORMULA", same(view_wave_name[DRONE_RUNGLER], "RUNGLER")
+              && same(view_wave_name[DRONE_METAL], "METAL") && same(view_wave_name[DRONE_FORMULA], "FORMULA"));
         view_show(&m);
     }
     check("the layers' squares at the left of the dials: three on the play page, at the first three of the four places; the first layer in hand: amber, the others grey frames",
@@ -1768,7 +1937,7 @@ int main(int argc, char **argv)
         m.touched = (uint8_t)(r >> 20 & 15u);
         m.selected = (uint8_t)(r >> 3 & 3u);
         for (p = 0; p < PLAY_NKNOB; p++)
-            m.knob[p] = (uint8_t)(r >> (p + 9));
+            m.knob[p] = (uint8_t)(r >> ((p + 9u) % 32u));     /* 24 knobs: the shift goes round below 32 */
         for (p = 0; p < DRONE_VOICES; p++) {
             m.link[p] = (uint8_t)(r >> (p + 2));
             m.link_kind[p] = (uint8_t)(r >> (p + 15));

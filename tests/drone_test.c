@@ -3140,8 +3140,8 @@ int main(void)
         }
         check("bank values, amounts and a tempo out of their range: every output in its range, every value taken in its range", ok);
         printf("drone_test: the controls are %u bytes, the bank %u\n", (unsigned)sizeof(drone_controls_t), (unsigned)sizeof(drone_bank_t));
-        check("the controls, copied each call into a place of the interrupt's own (not on its stack), stay below 4400 bytes",
-              sizeof(drone_controls_t) < 4400u);
+        check("the controls, copied each call into a place of the interrupt's own (not on its stack), stay below 4600 bytes",
+              sizeof(drone_controls_t) < 4600u);
         {   /* the cables onto the MORE layer's values: PHASE, SLEW, PAD and RAND, each kept in its knob's range */
             uint8_t knob[DRONE_BANK_NPARAM], value[DRONE_BANK_NPARAM];
             int8_t amount[DRONE_BANK_NCABLED][DRONE_BANK_LFOS];
@@ -4187,7 +4187,7 @@ int main(void)
               drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK] == 127 && drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_COMB] == 127
               && drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_COMB_FREQ] == 127 && drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_CUTOFF] == 127
               && drone_banked_reach[DRONE_BANKED_LOOP + DRONE_LOOP_RESONANCE] == 127 && DRONE_BANKED_LOOP == DRONE_BANKED_STRING + DRONE_STRING_NCTL
-              && DRONE_BANKED_ROUTE == DRONE_BANKED_LOOP + DRONE_LOOP_NCTL);
+              && DRONE_BANKED_SOURCE == DRONE_BANKED_LOOP + DRONE_LOOP_NCTL);
         for (k = 0; k < DRONE_LOOP_NCTL; k++) {
             int32_t knob = 40, top = (int32_t)drone_loop_spec[k].top, down = 10, up = 20, loop_q8[DRONE_LOOP_NCTL], others_ok = 1;
             uint32_t j;
@@ -5203,6 +5203,140 @@ int main(void)
                   && loop_string.neck_at == stayed_off.neck_at);
             loop_call(step, bowing, on, wave, DRONE_BLOCK_FRAMES);
             check("and from its second piece the loop pushes the string again", memcmp(loop_string.neck, stayed_off.neck, sizeof stayed_off.neck) != 0);
+        }
+    }
+
+    /* ---- a voice's own source, RUNGLER, METAL or FORMULA (rungler.h, metal.h, formula.h): a VCO of that wave plays the engine as it is, at the VCO's pitch, with the
+     * voice's four SOURCE values; one a voice, the chain's first of its kind; a second one lets the sound through; from rest when its place is new ---- */
+    {
+        static const uint8_t wave_of[3] = { DRONE_RUNGLER, DRONE_METAL, DRONE_FORMULA };
+        static const uint8_t value[DRONE_SOURCE_NCTL] = { 31, 87, 68, 64 };       /* the four at their start (drone_source_spec) */
+        static drone_voice_controls_t one;
+        static int32_t wave[DRONE_BLOCK_FRAMES], want[DRONE_BLOCK_FRAMES];
+        static rungler_t rungler;
+        static metal_t metal;
+        static formula_t formula;
+        int32_t lfo_now[DRONE_LFOS] = { 0 }, banked_q8[DRONE_SLOTS + 1u][DRONE_BLOCK_NPARAM], string_q8[DRONE_STRING_NCTL] = { 0 }, loop_q8[DRONE_LOOP_NCTL] = { 0 };
+        const drone_key_t key = { 0, 0, 1 };
+        uint32_t w, call, i, k, step = drone_step_q8(42 * 256), ok;
+        int32_t peak;
+        check("the bank reaches the four SOURCE values over their whole range, each way, in their own place before the routes",
+              drone_banked_reach[DRONE_BANKED_SOURCE + 0] == 127 && drone_banked_reach[DRONE_BANKED_SOURCE + 1] == 127 && drone_banked_reach[DRONE_BANKED_SOURCE + 2] == 127
+              && drone_banked_reach[DRONE_BANKED_SOURCE + 3] == 127 && DRONE_BANKED_ROUTE == DRONE_BANKED_SOURCE + DRONE_SOURCE_NCTL && DRONE_SOURCE_NCTL == 4
+              && DRONE_NWAVE == DRONE_FORMULA + 1 && DRONE_RUNGLER == DRONE_STRING + 1 && DRONE_METAL == DRONE_STRING + 2
+              && value[0] == drone_source_spec[0].start && value[1] == drone_source_spec[1].start && value[2] == drone_source_spec[2].start
+              && value[3] == drone_source_spec[3].start);
+        check("FORMULA's clock is FREQ's phase step times 64 (a note of 125 Hz: 8000 steps of t a second), held at the largest step the engine takes",
+              drone_formula_clock(step) == step * 64u && drone_formula_clock(0x03FFFFFFu) == 0xFFFFFFC0u && drone_formula_clock(0x04000000u) == 0xFFFFFFFFu
+              && drone_formula_clock(drone_step_q8(127 * 256)) == 0xFFFFFFFFu);
+        memset(banked_q8, 0, sizeof banked_q8);
+        for (w = 0; w < 3u; w++) {
+            uint32_t pass;
+            for (pass = 0; pass < 4u; pass++) {         /* the VCO alone; at OWN 64 (a THROUGH voice); with a second one after it; moved to the second place */
+                drone_voice_t *v = &engine.voice[0];
+                drone_init(&engine);
+                memset(&one, 0, sizeof one);
+                one.block[pass == 3u ? 1 : 0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = wave_of[w], .param = { 42, 64 } };
+                if (pass == 2u)
+                    one.block[1] = one.block[0];
+                if (pass == 3u)
+                    one.block[0].type = DRONE_BLOCK_FX;     /* the sound goes through it */
+                if (pass == 3u) {                   /* it plays a while in the first place, then moves to the second */
+                    drone_voice_controls_t first = one;
+                    first.block[0] = one.block[1];
+                    first.block[1].type = DRONE_BLOCK_NONE;
+                    for (call = 0; call < 10u; call++)
+                        drone_chain(v, &first, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 128, banked_q8, string_q8, loop_q8, value, want, &key);
+                }
+                rungler_rest(&rungler);
+                metal_rest(&metal);
+                formula_rest(&formula);
+                for (call = 0, ok = 1, peak = 0; call < 40u; call++) {
+                    memset(wave, 0, sizeof wave);
+                    drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, pass == 1u ? 64 : 128, banked_q8, string_q8, loop_q8, value, want, &key);
+                    if (w == 0u)
+                        rungler_render(&rungler, step, value, want, DRONE_BLOCK_FRAMES);
+                    else if (w == 1u)
+                        metal_render(&metal, step, value, want, DRONE_BLOCK_FRAMES);
+                    else
+                        formula_render(&formula, drone_formula_clock(step), value, want, DRONE_BLOCK_FRAMES);
+                    for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+                        ok &= wave[i] == (pass == 1u ? (want[i] * 64) >> 7 : want[i]);
+                        peak = abs(wave[i]) > peak ? abs(wave[i]) : peak;
+                    }
+                }
+                if (!ok)
+                    printf("  source %u, pass %u: not the engine's samples\n", w, pass);
+                check("a RUNGLER, METAL or FORMULA VCO: the engine's own samples at its pitch and the four values, from rest; at OWN 64 half of them; "
+                      "a second one lets the sound through; moved along the chain, it starts from rest", ok && peak > 1000);
+            }
+            {   /* the voice's rest (it has faded out): the next time it sounds, its source starts from rest */
+                drone_voice_t *v = &engine.voice[0];
+                drone_init(&engine);
+                memset(&one, 0, sizeof one);
+                one.block[0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = wave_of[w], .param = { 42, 64 } };
+                for (call = 0; call < 20u; call++)
+                    drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 128, banked_q8, string_q8, loop_q8, value, want, &key);
+                drone_voice_rest(v);
+                memset(wave, 0, sizeof wave);
+                drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 128, banked_q8, string_q8, loop_q8, value, want, &key);
+                rungler_rest(&rungler);
+                metal_rest(&metal);
+                formula_rest(&formula);
+                if (w == 0u)
+                    rungler_render(&rungler, step, value, want, DRONE_BLOCK_FRAMES);
+                else if (w == 1u)
+                    metal_render(&metal, step, value, want, DRONE_BLOCK_FRAMES);
+                else
+                    formula_render(&formula, drone_formula_clock(step), value, want, DRONE_BLOCK_FRAMES);
+                check("after the voice's rest, its source starts from rest again", !memcmp(wave, want, sizeof wave));
+            }
+            {   /* through drone_render: it sounds while on, and after it is off and faded out the voice is silent */
+                drone_controls_t c = plain();
+                c.voice[0].block[OSC] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = wave_of[w], .param = { 42, 64 } };
+                c.voice[0].param[DRONE_FADE] = 0;      /* the fastest fade */
+                c.voice[0].on = 1;
+                for (k = 0; k < DRONE_SOURCE_NCTL; k++)
+                    c.voice[0].source[k] = value[k];
+                drone_init(&engine);
+                range_ok = 1;
+                render(&c, SECOND / 2u);
+                for (i = 0, peak = 0; i < SECOND / 2u; i++)
+                    peak = abs(mono[i]) > peak ? abs(mono[i]) : peak;
+                check("through drone_render, on: it sounds, within range", peak > 100000 && range_ok);
+                c.voice[0].on = 0;
+                render(&c, 8u * DRONE_BLOCK_FRAMES);
+                render(&c, SECOND / 4u);
+                for (i = 0, peak = 0; i < SECOND / 4u; i++)
+                    peak = abs(mono[i]) > peak ? abs(mono[i]) : peak;
+                check("off and faded out: silent, and the voice is at rest", peak == 0 && engine.voice[0].level_q16 == 0);
+            }
+        }
+        {   /* the four values with the bank's LFOs: as the loop's, over the knob's whole range and no further than the room */
+            int32_t bank_now[DRONE_BANK_LFOS] = { 0 }, source_q8[DRONE_SOURCE_NCTL];
+            uint32_t end, j;
+            for (k = 0; k < DRONE_SOURCE_NCTL; k++)
+                for (end = 0; end < 2u; end++) {
+                    int32_t others_ok = 1;
+                    memset(&one, 0, sizeof one);
+                    one.source[k] = 40;
+                    one.bank_amount[DRONE_BANKED_SOURCE + k][3] = 100;
+                    bank_now[3] = end ? 32767 : -32767;
+                    drone_source_values(&one, bank_now, source_q8);
+                    for (j = 0; j < DRONE_SOURCE_NCTL; j++)
+                        others_ok &= j == k || source_q8[j] == 0;
+                    check("a SOURCE value: a bank LFO's amount of 100 at its top goes to the top of the knob, at its bottom to the bottom; the three others stay",
+                          (end ? source_q8[k] > 126 * 256 && source_q8[k] <= 127 * 256 : source_q8[k] == 0) && others_ok);
+                    one.bank_low[DRONE_BANKED_SOURCE + k] = -10;
+                    one.bank_high[DRONE_BANKED_SOURCE + k] = 20;
+                    drone_source_values(&one, bank_now, source_q8);
+                    check("a SOURCE value: a room less than the knob's: the value stops at the room's end", source_q8[k] == (end ? 60 * 256 : 30 * 256));
+                    one.bank_amount[DRONE_BANKED_SOURCE + k][3] = 50;
+                    one.bank_low[DRONE_BANKED_SOURCE + k] = one.bank_high[DRONE_BANKED_SOURCE + k] = 0;
+                    bank_now[3] = 32767;
+                    drone_source_values(&one, bank_now, source_q8);
+                    check("and an amount of 50 at the LFO's top: half the knob's range up, 40 + 63.5", source_q8[k] > 103 * 256 && source_q8[k] < 104 * 256);
+                }
         }
     }
 

@@ -73,7 +73,8 @@ typedef struct {                        /* all that the screen shows */
     int8_t scope[2][DRONE_SCOPE_POINTS];        /* the feedback's page: the sound down the chain, the sound from the cable; -28 .. 28.
                                                  * The play page: the first one is the voice's sound */
     uint8_t style;                      /* the play page: the selected voice's style, its frequency and its knobs */
-    uint8_t layer;                      /* and the layer in hand: 1, the knobs' second set (FREQ, none, GAIN, OWN); 2, the band; a BOW's 3 and 4, its loop */
+    uint8_t layer;                      /* and the layer in hand: 1, the knobs' second set (FREQ, none, GAIN, OWN); 2, the band; a BOW's 3 and 4, its loop; a RUNGLER's, METAL's or
+                                         * FORMULA's 3, its source's four values */
     uint8_t band_graph;                 /* in the band's layer: the band's graph in the sound's place (panel_band_graph) */
     uint16_t freq;
     uint8_t knob[PLAY_NKNOB];
@@ -252,7 +253,8 @@ static void view_speed_text(char *to, uint32_t speed)
     view_put_number(to, tenths % 10u);
 }
 
-static const char *const view_wave_name[DRONE_NWAVE] = { [DRONE_SAW] = "SAW", [DRONE_SQUARE] = "SQUARE", [DRONE_TRIANGLE] = "TRIANGLE", [DRONE_STRING] = "STRING" };
+static const char *const view_wave_name[DRONE_NWAVE] = { [DRONE_SAW] = "SAW", [DRONE_SQUARE] = "SQUARE", [DRONE_TRIANGLE] = "TRIANGLE", [DRONE_STRING] = "STRING",
+                                                         [DRONE_RUNGLER] = "RUNGLER", [DRONE_METAL] = "METAL", [DRONE_FORMULA] = "FORMULA" };
 static const char *const view_lfo_wave_name[DRONE_LFO_NWAVE] = {
     [DRONE_LFO_SINE] = "SINE", [DRONE_LFO_TRIANGLE] = "TRIANGLE", [DRONE_LFO_SAW] = "SAW", [DRONE_LFO_SQUARE] = "SQUARE",
 };
@@ -1134,6 +1136,14 @@ static const char *const view_knob_name[PLAY_NKNOB] = {
 };
 /* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
+/* what RUNGLER, METAL and FORMULA call their four SOURCE knobs (drone.h's DRONE_SOURCE_...): each engine's own four. RUNGLER's TONE is XOR here, as TONE is the first layer's */
+static const char *const view_source_name[DRONE_NSOURCE][DRONE_SOURCE_NCTL] = {
+    { "RATE", "RUNG", "LOOP", "XOR" }, { "SHAPE", "RING", "DUST", "HIT" }, { "FORM", "A", "B", "LOOP" },
+};
+static uint32_t view_source_of(uint32_t style)          /* the style's place in view_source_name: RUNGLER's for any other */
+{
+    return style_source(style) ? style - STYLE_RUNGLER : 0u;
+}
 
 static void view_freq_text(char *to, uint32_t freq)     /* "92.5 HZ"; from 1 kHz: "1047 HZ" */
 {
@@ -2117,8 +2127,8 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
  * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN, a THROUGH voice's OWN and a BOW's RING and BOUNCE; in the third
- * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE and FEEDBACK, in the fifth its COMB, COMB FREQ, CUTOFF and RESONANCE; a BOW's TONE
- * and GRIT are called PRESS and POINT), the
+ * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE and FEEDBACK, in the fifth its COMB, COMB FREQ, CUTOFF and RESONANCE; in the
+ * fourth, a RUNGLER's, METAL's or FORMULA's four, by their own names (view_source_name); a BOW's TONE and GRIT are called PRESS and POINT), the
  * current one's cyan while the LFO key is held. On a dial: the range the bank moves its value over, and its value
  * now, with what the bank adds */
 static const char *const view_banked_name[PLAY_NBANKED] = {
@@ -2136,9 +2146,10 @@ static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "0" 
     else
         view_put_number(view_put(to, mixer_level_db(level) ? "-" : ""), mixer_level_db(level));
 }
-static const char *view_play_name(int32_t knob, int kind) /* what panel_play_knob gave: a knob's name, FREQ, GAIN, or none */
+static const char *view_play_name(int32_t knob, int kind, uint32_t style)  /* what panel_play_knob gave: a knob's name, FREQ, GAIN, or none; a SOURCE knob's is the style's */
 {
     return knob < 0 ? "" : knob == PANEL_PLAY_FREQ ? "FREQ" : knob == PANEL_PLAY_GAIN ? "GAIN"
+           : knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4 ? view_source_name[view_source_of(style)][knob - PLAY_SOURCE1]
            : kind & PANEL_PLAY_BOW && view_bow_knob_name[knob] ? view_bow_knob_name[knob] : view_knob_name[knob];
 }
 static uint32_t view_play_gain(const view_model_t *m)   /* the selected voice's level: its channel's in the mixer */
@@ -2176,7 +2187,8 @@ static void view_amount_line_text(char *to, const view_model_t *m)
     int32_t banked = panel_banked(m->amount_touched, m->layer, kind);
     *to = 0;
     if (banked >= 0)
-        view_amount_text(to, kind & PANEL_PLAY_BOW && view_bow_banked_name[banked] ? view_bow_banked_name[banked] : view_banked_name[banked],
+        view_amount_text(to, banked >= PLAY_BANKED_SOURCE1 && banked <= PLAY_BANKED_SOURCE4 ? view_source_name[view_source_of(m->style)][banked - PLAY_BANKED_SOURCE1]
+                             : kind & PANEL_PLAY_BOW && view_bow_banked_name[banked] ? view_bow_banked_name[banked] : view_banked_name[banked],
                          drone_limited(m->bank_amount[banked][view_bank_lfo(m)], DRONE_AMOUNT_TOP));
 }
 /* the value line: the name and the value of the knob turned last, "TONE 50%", "SPEED X1.5", "OWN -6"; the FREQ in hertz, "FREQ 92.5"; the
@@ -2255,6 +2267,15 @@ static void view_hz_unit_text(char *to, uint32_t hz)
     else
         view_put(to, " HZ");
 }
+static void view_hz10_text(char *to, uint32_t hz10);
+/* a rate from tenths of a hertz, with its unit: "0.2 HZ", "20.7 HZ", "207 HZ", "2.0 KHZ" */
+static void view_rate_hz10_text(char *to, uint32_t hz10)
+{
+    if (hz10 < 10000u)
+        view_hz10_text(to, hz10);
+    else
+        view_hz_unit_text(to, (hz10 + 5u) / 10u);
+}
 /* a BOW's own loop's knob (PLAY_FEEDBACK .. PLAY_RESONANCE) on the value line, its name and what it sets: "FEEDBACK 100%" (the feedback cable's law: 64 is as loud as it came,
  * 127 nearly twice), "COMB 80%" (of its top, peaks of 24 dB), "COMB FREQ 262 HZ" (the engine's comb delay at 44118 frames a second), "CUTOFF 520 HZ" or "CUTOFF OFF" (no cut,
  * at its top), "RESONANCE 3 DB" (the height of its peak, as the FILT page's: -3 .. 22) */
@@ -2282,11 +2303,59 @@ static void view_loop_text(char *to, int32_t knob, uint32_t value)
         view_put(view_put_number(to, (uint32_t)(peak < 0 ? -peak : peak)), " DB");
     }
 }
+/* a RUNGLER's, METAL's or FORMULA's SOURCE knob `n` at `value` on the value line, its name and what it sets, as the engine says it (x_shown): RUNGLER's RATE in hertz,
+ * "RATE 20.7 HZ"; its RUNG in semitones, how far a full rung bends A and B, "RUNG 18.1 ST" ("RUNG OFF" at 0); LOOP and XOR in percent. METAL's SHAPE, "SHAPE STRING", "SHAPE BAR"
+ * and "SHAPE BELL" at its three places (0, 64, 127) and the part of the way from the string to the bell between, "SHAPE 25%"; RING to -60 dB, "RING 3.0 S"; DUST in hits a
+ * second, "DUST 42.4 HZ"; HIT in percent. FORMULA's FORM: the formula's own text alone, "t*(t>>A|t>>B)" (it has no room for its name); A and B, 0 .. 15, "A 10"; LOOP in
+ * steps of t, "LOOP 65536", or "LOOP ENDLESS" */
+static void view_source_text(char *to, uint32_t style, uint32_t n, uint32_t value)
+{
+    char *at = view_put(view_put(to, view_source_name[view_source_of(style)][n % DRONE_SOURCE_NCTL]), " ");
+    int32_t shown;
+    value = value > 127u ? 127u : value;
+    if (style == STYLE_METAL) {
+        shown = metal_shown(n, value);
+        if (n == METAL_SHAPE)
+            view_put(at, value == 0u ? "STRING" : value == 64u ? "BAR" : value == 127u ? "BELL" : "");      /* metal_mix's three places */
+        if (n == METAL_SHAPE && !*at)
+            view_put(view_put_number(at, (uint32_t)shown), "%");
+        else if (n == METAL_RING)
+            view_time_text(at, (uint32_t)shown);
+        else if (n == METAL_DUST)
+            view_rate_hz10_text(at, (uint32_t)shown);
+        else if (n == METAL_HIT)
+            view_put(view_put_number(at, (uint32_t)shown), "%");
+    } else if (style == STYLE_FORMULA) {
+        shown = formula_shown(n, value);
+        if (n == FORMULA_WHICH)
+            view_put(to, formula_text((uint32_t)shown));
+        else if (n == FORMULA_LOOP && !shown)
+            view_put(at, "ENDLESS");
+        else
+            view_put_number(at, (uint32_t)shown);
+    } else {
+        shown = rungler_shown(n, value);
+        if (n == RUNGLER_RATE) {
+            view_rate_hz10_text(at, ((uint32_t)shown + 50u) / 100u);      /* millihertz to tenths */
+        } else if (n == RUNGLER_RUNG && !shown) {
+            view_put(at, "OFF");
+        } else if (n == RUNGLER_RUNG) {
+            uint32_t tenths = ((uint32_t)shown + 5u) / 10u;             /* cents to tenths of a semitone */
+            at = view_put_number(at, tenths / 10u);
+            *at++ = '.';
+            view_put(view_put_number(at, tenths % 10u), " ST");
+        } else {
+            view_put(view_put_number(at, (uint32_t)shown), "%");
+        }
+    }
+}
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
     int bow = m->style == STYLE_BOW;            /* the voice's style now: its TONE is PRESS, its GRIT is POINT, and it has RING and BRIGHT */
-    char *value = view_put(view_put(to, view_play_name(touched, bow ? PANEL_PLAY_BOW : 0)), " ");
-    if (touched == PLAY_STYLE) {
+    char *value = view_put(view_put(to, view_play_name(touched, bow ? PANEL_PLAY_BOW : 0, m->style)), " ");
+    if (touched >= PLAY_SOURCE1 && touched <= PLAY_SOURCE4 && style_source(m->style)) {
+        view_source_text(to, m->style, (uint32_t)(touched - PLAY_SOURCE1), m->knob[touched]);
+    } else if (touched == PLAY_STYLE) {
         view_put(to, style_list[m->knob[PLAY_STYLE] < STYLE_NSTYLE ? m->knob[PLAY_STYLE] : STYLE_NSTYLE - 1u].name);
     } else if (touched == PANEL_PLAY_FREQ) {
         view_freq_text(value, m->freq);         /* "92.5 HZ": the line has no room for the unit */
@@ -2515,7 +2584,8 @@ static int view_loop_new(const view_model_t *m, const view_model_t *shown)     /
 
 static void view_play(const view_model_t *m, const view_model_t *shown, int all)
 {
-    /* the voice's kind (panel_play_kind): a THROUGH voice in the second layer has OWN, a BOW has RING, BRIGHT and a fourth and fifth layer; the dials change with them */
+    /* the voice's kind (panel_play_kind): a THROUGH voice in the second layer has OWN, a BOW has RING, BRIGHT and a fourth and fifth layer, a RUNGLER, METAL or FORMULA a
+     * fourth (its source's four, by its own names); the dials change with them */
     int kind = panel_play_kind(m->layer == 1 ? m->link_kind[m->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW, m->style);
     int was_kind = panel_play_kind(shown->layer == 1 ? shown->link_kind[shown->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW, shown->style);
     int32_t touched = panel_play_knob(m->touched, m->layer, kind);
@@ -2550,26 +2620,31 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
     for (n = 0; n < 4u; n++) {
         int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, kind), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, kind);
         view_dial_t now = view_play_dial(m, n, kind), before = view_play_dial(shown, n, was_kind);
-        const char *name = view_play_name(knob, kind);
+        const char *name = view_play_name(knob, kind, m->style);
         /* the LFO key held: the knob the amount turned last is on */
         int bright = held ? banked >= 0 && m->amount_touched == PANEL_ENC_VALUES + n : knob >= 0 && knob == touched;
         if (amounts_new || all || m->layer != shown->layer || kind != was_kind)      /* what the dial holds changed: its marks too */
             view_marks(n, banked >= 0 ? m->bank_amount[banked] : 0, m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
-        if (!all && !held_new && m->layer == shown->layer && m->touched == shown->touched && kind == was_kind
+        if (!all && !held_new && m->layer == shown->layer && m->touched == shown->touched && kind == was_kind && m->style == shown->style
             && m->amount_touched == shown->amount_touched && view_same(&now, &before, sizeof now))
             continue;
         view_dial(VIEW_DIAL_X(n), &now);
         FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
         font_draw_text(VIEW_DIAL_X(n) - font_text_width(name, 1) / 2u, VIEW_DIAL_NAME_Y, 1, name, bright ? VIEW_WHITE : VIEW_GREY);
     }
-    if (all || held_new || m->layer != shown->layer || m->touched != shown->touched || kind != was_kind
+    if (all || held_new || m->layer != shown->layer || m->touched != shown->touched || kind != was_kind || m->style != shown->style
         || value_new || (held && (amounts_new || m->amount_touched != shown->amount_touched))) {
         char text[24] = "";                     /* "POSITION 1.2K-12K" */
         if (held)
             view_amount_line_text(text, m);
         else
             view_play_value_text(text, m, touched);
-        view_text(8, VIEW_DIAL_VALUE_Y, wide ? 224 : VIEW_DIAL_VALUE_W, 2, text, VIEW_WHITE, 0);
+        if (wide && font_text_width(text, 2) > 224u) {     /* a formula's own text too long for the line (19 to 21 characters): at half the size, in the line's middle */
+            FONT_RECT(8, VIEW_DIAL_VALUE_Y, 224, 14, VIEW_BLACK);
+            font_draw_text(8, VIEW_DIAL_VALUE_Y + 3u, 1, text, VIEW_WHITE);
+        } else {
+            view_text(8, VIEW_DIAL_VALUE_Y, wide ? 224 : VIEW_DIAL_VALUE_W, 2, text, VIEW_WHITE, 0);
+        }
         if (!wide && shown->layer >= 2)         /* from a wide line's layer: it had more at the right */
             FONT_RECT(8 + VIEW_DIAL_VALUE_W, VIEW_DIAL_VALUE_Y, 224 - VIEW_DIAL_VALUE_W, 14, VIEW_BLACK);
     }

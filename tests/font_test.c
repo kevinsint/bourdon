@@ -24,6 +24,7 @@ static void grid_rect(unsigned x, unsigned y, unsigned w, unsigned h)
 #define FONT_RECT(x, y, w, h, colour) ((void)(colour), grid_rect(x, y, w, h))
 #include "font.h"
 #include "panel.h"
+#include "formula.h"
 
 static int lit(void)
 {
@@ -74,6 +75,12 @@ int main(void)
             check("OP1, the longest filter name and the page name fit side by side",
                   8 + font_text_width("OP1 ", 2) + 2 + font_text_width(name, 2) + 12 + font_text_width("LFO 1", 2) + 8 <= 240);
     }
+    for (i = 0; i < (int)FORMULA_COUNT; i++)          /* FORMULA's value line: the formula's own text, with its small t and its signs */
+        for (c = formula_text((uint32_t)i); *c; c++)
+            if (!font_rows(*c)) {
+                printf("FAIL: no glyph for '%c' of the formula %s\n", *c, formula_text((uint32_t)i));
+                failed = 1;
+            }
     check("an unknown character has no glyph", font_rows('~') == 0);
     check("the title at scale 2 fits the screen", font_text_width(APP_NAME " " APP_VERSION, 2) <= 240);
     check("width: 12 characters at scale 3", font_text_width("SINT_FM1_DR1", 3) == 213);

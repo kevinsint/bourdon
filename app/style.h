@@ -13,10 +13,17 @@
  * The fourth layer also has FEEDBACK, and a fifth the rest of the string's own loop: COMB, COMB FREQ, CUTOFF and RESONANCE (drone.h: DRONE_LOOP_...), the knob's value as it is.
  * SYMPA and TUNE (the two sympathetic strings) have no knob since the loop came: the strings are off.
  * On a BOW voice with a THROUGH link, the voice before plays the string and its own sound is not heard (the string replaces it): OWN has no job there.)
+ * RUNGLER, METAL and FORMULA (on the screen RUNG, METAL and FORM) are each a sound engine of its own (drone.h: a voice's source), then a low-pass and a level: TONE, GRIT, SPEED and LINK do what they do on
+ * FLOOR (TONE opens the low-pass, GRIT its resonance, SPEED the one LFO that moves its cutoff a little). RUNGLER is two oscillators and a shift register that drive each
+ * other (a Benjolin's rungler), METAL a piece of metal hit by dust (a string, a bar or a bell), FORMULA one formula of a counter t (bytebeat), its clock 64 steps a cycle of
+ * the FREQ. They have a fourth layer, four knobs the three share, SOURCE1 to SOURCE4, the engine's four values as the knob is (drone.h: DRONE_SOURCE_...):
+ * RUNGLER's RATE (B's clock), RUNG (how far the rung bends the two), LOOP (how often the register keeps its own bit) and XOR (its TONE: A's triangle to the squares'
+ * exclusive-or); METAL's SHAPE, RING, DUST (hits a second) and HIT (soft to hard); FORMULA's FORM (which of 16), A, B and LOOP (its length in steps of t, or endless).
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
  * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
  * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way), LINK,
- * GAIN (its level, the mixer's), OWN, and the band's LOW, POSITION and HIGH (their whole range each way), and a BOW's BOUNCE, RING, BRIGHT, STRUCTURE and its loop's five. They move its STYLE too (the whole list each way),
+ * GAIN (its level, the mixer's), OWN, and the band's LOW, POSITION and HIGH (their whole range each way), and a BOW's BOUNCE, RING, BRIGHT, STRUCTURE and its loop's five,
+ * and the four SOURCE knobs of RUNGLER, METAL and FORMULA. They move its STYLE too (the whole list each way),
  * but not in the engine: a style is a whole patch, so the main loop gives the engine the patch of the style the
  * voice has now (style_pushed, style_now).
  * style_patch() makes the engine's controls for a voice from its style, its frequency and its knobs. */
@@ -24,9 +31,9 @@
 #include <stdint.h>
 #include "drone.h"
 
-enum { STYLE_FLOOR, STYLE_REED, STYLE_GLASS, STYLE_GROWL, STYLE_TIDE, STYLE_PULSE, STYLE_BOW, STYLE_NSTYLE };
+enum { STYLE_FLOOR, STYLE_REED, STYLE_GLASS, STYLE_GROWL, STYLE_TIDE, STYLE_PULSE, STYLE_BOW, STYLE_RUNGLER, STYLE_METAL, STYLE_FORMULA, STYLE_NSTYLE };
 enum { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_LINK, PLAY_SPEED, PLAY_OWN, PLAY_LOW, PLAY_POS, PLAY_HIGH, PLAY_RING, PLAY_BRIGHT, PLAY_BOUNCE, PLAY_STRUCTURE, PLAY_TUNE, PLAY_SYMPA,
-       PLAY_FEEDBACK, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, PLAY_NKNOB };
+       PLAY_FEEDBACK, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4, PLAY_NKNOB };
 #define PLAY_KNOB_MIDDLE 64
 static const param_spec_t play_knob_spec[PLAY_NKNOB] = {
     [PLAY_TONE] = { 127, 4, PLAY_KNOB_MIDDLE }, [PLAY_GRIT] = { 127, 4, PLAY_KNOB_MIDDLE },
@@ -41,6 +48,9 @@ static const param_spec_t play_knob_spec[PLAY_NKNOB] = {
     [PLAY_SYMPA] = { 127, 4, 0 },                       /* a BOW's until its loop came: no knob any more, the two sympathetic strings off (style_patch) */
     /* a BOW's own loop, as the engine starts it (drone_loop_spec): FEEDBACK 0 (off), COMB 0, COMB FREQ 184 Hz, CUTOFF 127 (no cut), RESONANCE 0 */
     [PLAY_FEEDBACK] = { 127, 4, 0 }, [PLAY_COMB] = { 127, 4, 0 }, [PLAY_COMB_FREQ] = { 127, 4, 51 }, [PLAY_CUTOFF] = { 127, 4, 127 }, [PLAY_RESONANCE] = { 127, 4, 0 },
+    /* RUNGLER's, METAL's and FORMULA's four, as the engine starts them (drone_source_spec) */
+    [PLAY_SOURCE1] = { 127, 4, DRONE_SOURCE1_START }, [PLAY_SOURCE2] = { 127, 4, DRONE_SOURCE2_START }, [PLAY_SOURCE3] = { 127, 4, DRONE_SOURCE3_START },
+    [PLAY_SOURCE4] = { 127, 4, DRONE_SOURCE4_START },
 };
 /* the frequency of a voice's first oscillator, in 1/128 of a semitone from the engine's pitch 0 (8.2 Hz): no notes,
  * any value. Its other oscillators stay as far from the first one as the style has them */
@@ -48,7 +58,8 @@ static const param_spec_t play_knob_spec[PLAY_NKNOB] = {
 #define PLAY_SPEED_REACH 24             /* SPEED at an end: the LFOs four times slower or faster */
 enum { PLAY_BANKED_FREQ, PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_LINK, PLAY_BANKED_SPEED, PLAY_BANKED_GAIN, PLAY_BANKED_OWN,
        PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE, PLAY_BANKED_STRUCTURE, PLAY_BANKED_TUNE, PLAY_BANKED_SYMPA,
-       PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE, PLAY_NBANKED };  /* what the bank moves */
+       PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE,
+       PLAY_BANKED_SOURCE1, PLAY_BANKED_SOURCE2, PLAY_BANKED_SOURCE3, PLAY_BANKED_SOURCE4, PLAY_NBANKED };  /* what the bank moves */
 
 typedef struct {
     uint8_t link_kind;                  /* DRONE_LINK_...: what its LINK does */
@@ -77,6 +88,14 @@ _Static_assert(STYLE_ROUTES == DRONE_BANK_ROUTES && STYLE_TO_FB == DRONE_SLOTS, 
 /* a block: its type, its kind, its values, then its cables from the LFOs if it has any */
 #define STYLE_BLOCK(block_type, block_kind, ...) { .type = (block_type), .kind = (block_kind), .param = __VA_ARGS__ }
 #define STYLE_FADE { [DRONE_FADE] = 96 }
+#define STYLE_SOURCE(wave, level) {                                                                                     \
+        .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, (wave), { 42, 64 } ),                                                    \
+                   STYLE_BLOCK(DRONE_BLOCK_VCF, DRONE_LADDER, { STYLE_SOURCE_CUTOFF, 0 }, { [DRONE_VCF_CUTOFF] = { 12 } } ), \
+                   STYLE_BLOCK(DRONE_BLOCK_VCA, 0, { (level) } ) },                                                      \
+        .lfo = { STYLE_LFO(30, DRONE_LFO_SINE, 64) },                                                                   \
+        .param = STYLE_FADE,                                                                                            \
+    }
+#define STYLE_SOURCE_CUTOFF 112         /* 3.5 kHz */
 static const style_t style_list[STYLE_NSTYLE] = {
     [STYLE_FLOOR] = { "FLOOR", {                /* two saws a little apart, slow: a deep, wide drone */
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_SAW, { 42, 64 } ),
@@ -135,6 +154,12 @@ static const style_t style_list[STYLE_NSTYLE] = {
                    STYLE_BLOCK(DRONE_BLOCK_VCA, 0, { 127 } ) },
         .param = STYLE_FADE,
     }, { { 0 } } },
+    /* RUNGLER, METAL and FORMULA, called RUNG, METAL and FORM: a name has five letters at most, so that the top line has room for it, a space and a
+     * frequency of 8 characters ("159.1 HZ"). A voice's own source (drone.h), a ladder a little closed, so that TONE has room up and down and the source's highs are softened, then a level. One slow LFO
+     * moves the cutoff a little, so that SPEED has the job it has on FLOOR. Each one's level makes the three about as loud as each other at their start */
+    [STYLE_RUNGLER] = { "RUNG", STYLE_SOURCE(DRONE_RUNGLER, 70), { { PLAY_TONE, 1, DRONE_VCF_CUTOFF, 40 }, { PLAY_GRIT, 1, DRONE_VCF_RESONANCE, 60 } } },
+    [STYLE_METAL] = { "METAL", STYLE_SOURCE(DRONE_METAL, 127), { { PLAY_TONE, 1, DRONE_VCF_CUTOFF, 40 }, { PLAY_GRIT, 1, DRONE_VCF_RESONANCE, 60 } } },
+    [STYLE_FORMULA] = { "FORM", STYLE_SOURCE(DRONE_FORMULA, 90), { { PLAY_TONE, 1, DRONE_VCF_CUTOFF, 40 }, { PLAY_GRIT, 1, DRONE_VCF_RESONANCE, 60 } } },
 };
 
 static int32_t style_kept(int32_t value, int32_t top)
@@ -158,6 +183,11 @@ static uint32_t style_freq_hz10(uint32_t freq)
 static uint32_t style_now(const play_voice_t *play)
 {
     return (uint32_t)style_kept((int32_t)play->knob[PLAY_STYLE] + play->style_push, STYLE_NSTYLE - 1);
+}
+/* a style with a source of its own (RUNGLER, METAL, FORMULA): the four SOURCE knobs are its */
+static int style_source(uint32_t style)
+{
+    return style == STYLE_RUNGLER || style == STYLE_METAL || style == STYLE_FORMULA;
 }
 /* what the bank's LFOs add to a voice's STYLE through their amounts, to the nearest style: at 100, an LFO at its top
  * is the whole list up, as a knob that an LFO moves goes its whole range. `out`: each LFO's output, -32767 .. 32767 */
@@ -193,7 +223,8 @@ static const uint8_t style_loop_banked[DRONE_LOOP_NCTL] = { PLAY_BANKED_FEEDBACK
 /* the engine's controls for a voice: the patch of the style it has now, at its frequency, moved by its knobs. The
  * style's LFOs go as deep as the style has them. The patch is off. The string's values are the knobs' own, for any
  * style (a patch with no string leaves them be), but SYMPA: it has no knob, so the sympathetic strings are off whatever a voice saved before holds.
- * The loop's five are the knobs' own on a BOW; on another style the loop is off (FEEDBACK 0). The bank moves each over the knob's whole range and no further */
+ * The loop's five are the knobs' own on a BOW; on another style the loop is off (FEEDBACK 0). The source's four are the SOURCE knobs' own on RUNGLER, METAL
+ * and FORMULA, 0 on another style. The bank moves each over the knob's whole range and no further */
 static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
 {
     const style_t *style = &style_list[style_now(play)];
@@ -245,6 +276,12 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             patch->bank_amount[DRONE_BANKED_LOOP + r][l] = play->bank_amount[style_loop_banked[r]][l];
         style_knob_room(patch, DRONE_BANKED_LOOP + r, PLAY_KNOB_MIDDLE, play->knob[style_loop_knob[r]]);
+    }
+    for (r = 0; r < DRONE_SOURCE_NCTL && style_source(style_now(play)); r++) {     /* another style's: all 0, no amount */
+        patch->source[r] = play->knob[PLAY_SOURCE1 + r] & 127u;
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            patch->bank_amount[DRONE_BANKED_SOURCE + r][l] = play->bank_amount[PLAY_BANKED_SOURCE1 + r][l];
+        style_knob_room(patch, DRONE_BANKED_SOURCE + r, PLAY_KNOB_MIDDLE, play->knob[PLAY_SOURCE1 + r]);
     }
     style_knob_room(patch, DRONE_BANKED_LFO_SPEED, PLAY_SPEED_REACH, play->knob[PLAY_SPEED]);
     for (l = 0; l < DRONE_LFOS; l++)

@@ -368,11 +368,57 @@ int main(void)
             uint32_t layer, n, kind, ok = 1;
             for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
                 for (n = PANEL_ENC_KIND; n < PANEL_ENC_MOVE + 1u; n++)
-                    for (kind = 0; kind < 4u; kind++) {
+                    for (kind = 0; kind < 8u; kind++) {
                         int32_t knob = panel_play_knob(n, (int)layer, (int)kind), banked = panel_banked(n, (int)layer, (int)kind);
                         ok &= knob != PLAY_SYMPA && knob != PLAY_TUNE && banked != PLAY_BANKED_SYMPA && banked != PLAY_BANKED_TUNE;
                     }
             check("SYMPA and TUNE: no encoder holds them or an amount onto them, in any layer, on any voice", ok);
+        }
+        {   /* RUNGLER, METAL and FORMULA: one kind (SOURCE), four layers; the fourth holds the source's four values, each with its LFO amount on the same knob */
+            uint32_t layer, n, kind, ok = 1, same = 1, hidden = 1;
+            check("the kind of a voice: SOURCE by its style now (RUNGLER, METAL, FORMULA), with THROUGH by its link; no other style is one",
+                  panel_play_kind(DRONE_LINK_FOLLOW, STYLE_RUNGLER) == PANEL_PLAY_SOURCE && panel_play_kind(DRONE_LINK_FM, STYLE_METAL) == PANEL_PLAY_SOURCE
+                  && panel_play_kind(DRONE_LINK_THROUGH, STYLE_FORMULA) == (PANEL_PLAY_SOURCE | PANEL_PLAY_THROUGH)
+                  && panel_play_kind(DRONE_LINK_FOLLOW, STYLE_BOW) == PANEL_PLAY_BOW && panel_play_kind(DRONE_LINK_FOLLOW, STYLE_PULSE) == 0
+                  && (PANEL_PLAY_SOURCE & (PANEL_PLAY_BOW | PANEL_PLAY_THROUGH)) == 0);
+            check("a SOURCE voice has four layers, on white keys 1 to 4 (keys 0, 2, 4, 6); the fifth key does nothing; a BOW keeps five, the others three",
+                  panel_play_layers(PANEL_PLAY_SOURCE) == 4 && panel_play_layers(PANEL_PLAY_SOURCE | PANEL_PLAY_THROUGH) == 4 && panel_play_layers(PANEL_PLAY_BOW) == 5
+                  && panel_play_layers(0) == 3 && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_SOURCE)) == 3
+                  && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_SOURCE)) < 0
+                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 3, 256) == (1u << 0 | 1u << 2 | 1u << 4)
+                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6));
+            check("its layer in hand: the fourth is kept, a fifth (from a BOW) goes back to the first",
+                  panel_play_layer_in(3, PANEL_PLAY_SOURCE) == 3 && panel_play_layer_in(4, PANEL_PLAY_SOURCE) == 0 && panel_play_layer_in(2, PANEL_PLAY_SOURCE) == 2);
+            check("its fourth layer: KNOB1 to KNOB4 are SOURCE1 to SOURCE4, and the amounts onto them; ALGORITHM holds nothing, PRESETS the FREQ's amount",
+                  panel_play_knob(PANEL_ENC_VALUES, 3, PANEL_PLAY_SOURCE) == PLAY_SOURCE1 && panel_play_knob(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_SOURCE) == PLAY_SOURCE2
+                  && panel_play_knob(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_SOURCE) == PLAY_SOURCE3 && panel_play_knob(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_SOURCE) == PLAY_SOURCE4
+                  && panel_play_knob(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_SOURCE | PANEL_PLAY_THROUGH) == PLAY_SOURCE4 && panel_play_knob(PANEL_ENC_KIND, 3, PANEL_PLAY_SOURCE) < 0
+                  && panel_banked(PANEL_ENC_VALUES, 3, PANEL_PLAY_SOURCE) == PLAY_BANKED_SOURCE1 && panel_banked(PANEL_ENC_VALUES + 1, 3, PANEL_PLAY_SOURCE) == PLAY_BANKED_SOURCE2
+                  && panel_banked(PANEL_ENC_VALUES + 2, 3, PANEL_PLAY_SOURCE) == PLAY_BANKED_SOURCE3 && panel_banked(PANEL_ENC_VALUES + 3, 3, PANEL_PLAY_SOURCE) == PLAY_BANKED_SOURCE4
+                  && panel_banked(PANEL_ENC_KIND, 3, PANEL_PLAY_SOURCE) < 0 && panel_banked(PANEL_ENC_MOVE, 3, PANEL_PLAY_SOURCE) == PLAY_BANKED_FREQ);
+            for (layer = 0; layer < 3u; layer++)
+                for (n = PANEL_ENC_KIND; n < PANEL_ENC_MOVE + 1u; n++)
+                    for (kind = 0; kind < 2u; kind++) {      /* without THROUGH, and with it */
+                        same &= panel_play_knob(n, (int)layer, (int)(kind | PANEL_PLAY_SOURCE)) == panel_play_knob(n, (int)layer, (int)kind)
+                             && panel_banked(n, (int)layer, (int)(kind | PANEL_PLAY_SOURCE)) == panel_banked(n, (int)layer, (int)kind);
+                    }
+            check("its first three layers are as any voice's of another style: no RING, BRIGHT or BOUNCE", same);
+            for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
+                for (n = PANEL_ENC_KIND; n < PANEL_ENC_MOVE + 1u; n++)
+                    for (kind = 0; kind < 8u; kind++) {
+                        int32_t knob = panel_play_knob(n, (int)layer, (int)kind), banked = panel_banked(n, (int)layer, (int)kind);
+                        int source_knob = knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4, source_banked = banked >= PLAY_BANKED_SOURCE1 && banked <= PLAY_BANKED_SOURCE4;
+                        int bow_knob = knob >= PLAY_STRUCTURE && knob <= PLAY_RESONANCE, bow_banked = banked >= PLAY_BANKED_STRUCTURE && banked <= PLAY_BANKED_RESONANCE;
+                        if ((kind & PANEL_PLAY_BOW) && (kind & PANEL_PLAY_SOURCE))
+                            continue;           /* no such voice: a style is a BOW or a SOURCE, not both */
+                        if (!(kind & PANEL_PLAY_SOURCE))
+                            hidden &= !source_knob && !source_banked;
+                        else
+                            hidden &= !bow_knob && !bow_banked;
+                        ok &= n == PANEL_ENC_MOVE || (knob >= 0) == (banked >= 0);       /* PRESETS: no knob, the FREQ's amount */
+                    }
+            check("the four are nowhere on a voice of another style, nor a BOW's own on a SOURCE voice", hidden);
+            check("each knob that holds a value, in each layer, has its LFO amount on the same knob", ok);
         }
         {   /* OCT- held: each of the five snaps to its bottom, its middle, its power-on value and its top */
             static const uint8_t five[5] = { PLAY_FEEDBACK, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE };

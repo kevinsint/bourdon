@@ -4,16 +4,18 @@
  * starts as it was saved. All the values the player sets are in it: each voice's style, frequency, knobs, disruptor
  * amounts and bank amounts, the mixer, the end of the chain, the disruptors, the bank's LFOs with their cables, and
  * the tempo, and which voices are muted (and a BOW's RING and BRIGHT, with their LFO amounts: layout 5; its BOUNCE: layout 6; its STRUCTURE: layout 7; its SYMPA and CHORD: layout 8; the global key, and TUNE in the place of CHORD: layout 9;
- * its loop, FEEDBACK, COMB, COMB FREQ, CUTOFF and RESONANCE: layout 10). Not in it: the open page, the MASTER knob (it has its own place).
+ * its loop, FEEDBACK, COMB, COMB FREQ, CUTOFF and RESONANCE: layout 10; the four SOURCE knobs of RUNGLER, METAL and FORMULA: layout 11). Not in it: the open page, the MASTER
+ * knob (it has its own place).
  * The flash has two slots, the two sectors of the board's autosave area (bsp/docs/FLASH.md). A save goes into the
  * slot that does not hold the newest record, so a save that the power cuts leaves the one before it whole. A record
  * is taken only when its check is right: erased flash, a write cut short or a record of another layout are left, and
  * the instrument starts with its own values. A record of before is taken too: of V0.38 (layout 1, its voices with no
  * band), of layout 2 (no DJ filter; a synced LFO's RATIO was one of twelve), of layout 3 (no mutes), of layout 4 (no RING
- * and BRIGHT), of layout 5 (no BOUNCE), of layout 6 (no STRUCTURE), of layout 7 (no SYMPA, no CHORD), of layout 8 (no key; its CHORD is dropped) and of layout 9 (no loop).
+ * and BRIGHT), of layout 5 (no BOUNCE), of layout 6 (no STRUCTURE), of layout 7 (no SYMPA, no CHORD), of layout 8 (no key; its CHORD is dropped), of layout 9 (no loop) and
+ * of layout 10 (no SOURCE knobs).
  * store_values_take gives its values, with each voice's band open, the DJ filter in its middle, each LFO's
- * ratio the one it was, all the voices muted, each voice's RING and BRIGHT at their start with no LFO on them, and its BOUNCE, its STRUCTURE and its loop at their start
- * with no LFO on them, and the key at C major, mode 1. SYMPA and TUNE have no knob since layout 10: a record of before has them at their start (SYMPA 0: the sympathetic
+ * ratio the one it was, all the voices muted, each voice's RING and BRIGHT at their start with no LFO on them, and its BOUNCE, its STRUCTURE, its loop and its four
+ * SOURCE knobs at their start with no LFO on them, and the key at C major, mode 1. SYMPA and TUNE have no knob since layout 10: a record of before has them at their start (SYMPA 0: the sympathetic
  * strings off) with no LFO on them, whatever it saved.
  * A BOW's PRESS (its TONE) of layout 5 is taken as it is, with no change: layout 5 was never released, and PRESS's meaning (the air below its middle) came after it.
  * store_values_at_start then makes the values a start takes: see it.
@@ -28,7 +30,7 @@
 #define STORE_SLOT_AT(slot) (0xE5000u + (slot) * 0x1000u)      /* the flash offset of a slot */
 #define STORE_SLOT_ROOM 0xF00u
 #define STORE_MAGIC 0x4E445242u         /* "BRDN" */
-#define STORE_LAYOUT 10u                /* a change to store_values_t, or to what one of its values means: the next
+#define STORE_LAYOUT 11u                /* a change to store_values_t, or to what one of its values means: the next
                                          * number, and a record of the old layout is left, or taken by store_values_take */
 typedef struct {
     play_voice_t play[DRONE_VOICES];
@@ -46,6 +48,38 @@ typedef struct {
     uint8_t root, scale, mode;                 /* the global key (drone_key_t). Layout 8 ended before it */
 } store_values_t;
 _Static_assert(DRONE_VOICES <= 8, "the mutes are a byte");
+
+/* layout 10: a play voice had 20 knobs and 22 amounts (no SOURCE knobs); all after the voices is as now */
+typedef struct {
+    uint8_t link_kind;
+    int8_t style_push;
+    uint16_t freq;
+    uint8_t knob[PLAY_RESONANCE + 1];
+    uint8_t dis[DRONE_DISRUPTORS];
+    uint8_t dis_to[DRONE_DISRUPTORS];
+    int8_t bank_amount[PLAY_BANKED_RESONANCE + 1][DRONE_BANK_LFOS];
+} store_play_v10_t;
+typedef struct {
+    store_play_v10_t play[DRONE_VOICES];
+    mixer_channel_t mixer[DRONE_VOICES];
+    uint8_t reverb[DRONE_REVERB_NPARAM];
+    uint8_t delay[DRONE_DELAY_NPARAM];
+    uint8_t comp[DRONE_COMP_NPARAM];
+    uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];
+    uint8_t bank[DRONE_BANK_LFOS][DRONE_BANK_NPARAM];
+    int8_t bank_amount[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][DRONE_BANK_LFOS];
+    int8_t tempo_amount[DRONE_BANK_LFOS];
+    uint16_t tempo;
+    uint8_t dj[DRONE_DJ_NKNOB];
+    uint8_t muted;
+    uint8_t root, scale, mode;
+} store_values_v10_t;
+typedef struct {
+    uint32_t magic, check, layout, count;
+    store_values_v10_t values;
+} store_record_v10_t;
+_Static_assert(sizeof(store_values_v10_t) - offsetof(store_values_v10_t, mixer) == sizeof(store_values_t) - offsetof(store_values_t, mixer),
+               "all after the voices is as layout 10 has it");
 
 /* layouts 8 and 9: a play voice had 15 knobs and 17 amounts (no loop); layout 9's values are all after the voices as now */
 typedef struct {
@@ -282,7 +316,7 @@ static uint32_t store_crc(const void *record, uint32_t size)
 }
 static uint32_t store_size(uint32_t layout)     /* a record's bytes in a layout; 0: a layout not known */
 {
-    return layout == STORE_LAYOUT ? sizeof(store_record_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
+    return layout == STORE_LAYOUT ? sizeof(store_record_t) : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
 }
 static uint32_t store_check(const store_record_t *record)
 {
@@ -298,7 +332,7 @@ static void store_seal(store_record_t *record, uint32_t count)
     record->check = store_check(record);
 }
 
-static int store_valid(const store_record_t *record)    /* of this layout, or of layout 1, 2, 3, 4, 5, 6, 7, 8 or 9 */
+static int store_valid(const store_record_t *record)    /* of this layout, or of layout 1, 2, 3, 4, 5, 6, 7, 8, 9 or 10 */
 {
     uint32_t size = store_size(record->layout);
     return record->magic == STORE_MAGIC && size && record->check == store_crc(record, size);
@@ -323,7 +357,8 @@ static void store_values_from_before(store_values_t *values)
     values->muted = MIXER_ALL_MUTED;
 }
 /* a voice of an older layout, from its fields (`knobs` and `amounts` of them: layout 1 had 6 and 8, layouts 2 to 4 have 9 and 11, layout 5 has 11 and 13, layout 6 has 12 and 14, layout 7 has 13 and 15,
- * layouts 8 and 9 have 15 and 17): the knobs it did not have at their start (the band open, RING, BRIGHT, BOUNCE, STRUCTURE, SYMPA, TUNE and the loop at their start), and no LFO on what it did not have */
+ * layouts 8 and 9 have 15 and 17, layout 10 has 20 and 22): the knobs it did not have at their start (the band open, RING, BRIGHT, BOUNCE, STRUCTURE, SYMPA, TUNE, the loop and the
+ * SOURCE knobs at their start), and no LFO on what it did not have */
 static void store_play_take(play_voice_t *play, uint8_t link_kind, int8_t style_push, uint16_t freq, const uint8_t *knob, uint32_t knobs,
                             const uint8_t *dis, const uint8_t *dis_to, const int8_t (*amount)[DRONE_BANK_LFOS], uint32_t amounts)
 {
@@ -342,7 +377,7 @@ static void store_play_take(play_voice_t *play, uint8_t link_kind, int8_t style_
 /* the values of a valid record of an older layout into `values`: of layout 1, each voice as it was, its band open (its knobs at their start) with no LFO on it; of layouts
  * 1 to 4, RING and BRIGHT at their start with no LFO on them; of layouts 1 to 5, BOUNCE at its start with no LFO on it; of layouts 1 to 6, STRUCTURE at its start with no
  * LFO on it; of layouts 1 to 7, SYMPA and TUNE at their start with no LFO on them; of layouts 1 to 8, the global key at C major, mode 1; of layouts 1 to 9, the loop at its
- * start with no LFO on it */
+ * start with no LFO on it; of layouts 1 to 10, the four SOURCE knobs at their start with no LFO on them */
 static void store_values_take_old(const store_record_t *record, store_values_t *values)
 {
     const uint8_t *from = (const uint8_t *)&record->values;
@@ -350,6 +385,16 @@ static void store_values_take_old(const store_record_t *record, store_values_t *
     values->root = 0;                           /* layouts 1 to 8 had no key */
     values->scale = DRONE_SCALE_MAJOR;
     values->mode = 1;
+    if (record->layout == 10u) {
+        for (v = 0; v < DRONE_VOICES; v++) {
+            store_play_v10_t old;
+            store_bytes(&old, from + v * sizeof old, sizeof old);
+            store_play_take(&values->play[v], old.link_kind, old.style_push, old.freq, old.knob, sizeof old.knob, old.dis, old.dis_to,
+                            old.bank_amount, sizeof old.bank_amount / sizeof old.bank_amount[0]);
+        }
+        store_bytes(values->mixer, from + offsetof(store_values_v10_t, mixer), sizeof(store_values_v10_t) - offsetof(store_values_v10_t, mixer));
+        return;
+    }
     if (record->layout == 9u || record->layout == 8u) {
         for (v = 0; v < DRONE_VOICES; v++) {
             store_play_v9_t old;

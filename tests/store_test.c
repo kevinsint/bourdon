@@ -124,7 +124,7 @@ int main(void)
         slots[0].values.dj[DRONE_DJ_KNOB_FILTER] = 20;
         store_seal(&slots[0], 3);
         store_values_take(&slots[0], &taken);
-        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_HIGH] == 40 && slots[0].layout == STORE_LAYOUT && STORE_LAYOUT == 10u
+        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_HIGH] == 40 && slots[0].layout == STORE_LAYOUT && STORE_LAYOUT == 11u
               && taken.bank[5][DRONE_BANK_RATIO] == 11 && taken.dj[DRONE_DJ_KNOB_FILTER] == 20);
     }
 
@@ -463,42 +463,92 @@ int main(void)
         check("changed after its seal: left", !store_valid(&slots[1]));
     }
 
-    /* ---- a record of this layout (10) keeps a BOW's loop and its amounts, with STRUCTURE, BOUNCE, RING and BRIGHT, and the global key ---- */
+    /* ---- a record of layout 10 (a BOW's loop; no SOURCE knobs) keeps the loop and its amounts, with STRUCTURE, BOUNCE, RING and BRIGHT, and the global key; the four SOURCE
+     * knobs of RUNGLER, METAL and FORMULA come at their start, with no LFO on them ---- */
     {
         static store_values_t taken;
-        memset(slots, 0, sizeof slots);
-        slots[0].values.play[1].knob[PLAY_RING] = 12;
-        slots[0].values.play[1].knob[PLAY_BRIGHT] = 120;
-        slots[0].values.play[1].knob[PLAY_BOUNCE] = 99;
-        slots[0].values.play[1].knob[PLAY_STRUCTURE] = 127;
-        slots[0].values.play[1].knob[PLAY_FEEDBACK] = 96;
-        slots[0].values.play[1].knob[PLAY_COMB] = 101;
-        slots[0].values.play[2].knob[PLAY_COMB_FREQ] = 13;
-        slots[0].values.play[2].knob[PLAY_CUTOFF] = 60;
-        slots[0].values.play[0].knob[PLAY_RESONANCE] = 31;
-        slots[0].values.play[2].bank_amount[PLAY_BANKED_FEEDBACK][4] = 38;
-        slots[0].values.play[0].bank_amount[PLAY_BANKED_COMB][11] = -40;
-        slots[0].values.play[1].bank_amount[PLAY_BANKED_COMB_FREQ][0] = 7;
-        slots[0].values.play[1].bank_amount[PLAY_BANKED_CUTOFF][6] = -100;
-        slots[0].values.play[2].bank_amount[PLAY_BANKED_RESONANCE][11] = 100;
-        slots[0].values.play[2].bank_amount[PLAY_BANKED_STRUCTURE][7] = 38;
-        slots[0].values.muted = 0x03;
-        slots[0].values.root = 9;
-        slots[0].values.scale = DRONE_SCALE_MELODIC;
-        slots[0].values.mode = 6;
-        store_seal(&slots[0], 9);
-        memset(&taken, 0, sizeof taken);
+        static store_record_v10_t old;
+        uint32_t v, k, l, start_ok = 1, none_ok = 1;
+        memset(&old, 0, sizeof old);
+        old.values.play[1].knob[PLAY_RING] = 12;
+        old.values.play[1].knob[PLAY_BRIGHT] = 120;
+        old.values.play[1].knob[PLAY_BOUNCE] = 99;
+        old.values.play[1].knob[PLAY_STRUCTURE] = 127;
+        old.values.play[1].knob[PLAY_FEEDBACK] = 96;
+        old.values.play[1].knob[PLAY_COMB] = 101;
+        old.values.play[2].knob[PLAY_COMB_FREQ] = 13;
+        old.values.play[2].knob[PLAY_CUTOFF] = 60;
+        old.values.play[0].knob[PLAY_RESONANCE] = 31;
+        old.values.play[2].knob[PLAY_STYLE] = STYLE_BOW;
+        old.values.play[2].bank_amount[PLAY_BANKED_FEEDBACK][4] = 38;
+        old.values.play[0].bank_amount[PLAY_BANKED_COMB][11] = -40;
+        old.values.play[1].bank_amount[PLAY_BANKED_COMB_FREQ][0] = 7;
+        old.values.play[1].bank_amount[PLAY_BANKED_CUTOFF][6] = -100;
+        old.values.play[2].bank_amount[PLAY_BANKED_RESONANCE][11] = 100;
+        old.values.play[2].bank_amount[PLAY_BANKED_STRUCTURE][7] = 38;
+        old.values.play[0].dis[2] = 66;
+        old.values.mixer[1].value[0] = 55;
+        old.values.muted = 0x03;
+        old.values.tempo = 141;
+        old.values.root = 9;
+        old.values.scale = DRONE_SCALE_MELODIC;
+        old.values.mode = 6;
+        old.magic = STORE_MAGIC;
+        old.layout = 10;
+        old.count = 10;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[0], &old, sizeof old);
+        check("a record of layout 10 is a saved one: 3500 bytes, as that firmware's store_record_t was (measured on fcc427e)", store_valid(&slots[0]) && store_newest(slots) == 0
+              && sizeof old == 3500u && sizeof old < sizeof(store_record_t));
+        memset(&taken, 0x55, sizeof taken);
         store_values_take(&slots[0], &taken);
-        check("a layout 10 record round-trips the loop's five knobs and the amounts onto them, with STRUCTURE, BOUNCE, RING, BRIGHT, their amounts and the mutes",
-              store_valid(&slots[0]) && slots[0].layout == 10u && STORE_LAYOUT == 10u
-              && taken.play[1].knob[PLAY_FEEDBACK] == 96 && taken.play[1].knob[PLAY_COMB] == 101 && taken.play[2].knob[PLAY_COMB_FREQ] == 13
-              && taken.play[2].knob[PLAY_CUTOFF] == 60 && taken.play[0].knob[PLAY_RESONANCE] == 31
+        check("a layout 10 record keeps the loop's five knobs and the amounts onto them, with STRUCTURE, BOUNCE, RING, BRIGHT, their amounts and the mutes",
+              taken.play[1].knob[PLAY_FEEDBACK] == 96 && taken.play[1].knob[PLAY_COMB] == 101 && taken.play[2].knob[PLAY_COMB_FREQ] == 13
+              && taken.play[2].knob[PLAY_CUTOFF] == 60 && taken.play[0].knob[PLAY_RESONANCE] == 31 && taken.play[2].knob[PLAY_STYLE] == STYLE_BOW
               && taken.play[2].bank_amount[PLAY_BANKED_FEEDBACK][4] == 38 && taken.play[0].bank_amount[PLAY_BANKED_COMB][11] == -40
               && taken.play[1].bank_amount[PLAY_BANKED_COMB_FREQ][0] == 7 && taken.play[1].bank_amount[PLAY_BANKED_CUTOFF][6] == -100
               && taken.play[2].bank_amount[PLAY_BANKED_RESONANCE][11] == 100
               && taken.play[1].knob[PLAY_RING] == 12 && taken.play[1].knob[PLAY_BRIGHT] == 120 && taken.play[1].knob[PLAY_BOUNCE] == 99
               && taken.play[1].knob[PLAY_STRUCTURE] == 127 && taken.play[2].bank_amount[PLAY_BANKED_STRUCTURE][7] == 38 && taken.muted == 0x03);
-        check("and the global key: ROOT A, MELODIC MINOR, mode 6", taken.root == 9 && taken.scale == DRONE_SCALE_MELODIC && taken.mode == 6);
+        check("and all after the voices as saved: the disruptors, the mixer, the tempo, the key (ROOT A, MELODIC MINOR, mode 6)", taken.play[0].dis[2] == 66
+              && taken.mixer[1].value[0] == 55 && taken.tempo == 141 && taken.root == 9 && taken.scale == DRONE_SCALE_MELODIC && taken.mode == 6);
+        for (v = 0; v < DRONE_VOICES; v++)
+            for (k = 0; k < DRONE_SOURCE_NCTL; k++) {
+                start_ok &= taken.play[v].knob[PLAY_SOURCE1 + k] == play_knob_spec[PLAY_SOURCE1 + k].start;
+                for (l = 0; l < DRONE_BANK_LFOS; l++)
+                    none_ok &= !taken.play[v].bank_amount[PLAY_BANKED_SOURCE1 + k][l];
+            }
+        check("its voices' four SOURCE knobs, which it did not have: at their start, with no LFO on them", start_ok && none_ok);
+        old.values.tempo = 78;
+        memcpy(&slots[0], &old, sizeof old);
+        check("changed after its seal: left", !store_valid(&slots[0]));
+    }
+
+    /* ---- a record of this layout (11) keeps the four SOURCE knobs and their amounts, with the rest ---- */
+    {
+        static store_values_t taken;
+        memset(slots, 0, sizeof slots);
+        slots[0].values.play[0].knob[PLAY_SOURCE1] = 3;
+        slots[0].values.play[1].knob[PLAY_SOURCE2] = 127;
+        slots[0].values.play[2].knob[PLAY_SOURCE3] = 70;
+        slots[0].values.play[2].knob[PLAY_SOURCE4] = 11;
+        slots[0].values.play[2].knob[PLAY_STYLE] = STYLE_FORMULA;
+        slots[0].values.play[0].bank_amount[PLAY_BANKED_SOURCE1][11] = -100;
+        slots[0].values.play[1].bank_amount[PLAY_BANKED_SOURCE4][0] = 100;
+        slots[0].values.play[1].knob[PLAY_FEEDBACK] = 96;
+        slots[0].values.play[2].bank_amount[PLAY_BANKED_RESONANCE][11] = 100;
+        slots[0].values.muted = 0x03;
+        slots[0].values.root = 9;
+        store_seal(&slots[0], 9);
+        memset(&taken, 0, sizeof taken);
+        store_values_take(&slots[0], &taken);
+        check("a layout 11 record round-trips the four SOURCE knobs, their amounts and the style, with the loop, its amounts, the mutes and the key",
+              store_valid(&slots[0]) && slots[0].layout == 11u && STORE_LAYOUT == 11u && sizeof(store_record_t) == 3656u
+              && taken.play[0].knob[PLAY_SOURCE1] == 3 && taken.play[1].knob[PLAY_SOURCE2] == 127 && taken.play[2].knob[PLAY_SOURCE3] == 70
+              && taken.play[2].knob[PLAY_SOURCE4] == 11 && taken.play[2].knob[PLAY_STYLE] == STYLE_FORMULA
+              && taken.play[0].bank_amount[PLAY_BANKED_SOURCE1][11] == -100 && taken.play[1].bank_amount[PLAY_BANKED_SOURCE4][0] == 100
+              && taken.play[1].knob[PLAY_FEEDBACK] == 96 && taken.play[2].bank_amount[PLAY_BANKED_RESONANCE][11] == 100 && taken.muted == 0x03 && taken.root == 9);
     }
     {   /* layouts 1 and 2 did not have the mutes either */
         static store_record_v1_t old;
