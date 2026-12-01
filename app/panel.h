@@ -3,7 +3,8 @@
 /* The panel's pages. The LFO key, pressed and let go, opens the bank's page (its twelve LFOs, V0.32; three sets of
  * each one's values, V0.33) from any page, and from there goes back to the page that was open before. Held on the
  * bank's page, it is the amounts of one bank LFO onto the shown one's values and onto the tempo; held on the play
- * page, the amounts of the bank's LFOs onto the selected voice.
+ * page, the amounts of the bank's LFOs onto the selected voice. With OCT- held, a press of it holds the key for us (assign mode, panel_lfo_button) until LFO or HOME is pressed.
+ * On the play page SELECT chooses the voice, OP1 to OP3, unless the LFO key is held or latched (then it chooses the bank's LFO).
  * The SEL key, pressed, opens the SEL page: the clock's tempo and the global key (ROOT, SCALE and MODE: the key the FREQ's note names are white in), with the version and the
  * load; pressed again, it goes back to the page that was open before. The LFO key held there: the amounts of a bank LFO onto the tempo.
  * The GLO key opens the end of the chain (EOC), what is after the voices: the delay, the reverb, the DJ filter and
@@ -54,6 +55,7 @@ typedef struct {
     uint8_t before_bank;            /* the page the bank's was opened from: the LFO key goes back to it */
     uint8_t before_sel;             /* the page the SEL page was opened from: the SEL key goes back to it */
     uint8_t lfo_used;               /* this press of the LFO key has turned a knob: its release opens no page */
+    uint8_t lfo_latched;            /* assign mode: the LFO key is held for us (OCT- and a press of LFO) until LFO or HOME is pressed; not saved */
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
     uint8_t play_layer;             /* the play page's: 0 TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; 1 FREQ, -, GAIN, OWN;
                                      * 2 the band: LOW, POSITION, -, HIGH; a BOW's 3 STRUCTURE, FEEDBACK, -, - and 4 its loop: COMB, COMB FREQ, CUTOFF, RESONANCE (panel_play_layers) */
@@ -85,6 +87,28 @@ static void panel_lfo_key(panel_t *panel, int pressed, int released, int used)
         panel->page = PANEL_BANK;
     }
 }
+/* assign mode: with OCT- held (`shift`) a press of the LFO key holds it for us, so that both hands are free for the knobs; a press of LFO ends it (HOME does too:
+ * panel_home_key). The press that latches and the press that ends it open no page, at their release either. The same call has the plain key's work
+ * (panel_lfo_key): with no latch, the key is what it was */
+static void panel_lfo_button(panel_t *panel, int pressed, int released, int used, int shift)
+{
+    int latch_press = pressed && (panel->lfo_latched || shift);
+    if (latch_press) {
+        panel->lfo_latched = !panel->lfo_latched;
+        panel->lfo_used = 1;
+    }
+    panel_lfo_key(panel, pressed && !latch_press, released, used);
+}
+/* the LFO key counts as held (`key_down`: it is, now) or latched */
+static int panel_lfo_on(const panel_t *panel, int key_down)
+{
+    return key_down || panel->lfo_latched;
+}
+/* the LFO button's light while it is latched: off every other 128 ms of `now_ms`, fast against the layers' keys' 256 ms; lit as the others if not */
+static int panel_latch_light(int latched, uint32_t now_ms)
+{
+    return !latched || !(now_ms >> 7 & 1u);
+}
 static void panel_sel_key(panel_t *panel)       /* the SEL key: the SEL page, and from it back to the page before */
 {
     if (panel->page == PANEL_SEL) {
@@ -103,8 +127,9 @@ static void panel_glo_key(panel_t *panel)       /* the GLO key: the end of the c
         panel->page = panel_page_eoc(panel->eoc_page) ? panel->eoc_page : PANEL_MIXER;
     }
 }
-static void panel_home_key(panel_t *panel)      /* the HOME key: the play page, the selected OP's; GLO comes back to the module open then */
+static void panel_home_key(panel_t *panel)      /* the HOME key: the play page, the selected OP's; GLO comes back to the module open then; it ends assign mode */
 {
+    panel->lfo_latched = 0;
     if (panel_in_eoc(panel))
         panel->eoc_page = panel->page;
     panel->page = PANEL_PLAY;
@@ -265,6 +290,12 @@ static const param_spec_t *panel_eoc_spec(uint32_t page, uint32_t encoder)
  * past the limits, to 20 Hz and 20 kHz, and through the middle with no stop */
 #define PANEL_DJ_CLICK 4
 #define PANEL_DJ_REST_MS 500u
+/* FILTER is locked in its middle: a click now would not move it (it is in its middle, its last click was less than half a second ago, and OCT- is not held). The screen
+ * shows a padlock then, so that the knob that seems to do nothing says why; panel_dj_filter_turned holds the knob by the same rule */
+static int panel_dj_locked(uint32_t value, int hold, uint32_t rest_ms)
+{
+    return !hold && value == DRONE_DJ_MIDDLE && rest_ms < PANEL_DJ_REST_MS;
+}
 static uint32_t panel_dj_filter_turned(uint32_t value, int32_t clicks, int hold, uint32_t rest_ms)
 {
     int32_t from = (int32_t)(value > 2 * DRONE_DJ_MIDDLE ? 2 * DRONE_DJ_MIDDLE : value);
@@ -274,7 +305,7 @@ static uint32_t panel_dj_filter_turned(uint32_t value, int32_t clicks, int hold,
     to = to < low ? low : to > high ? high : to;
     if (hold)
         return (uint32_t)to;
-    if (from == DRONE_DJ_MIDDLE && rest_ms < PANEL_DJ_REST_MS)
+    if (panel_dj_locked((uint32_t)from, hold, rest_ms))
         return DRONE_DJ_MIDDLE;
     return (from < DRONE_DJ_MIDDLE && to > DRONE_DJ_MIDDLE) || (from > DRONE_DJ_MIDDLE && to < DRONE_DJ_MIDDLE) ? DRONE_DJ_MIDDLE : (uint32_t)to;
 }
@@ -423,6 +454,29 @@ static uint32_t panel_op_lights(uint32_t muted, uint32_t now_ms)       /* `muted
     return lit;
 }
 
+/* SELECT on the play page, with the LFO key not held and EDIT's menu closed: the voice, OP1 to OP3, a click each, as the OP keys choose it; it stops at the ends */
+static uint32_t panel_voice_select(uint32_t voice, int32_t clicks)
+{
+    return (uint32_t)param_turned(&(param_spec_t){ DRONE_VOICES - 1u, 1, 0 }, (int32_t)(voice < DRONE_VOICES ? voice : DRONE_VOICES - 1u), clicks);
+}
+
+/* a value that is a choice from a list or a count with fewer values than the knob has places (top under 127, one a click: a wave, a style, a number of steps): every click is one
+ * choice, however fast the knob turns (a fast turn must not skip a choice). With OCT- held it snaps to its places, as any knob */
+static int panel_spec_is_list(const param_spec_t *spec)
+{
+    return spec->per_click <= 1u && spec->top < 127u;
+}
+/* a knob whose 0 .. 127 value is a choice from `zones` equal parts (formula_zone: FORMULA's four SOURCE knobs, 16 each): every click is one choice, at any speed of the
+ * turn. The click lands in the middle of the next zone, so that a small LFO amount (the bank moves the value, not the choice's number) does not flip it. It stops at the
+ * ends: a click past the last choice leaves the value as it is. The stored value stays a knob's 0 .. 127 */
+static uint32_t panel_zone_turned(uint32_t value, int32_t clicks, uint32_t zones)
+{
+    int32_t zone = (int32_t)(((value > 127u ? 127u : value) * zones) >> 7), to;
+    clicks = clicks > (int32_t)zones ? (int32_t)zones : clicks < -(int32_t)zones ? -(int32_t)zones : clicks;
+    to = zone + clicks < 0 ? 0 : zone + clicks >= (int32_t)zones ? (int32_t)zones - 1 : zone + clicks;
+    return to == zone ? value : ((2u * (uint32_t)to + 1u) * 128u) / (2u * zones);
+}
+
 /* the function buttons that have a use: OCT- and OCT+ as felucca-bsp numbers them; SEL and LFO read from an FM-1
  * with tools/fm1_keys.py; EDIT and SAVE proved in use on an FM-1 (V0.38); FX and GLO not read yet: the top row
  * counts 2 to 7, FX its first and GLO its last */
@@ -513,6 +567,18 @@ static int panel_save_light(int failed, int just_saved, uint32_t now_ms)
 static int panel_band_graph(uint32_t turned_at, uint32_t now_ms)
 {
     return turned_at && now_ms - turned_at < PANEL_BAND_GRAPH_MS;
+}
+
+/* the band is open: no low cut (LOW 0) and no high cut (HIGH 127). POSITION moves both cuts, so it does nothing to a band that is open: left away from its
+ * start, it would still sound as if it did something when the band is closed again. A turn of LOW or HIGH that takes the band from closed to open
+ * (`was_low`, `was_high`: before the turn) puts POSITION back at its start; at no other time, so that POSITION can still be turned after it */
+static int panel_band_open(uint32_t low, uint32_t high)
+{
+    return low == 0 && high == 127;
+}
+static uint32_t panel_band_position(uint32_t position, uint32_t was_low, uint32_t was_high, uint32_t low, uint32_t high)
+{
+    return !panel_band_open(was_low, was_high) && panel_band_open(low, high) ? (uint32_t)PLAY_KNOB_MIDDLE : position;
 }
 
 /* what an encoder holds on the play page, in layer `layer` (0 to 4): a knob (PLAY_...), the voice's frequency

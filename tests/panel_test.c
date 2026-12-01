@@ -1060,6 +1060,117 @@ int main(void)
           !panel_band_graph(0, 0) && !panel_band_graph(0, 500) && panel_band_graph(1, 1) && panel_band_graph(5000, 5999)
           && !panel_band_graph(5000, 6000) && panel_band_graph(0xFFFFFF00u, 100));
 
+    /* ---- the band's reset: LOW at 0 and HIGH at 127 is a band that is open, and POSITION goes to its start then ---- */
+    check("the band is open when LOW is 0 and HIGH is 127, and not otherwise", panel_band_open(0, 127) && !panel_band_open(1, 127) && !panel_band_open(0, 126));
+    check("a turn of LOW that opens the band: POSITION to its start", panel_band_position(90, 30, 127, 0, 127) == PLAY_KNOB_MIDDLE
+          && panel_band_position(10, 3, 127, 0, 127) == PLAY_KNOB_MIDDLE);
+    check("a turn of HIGH that opens it: the same", panel_band_position(90, 0, 100, 0, 127) == PLAY_KNOB_MIDDLE && panel_band_position(40, 0, 126, 0, 127) == PLAY_KNOB_MIDDLE);
+    check("both turned in one turn, to open: the same", panel_band_position(90, 5, 100, 0, 127) == PLAY_KNOB_MIDDLE);
+    check("only at that turn: a band that was open and stays so (POSITION turned, or LOW turned against its end) leaves POSITION where it is",
+          panel_band_position(90, 0, 127, 0, 127) == 90 && panel_band_position(0, 0, 127, 0, 127) == 0);
+    check("a turn that leaves the band closed, or closes it: POSITION stays", panel_band_position(90, 30, 127, 10, 127) == 90 && panel_band_position(90, 0, 127, 10, 127) == 90
+          && panel_band_position(90, 0, 100, 0, 110) == 90);
+
+    /* ---- the DJ filter's lock: FILTER in its middle, and a click now would not move it ---- */
+    check("locked: in the middle, with a click less than half a second ago, and OCT- not held", panel_dj_locked(DRONE_DJ_MIDDLE, 0, 0) && panel_dj_locked(DRONE_DJ_MIDDLE, 0, PANEL_DJ_REST_MS - 1u)
+          && !panel_dj_locked(DRONE_DJ_MIDDLE, 0, PANEL_DJ_REST_MS) && !panel_dj_locked(DRONE_DJ_MIDDLE, 1, 0));
+    check("not locked out of the middle", !panel_dj_locked(DRONE_DJ_MIDDLE + 4, 0, 0) && !panel_dj_locked(DRONE_DJ_MIDDLE - 4, 0, 0) && !panel_dj_locked(0, 0, 0));
+    {
+        uint32_t value, rest, ok = 1;
+        static const uint32_t rests[] = { 0, 1, PANEL_DJ_REST_MS - 1u, PANEL_DJ_REST_MS, 9999 };
+        for (value = 0; value <= 2u * DRONE_DJ_MIDDLE; value++)
+            for (rest = 0; rest < sizeof rests / sizeof rests[0]; rest++) {
+                int hold;
+                for (hold = 0; hold < 2; hold++) {      /* the lock says what the knob does: a click in the middle that does not move it, in either direction */
+                    int locked = panel_dj_locked(value, hold, rests[rest]);
+                    int stays = panel_dj_filter_turned(value, 1, hold, rests[rest]) == value && panel_dj_filter_turned(value, -1, hold, rests[rest]) == value;
+                    ok &= !locked || stays;
+                    ok &= value != DRONE_DJ_MIDDLE || hold || locked == (rests[rest] < PANEL_DJ_REST_MS);
+                }
+            }
+        check("a click that the lock holds does not move FILTER, and the lock is the half second's, the one function", ok);
+    }
+
+    /* ---- assign mode: OCT- held and a press of LFO holds the LFO key for us ---- */
+    {
+        panel_t assign = { .page = PANEL_PLAY };
+        check("off at power-on, and the key alone is the key", !assign.lfo_latched && !panel_lfo_on(&assign, 0) && panel_lfo_on(&assign, 1));
+        panel_lfo_button(&assign, 1, 0, 0, 1);
+        check("OCT- held and LFO pressed: latched, as if the key were down", assign.lfo_latched && panel_lfo_on(&assign, 0) && assign.page == PANEL_PLAY);
+        panel_lfo_button(&assign, 0, 1, 0, 0);
+        check("the press that latches opens no page at its release, and the latch stays", assign.page == PANEL_PLAY && assign.lfo_latched && panel_lfo_on(&assign, 0));
+        panel_glo_key(&assign);
+        panel_fx_key(&assign);
+        panel_sel_key(&assign);
+        check("it stays across page changes (GLO, FX, SEL)", assign.lfo_latched && panel_lfo_on(&assign, 0));
+        panel_lfo_button(&assign, 1, 0, 0, 0);
+        check("a press of LFO ends it", !assign.lfo_latched && !panel_lfo_on(&assign, 0));
+        panel_lfo_button(&assign, 0, 1, 0, 0);
+        check("that press and its release open no page", assign.page == PANEL_SEL);
+        assign.page = PANEL_PLAY;
+        panel_lfo_button(&assign, 1, 0, 0, 1);
+        panel_lfo_button(&assign, 0, 1, 0, 1);
+        panel_lfo_button(&assign, 1, 0, 0, 1);
+        panel_lfo_button(&assign, 0, 1, 0, 1);
+        check("OCT- still held on the ending press: it ends, it does not latch again", !assign.lfo_latched && assign.page == PANEL_PLAY);
+        panel_lfo_button(&assign, 1, 0, 0, 1);
+        panel_lfo_button(&assign, 0, 1, 0, 0);
+        panel_home_key(&assign);
+        check("HOME ends it, and does its own job", !assign.lfo_latched && assign.page == PANEL_PLAY);
+        panel_lfo_button(&assign, 1, 0, 0, 0);
+        panel_lfo_button(&assign, 0, 1, 0, 0);
+        check("with no latch the LFO key is as it was: pressed and let go, the bank's page", assign.page == PANEL_BANK && !assign.lfo_latched);
+        panel_lfo_button(&assign, 1, 0, 0, 0);
+        panel_lfo_button(&assign, 0, 0, 1, 0);
+        panel_lfo_button(&assign, 0, 1, 0, 0);
+        check("and held with a knob turned: no page", assign.page == PANEL_BANK && !assign.lfo_latched);
+        panel_lfo_button(&assign, 1, 1, 0, 1);
+        check("a press and a release in one turn of the loop latch it too, with no page", assign.lfo_latched && assign.page == PANEL_BANK);
+        panel_lfo_button(&assign, 1, 1, 0, 0);
+        check("and end it so", !assign.lfo_latched && assign.page == PANEL_BANK);
+        check("its light blinks fast: off every other 128 ms while latched", panel_latch_light(1, 0) && !panel_latch_light(1, 128) && panel_latch_light(1, 256)
+              && panel_latch_light(1, 383) && !panel_latch_light(1, 384) && panel_latch_light(0, 128));
+    }
+
+    /* ---- SELECT on the play page chooses the voice ---- */
+    check("SELECT: the next voice, the one before, and it stops at the ends", panel_voice_select(0, 1) == 1 && panel_voice_select(1, 1) == 2 && panel_voice_select(2, 1) == 2
+          && panel_voice_select(2, -1) == 1 && panel_voice_select(1, -5) == 0 && panel_voice_select(0, -1) == 0 && panel_voice_select(1, 0) == 1 && panel_voice_select(0, 2) == 2);
+
+    check("a list or a count is a value of one a click and under 127: the style, a wave, the noise's bits, the bank's steps; not a pitch, a level, a time", panel_spec_is_list(&play_knob_spec[PLAY_STYLE])
+          && panel_spec_is_list(&drone_lfo_spec[DRONE_LFO_WAVE]) && panel_spec_is_list(&drone_dis_spec[DRONE_DIS_NOISE][DRONE_NOISE_BITS]) && panel_spec_is_list(&drone_bank_spec[DRONE_BANK_STEPS])
+          && !panel_spec_is_list(&drone_block_spec[DRONE_BLOCK_VCO][DRONE_VCO_PITCH]) && !panel_spec_is_list(&play_knob_spec[PLAY_TONE]) && !panel_spec_is_list(&drone_fb_spec[DRONE_FB_TIME])
+          && !panel_spec_is_list(&drone_bank_spec[DRONE_BANK_PROB]));
+    /* ---- a knob that chooses from a list goes one choice a click: FORMULA's four SOURCE knobs ---- */
+    {
+        uint32_t knob, zones, value, ok = 1;
+        int32_t n;
+        check("FORMULA's four source knobs are lists of 16; no other style's, and no other knob of it", FORMULA_ZONES == 16u
+              && style_knob_zones(STYLE_RUNGLER, PLAY_SOURCE1) == 0 && style_knob_zones(STYLE_METAL, PLAY_SOURCE2) == 0 && style_knob_zones(STYLE_FORMULA, PLAY_TONE) == 0
+              && style_knob_zones(STYLE_FORMULA, PLAY_STYLE) == 0 && style_knob_zones(STYLE_BOW, PLAY_SOURCE4) == 0);
+        for (knob = PLAY_SOURCE1; knob <= PLAY_SOURCE4; knob++) {
+            zones = style_knob_zones(STYLE_FORMULA, knob);
+            ok &= zones == FORMULA_ZONES;
+            value = 0;
+            for (n = 1; n < (int32_t)zones; n++) {      /* N clicks from the first choice reach choice N, one at a time */
+                value = panel_zone_turned(value, 1, zones);
+                ok &= formula_zone(value) == (uint32_t)n;
+            }
+            ok &= panel_zone_turned(0, 15, zones) == value && formula_zone(value) == 15u;
+            for (n = 1; n < 16; n++)
+                ok &= formula_zone(panel_zone_turned(0, n, zones)) == (uint32_t)n;
+        }
+        check("from the first choice, N clicks reach choice N (FORMULA's own formula_zone says so)", ok);
+        ok = 1;
+        for (value = 0; value < 128u; value++) {
+            uint32_t zone = formula_zone(value), up = panel_zone_turned(value, 1, FORMULA_ZONES), down = panel_zone_turned(value, -1, FORMULA_ZONES);
+            ok &= zone == 15u ? up == value : up == (zone + 1u) * 8u + 4u && formula_zone(up) == zone + 1u;
+            ok &= zone == 0u ? down == value : down == (zone - 1u) * 8u + 4u && formula_zone(down) == zone - 1u;
+            ok &= panel_zone_turned(value, 0, FORMULA_ZONES) == value;
+        }
+        check("from any value, one click reaches the middle of the next zone, and the ends hold", ok);
+        check("more clicks than there are zones: the end, and no overflow", panel_zone_turned(70, 100000, FORMULA_ZONES) == 15u * 8u + 4u && panel_zone_turned(70, -100000, FORMULA_ZONES) == 4u);
+    }
+
     puts(failed ? "panel_test: FAILED" : "panel_test: ok");
     return failed;
 }

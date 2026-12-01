@@ -57,6 +57,7 @@ typedef struct {                        /* all that the screen shows */
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
     uint8_t dj[DRONE_DJ_NKNOB];         /* the DJ filter's knobs (drone_dj_knob_spec) */
+    uint8_t dj_locked;                  /* the DJ filter's page: FILTER is in its middle and a click would not move it (panel_dj_locked): a padlock */
     uint8_t saturated;                  /* the end of the chain: the voices' sum is bent now (the engine's mix_bent, held a moment) */
     uint8_t clipped;                    /* and the output is cut at a full sample (out_cut) */
     uint8_t load_percent;
@@ -1063,6 +1064,23 @@ static void view_eoc_texts(char (*text)[16], const view_model_t *m, uint32_t at)
         view_put_number(view_put(text[DRONE_COMP_GAIN], "GAIN "), (m->comp[DRONE_COMP_GAIN] & 127u) * 24u / 127u);
     }
 }
+/* the DJ filter's padlock, 9 x 11 pixels, in the title's line at the right of its name (the name is 70 pixels wide, from x 8): a shackle over a solid body, in white; or the
+ * place cleared. It is in no place that anything else is drawn on, so a change of the lock draws only it */
+#define VIEW_LOCK_X 90u
+#define VIEW_LOCK_Y (VIEW_PLACE_Y + 8u)
+#define VIEW_LOCK_W 9u
+#define VIEW_LOCK_H 11u
+static void view_dj_lock(int locked)
+{
+    FONT_RECT(VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H, VIEW_BLACK);
+    if (!locked)
+        return;
+    FONT_RECT(VIEW_LOCK_X + 2u, VIEW_LOCK_Y, 5, 2, VIEW_WHITE);                         /* the shackle: a top and two sides */
+    FONT_RECT(VIEW_LOCK_X + 2u, VIEW_LOCK_Y, 2, 5, VIEW_WHITE);
+    FONT_RECT(VIEW_LOCK_X + 5u, VIEW_LOCK_Y, 2, 5, VIEW_WHITE);
+    FONT_RECT(VIEW_LOCK_X, VIEW_LOCK_Y + 5u, VIEW_LOCK_W, 6, VIEW_WHITE);               /* the body, with the keyhole */
+    FONT_RECT(VIEW_LOCK_X + 4u, VIEW_LOCK_Y + 7u, 1, 2, VIEW_BLACK);
+}
 static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, int page_new)
 {
     uint32_t cell, at = m->page == PANEL_MIXER ? VIEW_EOC_MIX : VIEW_EOC_DELAY + m->page - PANEL_DELAY, row;
@@ -1100,12 +1118,17 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
     }
     if (!page_new && view_same(m->delay, shown->delay, sizeof m->delay) && view_same(m->comp, shown->comp, sizeof m->comp)
         && view_same(m->dj, shown->dj, sizeof m->dj) && view_same(m->reverb, shown->reverb, sizeof m->reverb) && m->send == shown->send
-        && m->touched == shown->touched)
+        && m->touched == shown->touched) {
+        if (at == VIEW_EOC_FILTER && !m->dj_locked != !shown->dj_locked)      /* only the padlock came or went */
+            view_dj_lock(m->dj_locked);
         return;
+    }
     if (page_new) {
         FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, VIEW_VOICES_Y - VIEW_PLACE_Y - 2u, VIEW_BLACK);
         font_draw_text(8, VIEW_PLACE_Y + 8u, 2, panel_page_name[m->page], VIEW_AMBER);
     }
+    if (at == VIEW_EOC_FILTER && (page_new || !m->dj_locked != !shown->dj_locked))
+        view_dj_lock(m->dj_locked);
     view_canvas_start(112, 62, 1, VIEW_INK_DIM);
     view_eoc_picture(m, at, 8, 8, 96, 46, VIEW_INK_WHITE, 1);
     view_canvas_send(8, VIEW_PLACE_Y + 30u);

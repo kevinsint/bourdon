@@ -23,7 +23,8 @@
  *   - the LFO key, pressed and let go, opens the bank's page (V0.32): the twelve LFOs for the whole instrument and
  *     the clock's tempo, white keys 1 to 4 the layer, the set of an LFO's values the right encoders hold; again, it
  *     goes back. Held there: a source LFO's amounts onto the shown one's values and the tempo. Held on the play
- *     page: the bank's amounts onto the selected voice.
+ *     page: the bank's amounts onto the selected voice. With OCT- held, a press of it holds it for us (assign mode) until LFO or HOME is pressed
+ *   - on the play page SELECT chooses the voice (OP1 to OP3), a click each; with the LFO key held or latched, the bank's LFO
  *     (The patch's LFO and feedback pages have no key from V0.20.) On an LFO's page ALGORITHM is its wave, the first
  *     right encoder its speed and the second its depth. On the feedback's page the four right encoders are its two
  *     blocks, its level and its time
@@ -209,6 +210,11 @@ static drone_bank_view_t bank_now, bank_shown;  /* the bank as the engine gave i
 static uint32_t bank_shown_at;                  /* ms */
 static uint8_t dj_knob[DRONE_DJ_NKNOB];         /* the DJ filter's knobs (drone_dj_knob_spec); drone_dj_of_knobs puts them into the engine's controls */
 static uint32_t dj_turned_ms;                   /* FILTER's last click; 0: none since the start. It leaves its middle after a rest */
+/* FILTER's time since its last click, for panel_dj_filter_turned and the padlock: a rest when there has been none since the start */
+static uint32_t dj_rest_ms(uint32_t now_ms)
+{
+    return dj_turned_ms ? now_ms - dj_turned_ms : PANEL_DJ_REST_MS;
+}
 static uint32_t bent_at, cut_at;                /* ms: the engine's mix_bent and out_cut seen last; 0: not since the start */
 #define MIX_LIGHT_MS 300u                       /* the mixer's SAT and CLIP lights stay on this long after it */
 static uint32_t band_turned_at;                 /* ms: a band knob's last click (panel_band_graph); 0: none since the start */
@@ -339,15 +345,16 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
  * KNOB3 its GAIN (its level, the mixer's), KNOB4 a THROUGH voice's OWN (a BOW's BOUNCE), and ALGORITHM the kind of its link; KNOB2
  * holds a BOW's RING and nothing on another style. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
  * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (its own loop's level); and a fifth,
- * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4). OCT- held (`snap`): a knob snaps. SELECT holds nothing here, nor ALGORITHM where it has no value: their clicks are dropped */
+ * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click. OCT- held (`snap`): a knob snaps.
+ * SELECT has been taken before this (controls_show: it chooses the voice here), and ALGORITHM where it has no value: its clicks are dropped. A turn of LOW or HIGH that opens the band puts POSITION at its start */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
     play_voice_t *play = &play_voice[v];
-    uint32_t i, freq = play->freq;
+    uint32_t i, freq = play->freq, zones;
     int32_t kind_clicks = layer == 1 ? fm1_enc_take(PANEL_ENC_KIND) : 0;        /* ALGORITHM in the second layer: the kind of the link */
     uint32_t link_kind = (uint32_t)param_turned(&drone_link_kind_spec, play->link_kind < DRONE_NLINK ? play->link_kind : 0, kind_clicks);
     int changed = 0;
-    fm1_enc_take(ENC_SELECT);
+    uint32_t band_low = play->knob[PLAY_LOW], band_high = play->knob[PLAY_HIGH];
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* ALGORITHM in the first layer: a knob as the others. PRESETS too: it has no knob, its clicks are dropped */
         int32_t knob = panel_play_knob(i, layer, panel_play_kind(link_kind, style_now(play))), clicks;
         if (knob == PANEL_PLAY_FREQ) {
@@ -367,12 +374,16 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
             changed = 1;
             continue;
         }
-        play->knob[knob] = value_turned(i, &play_knob_spec[knob], play->knob[knob], clicks, snap);
+        zones = style_knob_zones(style_now(play), (uint32_t)knob);
+        play->knob[knob] = zones ? (uint8_t)panel_zone_turned(play->knob[knob], clicks, zones)       /* a list: a choice a click, at any speed, OCT- or not */
+                                 : value_turned(i, &play_knob_spec[knob], play->knob[knob], clicks, snap);
         touched[PANEL_PLAY] = (uint8_t)i;
         if (knob >= PLAY_LOW && knob <= PLAY_HIGH)
             band_turned_at = loop_ms ? loop_ms : 1u;
         changed = 1;
     }
+    /* a turn of LOW or HIGH that opens the band puts POSITION back at its start: it does nothing to a band that is open */
+    play->knob[PLAY_POS] = (uint8_t)panel_band_position(play->knob[PLAY_POS], band_low, band_high, play->knob[PLAY_LOW], play->knob[PLAY_HIGH]);
     changed |= freq != play->freq || link_kind != play->link_kind;
     play->freq = (uint16_t)freq;
     play->link_kind = (uint8_t)link_kind;
@@ -410,16 +421,16 @@ static void amount_controls(uint32_t v, int layer, int snap)
 /* the bank's page: SELECT shows an LFO, white keys 1 to 4 choose the layer, the set of its values the right
  * encoders hold (panel_bank_holds), ALGORITHM is its shape (in MORE: its range), OCT+ its sync; PRESETS holds nothing (the tempo is on the SEL page);
  * OCT- held (`snap`): a knob snaps. The
- * LFO key held (`held`): SELECT chooses the source LFO, and the encoders are its amounts; ALGORITHM's
- * clicks and OCT+ are dropped, or they would come after the key is let go. A value of one step a click takes its
+ * LFO key held or latched (`held`): SELECT chooses the source LFO, and the encoders are its amounts; ALGORITHM's
+ * clicks and OCT+ are dropped, or they would come after the key is let go. The white keys do not choose a layer while the key itself is down (`key_held`), and do in assign mode. A value of one step a click takes its
  * clicks as they are, as a choice does; the others as any knob (panel_knob_steps): 1 notch by notch, further fast */
-static void bank_controls(int snap, int held, int oct_up_pressed, int32_t key_set)
+static void bank_controls(int snap, int held, int key_held, int oct_up_pressed, int32_t key_set)
 {
     volatile uint8_t *knob;
     uint32_t i;
     panel_bank_choose(&bank_lfo, &bank_source, held, fm1_enc_take(ENC_SELECT));
     knob = drone_controls.bank[bank_lfo];
-    if (!held && key_set >= 0) {                /* a new set: its first value is the one on the value line */
+    if (!key_held && key_set >= 0) {            /* a new set: its first value is the one on the value line; the physical key held keeps them off, assign mode does not */
         panel.bank_set = (uint8_t)key_set;
         touched[PANEL_BANK] = panel_bank_knob[key_set][0];
     }
@@ -509,7 +520,8 @@ static void dis_controls(uint32_t v, uint32_t dis, int snap)
             touched[panel.page] = (uint8_t)i;
         } else {
             volatile uint8_t *value = &drone_controls.dis[dis][i - PANEL_ENC_VALUES];
-            *value = knob_turned(i, spec, *value, clicks, snap);
+            *value = panel_spec_is_list(spec) ? value_turned(i, spec, *value, clicks, snap)       /* the noise's BITS: a choice a click, at any speed */
+                                              : knob_turned(i, spec, *value, clicks, snap);
             touched[panel.page] = (uint8_t)i;
             continue;                           /* the disruptor's own: no voice's patch has it */
         }
@@ -663,7 +675,8 @@ static void controls_show(uint32_t now_ms)
     int32_t key_layer;                                          /* or of the play page: white keys 1 to 3, and 4 and 5 on a BOW voice, 4 on a RUNGLER, METAL or FORMULA */
     int play_kind;                                              /* the selected voice's kind (panel_play_kind): what layers it has */
     uint32_t keys_on = 0;
-    uint32_t snap = buttons >> FM1_BTN_OCT_DOWN & 1u, lfo_down = buttons >> BTN_LFO & 1u;      /* OCT- held: a knob snaps to its places */
+    uint32_t snap = buttons >> FM1_BTN_OCT_DOWN & 1u, lfo_key = buttons >> BTN_LFO & 1u;      /* OCT- held: a knob snaps to its places */
+    uint32_t lfo_down = (uint32_t)panel_lfo_on(&panel, (int)lfo_key);   /* the LFO key is down, or assign mode (OCT- and a press of LFO) holds it for us: the amounts' mode */
     uint32_t oct_up = buttons >> FM1_BTN_OCT_UP & 1u;           /* held: the FREQ knob moves the frequency by octaves */
     /* a press of OCT+ on a patch's page: its oscillator an octave up, with OCT- down; on the mixer's: PRE or POST */
     int32_t octaves = (pressed >> FM1_BTN_OCT_UP & 1u) ? (snap ? -1 : 1) : 0;
@@ -690,9 +703,8 @@ static void controls_show(uint32_t now_ms)
         }
     keys_on |= panel_op_lights(mixer_muted, now_ms);            /* always on; a muted voice's blinks slowly */
     model.voices_heard = (uint8_t)(~mixer_muted & ((1u << DRONE_VOICES) - 1u));
-    voice = &drone_controls.voice[selected_voice];
-    /* the LFO key let go with nothing turned while it was down: the bank's page, or back */
-    panel_lfo_key(&panel, (int)(pressed >> BTN_LFO & 1u), (int)(released >> BTN_LFO & 1u), lfo_down && turned);
+    /* the LFO key let go with nothing turned while it was down: the bank's page, or back; with OCT- held, a press of it starts assign mode (and a press in it ends it) */
+    panel_lfo_button(&panel, (int)(pressed >> BTN_LFO & 1u), (int)(released >> BTN_LFO & 1u), lfo_down && turned, (int)snap);
     if (pressed >> BTN_GLO & 1u)               /* the end of the chain (the mixer its first module), and back to play */
         panel_glo_key(&panel);
     if (pressed >> BTN_HOME & 1u)              /* back to the selected OP: the play page */
@@ -701,6 +713,7 @@ static void controls_show(uint32_t now_ms)
         panel_sel_key(&panel);
     if (pressed >> BTN_FX & 1u)                /* the disruptors: the noise, the pulse, the sine, and the play page again */
         panel_fx_key(&panel);
+    lfo_down = (uint32_t)panel_lfo_on(&panel, (int)lfo_key);    /* after the latch and HOME have said if assign mode is on */
     {   /* EDIT: a menu of what to do on the selected voice; another button or an OP key closes it, and nothing is done */
         static uint32_t random_seed;
         int32_t action = panel_edit_press(&panel, (int)(pressed >> BTN_EDIT & 1u), (pressed & ~(1u << BTN_EDIT)) != 0 || panel_op_pressed(notes_pressed));
@@ -712,6 +725,10 @@ static void controls_show(uint32_t now_ms)
         if (panel.edit_open)                    /* SELECT chooses the action, and does not do its own work while it is open */
             panel_edit_click(&panel, fm1_enc_take(ENC_SELECT));
     }
+    /* on the play page SELECT chooses the voice, as the OP keys do, unless the LFO key (held or latched) has it for the bank's LFO or EDIT's menu (which took it above) is open */
+    if (panel.page == PANEL_PLAY && !lfo_down && !panel.edit_open)
+        selected_voice = panel_voice_select(selected_voice, fm1_enc_take(ENC_SELECT));
+    voice = &drone_controls.voice[selected_voice];
     if (pressed >> BTN_SAVE & 1u)
         store_save(now_ms);
     if (panel_page_lfo(panel.page) >= 0)
@@ -726,7 +743,7 @@ static void controls_show(uint32_t now_ms)
     else if (panel.page == PANEL_PLAY)
         play_controls(selected_voice, panel.play_layer, (int)snap, (int)oct_up);
     else if (panel.page == PANEL_BANK)
-        bank_controls((int)snap, (int)lfo_down, octaves != 0, key_set);
+        bank_controls((int)snap, (int)lfo_down, (int)lfo_key, octaves != 0, key_set);
     else if (panel.page == PANEL_SEL)
         sel_controls((int)snap, (int)lfo_down);
     else if (panel.page == PANEL_MIXER)
@@ -779,7 +796,7 @@ static void controls_show(uint32_t now_ms)
             /* FILTER: its clicks as they are, to its limits, with a rest in its middle; with OCT- held it is free, past the
              * limits and through the middle. A resonance: as any knob */
             if (n == DRONE_DJ_KNOB_FILTER) {
-                dj_knob[n] = (uint8_t)panel_dj_filter_turned(dj_knob[n], clicks, (int)snap, dj_turned_ms ? now_ms - dj_turned_ms : PANEL_DJ_REST_MS);
+                dj_knob[n] = (uint8_t)panel_dj_filter_turned(dj_knob[n], clicks, (int)snap, dj_rest_ms(now_ms));
                 dj_turned_ms = now_ms ? now_ms : 1u;
             } else {
                 dj_knob[n] = knob_turned(i, spec, dj_knob[n], clicks, (int)snap);
@@ -839,6 +856,7 @@ static void controls_show(uint32_t now_ms)
         model.comp[i] = drone_controls.comp[i];
     for (i = 0; i < DRONE_DJ_NKNOB; i++)
         model.dj[i] = dj_knob[i];
+    model.dj_locked = (uint8_t)panel_dj_locked(dj_knob[DRONE_DJ_KNOB_FILTER], (int)snap, dj_rest_ms(now_ms));     /* after FILTER's click above: it is the one just made */
     if (drone_engine.mix_bent) {                /* the mixer's lights: the render sets them, here they go back to 0 */
         drone_engine.mix_bent = 0;
         bent_at = now_ms ? now_ms : 1u;
@@ -863,7 +881,9 @@ static void controls_show(uint32_t now_ms)
     buttons |= panel_button_lights(panel.page, now_ms, panel.edit_open);         /* a button held is lit; the ones with a use too, the open page's blinking */
     if (!panel_save_light(store_error, saved_at && now_ms - saved_at < SAVED_LIGHT_MS, now_ms))
         buttons &= ~(1u << BTN_SAVE);           /* SAVE's says how the last save went */
-    if (panel.page == PANEL_BANK && !lfo_down)  /* the layers' keys; the one in hand's blinks */
+    if (!panel_latch_light(panel.lfo_latched, now_ms))
+        buttons &= ~(1u << BTN_LFO);            /* LFO's blinks fast in assign mode, on every page */
+    if (panel.page == PANEL_BANK && !lfo_key)   /* the layers' keys (they work in assign mode, not while the key is down); the one in hand's blinks */
         keys_on |= panel_layer_lights(PANEL_BANK_NSET, panel.bank_set, now_ms);
     if (panel.page == PANEL_PLAY)
         keys_on |= panel_layer_lights(panel_play_layers(play_kind), panel.play_layer, now_ms);

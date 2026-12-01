@@ -189,6 +189,12 @@ static int style_source(uint32_t style)
 {
     return style == STYLE_RUNGLER || style == STYLE_METAL || style == STYLE_FORMULA;
 }
+/* how many choices a knob has, when its 0 .. 127 value is a choice from a list (panel_zone_turned goes one choice a click), else 0: FORMULA's four SOURCE knobs
+ * (FORM, A, B, LOOP) are 16 each (formula_zone); RUNGLER's and METAL's are continuous */
+static uint32_t style_knob_zones(uint32_t style, uint32_t knob)
+{
+    return style == STYLE_FORMULA && knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4 ? FORMULA_ZONES : 0u;
+}
 /* what the bank's LFOs add to a voice's STYLE through their amounts, to the nearest style: at 100, an LFO at its top
  * is the whole list up, as a knob that an LFO moves goes its whole range. `out`: each LFO's output, -32767 .. 32767 */
 static int32_t style_pushed(const play_voice_t *play, const int16_t out[DRONE_BANK_LFOS])

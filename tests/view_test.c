@@ -599,6 +599,35 @@ int main(int argc, char **argv)
           && pixels_of(VIEW_WHITE, 56, 110, 16, 5) == 0);
     save(directory, "29_eoc_filter_high_pass");
 
+    /* the padlock: FILTER is in its middle and a click now would not move it (panel_dj_locked), so the knob seems to do nothing */
+    m.dj[DRONE_DJ_KNOB_FILTER] = DRONE_DJ_MIDDLE;
+    m.dj_locked = 0;
+    view_show(&m);
+    check("free: no padlock beside the title", pixels_of(VIEW_WHITE, VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H) == 0 && as_if_drawn_again(&m));
+    m.dj_locked = 1;
+    watch();
+    view_show(&m);
+    check("locked: a padlock appears, and only it is drawn (the picture and the four lines stay)", pixels_of(VIEW_WHITE, VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H) > 30
+          && draws > 0 && draws < 8 && top_drawn >= (int)VIEW_LOCK_Y && bottom_drawn <= (int)(VIEW_LOCK_Y + VIEW_LOCK_H));
+    check("the padlock is not on the title, nor on the picture's frame, nor on the value lines", VIEW_LOCK_X >= 8 + font_text_width("FILTER", 2) + 4u
+          && VIEW_LOCK_X + VIEW_LOCK_W <= 128u && VIEW_LOCK_Y + VIEW_LOCK_H < VIEW_PLACE_Y + 30u && as_if_drawn_again(&m));
+    save(directory, "29_eoc_filter_locked");
+    watch();
+    view_show(&m);
+    check("a page shown again with the padlock: nothing drawn", draws == 0);
+    m.dj_locked = 0;
+    watch();
+    view_show(&m);
+    check("the half second passed: the padlock goes, and only it is drawn", pixels_of(VIEW_WHITE, VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H) == 0
+          && pixels_of(VIEW_BLACK, VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H) == (int)(VIEW_LOCK_W * VIEW_LOCK_H) && draws > 0 && draws < 8 && as_if_drawn_again(&m));
+    m.dj_locked = 1;
+    m.page = PANEL_DELAY;
+    view_show(&m);
+    check("on another effect's page the padlock is not drawn, wherever the model says it", pixels_of(VIEW_WHITE, VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H) == 0 && as_if_drawn_again(&m));
+    m.page = PANEL_FILTER;
+    view_show(&m);
+    check("back on the DJ filter's page, locked: it is drawn with the page", pixels_of(VIEW_WHITE, VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H) > 30 && as_if_drawn_again(&m));
+
     m = plain();
     m.load_percent = 95;
     view_show(&m);
