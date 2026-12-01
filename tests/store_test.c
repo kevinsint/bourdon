@@ -124,7 +124,7 @@ int main(void)
         slots[0].values.dj[DRONE_DJ_KNOB_FILTER] = 20;
         store_seal(&slots[0], 3);
         store_values_take(&slots[0], &taken);
-        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_HIGH] == 40 && slots[0].layout == STORE_LAYOUT && STORE_LAYOUT == 11u
+        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_HIGH] == 40 && slots[0].layout == STORE_LAYOUT && STORE_LAYOUT == 12u
               && taken.bank[5][DRONE_BANK_RATIO] == 11 && taken.dj[DRONE_DJ_KNOB_FILTER] == 20);
     }
 
@@ -525,9 +525,11 @@ int main(void)
         check("changed after its seal: left", !store_valid(&slots[0]));
     }
 
-    /* ---- a record of this layout (11) keeps the four SOURCE knobs and their amounts, with the rest ---- */
+    /* ---- a record of layout 11 (the four SOURCE knobs; no kick): the size it was, all of it as saved, the kick at its start ---- */
     {
         static store_values_t taken;
+        uint32_t k, l;
+        int start_ok = 1;
         memset(slots, 0, sizeof slots);
         slots[0].values.play[0].knob[PLAY_SOURCE1] = 3;
         slots[0].values.play[1].knob[PLAY_SOURCE2] = 127;
@@ -538,17 +540,57 @@ int main(void)
         slots[0].values.play[1].bank_amount[PLAY_BANKED_SOURCE4][0] = 100;
         slots[0].values.play[1].knob[PLAY_FEEDBACK] = 96;
         slots[0].values.play[2].bank_amount[PLAY_BANKED_RESONANCE][11] = 100;
-        slots[0].values.muted = 0x03;
+        slots[0].values.muted = 0x03 | 1u << MIXER_KICK;        /* the kick's bit: none in layout 11, and none taken */
         slots[0].values.root = 9;
-        store_seal(&slots[0], 9);
+        slots[0].values.kick[DRONE_KICK_BODY] = 99;             /* what follows layout 11's values in the sector: not its */
+        slots[0].values.kick_mixer.value[MIXER_LEVEL] = 1;
+        slots[0].magic = STORE_MAGIC;
+        slots[0].layout = 11;
+        slots[0].count = 9;
+        slots[0].check = store_crc(&slots[0], STORE_RECORD_V11);
         memset(&taken, 0, sizeof taken);
         store_values_take(&slots[0], &taken);
-        check("a layout 11 record round-trips the four SOURCE knobs, their amounts and the style, with the loop, its amounts, the mutes and the key",
-              store_valid(&slots[0]) && slots[0].layout == 11u && STORE_LAYOUT == 11u && sizeof(store_record_t) == 3656u
-              && taken.play[0].knob[PLAY_SOURCE1] == 3 && taken.play[1].knob[PLAY_SOURCE2] == 127 && taken.play[2].knob[PLAY_SOURCE3] == 70
+        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+            start_ok &= taken.kick[k] == drone_kick_spec[k].start;
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                start_ok &= !taken.kick_amount[k][l];
+        }
+        check("a record of layout 11 is a saved one: 3656 bytes, as that firmware's store_record_t was (measured on ec7a535)",
+              STORE_RECORD_V11 == 3656u && store_size(11) == 3656u && store_valid(&slots[0]) && sizeof(store_record_t) > STORE_RECORD_V11);
+        check("the kick it did not have: MODs 64, FILTER in its middle, DRIVE 0, no resonance, TRIG OFF, no LFO, its channel as a voice's at the start, not muted",
+              start_ok && taken.kick[DRONE_KICK_FILTER] == DRONE_DJ_MIDDLE && taken.kick[DRONE_KICK_BODY] == 64 && taken.kick[DRONE_KICK_DRIVE] == 0
+              && taken.kick_trig == DRONE_KICK_TRIG_OFF && taken.kick_mixer.value[MIXER_LEVEL] == mixer_spec[MIXER_LEVEL].start
+              && taken.kick_mixer.value[MIXER_PAN] == MIXER_PAN_CENTRE && !taken.kick_mixer.post && !(taken.muted >> MIXER_KICK & 1u));
+        check("a layout 11 record: the four SOURCE knobs, their amounts and the style, with the loop, its amounts, the mutes and the key",
+              taken.play[0].knob[PLAY_SOURCE1] == 3 && taken.play[1].knob[PLAY_SOURCE2] == 127 && taken.play[2].knob[PLAY_SOURCE3] == 70
               && taken.play[2].knob[PLAY_SOURCE4] == 11 && taken.play[2].knob[PLAY_STYLE] == STYLE_FORMULA
               && taken.play[0].bank_amount[PLAY_BANKED_SOURCE1][11] == -100 && taken.play[1].bank_amount[PLAY_BANKED_SOURCE4][0] == 100
               && taken.play[1].knob[PLAY_FEEDBACK] == 96 && taken.play[2].bank_amount[PLAY_BANKED_RESONANCE][11] == 100 && taken.muted == 0x03 && taken.root == 9);
+    }
+    /* ---- a record of this layout (12) keeps the kick: its eight knobs, its TRIG, its amounts, its channel and its mute ---- */
+    {
+        static store_values_t taken;
+        memset(slots, 0, sizeof slots);
+        slots[0].values.kick[DRONE_KICK_CLICK] = 3;
+        slots[0].values.kick[DRONE_KICK_FILTER] = 128;
+        slots[0].values.kick[DRONE_KICK_DRIVE] = 127;
+        slots[0].values.kick_trig = 12;
+        slots[0].values.kick_amount[DRONE_KICK_RUMBLE][11] = -100;
+        slots[0].values.kick_amount[DRONE_KICK_HPQ][0] = 55;
+        slots[0].values.kick_mixer.value[MIXER_PAN] = 10;
+        slots[0].values.kick_mixer.value[MIXER_SEND_REVERB] = 120;
+        slots[0].values.kick_mixer.post = 1;
+        slots[0].values.muted = 0x01 | 1u << MIXER_KICK;
+        slots[0].values.play[2].knob[PLAY_SOURCE4] = 11;
+        store_seal(&slots[0], 4);
+        memset(&taken, 0, sizeof taken);
+        store_values_take(&slots[0], &taken);
+        check("a layout 12 record round-trips the kick's knobs, TRIG, amounts, channel and mute, with the voices",
+              store_valid(&slots[0]) && slots[0].layout == 12u && sizeof(store_record_t) <= STORE_SLOT_ROOM
+              && taken.kick[DRONE_KICK_CLICK] == 3 && taken.kick[DRONE_KICK_FILTER] == 128 && taken.kick[DRONE_KICK_DRIVE] == 127 && taken.kick_trig == 12
+              && taken.kick_amount[DRONE_KICK_RUMBLE][11] == -100 && taken.kick_amount[DRONE_KICK_HPQ][0] == 55 && taken.kick_mixer.value[MIXER_PAN] == 10
+              && taken.kick_mixer.value[MIXER_SEND_REVERB] == 120 && taken.kick_mixer.post == 1 && taken.muted == (0x01 | 1u << MIXER_KICK)
+              && taken.play[2].knob[PLAY_SOURCE4] == 11);
     }
     {   /* layouts 1 and 2 did not have the mutes either */
         static store_record_v1_t old;
@@ -596,10 +638,13 @@ int main(void)
         check("all the voices muted: voice 1 is heard, the others stay muted", at.muted == ((1u << DRONE_VOICES) - 1u & ~1u));
         at.muted = 0xFF;
         store_values_at_start(&at);
-        check("the bits above the voices are no voice: 0xFF is all the voices muted, and they are dropped", at.muted == 0x06);
+        check("the bits above the voices are no voice: 0xFF is all the voices muted and the kick muted, the others dropped", at.muted == (0x06 | 1u << MIXER_KICK));
         at.muted = 0xF8 | 0x06;
         store_values_at_start(&at);
-        check("voice 1 heard and the bits above it set: they are dropped", at.muted == 0x06);
+        check("voice 1 heard and the bits above it set: the kick's stays, the others are dropped", at.muted == (0x06 | 1u << MIXER_KICK));
+        at.muted = 1u << MIXER_KICK;
+        store_values_at_start(&at);
+        check("the kick muted and every voice heard: as saved", at.muted == 1u << MIXER_KICK && MIXER_KICK == 5u);
     }
 
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");

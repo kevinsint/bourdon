@@ -1,0 +1,431 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 Kevin Sint */
+/* The KICK's engine on this computer, against Kick Craft's own engine: the page plays the FM-1 preset at the FM-1's rate and
+ * tools/kick_golden.js writes what an ear hears of each case (tests/kick_golden.h): the level, the level in each 10 ms, the
+ * body's pitch, the power in three bands, the time to fall 60 dB. The C must hear the same within the bounds below. Then what
+ * the instrument counts on: silence, the range, the hit's frame, no click when a MOD LEVEL moves, the tempo's DELAY.
+ * It prints the worst gap of each bound, for the report. Build it as tests/run_host_tests.sh does, and also with
+ * -DKICK_RUMBLE_EVERY=1 -DKICK_TEXTURE_EVERY=1 (every part at the full rate). */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "kick.h"
+#include "kick_golden.h"
+
+#define RATE (24e6 / 544.0)
+#define PI 3.14159265358979323846
+#define LEVEL_DB 1.0          /* the level over 1.5 s */
+#define WINDOW_DB 2.0         /* the level in each 10 ms, where the page's is above WINDOW_FLOOR */
+#define WINDOW_FLOOR (-40.0)
+#define PITCH_SHARE 0.02      /* the body's pitch at 20 and 200 ms */
+#define BAND_DB 2.0           /* the power in each band, where the page's is above BAND_FLOOR */
+#define BAND_FLOOR (-50.0)
+#define FALL_SHARE 0.15       /* the time to fall 60 dB */
+#define GLIDE_ROOM 656        /* a MOD LEVEL's move adds at most 2 % of full scale to a frame's step */
+
+static int failed;
+static void check(const char *what, int ok)
+{
+    if (!ok) {
+        printf("FAIL: %s\n", what);
+        failed = 1;
+    }
+}
+
+static int32_t wave[KICK_GOLDEN_FRAMES];
+static double worst_level, worst_window, worst_pitch, worst_band, worst_fall;
+
+static void mods_of(const int32_t knob[KICK_PARTS], int32_t mod[KICK_PARTS])
+{
+    uint32_t k;
+    for (k = 0u; k < KICK_PARTS; k++) mod[k] = knob[k] * 256;
+}
+
+/* one hit at frame 0 from rest, in calls of 256 frames cut at the marks; the body's pitch in Hz after each mark */
+static void render_case(kick_t *kick, const int32_t knob[KICK_PARTS], uint32_t tempo, int32_t *out, uint32_t frames, double pitch[2])
+{
+    int32_t mod[KICK_PARTS];
+    uint32_t at = 0u, mark = 0u;
+    mods_of(knob, mod);
+    kick_rest(kick);
+    while (at < frames) {
+        uint32_t n = frames - at > 256u ? 256u : frames - at;
+        if (mark < 2u && at + n > kick_golden_marks[mark]) n = kick_golden_marks[mark] - at;
+        kick_render(kick, mod, tempo, at == 0u ? 0 : KICK_NO_HIT, out + at, n);
+        at += n;
+        if (mark < 2u && at == kick_golden_marks[mark]) pitch[mark++] = kick_body_step(kick) * RATE / 4294967296.0;
+    }
+}
+
+/* ---- the measures of tools/kick_golden.js, on full scale 32767 ---- */
+static double db_of(double power) { return power > 0.0 ? 10.0 * log10(power) : -999.0; }
+static double mean_square(const int32_t *w, uint32_t from, uint32_t to)
+{
+    double a = 0.0;
+    uint32_t i;
+    for (i = from; i < to; i++) a += (w[i] / 32767.0) * (w[i] / 32767.0);
+    return a / (to - from);
+}
+static double fall60(const int32_t *w, uint32_t frames)
+{
+    int32_t top = 0;
+    uint32_t i, j, last = 0u;
+    for (i = 0u; i < frames; i++) top = w[i] > top ? w[i] : -w[i] > top ? -w[i] : top;
+    if (!top) return 0.0;
+    for (i = 0u; i < frames; i += KICK_GOLDEN_WINDOW) {
+        double m = 0.0;
+        for (j = i; j < frames && j < i + KICK_GOLDEN_WINDOW; j++) m = fabs((double)w[j]) > m ? fabs((double)w[j]) : m;
+        if (m > top / 1000.0) last = i + KICK_GOLDEN_WINDOW;
+    }
+    return last >= frames ? -1.0 : last / RATE;
+}
+static double re[KICK_GOLDEN_FFT], im[KICK_GOLDEN_FFT];
+static void fft(uint32_t n)
+{
+    uint32_t i, j = 0u, len, k;
+    for (i = 1u; i < n; i++) {
+        uint32_t bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            double t = re[i]; re[i] = re[j]; re[j] = t;
+            t = im[i]; im[i] = im[j]; im[j] = t;
+        }
+    }
+    for (len = 2u; len <= n; len <<= 1) {
+        double a = -2.0 * PI / len;
+        for (i = 0u; i < n; i += len)
+            for (k = 0u; k < len / 2u; k++) {
+                double c = cos(a * k), s = sin(a * k), tr, ti;
+                uint32_t u = i + k, v = i + k + len / 2u;
+                tr = re[v] * c - im[v] * s;
+                ti = re[v] * s + im[v] * c;
+                re[v] = re[u] - tr; im[v] = im[u] - ti; re[u] += tr; im[u] += ti;
+            }
+    }
+}
+static void bands_db(const int32_t *w, double *band)
+{
+    uint32_t i, b, k;
+    for (i = 0u; i < KICK_GOLDEN_FFT; i++) {
+        re[i] = w[i] / 32767.0;
+        im[i] = 0.0;
+    }
+    fft(KICK_GOLDEN_FFT);
+    for (b = 0u; b < KICK_GOLDEN_BANDS; b++) {
+        double e = 0.0;
+        for (k = 1u; k < KICK_GOLDEN_FFT / 2u; k++) {
+            double f = k * RATE / KICK_GOLDEN_FFT;
+            if (f >= kick_golden_band_edges[b][0] && f < kick_golden_band_edges[b][1]) e += re[k] * re[k] + im[k] * im[k];
+        }
+        band[b] = db_of(2.0 * e / ((double)KICK_GOLDEN_FFT * KICK_GOLDEN_FFT));
+    }
+}
+
+static double worse(double was, double gap) { return gap > was ? gap : was; }
+
+/* each case of the page: the same within the bounds */
+static void golden_cases(void)
+{
+    static kick_t kick;
+    uint32_t c, k;
+    char what[240];
+    for (c = 0u; c < KICK_GOLDEN_CASES; c++) {
+        const kick_golden_t *g = &kick_golden[c];
+        double pitch[2] = { 0.0, 0.0 }, band[KICK_GOLDEN_BANDS], level, fall;
+        render_case(&kick, g->knob, g->tempo, wave, KICK_GOLDEN_FRAMES, pitch);
+        if (g->rms <= -999.0) {      /* the page is silent: so is the C, to the sample */
+            int silent = 1;
+            for (k = 0u; k < KICK_GOLDEN_FRAMES; k++) silent &= wave[k] == 0;
+            snprintf(what, sizeof what, "%s: silent, as the page", g->name);
+            check(what, silent);
+            continue;
+        }
+        level = db_of(mean_square(wave, 0u, KICK_GOLDEN_SLOT));
+        worst_level = worse(worst_level, fabs(level - g->rms));
+        snprintf(what, sizeof what, "%s: the level %.2f dB, the page's %.2f dB (within %.1f dB)", g->name, level, g->rms, LEVEL_DB);
+        check(what, fabs(level - g->rms) <= LEVEL_DB);
+        for (k = 0u; k < KICK_GOLDEN_WINDOWS; k++) {
+            double here = db_of(mean_square(wave, k * KICK_GOLDEN_WINDOW, (k + 1u) * KICK_GOLDEN_WINDOW));
+            if (g->windows[k] <= WINDOW_FLOOR) continue;
+            worst_window = worse(worst_window, fabs(here - g->windows[k]));
+            snprintf(what, sizeof what, "%s: the level in 10 ms at %u ms is %.2f dB, the page's %.2f dB (within %.1f dB)", g->name, k * 10u, here, (double)g->windows[k], WINDOW_DB);
+            check(what, fabs(here - g->windows[k]) <= WINDOW_DB);
+        }
+        for (k = 0u; k < 2u; k++) {
+            double gap = fabs(pitch[k] / g->pitch[k] - 1.0);
+            worst_pitch = worse(worst_pitch, gap);
+            snprintf(what, sizeof what, "%s: the body's pitch at %s ms is %.2f Hz, the page's %.2f Hz (within %.0f %%)", g->name, k ? "200" : "20", pitch[k], g->pitch[k], PITCH_SHARE * 100.0);
+            check(what, gap <= PITCH_SHARE);
+        }
+        bands_db(wave, band);
+        for (k = 0u; k < KICK_GOLDEN_BANDS; k++) {
+            if (g->bands[k] <= BAND_FLOOR) continue;
+            worst_band = worse(worst_band, fabs(band[k] - g->bands[k]));
+            snprintf(what, sizeof what, "%s: the power %.0f .. %.0f Hz is %.2f dB, the page's %.2f dB (within %.1f dB)", g->name, kick_golden_band_edges[k][0],
+                kick_golden_band_edges[k][1], band[k], g->bands[k], BAND_DB);
+            check(what, fabs(band[k] - g->bands[k]) <= BAND_DB);
+        }
+        fall = fall60(wave, KICK_GOLDEN_FRAMES);
+        snprintf(what, sizeof what, "%s: it falls 60 dB in %.3f s, the page in %.3f s (within %.0f %%)", g->name, fall, g->fall, FALL_SHARE * 100.0);
+        if (g->fall < 0.0) check(what, fall < 0.0);
+        else {
+            worst_fall = worse(worst_fall, fabs(fall / g->fall - 1.0));
+            check(what, fall > 0.0 && fabs(fall / g->fall - 1.0) <= FALL_SHARE);
+        }
+    }
+    printf("worst gaps: level %.2f dB, 10 ms level %.2f dB, pitch %.2f %%, band %.2f dB, fall %.1f %%\n", worst_level, worst_window, worst_pitch * 100.0, worst_band, worst_fall * 100.0);
+}
+
+/* no hit since rest: silence, whatever the MOD LEVELs; with every MOD LEVEL at 0: silence, whatever the hits */
+static void silence(void)
+{
+    static kick_t kick;
+    int32_t out[256], full[KICK_PARTS] = { KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP }, none[KICK_PARTS] = { 0, 0, 0, 0 };
+    uint32_t call, n;
+    int silent = 1;
+    memset(&kick, 0x5a, sizeof kick);      /* rest must set every field */
+    kick_rest(&kick);
+    for (call = 0u; call < 400u; call++) {
+        kick_render(&kick, full, 120u, KICK_NO_HIT, out, 256u);
+        for (n = 0u; n < 256u; n++) silent &= out[n] == 0;
+    }
+    check("no hit since rest: silence with every MOD LEVEL at its top", silent);
+    kick_rest(&kick);
+    for (call = 0u; call < 400u; call++) {
+        kick_render(&kick, none, 120u, call % 20u == 0u ? (int32_t)(call % 256u) : KICK_NO_HIT, out, 256u);
+        for (n = 0u; n < 256u; n++) silent &= out[n] == 0;
+    }
+    check("every MOD LEVEL at 0: silence, with a hit each 116 ms", silent);
+    /* a rest stops what rings */
+    kick_rest(&kick);
+    kick_render(&kick, full, 120u, 0, out, 256u);
+    for (call = 0u; call < 20u; call++) kick_render(&kick, full, 120u, KICK_NO_HIT, out, 256u);
+    kick_rest(&kick);
+    for (call = 0u; call < 100u; call++) {
+        kick_render(&kick, full, 120u, KICK_NO_HIT, out, 256u);
+        for (n = 0u; n < 256u; n++) silent &= out[n] == 0;
+    }
+    check("after a rest nothing rings", silent);
+}
+
+/* a MOD LEVEL moved to 0 while the kick plays: two calls after the glide's call the texture and the rumble are off, and once the
+ * click's three 30 Hz low cuts have let out their tail (30 calls, 170 ms) the kick is silent for good (each part alone, then all four) */
+static void down_to_nothing(void)
+{
+    static kick_t kick;
+    int32_t out[256];
+    uint32_t part, call, n, k;
+    char what[200];
+    for (part = 0u; part <= KICK_PARTS; part++) {
+        int32_t high[KICK_PARTS] = { 0, 0, 0, 0 }, none[KICK_PARTS] = { 0, 0, 0, 0 };
+        int silent = 1, off = 1;
+        for (k = 0u; k < KICK_PARTS; k++)
+            if (part == KICK_PARTS || k == part) high[k] = KICK_MOD_TOP;
+        kick_rest(&kick);
+        for (call = 0u; call < 400u; call++) {      /* calls of 250 (no power of 2): 1.1 s at the top, then 1.1 s at 0; a hit each 20 calls (113 ms) */
+            kick_render(&kick, call < 200u ? high : none, 120u, call % 20u == 0u ? (int32_t)(call * 37u % 250u) : KICK_NO_HIT, out, 250u);
+            if (call >= 203u) off &= kick.texture_on == 0u && kick.rumble_on == 0u;
+            if (call >= 230u)
+                for (n = 0u; n < 250u; n++) silent &= out[n] == 0;
+        }
+        snprintf(what, sizeof what, "%s from 127 to 0 while it plays: silent after 30 calls", part == KICK_PARTS ? "all four" : part == KICK_CLICK ? "the click" :
+            part == KICK_BODY ? "the body" : part == KICK_TEXTURE ? "the texture" : "the rumble");
+        check(what, silent);
+        snprintf(what, sizeof what, "%s from 127 to 0 while it plays: the texture and the rumble are off", part == KICK_PARTS ? "all four" : part == KICK_CLICK ? "the click" :
+            part == KICK_BODY ? "the body" : part == KICK_TEXTURE ? "the texture" : "the rumble");
+        check(what, off);
+    }
+}
+
+/* after one hit at every MOD LEVEL's top, once every tail is over, the output is back at 0 (no stuck DC, no ring of the rounding) */
+static void back_to_nothing(void)
+{
+    static kick_t kick;
+    int32_t out[256], full[KICK_PARTS] = { KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP };
+    uint32_t call, n, tempo, k;
+    static const uint32_t tempi[3] = { 120u, 300u, 40u };
+    char what[160];
+    for (k = 0u; k < 3u; k++) {
+        int32_t most = 0;
+        tempo = tempi[k];
+        kick_rest(&kick);
+        /* 1 bar of LENGTH (6 s at 40 BPM), then every tail: 9 s */
+        for (call = 0u; call * 256u < (uint32_t)(10.0 * RATE); call++) {
+            kick_render(&kick, full, tempo, call == 0u ? 0 : KICK_NO_HIT, out, 256u);
+            if (call * 256u > (uint32_t)(9.0 * RATE))
+                for (n = 0u; n < 256u; n++) most = out[n] > most ? out[n] : -out[n] > most ? -out[n] : most;
+        }
+        snprintf(what, sizeof what, "%u BPM: 9 s after one hit the output is within 4 of 0 (%d)", tempo, most);
+        check(what, most <= 4);
+    }
+}
+
+/* never past +-32767: every MOD LEVEL 0, 64 or 127, the tempo 10 .. 300, a hit each 50 ms; then MOD LEVELs that jump each call */
+static void in_range(void)
+{
+    static kick_t kick;
+    static const uint32_t tempi[4] = { 10u, 40u, 120u, 300u };
+    static const int32_t places[3] = { 0, 64 * 256, KICK_MOD_TOP };
+    int32_t out[256], mod[KICK_PARTS];
+    uint32_t t, combo, call, n, k, gap = (uint32_t)(0.05 * RATE), seed = 12345u, since = 0u;
+    int ok = 1;
+    char what[160];
+    for (t = 0u; t < 4u; t++)
+        for (combo = 0u; combo < 81u; combo++) {
+            uint32_t at = 0u, next = 0u;
+            for (k = 0u, n = combo; k < KICK_PARTS; k++, n /= 3u) mod[k] = places[n % 3u];
+            kick_rest(&kick);
+            for (call = 0u; call < 100u; call++) {
+                int32_t hit = KICK_NO_HIT;
+                if (next < at + 256u) {
+                    hit = (int32_t)(next - at);
+                    next += gap;
+                }
+                kick_render(&kick, mod, tempi[t], hit, out, 256u);
+                for (n = 0u; n < 256u; n++) ok &= out[n] >= -32767 && out[n] <= 32767;
+                at += 256u;
+            }
+            snprintf(what, sizeof what, "within +-32767 at %u BPM, MOD LEVELs %d %d %d %d", tempi[t], mod[0] / 256, mod[1] / 256, mod[2] / 256, mod[3] / 256);
+            check(what, ok);
+        }
+    kick_rest(&kick);
+    for (call = 0u; call < 4000u; call++) {      /* MOD LEVELs and tempo at random each call, out of range too, calls of 1 .. 256 frames */
+        uint32_t frames;
+        int32_t hit = KICK_NO_HIT;
+        for (k = 0u; k < KICK_PARTS; k++) {
+            seed = seed * 1664525u + 1013904223u;
+            mod[k] = (int32_t)(seed >> 16) - 2000;      /* -2000 .. 63535: clamped to 0 .. KICK_MOD_TOP */
+        }
+        seed = seed * 1664525u + 1013904223u;
+        frames = 1u + (seed >> 24);
+        if (since >= gap) {
+            hit = (int32_t)(seed % frames);
+            since = 0u;
+        }
+        since += frames;
+        seed = seed * 1664525u + 1013904223u;
+        kick_render(&kick, mod, (seed >> 23), hit, out, frames);      /* tempo 0 .. 511: clamped to 10 .. 300 */
+        for (n = 0u; n < frames; n++) ok &= out[n] >= -32767 && out[n] <= 32767;
+    }
+    check("within +-32767 with MOD LEVELs and tempo at random each call", ok);
+}
+
+/* a hit at frame n of a call starts at frame n: before it the output is the one with no hit, at it the output moves */
+static void hit_frame(void)
+{
+    static kick_t kick, twin;
+    int32_t out[256], twin_out[256], full[KICK_PARTS] = { KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP };
+    uint32_t call, n, same = 1u;
+    kick_rest(&kick);
+    kick_render(&kick, full, 120u, 100, out, 256u);
+    for (n = 0u; n < 100u; n++) same &= out[n] == 0;
+    check("from rest, a hit at frame 100: frames 0 .. 99 are silent", same);
+    check("from rest, a hit at frame 100: frame 100 sounds", out[100] != 0);
+    kick_rest(&kick);
+    kick_rest(&twin);
+    for (call = 0u; call < 30u; call++) {      /* the same 30 calls, then a hit at frame 77 in one only */
+        kick_render(&kick, full, 120u, call == 0u ? 5 : KICK_NO_HIT, out, 256u);
+        kick_render(&twin, full, 120u, call == 0u ? 5 : KICK_NO_HIT, twin_out, 256u);
+    }
+    kick_render(&kick, full, 120u, 77, out, 256u);
+    kick_render(&twin, full, 120u, KICK_NO_HIT, twin_out, 256u);
+    same = 1u;
+    for (n = 0u; n < 77u; n++) same &= out[n] == twin_out[n];
+    check("a hit at frame 77 while a hit sounds: frames 0 .. 76 are as with no hit", same);
+    check("a hit at frame 77 while a hit sounds: frame 77 is not as with no hit", out[77] != twin_out[77]);
+}
+
+/* a MOD LEVEL that moves between two calls adds no click: the largest step of a frame after the move is at most the largest
+ * step of the two cases that do not move (the MOD LEVELs before and after, the whole time) plus GLIDE_ROOM */
+static uint32_t largest_step(const int32_t *w, uint32_t from, uint32_t to)
+{
+    uint32_t n, most = 0u;
+    for (n = from; n < to; n++) {
+        int32_t d = w[n] - w[n - 1u];
+        uint32_t step = (uint32_t)(d < 0 ? -d : d);
+        most = step > most ? step : most;
+    }
+    return most;
+}
+static void play_moving(const int32_t before[KICK_PARTS], const int32_t after[KICK_PARTS], uint32_t move_at, int32_t *out, uint32_t frames)
+{
+    static kick_t kick;
+    uint32_t at;
+    kick_rest(&kick);
+    for (at = 0u; at < frames; at += 256u) kick_render(&kick, at < move_at ? before : after, 120u, at == 0u ? 0 : KICK_NO_HIT, out + at, 256u);
+}
+static void glide(void)
+{
+    static int32_t moving[8192], from_twin[8192], to_twin[8192];
+    static const uint32_t moves[2] = { 1024u, 4096u };      /* at 23 ms (the body and the click at their loudest) and at 93 ms */
+    uint32_t part, way, m, most = 0u;
+    char what[200];
+    for (part = 0u; part <= KICK_PARTS; part++)      /* each part alone, then all four */
+        for (way = 0u; way < 2u; way++)
+            for (m = 0u; m < 2u; m++) {
+                int32_t low[KICK_PARTS] = { 0, 0, 0, 0 }, high[KICK_PARTS] = { 0, 0, 0, 0 };
+                const int32_t *before, *after;
+                uint32_t k, step, room;
+                for (k = 0u; k < KICK_PARTS; k++)
+                    if (part == KICK_PARTS || k == part) high[k] = KICK_MOD_TOP;
+                    else low[k] = high[k] = 64 * 256;      /* the others play in the middle */
+                before = way ? high : low;
+                after = way ? low : high;
+                play_moving(before, after, moves[m], moving, 8192u);
+                play_moving(before, before, moves[m], from_twin, 8192u);
+                play_moving(after, after, moves[m], to_twin, 8192u);
+                step = largest_step(moving, moves[m], moves[m] + 1024u);
+                room = largest_step(from_twin, moves[m], moves[m] + 1024u);
+                k = largest_step(to_twin, moves[m], moves[m] + 1024u);
+                room = (k > room ? k : room) + GLIDE_ROOM;
+                most = step + GLIDE_ROOM > room && step + GLIDE_ROOM - room > most ? step + GLIDE_ROOM - room : most;
+                snprintf(what, sizeof what, "%s %s at frame %u: the largest step %u, at most %u", part == KICK_PARTS ? "all four" : part == KICK_CLICK ? "the click" :
+                    part == KICK_BODY ? "the body" : part == KICK_TEXTURE ? "the texture" : "the rumble", way ? "from 127 to 0" : "from 0 to 127", moves[m], step, room);
+                check(what, step <= room);
+            }
+    printf("glide: the largest step beyond the cases that do not move: %u (room %d)\n", most, GLIDE_ROOM);
+}
+
+/* the rumble's DELAY is 1/8 bar at the tempo; below the tempo its room covers, half of that (or a quarter...), so it stays on the beat */
+static void delay_follows_tempo(void)
+{
+    static kick_t kick;
+    static const uint32_t tempi[7] = { 10u, 20u, 30u, 40u, 60u, 120u, 300u };
+    int32_t out[256], full[KICK_PARTS] = { KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP };
+    uint32_t t;
+    char what[200];
+    for (t = 0u; t < 7u; t++) {
+        double bar_eighth = 30.0 / tempi[t], want = bar_eighth, got;
+        while (want * RATE / KICK_RUMBLE_EVERY >= KICK_DELAY_ROOM) want /= 2.0;
+        kick_rest(&kick);
+        kick_render(&kick, full, tempi[t], 0, out, 256u);
+        got = kick.delay_length * (double)KICK_RUMBLE_EVERY / RATE;
+        snprintf(what, sizeof what, "%u BPM: the DELAY is %.4f s, 1/8 bar is %.4f s, want %.4f s", tempi[t], got, bar_eighth, want);
+        check(what, fabs(got - want) <= KICK_RUMBLE_EVERY / RATE && (tempi[t] < 40u || fabs(want - bar_eighth) < 1e-9));
+    }
+}
+
+static void mod_percent(void)
+{
+    check("kick_mod_percent(0) is 0", kick_mod_percent(0u) == 0u);
+    check("kick_mod_percent(64) is 50", kick_mod_percent(64u) == 50u);
+    check("kick_mod_percent(127) is 100", kick_mod_percent(127u) == 100u);
+    check("kick_mod_percent past 127 is 100", kick_mod_percent(200u) == 100u);
+}
+
+int main(void)
+{
+    printf("sizeof(kick_t) %u bytes, rumble every %u frames, texture every %u\n", (unsigned)sizeof(kick_t), (unsigned)KICK_RUMBLE_EVERY, (unsigned)KICK_TEXTURE_EVERY);
+    golden_cases();
+    silence();
+    down_to_nothing();
+    back_to_nothing();
+    in_range();
+    hit_frame();
+    glide();
+    delay_follows_tempo();
+    mod_percent();
+    printf("kick_test: %s\n", failed ? "FAIL" : "ok");
+    return failed;
+}

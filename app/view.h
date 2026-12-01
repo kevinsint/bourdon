@@ -45,8 +45,8 @@ enum { VIEW_BLACK = 0x0000, VIEW_WHITE = 0xFFFF, VIEW_GREY = 0x8410, VIEW_DIM = 
 #define VIEW_ENCODERS 7u
 
 typedef struct {                        /* all that the screen shows */
-    uint8_t voices_heard;               /* bit n: voice n is heard: its channel is not muted */
-    uint8_t selected;                   /* the voice the knobs are for */
+    uint8_t voices_heard;               /* bit n: voice n is heard: its channel is not muted; bit MIXER_KICK: the kick */
+    uint8_t selected;                   /* the voice the knobs are for; PANEL_KICK_OP: the kick (the mixer's page: DRONE_VOICES is no channel) */
     uint8_t page;                       /* PANEL_VOICE .. */
     uint8_t choosing;                   /* a block is chosen for the cursor's place (OCT- held) */
     uint8_t touched;                    /* the encoder turned last on this page */
@@ -81,9 +81,9 @@ typedef struct {                        /* all that the screen shows */
     uint8_t knob[PLAY_NKNOB];
     uint8_t link[DRONE_VOICES];         /* each voice's LINK: the arrows between the voices' boxes */
     uint8_t link_kind[DRONE_VOICES];    /* and its kind: FOLLOW's line is in dashes, THROUGH's is whole */
-    uint8_t mixer[DRONE_VOICES][MIXER_NVALUE];  /* the mixer's page: each voice's channel */
-    uint8_t post[DRONE_VOICES];         /* its sends are taken after its level */
-    uint8_t channel;                    /* the channel selected there: 0 none, 1 .. the voices' */
+    uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK); OP4's and OP5's none */
+    uint8_t post[PANEL_CHANNELS];       /* its sends are taken after its level */
+    uint8_t channel;                    /* the channel selected there: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
     uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];    /* the disruptors' pages: each one's values */
     uint8_t dis_send[DRONE_DISRUPTORS][DRONE_VOICES];   /* how much of it each voice takes */
     uint8_t dis_to[DRONE_DISRUPTORS][DRONE_VOICES];     /* and where: DRONE_TO_... */
@@ -110,6 +110,14 @@ typedef struct {                        /* all that the screen shows */
     uint8_t edit_open;                  /* EDIT's menu is open, over the page */
     uint8_t edit_choice;                /* its action chosen: PANEL_EDIT_... */
     uint8_t edit_voice;                 /* the voice it acts on: its title */
+    /* the kick's page (OP6): its eight knobs (drone_kick_spec), the bank's amounts onto them, its TRIG, its layer in hand, its FILTER's padlock, and the
+     * picture of its last hit (drone_kick_view_t's, as the scope's: each point's lowest and highest, -28 .. 28). `touched` is the encoder turned last */
+    uint8_t kick_knob[DRONE_KICK_NKNOB];
+    int8_t kick_amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];
+    uint8_t kick_trig;
+    uint8_t kick_layer;
+    uint8_t kick_locked;
+    int8_t kick_picture[2][DRONE_KICK_POINTS];
 } view_model_t;
 enum { VIEW_CRASHED = 1, VIEW_NO_AUDIO = 2 };
 
@@ -332,8 +340,9 @@ static void view_canvas_send(uint32_t x, uint32_t y)
     view_canvas_send_part(x, y, 0, view_canvas_w);
 }
 
-#define VIEW_VOICES_Y 212u              /* the voices' boxes: they and the gaps of 4 between them fill 8 .. 232 */
-#define VIEW_VOICE_STEP (228u / DRONE_VOICES)
+#define VIEW_VOICES_Y 212u              /* the voices' boxes, and the kick's: they and the gaps of 4 between them fill 8 .. 232 */
+#define VIEW_BOXES (DRONE_VOICES + 1u)  /* the voices', then the kick's (OP6) */
+#define VIEW_VOICE_STEP (228u / VIEW_BOXES)
 #define VIEW_VOICE_W (VIEW_VOICE_STEP - 4u)
 
 /* ---- a patch ---- */
@@ -1065,21 +1074,19 @@ static void view_eoc_texts(char (*text)[16], const view_model_t *m, uint32_t at)
     }
 }
 /* the DJ filter's padlock, 9 x 11 pixels, in the title's line at the right of its name (the name is 70 pixels wide, from x 8): a shackle over a solid body, in white; or the
- * place cleared. It is in no place that anything else is drawn on, so a change of the lock draws only it */
+ * place cleared. It is in no place that anything else is drawn on, so a change of the lock draws only it. Its rectangles, white then the keyhole black: the kick's
+ * page draws the same padlock in its picture (view_kick_picture) */
 #define VIEW_LOCK_X 90u
 #define VIEW_LOCK_Y (VIEW_PLACE_Y + 8u)
 #define VIEW_LOCK_W 9u
 #define VIEW_LOCK_H 11u
+static const uint8_t view_lock_rect[5][4] = { { 2, 0, 5, 2 }, { 2, 0, 2, 5 }, { 5, 0, 2, 5 }, { 0, 5, VIEW_LOCK_W, 6 }, { 4, 7, 1, 2 } };    /* the shackle, the body, the keyhole */
 static void view_dj_lock(int locked)
 {
+    uint32_t r;
     FONT_RECT(VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H, VIEW_BLACK);
-    if (!locked)
-        return;
-    FONT_RECT(VIEW_LOCK_X + 2u, VIEW_LOCK_Y, 5, 2, VIEW_WHITE);                         /* the shackle: a top and two sides */
-    FONT_RECT(VIEW_LOCK_X + 2u, VIEW_LOCK_Y, 2, 5, VIEW_WHITE);
-    FONT_RECT(VIEW_LOCK_X + 5u, VIEW_LOCK_Y, 2, 5, VIEW_WHITE);
-    FONT_RECT(VIEW_LOCK_X, VIEW_LOCK_Y + 5u, VIEW_LOCK_W, 6, VIEW_WHITE);               /* the body, with the keyhole */
-    FONT_RECT(VIEW_LOCK_X + 4u, VIEW_LOCK_Y + 7u, 1, 2, VIEW_BLACK);
+    for (r = 0; locked && r < 5u; r++)
+        FONT_RECT(VIEW_LOCK_X + view_lock_rect[r][0], VIEW_LOCK_Y + view_lock_rect[r][1], view_lock_rect[r][2], view_lock_rect[r][3], r < 4u ? VIEW_WHITE : VIEW_BLACK);
 }
 static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, int page_new)
 {
@@ -2684,9 +2691,145 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
     }
 }
 
+/* ---- the kick's page (OP6) ----
+ * As the play page: OP6 KICK and what hits it (TRIG: OFF, LFO 3) in the top line; the picture; a dial for each right encoder with its name, the layers' squares
+ * at their left, the marks of the LFOs with an amount on each; the value line, the whole width. Layer 1's picture is the last hit, 0.75 s of the kick's lowest and
+ * highest (drone_kick_view_t); layer 2's the filter's curve, as the DJ filter page draws it, with the padlock in its corner while FILTER rests in its middle. The LFO
+ * key held: in cyan the range the current LFO moves each value over, its amount on the value line, and the row of the twelve LFOs in the links' place */
+static const char *const view_kick_name[DRONE_KICK_NKNOB] = {
+    [DRONE_KICK_CLICK] = "CLICK", [DRONE_KICK_BODY] = "BODY", [DRONE_KICK_TEXTURE] = "TEXTURE", [DRONE_KICK_RUMBLE] = "RUMBLE",
+    [DRONE_KICK_FILTER] = "FILTER", [DRONE_KICK_LPQ] = "LPQ", [DRONE_KICK_HPQ] = "HPQ", [DRONE_KICK_DRIVE] = "DRIVE",
+};
+static uint32_t view_kick_layer(const view_model_t *m)
+{
+    return m->kick_layer < PANEL_KICK_LAYERS ? m->kick_layer : 0u;
+}
+static void view_kick_dj_knobs(const view_model_t *m, uint8_t *knob)   /* its FILTER, LPQ and HPQ as the DJ filter's three */
+{
+    knob[DRONE_DJ_KNOB_FILTER] = m->kick_knob[DRONE_KICK_FILTER];
+    knob[DRONE_DJ_KNOB_LOW_RES] = m->kick_knob[DRONE_KICK_LPQ];
+    knob[DRONE_DJ_KNOB_HIGH_RES] = m->kick_knob[DRONE_KICK_HPQ];
+}
+static void view_kick_trig_text(char *to, uint32_t trig)       /* "OFF", "LFO 3" */
+{
+    if (trig == DRONE_KICK_TRIG_OFF || trig > DRONE_BANK_LFOS)
+        view_put(to, "OFF");
+    else
+        view_put_number(view_put(to, "LFO "), trig);
+}
+/* the value line: what the knob turned last sets, "BODY 50%" (kick.h's own percent), "LP 780 HZ", "HP 120 HZ" or "FILTER OFF", "LPQ 3DB" (the DJ filter's), "DRIVE
+ * 40%", "TRIG LFO 3"; the LFO key held: that knob's name and the current LFO's amount on it, "BODY +65" */
+static void view_kick_value_text(char *to, const view_model_t *m)
+{
+    int32_t knob = panel_kick_knob(m->lfo_held ? m->amount_touched : m->touched, (int)view_kick_layer(m));
+    uint8_t dj[DRONE_DJ_NKNOB];
+    *to = 0;
+    if (knob < 0)
+        return;
+    if (m->lfo_held) {
+        if (knob != PANEL_KICK_TRIG)
+            view_amount_text(to, view_kick_name[knob], drone_limited(m->kick_amount[knob][view_bank_lfo(m)], DRONE_AMOUNT_TOP));
+        return;
+    }
+    view_kick_dj_knobs(m, dj);
+    if (knob == PANEL_KICK_TRIG) {
+        view_kick_trig_text(view_put(to, "TRIG "), m->kick_trig);
+    } else if (knob <= DRONE_KICK_RUMBLE) {
+        view_put(view_put_number(view_put(view_put(to, view_kick_name[knob]), " "), kick_mod_percent(m->kick_knob[knob])), "%");
+    } else if (knob == DRONE_KICK_DRIVE) {
+        view_percent_text(view_put(to, "DRIVE "), m->kick_knob[knob] & 127u, 127u);
+    } else if (knob == DRONE_KICK_FILTER) {
+        uint16_t dj_cut[DRONE_DJ_CUTS];
+        uint8_t dj_res[DRONE_DJ_CUTS];
+        drone_dj_of_knobs(dj, dj_cut, dj_res);
+        if (dj_cut[DRONE_DJ_LOW])
+            view_hz_unit_text(view_put(to, "LP "), view_place_hz(DRONE_BAND_TOP - dj_cut[DRONE_DJ_LOW]));
+        else if (dj_cut[DRONE_DJ_HIGH])
+            view_hz_unit_text(view_put(to, "HP "), view_place_hz(dj_cut[DRONE_DJ_HIGH]));
+        else
+            view_put(to, "FILTER OFF");
+    } else {
+        view_dj_text(to, dj, knob == DRONE_KICK_LPQ ? DRONE_DJ_KNOB_LOW_RES : DRONE_DJ_KNOB_HIGH_RES);
+    }
+}
+static view_dial_t view_kick_dial(const view_model_t *m, uint32_t n)
+{
+    int32_t knob = panel_kick_knob(PANEL_ENC_VALUES + n, (int)view_kick_layer(m));
+    uint32_t top = drone_kick_spec[knob].top;
+    view_moved_t moved = view_moved(m, m->kick_amount[knob], (int32_t)top, m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
+    return view_dial_of((int32_t)(m->kick_knob[knob] > top ? top : m->kick_knob[knob]) * 256, &moved, top, m->lfo_held ? VIEW_CYAN : VIEW_AMBER);
+}
+static int view_kick_picture_new(const view_model_t *m, const view_model_t *shown)
+{
+    uint8_t dj[DRONE_DJ_NKNOB], dj_was[DRONE_DJ_NKNOB];
+    if (view_kick_layer(m) != view_kick_layer(shown))
+        return 1;
+    if (!view_kick_layer(m))
+        return !view_same(m->kick_picture, shown->kick_picture, sizeof m->kick_picture);
+    view_kick_dj_knobs(m, dj);
+    view_kick_dj_knobs(shown, dj_was);
+    return !view_same(dj, dj_was, sizeof dj) || !m->kick_locked != !shown->kick_locked;
+}
+static void view_kick_picture(const view_model_t *m)
+{
+    int32_t i;
+    view_canvas_start(224, 62, 1, VIEW_INK_DIM);
+    if (view_kick_layer(m)) {                   /* the filter's curve, and the padlock while FILTER rests in its middle */
+        uint8_t dj[DRONE_DJ_NKNOB];
+        uint32_t r;
+        view_kick_dj_knobs(m, dj);
+        view_dj_curve(8, 8, 208, 46, dj, VIEW_INK_AMBER, 1);
+        for (r = 0; m->kick_locked && r < 5u; r++)
+            view_canvas_rect(4 + view_lock_rect[r][0], 4 + view_lock_rect[r][1], view_lock_rect[r][2], view_lock_rect[r][3], r < 4u ? VIEW_INK_WHITE : VIEW_INK_BLACK);
+    } else {                                    /* the last hit: a bar from each point's lowest to its highest, two pixels wide, as the scope's */
+        for (i = 8; i < 216; i += 8)
+            view_canvas_rect(i, 31, 4, 1, VIEW_INK_DIM);
+        for (i = 0; i < (int32_t)DRONE_KICK_POINTS; i++) {
+            int32_t high = 31 - drone_limited(m->kick_picture[1][i], 28), low = 31 - drone_limited(m->kick_picture[0][i], 28);
+            view_canvas_rect(8 + 2 * i, high, 2, (low > high ? low - high : 0) + 2, VIEW_INK_AMBER);
+        }
+    }
+    view_canvas_send(8, 30);
+}
+static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
+{
+    uint32_t layer = view_kick_layer(m), n;
+    int held = m->lfo_held != 0, held_new = all || held != (shown->lfo_held != 0), layer_new = all || layer != view_kick_layer(shown);
+    int amounts_new = held_new || layer_new || view_bank_lfo(m) != view_bank_lfo(shown) || !view_same(m->kick_amount, shown->kick_amount, sizeof m->kick_amount);
+    char text[24] = "", was[24] = "";             /* all of each is compared: no byte is left as it was */
+    if (all || view_kick_picture_new(m, shown))
+        view_kick_picture(m);
+    if (layer_new)
+        view_layers(PANEL_KICK_LAYERS, layer);
+    for (n = 0; n < 4u; n++) {
+        int32_t knob = panel_kick_knob(PANEL_ENC_VALUES + n, (int)layer);
+        view_dial_t now = view_kick_dial(m, n), before = view_kick_dial(shown, n);
+        int bright = held ? m->amount_touched == PANEL_ENC_VALUES + n : m->touched == PANEL_ENC_VALUES + n;
+        int bright_was = shown->lfo_held ? shown->amount_touched == PANEL_ENC_VALUES + n : shown->touched == PANEL_ENC_VALUES + n;
+        if (amounts_new)
+            view_marks(n, m->kick_amount[knob], held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
+        if (!held_new && !layer_new && bright == bright_was && view_same(&now, &before, sizeof now))
+            continue;
+        view_dial(VIEW_DIAL_X(n), &now);
+        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
+        font_draw_text(VIEW_DIAL_X(n) - font_text_width(view_kick_name[knob], 1) / 2u, VIEW_DIAL_NAME_Y, 1, view_kick_name[knob], bright ? VIEW_WHITE : VIEW_GREY);
+    }
+    view_kick_value_text(text, m);
+    view_kick_value_text(was, shown);
+    if (all || held_new || !view_same(text, was, sizeof text))
+        view_text(8, VIEW_DIAL_VALUE_Y, 224, 2, text, VIEW_WHITE, 0);
+    if (held) {                                 /* the row of the twelve LFOs in the links' place, as on the play page */
+        if (held_new)
+            FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+        view_bank_row(m, shown, VIEW_LINKS_Y, held_new);
+    } else if (held_new) {
+        FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+    }
+}
+
 /* ---- the mixer: the end of the chain's first module ----
  * Below the chain's row, a strip for each of the six channels: its pan as a mark on a line, its level as a fader,
- * its two sends as two thin bars, and PRE or POST for where its sends are taken. OP4 to OP6 have no voice yet: an
+ * its two sends as two thin bars, and PRE or POST for where its sends are taken. OP6's is the kick's; OP4 and OP5 have no voice yet: an
  * empty dim strip. The selected channel's strip has the amber frame; a muted one's marks are red. Below the strips, a
  * row for the four right encoders: the selected channel's four values, or the three voices' levels. At the bottom,
  * as the keys are: a box for each OP key, red while its voice is muted. */
@@ -2709,7 +2852,7 @@ static void view_strip(const view_model_t *m, uint32_t c)
 {
     uint32_t x = VIEW_STRIP_X(c), on = m->channel == c + 1u, send, line = VIEW_STRIP_H - 30u;
     FONT_RECT(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, VIEW_BLACK);
-    if (c >= DRONE_VOICES) {                    /* no voice yet */
+    if (c >= DRONE_VOICES && c != MIXER_KICK) { /* no voice yet */
         view_frame(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, 1, VIEW_FAINT);
         return;
     }
@@ -2736,7 +2879,7 @@ static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes: wh
 {
     uint32_t c;
     for (c = 0; c < PANEL_CHANNELS; c++) {
-        uint32_t x = VIEW_STRIP_X(c), voice = c < DRONE_VOICES, on = m->channel == c + 1u, heard = m->voices_heard >> c & 1u;
+        uint32_t x = VIEW_STRIP_X(c), voice = c < DRONE_VOICES || c == MIXER_KICK, on = m->channel == c + 1u, heard = m->voices_heard >> c & 1u;
         char digit[2] = { (char)('1' + c), 0 };
         FONT_RECT(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, !voice || on ? VIEW_BLACK : heard ? VIEW_WHITE : VIEW_RED);
         view_frame(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? 2 : 1, on ? VIEW_AMBER : !voice ? VIEW_FAINT : heard ? VIEW_WHITE : VIEW_RED);
@@ -2758,9 +2901,9 @@ static void view_mixer_text(char *to, const view_model_t *m, uint32_t voice, uin
 static void view_mixer(const view_model_t *m, const view_model_t *shown, int all)
 {
     static const char *const value_name[MIXER_NVALUE] = { "LEVEL", "PAN", "SEND 1", "SEND 2" };
-    uint32_t v, n, channel = m->channel <= DRONE_VOICES ? m->channel : 0u;
+    uint32_t v, n, channel = m->channel <= DRONE_VOICES || m->channel == MIXER_KICK + 1u ? m->channel : 0u;
     for (v = 0; v < PANEL_CHANNELS; v++)
-        if (all || (v < DRONE_VOICES && (m->channel != shown->channel || m->post[v] != shown->post[v] || (m->voices_heard ^ shown->voices_heard) >> v & 1u
+        if (all || ((v < DRONE_VOICES || v == MIXER_KICK) && (m->channel != shown->channel || m->post[v] != shown->post[v] || (m->voices_heard ^ shown->voices_heard) >> v & 1u
                                          || !view_same(m->mixer[v], shown->mixer[v], sizeof m->mixer[v]))))
             view_strip(m, v);
     if (all || m->channel != shown->channel || m->voices_heard != shown->voices_heard)
@@ -2771,7 +2914,7 @@ static void view_mixer(const view_model_t *m, const view_model_t *shown, int all
         char name[8] = "OP1", text[8] = "";
         uint32_t voice, value, x = 8u + n * 58u;
         int held = panel_mixer_value(channel, PANEL_ENC_VALUES + n, &voice, &value);
-        name[2] = (char)('1' + n);
+        name[2] = (char)('1' + voice);              /* with no channel: OP1 to OP3, and OP6 the kick */
         if (held)
             view_mixer_text(text, m, voice, value);
         view_text(x, VIEW_MIXER_ROW_Y, 56, 1, !held ? "" : channel ? value_name[value] : name, VIEW_GREY, 0);
@@ -3110,15 +3253,19 @@ static void view_show(const view_model_t *m)
     int all = view_all || (shown->edit_open && !m->edit_open), page_new = all || m->page != shown->page;
     int eoc = panel_page_eoc(m->page), play = m->page == PANEL_PLAY, mixer = m->page == PANEL_MIXER, dis = panel_page_dis(m->page);
     int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL, bare = bank || sel;     /* the bank's page and the SEL page have no voice's box */
+    int kick = m->page == PANEL_KICK;
     int row_new = all || eoc != panel_page_eoc(shown->page) || play != (shown->page == PANEL_PLAY)
-               || dis != panel_page_dis(shown->page) || bank != (shown->page == PANEL_BANK) || sel != (shown->page == PANEL_SEL);
+               || dis != panel_page_dis(shown->page) || bank != (shown->page == PANEL_BANK) || sel != (shown->page == PANEL_SEL) || kick != (shown->page == PANEL_KICK);
     int top_new = page_new || (sel && (m->lfo_held != shown->lfo_held || (m->lfo_held && view_bank_source(m) != view_bank_source(shown))))
                || (play && (m->style != shown->style || m->freq != shown->freq || m->lfo_held != shown->lfo_held))
                || (play && m->lfo_held && (view_bank_lfo(m) != view_bank_lfo(shown)
                                            || view_bank_own(m, DRONE_BANK_SHAPE) != view_bank_own(shown, DRONE_BANK_SHAPE)))
                || (mixer && (m->channel != shown->channel || !view_same(m->post, shown->post, sizeof m->post)))
                || (dis >= 0 && view_dis_on(m, (uint32_t)dis) != view_dis_on(shown, (uint32_t)dis))
-               || (bank && view_bank_top_new(m, shown));
+               || (bank && view_bank_top_new(m, shown))
+               || (kick && (m->lfo_held != shown->lfo_held || m->kick_trig != shown->kick_trig))
+               || (kick && m->lfo_held && (view_bank_lfo(m) != view_bank_lfo(shown)
+                                           || view_bank_own(m, DRONE_BANK_SHAPE) != view_bank_own(shown, DRONE_BANK_SHAPE)));
     uint32_t i;
 
     if (m->edit_open) {                         /* the menu over the page as it is: only the menu changes */
@@ -3137,7 +3284,7 @@ static void view_show(const view_model_t *m)
 
     if (!bare && (row_new || m->selected != shown->selected)) {        /* the voice, or the end of the chain in its place */
         char name[4] = "OP1", dis_name[4] = "DS1";
-        name[2] = (char)('1' + m->selected);
+        name[2] = (char)(kick ? '1' + MIXER_KICK : '1' + m->selected);
         dis_name[2] = (char)('1' + dis);
         FONT_RECT(8, 4, 40, 18, VIEW_WHITE);
         font_draw_text(11, 6, 2, eoc ? "EOC" : dis >= 0 ? dis_name : name, VIEW_BLACK);
@@ -3151,8 +3298,8 @@ static void view_show(const view_model_t *m)
         } else if (mixer) {                     /* MIX, the selected channel, and where its sends are taken */
             char channel[16] = "MIX OP1 ";
             channel[6] = (char)('0' + m->channel);
-            view_put(channel + 8, m->post[(m->channel - 1u) % DRONE_VOICES] ? "POST" : "PRE");
-            if (!m->channel || m->channel > DRONE_VOICES)
+            view_put(channel + 8, m->post[(m->channel - 1u) % PANEL_CHANNELS] ? "POST" : "PRE");
+            if (!m->channel || (m->channel > DRONE_VOICES && m->channel != MIXER_KICK + 1u))
                 channel[3] = 0;
             font_draw_text(232u - font_text_width(channel, 2), 6, 2, channel, VIEW_GREY);
         } else if (dis >= 0) {                  /* which disruptor, and if it runs */
@@ -3163,12 +3310,17 @@ static void view_show(const view_model_t *m)
             view_bank_path(m);
         } else if (bank) {
             view_bank_top(m);
-        } else if (play && m->lfo_held) {       /* the LFO key held: the current LFO, and its wave */
+        } else if ((play || kick) && m->lfo_held) {     /* the LFO key held: the current LFO, and its wave */
             char lfo[8];
             const char *wave = view_bank_shape_name[view_bank_own(m, DRONE_BANK_SHAPE)];
             view_put_number(view_put(lfo, "LFO "), view_bank_lfo(m) + 1u);
             font_draw_text(56, 6, 2, lfo, VIEW_CYAN);
             font_draw_text(232u - font_text_width(wave, 2), 6, 2, wave, VIEW_GREY);
+        } else if (kick) {                      /* KICK, and what hits it: the bank's LFO in white, OFF in grey */
+            char trig[8];
+            view_kick_trig_text(trig, m->kick_trig);
+            font_draw_text(56, 6, 2, panel_page_name[PANEL_KICK], VIEW_WHITE);
+            font_draw_text(232u - font_text_width(trig, 2), 6, 2, trig, m->kick_trig != DRONE_KICK_TRIG_OFF && m->kick_trig <= DRONE_BANK_LFOS ? VIEW_WHITE : VIEW_GREY);
         } else if (play) {                      /* the voice's style and its frequency */
             char hz[12];
             int on_note = view_freq_note_text(hz, m->freq);  /* on a note: its name in the place of the hertz, in white when the global key has the note: a note out of the key is grey, and is taken as any other */
@@ -3189,6 +3341,8 @@ static void view_show(const view_model_t *m)
         view_eoc(m, shown, row_new, page_new);
     else if (play)
         view_play(m, shown, row_new);
+    else if (kick)
+        view_kick(m, shown, row_new);
     else if (dis >= 0)
         view_dis(m, shown, row_new, (uint32_t)dis);
     else if (bank)
@@ -3199,9 +3353,9 @@ static void view_show(const view_model_t *m)
         view_patch(m, shown, row_new, page_new || row_new);
 
     if (!mixer && (all || m->voices_heard != shown->voices_heard || m->selected != shown->selected || shown->page == PANEL_MIXER))
-        for (i = 0; i < DRONE_VOICES; i++) {    /* filled: heard; an outline: muted; the amber mark: the knobs are this one's */
-            uint32_t x = 8u + i * VIEW_VOICE_STEP, on = m->voices_heard >> i & 1u;
-            char digit[2] = { (char)('1' + i), 0 };
+        for (i = 0; i < VIEW_BOXES; i++) {      /* filled: heard; an outline: muted; the amber mark: the knobs are this one's. The last one is the kick's, "6" */
+            uint32_t box = i < DRONE_VOICES ? i : MIXER_KICK, x = 8u + i * VIEW_VOICE_STEP, on = m->voices_heard >> box & 1u;
+            char digit[2] = { (char)('1' + box), 0 };
             FONT_RECT(x, VIEW_VOICES_Y, VIEW_VOICE_W, 18, on ? VIEW_WHITE : VIEW_BLACK);
             if (!on)
                 view_frame(x, VIEW_VOICES_Y, VIEW_VOICE_W, 18, 2, VIEW_DIM);

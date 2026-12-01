@@ -12,6 +12,8 @@
  * again goes back to the patch.
  * The FX key opens the disruptors (drone.h), each a page: the noise, the pulse (CHOP), the sine (RING), then the
  * play page again.
+ * The kick (OP6, drone.h's KICK) has a page of its own (PANEL_KICK): OP6, or SELECT past OP3 on the play page, selects it and opens it. While it is
+ * selected, HOME, GLO and FX go back to its page, as they go back to the play page for a voice (panel_home_page).
  *
  * A voice is a patch (drone.h) and has its chain on its page: the SELECT encoder moves along the places of the
  * chain (each block, then the empty place for a new one while there is room, then OUT). The ALGORITHM encoder is
@@ -35,9 +37,9 @@
  * instrument is played on, the mixer's, the disruptors' and the bank's (from V0.20 the patch's pages have no key:
  * they wait for the EDIT key) */
 enum { PANEL_VOICE, PANEL_FEEDBACK = 1 + DRONE_LFOS, PANEL_NPATCH, PANEL_DELAY = PANEL_NPATCH, PANEL_REVERB, PANEL_FILTER, PANEL_COMP, PANEL_PLAY, PANEL_MIXER, PANEL_NOISE, PANEL_CHOP, PANEL_RING,
-       PANEL_BANK, PANEL_SEL, PANEL_NPAGE };
+       PANEL_BANK, PANEL_SEL, PANEL_KICK, PANEL_NPAGE };
 _Static_assert(PANEL_RING - PANEL_NOISE + 1 == DRONE_DISRUPTORS, "a page for each disruptor, in the engine's order");
-static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK", "SEL" };
+static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK", "SEL", "KICK" };
 
 static int32_t panel_page_lfo(uint32_t page)    /* the LFO a page is of, or -1 */
 {
@@ -61,7 +63,14 @@ typedef struct {
                                      * 2 the band: LOW, POSITION, -, HIGH; a BOW's 3 STRUCTURE, FEEDBACK, -, - and 4 its loop: COMB, COMB FREQ, CUTOFF, RESONANCE (panel_play_layers) */
     uint8_t edit_open;              /* EDIT's menu is open */
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
+    uint8_t kick;                   /* the kick is selected (OP6): its page is the one HOME, GLO and FX go back to. The voices' pages still act on the voice
+                                     * selected last */
+    uint8_t kick_layer;             /* the kick's page's layer: 0 its four parts and TRIG, 1 FILTER, LPQ, HPQ, DRIVE */
 } panel_t;
+static uint32_t panel_home_page(const panel_t *panel)   /* the page of the one selected: the kick's, or the play page */
+{
+    return panel->kick ? PANEL_KICK : PANEL_PLAY;
+}
 
 static int panel_page_eoc(uint32_t page)        /* a page of the end of the chain: the mixer, its first module, then the effects */
 {
@@ -118,46 +127,47 @@ static void panel_sel_key(panel_t *panel)       /* the SEL key: the SEL page, an
         panel->page = PANEL_SEL;
     }
 }
-static void panel_glo_key(panel_t *panel)       /* the GLO key: the end of the chain, on the module open last (the mixer first), and back to play */
+static void panel_glo_key(panel_t *panel)       /* the GLO key: the end of the chain, on the module open last (the mixer first), and back to play (or the kick's page) */
 {
     if (panel_in_eoc(panel)) {
         panel->eoc_page = panel->page;
-        panel->page = PANEL_PLAY;
+        panel->page = (uint8_t)panel_home_page(panel);
     } else {
         panel->page = panel_page_eoc(panel->eoc_page) ? panel->eoc_page : PANEL_MIXER;
     }
 }
-static void panel_home_key(panel_t *panel)      /* the HOME key: the play page, the selected OP's; GLO comes back to the module open then; it ends assign mode */
+static void panel_home_key(panel_t *panel)      /* the HOME key: the selected OP's page, the play page or the kick's; GLO comes back to the module open then; it ends assign mode */
 {
     panel->lfo_latched = 0;
     if (panel_in_eoc(panel))
         panel->eoc_page = panel->page;
-    panel->page = PANEL_PLAY;
+    panel->page = (uint8_t)panel_home_page(panel);
 }
 static int32_t panel_page_dis(uint32_t page)    /* the disruptor a page is of, or -1 */
 {
     return page >= PANEL_NOISE && page <= PANEL_RING ? (int32_t)(page - PANEL_NOISE) : -1;
 }
-static void panel_fx_key(panel_t *panel)        /* the FX key: the first disruptor from any other page, then the next, then the play page */
+static void panel_fx_key(panel_t *panel)        /* the FX key: the first disruptor from any other page, then the next, then the play page (or the kick's) */
 {
-    panel->page = (uint8_t)(panel_page_dis(panel->page) < 0 ? PANEL_NOISE : panel->page == PANEL_RING ? PANEL_PLAY : panel->page + 1u);
+    panel->page = (uint8_t)(panel_page_dis(panel->page) < 0 ? PANEL_NOISE : panel->page == PANEL_RING ? panel_home_page(panel) : panel->page + 1u);
 }
 /* SELECT in the end of the chain: a stop for the mixer with no channel, one for each of its channels (`channel`: 0
- * none, 1 .. the voices'), then the delay, the reverb, the DJ filter, the compressor; it stops at the ends. Leaving
- * the mixer keeps its channel */
-#define PANEL_EOC_STOPS (DRONE_VOICES + 5u)
+ * none, 1 .. the voices', then the kick's, MIXER_KICK + 1: its strip is the sixth), then the delay, the reverb, the DJ filter, the compressor; it stops at the ends.
+ * Leaving the mixer keeps its channel */
+#define PANEL_EOC_STOPS (DRONE_VOICES + 6u)
 static void panel_eoc_select(panel_t *panel, uint32_t *channel, int32_t clicks)
 {
     int32_t stop;
     if (!panel_in_eoc(panel) || !clicks)
         return;
-    stop = panel->page == PANEL_MIXER ? (int32_t)(*channel <= DRONE_VOICES ? *channel : 0u) : (int32_t)(DRONE_VOICES + 1u + panel->page - PANEL_DELAY);
+    stop = panel->page != PANEL_MIXER ? (int32_t)(DRONE_VOICES + 2u + panel->page - PANEL_DELAY)
+         : (int32_t)(*channel == MIXER_KICK + 1u ? DRONE_VOICES + 1u : *channel <= DRONE_VOICES ? *channel : 0u);
     stop = param_turned(&(param_spec_t){ PANEL_EOC_STOPS - 1u, 1, 0 }, stop, clicks);
-    if (stop <= (int32_t)DRONE_VOICES) {
+    if (stop <= (int32_t)DRONE_VOICES + 1) {
         panel->page = PANEL_MIXER;
-        *channel = (uint32_t)stop;
+        *channel = stop == (int32_t)DRONE_VOICES + 1 ? MIXER_KICK + 1u : (uint32_t)stop;
     } else {
-        panel->page = (uint8_t)(PANEL_DELAY + (uint32_t)stop - DRONE_VOICES - 1u);
+        panel->page = (uint8_t)(PANEL_DELAY + (uint32_t)stop - DRONE_VOICES - 2u);
     }
 }
 
@@ -424,7 +434,8 @@ static int32_t panel_layer_of_keys(uint32_t notes, uint32_t layers)    /* the la
             return (int32_t)l;
     return -1;
 }
-#define PANEL_CHANNELS 6u               /* the mixer's channels: OP4 to OP6 have no voice yet */
+#define PANEL_CHANNELS 6u               /* the mixer's channels: OP4 and OP5 have no voice yet; OP6's is the kick's */
+_Static_assert(MIXER_KICK == PANEL_CHANNELS - 1u, "the kick's channel is OP6's, the last strip");
 /* ---- the OP keys ----
  * Each voice's key, as felucca-bsp numbers the 27 note keys from the left: 0 is F, so these are the first three black
  * keys, the ones the panel labels OP1 to OP3 (F sharp, G sharp, A sharp). A press selects its voice. With OCT- held
@@ -432,32 +443,51 @@ static int32_t panel_layer_of_keys(uint32_t notes, uint32_t layers)    /* the la
  * V0.39 the white key at the left of each OP key did it in the end of the chain). Its light is always on; a muted
  * voice's blinks: on for 1.9 s, off for 0.1 s */
 static const uint8_t panel_op_key[DRONE_VOICES] = { 1, 3, 5 };
-static uint32_t panel_op_mutes(uint32_t notes, int shift)      /* bit n: voice n's mute changes */
+/* OP6 (F sharp, key 13, "assumed": pannel-description.md) is the kick's key: it selects it, and with OCT- held changes its mute, as an OP key does a
+ * voice's. In the lists of the OP keys and SELECT's stops the kick comes after the voices: PANEL_KICK_OP */
+#define PANEL_KICK_KEY 13u
+#define PANEL_KICK_OP DRONE_VOICES
+static uint32_t panel_op_mutes(uint32_t notes, int shift)      /* bit n: voice n's mute changes; bit MIXER_KICK: the kick's */
 {
     uint32_t v, mutes = 0;
     for (v = 0; v < DRONE_VOICES && shift; v++)
         mutes |= (notes >> panel_op_key[v] & 1u) << v;
-    return mutes;
+    return mutes | (shift && notes >> PANEL_KICK_KEY & 1u ? MIXER_KICK_MUTED : 0u);
 }
-static int32_t panel_op_selects(uint32_t notes, int shift)     /* the voice a press selects (the highest of several), or -1 */
+static int32_t panel_op_selects(uint32_t notes, int shift)     /* the voice a press selects (the highest of several), PANEL_KICK_OP the kick, or -1 */
 {
     int32_t v, selects = -1;
     for (v = 0; v < (int32_t)DRONE_VOICES && !shift; v++)
         selects = notes >> panel_op_key[v] & 1u ? v : selects;
-    return selects;
+    return !shift && notes >> PANEL_KICK_KEY & 1u ? (int32_t)PANEL_KICK_OP : selects;
 }
-static uint32_t panel_op_lights(uint32_t muted, uint32_t now_ms)       /* `muted`: bit n, voice n is muted */
+static uint32_t panel_op_lights(uint32_t muted, uint32_t now_ms)       /* `muted`: bit n, voice n is muted; bit MIXER_KICK, the kick */
 {
     uint32_t v, lit = 0, off = now_ms % 2000u >= 1900u;
     for (v = 0; v < DRONE_VOICES; v++)
         lit |= (uint32_t)!(off && muted >> v & 1u) << panel_op_key[v];
-    return lit;
+    return lit | (uint32_t)!(off && muted & MIXER_KICK_MUTED) << PANEL_KICK_KEY;
+}
+/* an OP key's press, or SELECT's stop (`op`: a voice, or PANEL_KICK_OP): the kick opens its page; a voice is the one the voices' pages act on (`voice`),
+ * and from the kick's page it opens the play page. On any other page the page stays, as before the kick */
+static void panel_select_op(panel_t *panel, uint32_t *voice, uint32_t op)
+{
+    if (op >= PANEL_KICK_OP) {
+        panel->kick = 1;
+        panel->page = PANEL_KICK;
+        return;
+    }
+    *voice = op;
+    panel->kick = 0;
+    if (panel->page == PANEL_KICK)
+        panel->page = PANEL_PLAY;
 }
 
-/* SELECT on the play page, with the LFO key not held and EDIT's menu closed: the voice, OP1 to OP3, a click each, as the OP keys choose it; it stops at the ends */
+/* SELECT on the play page and the kick's, with the LFO key not held and EDIT's menu closed: OP1 to OP3, then the kick (PANEL_KICK_OP), a click each, as the OP keys
+ * choose them; it stops at the ends */
 static uint32_t panel_voice_select(uint32_t voice, int32_t clicks)
 {
-    return (uint32_t)param_turned(&(param_spec_t){ DRONE_VOICES - 1u, 1, 0 }, (int32_t)(voice < DRONE_VOICES ? voice : DRONE_VOICES - 1u), clicks);
+    return (uint32_t)param_turned(&(param_spec_t){ PANEL_KICK_OP, 1, 0 }, (int32_t)(voice < PANEL_KICK_OP ? voice : PANEL_KICK_OP), clicks);
 }
 
 /* a value that is a choice from a list or a count with fewer values than the knob has places (top under 127, one a click: a wave, a style, a number of steps): every click is one
@@ -522,7 +552,7 @@ static int32_t panel_edit_press(panel_t *panel, int edit, int other)
         panel->edit_open = 0;
         return -1;
     }
-    if (!edit)
+    if (!edit || panel->page == PANEL_KICK)     /* its actions are a voice's: none on the kick's page */
         return -1;
     if (!panel->edit_open) {
         panel->edit_open = 1;
@@ -547,9 +577,9 @@ static void panel_edit_do(play_voice_t *play, uint32_t action, uint32_t *seed)  
     else if (action == PANEL_EDIT_SET_VOICE)
         play_set_voice(play);
 }
-static int panel_op_pressed(uint32_t notes)     /* an OP key is pressed (`notes`: the keys pressed now, as panel_op_mutes has them) */
+static int panel_op_pressed(uint32_t notes)     /* an OP key is pressed, OP6 too (`notes`: the keys pressed now, as panel_op_mutes has them) */
 {
-    uint32_t v, pressed = 0;
+    uint32_t v, pressed = notes >> PANEL_KICK_KEY & 1u;
     for (v = 0; v < DRONE_VOICES; v++)
         pressed |= notes >> panel_op_key[v] & 1u;
     return (int)pressed;
@@ -635,7 +665,7 @@ static uint32_t panel_play_layer_in(uint32_t layer, int kind)
 
 /* ---- the mixer: the end of the chain's first module ----
  * The end of the chain's first module. SELECT's stops there are its channels: 0 none, then 1 .. for each voice
- * (panel_eoc_select). With none, KNOB1 to KNOB3 are the three voices' levels. With a channel, the four right encoders
+ * (panel_eoc_select), and the kick's (OP6's strip). With none, KNOB1 to KNOB3 are the three voices' levels and KNOB4 the kick's. With a channel, the four right encoders
  * are its level, its send 1, its send 2 and its pan, and OCT+ changes its sends from PRE to POST and back. */
 
 /* the value (MIXER_...) each of the four right encoders holds, not in the order of mixer_channel_t's values: that is
@@ -643,13 +673,14 @@ static uint32_t panel_play_layer_in(uint32_t layer, int kind)
 static const uint8_t panel_mixer_knob[4] = { MIXER_LEVEL, MIXER_SEND_DELAY, MIXER_SEND_REVERB, MIXER_PAN };
 _Static_assert(sizeof panel_mixer_knob == MIXER_NVALUE, "a knob for each value of a channel");
 
-/* the value an encoder holds on the mixer's page: whose channel and which of its values; 0: the encoder has none */
-static int panel_mixer_value(uint32_t channel, uint32_t encoder, uint32_t *voice, uint32_t *value)
+/* the value an encoder holds on the mixer's page: whose channel (`strip`: a voice, 0 .., or MIXER_KICK) and which of its values; 0: the encoder has none.
+ * With no channel, KNOB4 is the kick's level, after the three voices' */
+static int panel_mixer_value(uint32_t channel, uint32_t encoder, uint32_t *strip, uint32_t *value)
 {
     uint32_t n = encoder - PANEL_ENC_VALUES;
-    if (encoder < PANEL_ENC_VALUES || n >= MIXER_NVALUE || channel > DRONE_VOICES || (!channel && n >= DRONE_VOICES))
+    if (encoder < PANEL_ENC_VALUES || n >= MIXER_NVALUE || (channel > DRONE_VOICES && channel != MIXER_KICK + 1u))
         return 0;
-    *voice = channel ? channel - 1u : n;
+    *strip = channel ? channel - 1u : n < DRONE_VOICES ? n : MIXER_KICK;
     *value = channel ? panel_mixer_knob[n] : MIXER_LEVEL;
     return 1;
 }
@@ -870,4 +901,32 @@ static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 used |= (uint32_t)(voice[v].bank_amount[b][l] != 0) << l;
     return used;
+}
+
+/* ---- the kick's page (OP6) ----
+ * Two layers, on white keys 1 and 2: the first KNOB1 to KNOB4 the four parts' MOD LEVELs, CLICK, BODY, TEXTURE, RUMBLE, and ALGORITHM its TRIG (OFF, LFO 1
+ * .. 12: the bank's LFO that hits it, a choice a click); the second FILTER (the DJ filter's knob and rules: panel_dj_filter_turned), LPQ, HPQ and DRIVE,
+ * ALGORITHM nothing. The other white keys hit it by hand. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the four knobs are its
+ * amounts onto what they hold, in both layers; TRIG takes none. EDIT does nothing there, PRESETS holds nothing */
+#define PANEL_KICK_LAYERS 2u
+#define PANEL_KICK_TRIG DRONE_KICK_NKNOB        /* what ALGORITHM holds in the first layer */
+static int32_t panel_kick_knob(uint32_t encoder, int layer)    /* DRONE_KICK_..., PANEL_KICK_TRIG, or -1: none */
+{
+    uint32_t n = encoder - PANEL_ENC_VALUES;
+    if (encoder == PANEL_ENC_KIND)
+        return layer ? -1 : PANEL_KICK_TRIG;
+    return encoder < PANEL_ENC_VALUES || n >= 4u ? -1 : (int32_t)(layer ? DRONE_KICK_FILTER + n : DRONE_KICK_CLICK + n);
+}
+static int32_t panel_kick_banked(uint32_t encoder, int layer)  /* the LFO key held: the value an encoder's amount is onto (DRONE_KICK_...), or -1 */
+{
+    int32_t knob = panel_kick_knob(encoder, layer);
+    return knob == PANEL_KICK_TRIG ? -1 : knob;
+}
+/* the white keys that hit it by hand: all but the two layers' (F, G, A, B, C, D, E from key 0: 0, 2, 4, 6, 7, 9, 11 of each twelve) */
+static int panel_kick_hit(uint32_t notes)
+{
+    uint32_t key, hit = 0;
+    for (key = 0; key < 27u; key++)
+        hit |= (notes >> key & 1u) && (0xAD5u >> (key % 12u) & 1u) && key != panel_layer_key[0] && key != panel_layer_key[1];
+    return (int)hit;
 }

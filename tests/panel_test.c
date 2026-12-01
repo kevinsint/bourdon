@@ -22,7 +22,7 @@ int main(void)
     uint32_t block = DRONE_BLOCK_VCO, i, channel = 0;
     drone_block_controls_t chain[DRONE_SLOTS] = { { 0 } };
 
-    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 11);
+    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 12);
     for (i = 1; i <= DRONE_LFOS; i++)           /* the patch's pages have no key: they wait for the EDIT key */
         check("a patch's LFO page for each of its LFOs", panel_page_lfo(i) == (int32_t)i - 1);
     panel.page = PANEL_FEEDBACK;
@@ -35,19 +35,23 @@ int main(void)
     panel_eoc_select(&panel, &channel, 2);
     check("then its third", panel.page == PANEL_MIXER && channel == 3);
     panel_eoc_select(&panel, &channel, 1);
-    check("then the delay; the mixer's channel stays", panel.page == PANEL_DELAY && channel == 3 && panel_in_eoc(&panel));
+    check("then the kick's, the sixth strip", panel.page == PANEL_MIXER && channel == MIXER_KICK + 1u && MIXER_KICK == PANEL_CHANNELS - 1u);
+    panel_eoc_select(&panel, &channel, 1);
+    check("then the delay; the mixer's channel stays", panel.page == PANEL_DELAY && channel == MIXER_KICK + 1u && panel_in_eoc(&panel));
     panel_eoc_select(&panel, &channel, 1);
     check("the reverb", panel.page == PANEL_REVERB);
     panel_eoc_select(&panel, &channel, 1);
-    check("the DJ filter, after the effects and before the compressor", panel.page == PANEL_FILTER && panel_in_eoc(&panel) && PANEL_EOC_STOPS == DRONE_VOICES + 5u);
+    check("the DJ filter, after the effects and before the compressor", panel.page == PANEL_FILTER && panel_in_eoc(&panel) && PANEL_EOC_STOPS == DRONE_VOICES + 6u);
     panel_eoc_select(&panel, &channel, 5);
     check("then the compressor, and it stops there", panel.page == PANEL_COMP);
     panel_eoc_select(&panel, &channel, -4);
-    check("back four: the mixer on its third channel", panel.page == PANEL_MIXER && channel == 3);
+    check("back four: the mixer on the kick's channel", panel.page == PANEL_MIXER && channel == MIXER_KICK + 1u);
+    panel_eoc_select(&panel, &channel, -1);
+    check("and one more: its third", panel.page == PANEL_MIXER && channel == 3);
     panel_eoc_select(&panel, &channel, -9);
     check("SELECT stops at the mixer with no channel", panel.page == PANEL_MIXER && channel == 0);
-    panel_eoc_select(&panel, &channel, 5);
-    check("five on: the reverb (MIX, MIX OP1, OP2, OP3, DLY, REV)", panel.page == PANEL_REVERB && channel == 0);
+    panel_eoc_select(&panel, &channel, 6);
+    check("six on: the reverb (MIX, MIX OP1, OP2, OP3, OP6, DLY, REV)", panel.page == PANEL_REVERB && channel == 0);
     panel_glo_key(&panel);
     check("the GLO key again: the play page", panel.page == PANEL_PLAY && !panel_in_eoc(&panel));
     panel_eoc_select(&panel, &channel, 1);
@@ -498,9 +502,11 @@ int main(void)
         check("another button with the menu closed: it stays closed", panel_edit_press(&menu, 0, 1) < 0 && !menu.edit_open);
         panel_edit_press(&menu, 1, 0);
         check("EDIT with another button at once: closed, nothing done", panel_edit_press(&menu, 1, 1) < 0 && !menu.edit_open);
-        check("the OP keys: a press of one is seen, the white keys' are not",
-              panel_op_pressed(1u << panel_op_key[0]) && panel_op_pressed(1u << panel_op_key[2]) && !panel_op_pressed(0)
+        check("the OP keys: a press of one is seen, OP6's (the kick's) too, the white keys' are not",
+              panel_op_pressed(1u << panel_op_key[0]) && panel_op_pressed(1u << panel_op_key[2]) && panel_op_pressed(1u << PANEL_KICK_KEY) && !panel_op_pressed(0)
               && !panel_op_pressed(1u << 0) && !panel_op_pressed(1u << 2));
+        menu.page = PANEL_KICK;
+        check("EDIT on the kick's page: nothing, its menu is a voice's", panel_edit_press(&menu, 1, 0) < 0 && !menu.edit_open);
     }
     {   /* the action on the voice: what is done, by its number */
         play_voice_t voice = { .freq = 6000 };
@@ -566,10 +572,15 @@ int main(void)
         check("the fader in dB: 0 at the top, 12 down at its start, 50 down one step from the bottom", mixer_level_db(127) == 0
               && mixer_level_db(96) == 12 && mixer_level_db(1) == 50);
 
-        check("no channel selected: KNOB1 to KNOB3 are the three voices' levels, KNOB4 has none",
+        check("no channel selected: KNOB1 to KNOB3 are the three voices' levels, KNOB4 the kick's",
               panel_mixer_value(0, PANEL_ENC_VALUES, &voice, &value) && voice == 0 && value == MIXER_LEVEL
               && panel_mixer_value(0, PANEL_ENC_VALUES + 2, &voice, &value) && voice == 2 && value == MIXER_LEVEL
-              && !panel_mixer_value(0, PANEL_ENC_VALUES + 3, &voice, &value));
+              && panel_mixer_value(0, PANEL_ENC_VALUES + 3, &voice, &value) && voice == MIXER_KICK && value == MIXER_LEVEL);
+        check("the kick's channel: KNOB1 its level, KNOB2 its send 1, KNOB3 its send 2, KNOB4 its pan, as a voice's",
+              panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES, &voice, &value) && voice == MIXER_KICK && value == MIXER_LEVEL
+              && panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES + 1, &voice, &value) && voice == MIXER_KICK && value == MIXER_SEND_DELAY
+              && panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES + 3, &voice, &value) && voice == MIXER_KICK && value == MIXER_PAN
+              && !panel_mixer_value(DRONE_VOICES + 1u, PANEL_ENC_VALUES, &voice, &value));
         check("a channel selected: KNOB1 its level, KNOB2 its send 1, KNOB3 its send 2, KNOB4 its pan",
               panel_mixer_value(2, PANEL_ENC_VALUES, &voice, &value) && voice == 1 && value == MIXER_LEVEL
               && panel_mixer_value(2, PANEL_ENC_VALUES + 1, &voice, &value) && voice == 1 && value == MIXER_SEND_DELAY
@@ -583,9 +594,10 @@ int main(void)
             check("KNOB4's value turned over the centre stops there", mixer_turned(knob, 61, 4, 0) == MIXER_PAN_CENTRE
                   && mixer_turned(knob, MIXER_PAN_CENTRE, 1, 1) == 2 * MIXER_PAN_CENTRE);
         }
-        check("the mutes at a start: all muted, voice 1 is heard; the bits above the voices are dropped; some heard, as they are",
-              mixer_muted_at_start(MIXER_ALL_MUTED) == (MIXER_ALL_MUTED & ~1u) && mixer_muted_at_start(0xFF) == (MIXER_ALL_MUTED & ~1u)
-              && mixer_muted_at_start(0x06) == 0x06 && mixer_muted_at_start(0xF8 | 0x05) == 0x05 && mixer_muted_at_start(0) == 0);
+        check("the mutes at a start: all the voices muted, voice 1 is heard; the kick's as saved; the other bits are dropped; some heard, as they are",
+              mixer_muted_at_start(MIXER_ALL_MUTED) == (MIXER_ALL_MUTED & ~1u) && mixer_muted_at_start(0xFF) == ((MIXER_ALL_MUTED & ~1u) | MIXER_KICK_MUTED)
+              && mixer_muted_at_start(0x06) == 0x06 && mixer_muted_at_start(0xD8 | 0x05) == 0x05 && mixer_muted_at_start(0xF8 | 0x05) == (0x05 | MIXER_KICK_MUTED)
+              && mixer_muted_at_start(0) == 0 && mixer_muted_at_start(MIXER_KICK_MUTED) == MIXER_KICK_MUTED);
         check("the left encoders hold no value of the mixer", !panel_mixer_value(1, 0, &voice, &value) && !panel_mixer_value(1, PANEL_ENC_KIND, &voice, &value)
               && !panel_mixer_value(1, PANEL_ENC_MOVE, &voice, &value));
     }
@@ -909,8 +921,10 @@ int main(void)
             static drone_controls_t c;
             uint32_t e;
             check("the SEL page is a page of its own, after the bank's, with its name; no LFO's, no disruptor's, not of the end of the chain",
-                  PANEL_SEL == PANEL_BANK + 1 && PANEL_NPAGE == PANEL_SEL + 1 && !strcmp(panel_page_name[PANEL_SEL], "SEL") && !panel_page_eoc(PANEL_SEL)
+                  PANEL_SEL == PANEL_BANK + 1 && PANEL_KICK == PANEL_SEL + 1 && !strcmp(panel_page_name[PANEL_SEL], "SEL") && !panel_page_eoc(PANEL_SEL)
                   && panel_page_lfo(PANEL_SEL) < 0 && panel_page_dis(PANEL_SEL) < 0);
+            check("the kick's page is the last, with its name; no LFO's, no disruptor's, not of the end of the chain", PANEL_NPAGE == PANEL_KICK + 1
+                  && !strcmp(panel_page_name[PANEL_KICK], "KICK") && !panel_page_eoc(PANEL_KICK) && panel_page_lfo(PANEL_KICK) < 0 && panel_page_dis(PANEL_KICK) < 0);
             panel_sel_key(&sel);
             check("SEL pressed on the play page: the SEL page", sel.page == PANEL_SEL);
             panel_sel_key(&sel);
@@ -1045,17 +1059,23 @@ int main(void)
     check("the mixer has six channels", PANEL_CHANNELS == 6u);
     /* ---- OCT- (the shift key) and an OP key: that voice's mute, on every page; the OP keys' lights ---- */
     check("the OP keys are the first three black keys", panel_op_key[0] == 1 && panel_op_key[1] == 3 && panel_op_key[2] == 5);
-    check("an OP key pressed with OCT- held: its voice's mute changes; with no OCT-, or another key: none",
+    check("an OP key pressed with OCT- held: its voice's mute changes, OP6's the kick's; with no OCT-, or another key: none",
           panel_op_mutes(1u << 1, 1) == 1u && panel_op_mutes(1u << 3 | 1u << 5, 1) == 6u && panel_op_mutes(1u << 1 | 1u << 3 | 1u << 5, 0) == 0
-          && panel_op_mutes(1u << 0 | 1u << 2 | 1u << 7, 1) == 0);
-    check("an OP key pressed alone selects its voice; with OCT- held it does not: -1",
+          && panel_op_mutes(1u << 0 | 1u << 2 | 1u << 7, 1) == 0 && panel_op_mutes(1u << PANEL_KICK_KEY, 1) == MIXER_KICK_MUTED
+          && panel_op_mutes(1u << PANEL_KICK_KEY, 0) == 0 && PANEL_KICK_KEY == 13u);
+    check("an OP key pressed alone selects its voice, OP6 the kick; with OCT- held it does not: -1",
           panel_op_selects(1u << 3, 0) == 1 && panel_op_selects(1u << 5, 0) == 2 && panel_op_selects(1u << 3, 1) == -1 && panel_op_selects(1u << 0, 0) == -1
-          && panel_op_selects(1u << 1 | 1u << 5, 0) == 2);
-    check("the OP keys' lights: always on for a voice that is heard; a muted voice's is on for 1.9 s, then off for 0.1 s",
-          panel_op_lights(0, 0) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(0, 1950) == (1u << 1 | 1u << 3 | 1u << 5)
-          && panel_op_lights(2u, 100) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(2u, 1899) == (1u << 1 | 1u << 3 | 1u << 5)
-          && panel_op_lights(2u, 1900) == (1u << 1 | 1u << 5) && panel_op_lights(2u, 1999) == (1u << 1 | 1u << 5)
-          && panel_op_lights(7u, 2000) == (1u << 1 | 1u << 3 | 1u << 5) && panel_op_lights(7u, 2000 + 1950) == 0);
+          && panel_op_selects(1u << 1 | 1u << 5, 0) == 2 && panel_op_selects(1u << PANEL_KICK_KEY, 0) == PANEL_KICK_OP
+          && panel_op_selects(1u << PANEL_KICK_KEY, 1) == -1 && PANEL_KICK_OP == DRONE_VOICES);
+    {
+        const uint32_t all = 1u << 1 | 1u << 3 | 1u << 5 | 1u << PANEL_KICK_KEY;
+        check("the OP keys' lights, OP6's as theirs: always on when heard; a muted one's is on for 1.9 s, then off for 0.1 s",
+              panel_op_lights(0, 0) == all && panel_op_lights(0, 1950) == all
+              && panel_op_lights(2u, 100) == all && panel_op_lights(2u, 1899) == all
+              && panel_op_lights(2u, 1900) == (all & ~(1u << 3)) && panel_op_lights(2u, 1999) == (all & ~(1u << 3))
+              && panel_op_lights(7u, 2000) == all && panel_op_lights(7u, 2000 + 1950) == 1u << PANEL_KICK_KEY
+              && panel_op_lights(MIXER_KICK_MUTED, 1950) == (all & ~(1u << PANEL_KICK_KEY)) && panel_op_lights(MIXER_KICK_MUTED, 100) == all);
+    }
     check("the band's graph: from a band knob's turn to a second after it; never before one is turned",
           !panel_band_graph(0, 0) && !panel_band_graph(0, 500) && panel_band_graph(1, 1) && panel_band_graph(5000, 5999)
           && !panel_band_graph(5000, 6000) && panel_band_graph(0xFFFFFF00u, 100));
@@ -1133,8 +1153,69 @@ int main(void)
     }
 
     /* ---- SELECT on the play page chooses the voice ---- */
-    check("SELECT: the next voice, the one before, and it stops at the ends", panel_voice_select(0, 1) == 1 && panel_voice_select(1, 1) == 2 && panel_voice_select(2, 1) == 2
-          && panel_voice_select(2, -1) == 1 && panel_voice_select(1, -5) == 0 && panel_voice_select(0, -1) == 0 && panel_voice_select(1, 0) == 1 && panel_voice_select(0, 2) == 2);
+    check("SELECT: the next voice, the one before, after OP3 the kick, and it stops at the ends", panel_voice_select(0, 1) == 1 && panel_voice_select(1, 1) == 2
+          && panel_voice_select(2, 1) == PANEL_KICK_OP && panel_voice_select(PANEL_KICK_OP, 1) == PANEL_KICK_OP && panel_voice_select(PANEL_KICK_OP, -1) == 2
+          && panel_voice_select(2, -1) == 1 && panel_voice_select(1, -5) == 0 && panel_voice_select(0, -1) == 0 && panel_voice_select(1, 0) == 1 && panel_voice_select(0, 2) == 2
+          && panel_voice_select(0, 9) == PANEL_KICK_OP);
+
+    /* ---- the kick (OP6): selected, its page and its keys ---- */
+    {
+        panel_t k = { .page = PANEL_PLAY };
+        uint32_t voice = 1, n, key, hits = 0, others = 0;
+        panel_select_op(&k, &voice, PANEL_KICK_OP);
+        check("OP6 (or SELECT past OP3): the kick is selected and its page opens; the voice the voices' pages act on stays", k.kick && k.page == PANEL_KICK && voice == 1);
+        panel_home_key(&k);
+        check("HOME with the kick selected: its page", k.page == PANEL_KICK);
+        k.page = PANEL_DELAY;
+        panel_home_key(&k);
+        check("HOME from the end of the chain: the kick's page", k.page == PANEL_KICK);
+        panel_glo_key(&k);
+        panel_glo_key(&k);
+        check("GLO in and GLO out: back on the kick's page, the page of the one selected", k.page == PANEL_KICK);
+        k.page = PANEL_RING;
+        panel_fx_key(&k);
+        check("FX after the last disruptor: the kick's page", k.page == PANEL_KICK);
+        panel_select_op(&k, &voice, 0);
+        check("OP1 on the kick's page: voice 1 selected and the play page", !k.kick && k.page == PANEL_PLAY && voice == 0);
+        k.page = PANEL_MIXER;
+        panel_select_op(&k, &voice, 2);
+        check("OP3 on another page: the voice, the page stays", !k.kick && k.page == PANEL_MIXER && voice == 2);
+        panel_select_op(&k, &voice, PANEL_KICK_OP);
+        check("OP6 from any page: the kick's page", k.kick && k.page == PANEL_KICK && voice == 2);
+        panel_home_key(&k);
+        k.kick = 0;
+        panel_home_key(&k);
+        check("HOME with a voice selected: the play page", k.page == PANEL_PLAY);
+        check("the kick's page has two layers, on white keys 1 and 2", PANEL_KICK_LAYERS == 2u && panel_layer_of_keys(1u << 2, PANEL_KICK_LAYERS) == 1
+              && panel_layer_of_keys(1u << 0, PANEL_KICK_LAYERS) == 0 && panel_layer_of_keys(1u << 4, PANEL_KICK_LAYERS) == -1);
+        for (key = 0; key < 27u; key++) {       /* white: F G A B C D E, from F at key 0: 0, 2, 4, 6, 7, 9, 11 of each 12 */
+            uint32_t hitter = (0xAD5u >> (key % 12u) & 1u) && key != 0 && key != 2;
+            hits += hitter && panel_kick_hit(1u << key);
+            others += !hitter && panel_kick_hit(1u << key);
+        }
+        check("on the kick's page, the fourteen white keys that are not the layers' hit it; the layers' keys and the black keys do not",
+              hits == 14u && !others && !panel_kick_hit(0));
+        check("layer 1: CLICK, BODY, TEXTURE, RUMBLE on KNOB1 to KNOB4 and TRIG on ALGORITHM",
+              panel_kick_knob(PANEL_ENC_VALUES, 0) == DRONE_KICK_CLICK && panel_kick_knob(PANEL_ENC_VALUES + 1u, 0) == DRONE_KICK_BODY
+              && panel_kick_knob(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_knob(PANEL_ENC_VALUES + 3u, 0) == DRONE_KICK_RUMBLE
+              && panel_kick_knob(PANEL_ENC_KIND, 0) == PANEL_KICK_TRIG);
+        check("layer 2: FILTER, LPQ, HPQ, DRIVE; ALGORITHM holds nothing; SELECT and PRESETS hold nothing in either",
+              panel_kick_knob(PANEL_ENC_VALUES, 1) == DRONE_KICK_FILTER && panel_kick_knob(PANEL_ENC_VALUES + 1u, 1) == DRONE_KICK_LPQ
+              && panel_kick_knob(PANEL_ENC_VALUES + 2u, 1) == DRONE_KICK_HPQ && panel_kick_knob(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_DRIVE
+              && panel_kick_knob(PANEL_ENC_KIND, 1) < 0 && panel_kick_knob(0, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 1) < 0);
+        for (n = 0, key = 1; n < 2u; n++) {
+            uint32_t e;
+            for (e = PANEL_ENC_VALUES; e < PANEL_ENC_VALUES + 4u; e++)
+                key &= panel_kick_banked(e, (int)n) == panel_kick_knob(e, (int)n);
+            key &= panel_kick_banked(PANEL_ENC_KIND, (int)n) < 0 && panel_kick_banked(0, (int)n) < 0 && panel_kick_banked(PANEL_ENC_MOVE, (int)n) < 0;
+        }
+        check("the LFO key held: each of the four knobs in each layer is its LFO's amount onto its value; TRIG takes none", key);
+        check("TRIG is a list, OFF and LFO 1 to 12, a choice a click from OFF", panel_spec_is_list(&drone_kick_trig_spec) && drone_kick_trig_spec.top == DRONE_BANK_LFOS
+              && drone_kick_trig_spec.start == DRONE_KICK_TRIG_OFF && param_turned(&drone_kick_trig_spec, DRONE_KICK_TRIG_OFF, 3) == 3
+              && param_turned(&drone_kick_trig_spec, 11, 5) == 12);
+        check("FILTER is the DJ filter's knob: the same range and middle, so its limits, rest and padlock are the same (panel_dj_filter_turned)",
+              drone_kick_spec[DRONE_KICK_FILTER].top == drone_dj_knob_spec[DRONE_DJ_KNOB_FILTER].top && drone_kick_spec[DRONE_KICK_FILTER].start == DRONE_DJ_MIDDLE);
+    }
 
     check("a list or a count is a value of one a click and under 127: the style, a wave, the noise's bits, the bank's steps; not a pitch, a level, a time", panel_spec_is_list(&play_knob_spec[PLAY_STYLE])
           && panel_spec_is_list(&drone_lfo_spec[DRONE_LFO_WAVE]) && panel_spec_is_list(&drone_dis_spec[DRONE_DIS_NOISE][DRONE_NOISE_BITS]) && panel_spec_is_list(&drone_bank_spec[DRONE_BANK_STEPS])

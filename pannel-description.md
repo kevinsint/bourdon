@@ -518,7 +518,7 @@ The black keys and their labels:
 | OP3 | A sharp | key 5: `voice_key[2]` | measured (in use) | voice 3 |
 | OP4 | C sharp | key 8 | assumed | none from V0.17: no voice, its light stays off. The mixer has a strip for it (V0.39), kept for later |
 | OP5 | D sharp | key 10 | assumed | none from V0.17 |
-| OP6 | F sharp | key 13 | assumed | none from V0.17 |
+| OP6 | F sharp | key 13: `PANEL_KICK_KEY` in `app/panel.h` | assumed | the KICK: a press selects it and opens its page (`PANEL_KICK`, `panel_select_op`); with OCT- held, its mute (`panel_op_mutes`, bit `MIXER_KICK`); its light as an OP key's. The mixer's sixth strip is its channel |
 | PIT (pitch) | G sharp | key 15 | assumed | none |
 | GLO (global) | A sharp | key 17 | assumed | none |
 | MONO | C sharp | key 20 | assumed | none |
@@ -531,8 +531,8 @@ The white keys:
 | Keys | Sure? | Use in BOURDON today |
 |---|---|---|
 | the first five: 0, 2, 4, 6, 7 (`panel_layer_key` in `app/panel.h`; 7 is C, the white key next to B, 6) | assumed (the numbers come from the pattern of the black keys); in use from V0.32 to V0.35 for the LFOs | the layers (V0.37): on the play page 0, 2 and 4 (layers 1 to 3; 4 from V0.39), and 6 and 7 on a BOW voice (layer 4, STRUCTURE and FEEDBACK; layer 5, the loop, V0.40), and 6 on a RUNG, METAL or FORM voice (layer 4, its engine's four); on the bank's page the four, WAVE, STEPS, LOOP and layer 4. In the end of the chain (V0.39), all its modules, 0, 2 and 4 are the mutes of OP1 to OP3 (`panel_mute_key`) |
-| the next seven: 9, 11, 12, 14, 16, 18, 19 | assumed, as above | none. From V0.32 to V0.35 a press of one of the first twelve chose one of the bank's LFOs and their lights were on; SELECT alone chooses it now |
-| the last four: 21, 23, 24, 26 | 21, 23, 24: were in use; 26: assumed | none. In V0.36 they were the layers' keys |
+| the next seven: 9, 11, 12, 14, 16, 18, 19 | assumed, as above | on the kick's page, a hit by hand (`panel_kick_hit`: every white key but 0 and 2, which are its two layers). Elsewhere none. From V0.32 to V0.35 a press of one of the first twelve chose one of the bank's LFOs and their lights were on; SELECT alone chooses it now |
+| the last four: 21, 23, 24, 26 | 21, 23, 24: were in use; 26: assumed | on the kick's page, a hit by hand, as the seven before (and 4, 6, 7). Elsewhere none. In V0.36 they were the layers' keys |
 
 ## To check an assumed number
 

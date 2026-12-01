@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
-/* The mixer: a channel for each voice, after its patch. A channel has the voice's level, its pan, and two sends:
+/* The mixer: a channel for each voice, after its patch, and one for the kick (OP6's, the sixth strip: MIXER_KICK). A channel has the voice's level, its pan, and two sends:
  * send 1 into the delay, send 2 into the reverb (the delay's echoes go into the reverb too). A channel's sends are
  * taken before its level (PRE: the voice can be out of the mix and still in the effects) or after it (POST).
  * The level is a fader: a log curve, 0.39 dB a place (the engine's drone_fader_q8).
  * A channel can be muted: the voice still runs, its level and its sends go to nothing (the engine's `muted`).
- * mixer_apply() puts a channel into the engine's controls for its voice. */
+ * mixer_apply() puts a channel into the engine's controls for its voice, mixer_apply_kick() for the kick. */
 #pragma once
 #include <stdint.h>
 #include "drone.h"
@@ -34,12 +34,14 @@ static mixer_channel_t mixer_channel_new(void)
 }
 
 #define MIXER_ALL_MUTED ((1u << DRONE_VOICES) - 1u)     /* the mutes' bits: bit n is voice n */
-/* the mutes at a start (`saved`: bit n, voice n is muted; the bits above the voices are dropped): the FM-1 never starts
- * with every voice muted, so then voice 1 is heard */
+#define MIXER_KICK 5u                   /* the kick's channel: OP6's, the sixth strip; its mute is bit 5 of the mutes */
+#define MIXER_KICK_MUTED (1u << MIXER_KICK)
+/* the mutes at a start (`saved`: bit n, voice n is muted, bit MIXER_KICK the kick; the other bits are dropped): the FM-1 never starts
+ * with every voice muted, so then voice 1 is heard. The kick's mute is as saved: it is a drum, not a voice that holds a sound */
 static uint32_t mixer_muted_at_start(uint32_t saved)
 {
-    saved &= MIXER_ALL_MUTED;
-    return saved == MIXER_ALL_MUTED ? saved & ~1u : saved;
+    uint32_t voices = saved & MIXER_ALL_MUTED;
+    return (voices == MIXER_ALL_MUTED ? voices & ~1u : voices) | (saved & MIXER_KICK_MUTED);
 }
 
 /* a value after its knob's steps (its smallest ones: panel_knob_steps), or with `snap` after its clicks to the next
@@ -61,14 +63,27 @@ static uint32_t mixer_level_db(uint32_t level)          /* how far below its top
     return ((127u - (level > 127u ? 127u : level)) * MIXER_FADER_DB + 63u) / 127u;
 }
 
-static void mixer_apply(const mixer_channel_t *channel, int muted, drone_voice_controls_t *patch)
+static int8_t mixer_pan(const mixer_channel_t *channel)     /* the engine's pan: -64 .. 64 */
 {
     uint32_t pan = channel->value[MIXER_PAN] > mixer_spec[MIXER_PAN].top ? mixer_spec[MIXER_PAN].top : channel->value[MIXER_PAN];
+    return (int8_t)((int32_t)pan - MIXER_PAN_CENTRE);
+}
+static void mixer_apply(const mixer_channel_t *channel, int muted, drone_voice_controls_t *patch)
+{
     patch->param[DRONE_LEVEL] = channel->value[MIXER_LEVEL] & 127u;
     patch->level_log = 1;
-    patch->pan = (int8_t)((int32_t)pan - MIXER_PAN_CENTRE);
+    patch->pan = mixer_pan(channel);
     patch->send = channel->value[MIXER_SEND_DELAY] & 127u;
     patch->send_reverb = channel->value[MIXER_SEND_REVERB] & 127u;
     patch->post = channel->post != 0;
     patch->muted = muted != 0;
+}
+static void mixer_apply_kick(const mixer_channel_t *channel, int muted, volatile drone_kick_controls_t *kick)  /* the same for the kick: its level is always a fader's */
+{
+    kick->level = channel->value[MIXER_LEVEL] & 127u;
+    kick->pan = mixer_pan(channel);
+    kick->send = channel->value[MIXER_SEND_DELAY] & 127u;
+    kick->send_reverb = channel->value[MIXER_SEND_REVERB] & 127u;
+    kick->post = channel->post != 0;
+    kick->muted = muted != 0;
 }
