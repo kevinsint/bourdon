@@ -211,7 +211,9 @@ held, on every page (the white keys at the left of the OP keys muted in the end 
 making: no more). The channel and its two sends fade out at the voice's FADE. A muted voice still runs while a link takes it
 to a voice that is heard; a muted voice that no link hears rests (it takes no time of the processor), and takes its sound up
 again from its start when it is unmuted. A link at 0 hears nothing, unless an LFO of the bank moves it (`runs` in
-`drone_render`, `drone_link_banked`, `app/drone.h`).
+`drone_render`, `drone_link_banked`, `app/drone.h`). The kick (OP6) rests when it is muted and its fade is out: a hit then plays nothing and
+is not kept, and it does not draw; it rests too when it is not hit and its last sound has been over for 0.75 s, and a hit
+wakes it at once (`drone_kick_run` in `app/drone.h`, `kick_hush` and `kick_idle` in `app/kick.h`).
 
 Code: `app/mixer.h`; `panel_mixer_value`, `panel_eoc_select` and `panel_glo_key` in `app/panel.h`; `mixer_controls` in
 `app/main.c`; `view_mixer` in `app/view.h`; `pan`, `send`, `send_reverb`, `post` and `muted` in `drone_voice_controls_t`;

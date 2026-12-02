@@ -41,6 +41,9 @@ enum { KICK_CLICK, KICK_BODY, KICK_TEXTURE, KICK_RUMBLE, KICK_PARTS };
 #define KICK_U_TOP (1u << 30)       /* u stops at 64: every exp is 0 long before */
 #define KICK_ONE 8388608            /* 1 in Q23, the envelopes' format */
 #define KICK_TEXTURE_SHIFT (KICK_TEXTURE_EVERY == 1u ? 0u : KICK_TEXTURE_EVERY == 2u ? 1u : KICK_TEXTURE_EVERY == 4u ? 2u : 3u)
+/* a silence that rests the kick (drone.h): its output at 0 with no voice for the longest line of the engine, the DELAY's, in frames
+ * (0.75 s, 6 times the texture's lines): what kick_hush sets to 0 has nothing left in it that would come out later */
+#define KICK_QUIET_FRAMES (KICK_DELAY_ROOM * KICK_RUMBLE_EVERY)
 #define KICK_RUMBLE_SHIFT (KICK_RUMBLE_EVERY == 1u ? 0u : KICK_RUMBLE_EVERY == 2u ? 1u : KICK_RUMBLE_EVERY == 4u ? 2u : 3u)
 
 typedef struct {
@@ -598,6 +601,21 @@ static void kick_rest(kick_t *kick)
     kick->fresh = 1u;
 }
 
+static void kick_glides_end(kick_t *kick)
+{
+    kick_glide_end(&kick->body_level);
+    kick_glide_end(&kick->click_level);
+    kick_glide_end(&kick->g1);
+    kick_glide_end(&kick->g2);
+    kick_glide_end(&kick->texture_level);
+    kick_glide_end(&kick->texture_noise);
+    kick_glide_end(&kick->texture_reverb);
+    kick_glide_end(&kick->texture_low);
+    kick_glide_end(&kick->rumble_level);
+    kick_glide_end(&kick->grit);
+    kick_glide_end(&kick->rumble_reverb);
+}
+
 /* `frames` samples (at most 256) of the kick, mono, WRITTEN to out: 16-bit full scale held in int32, never past -32767 .. 32767.
  * mod_q8: the four parts' MOD LEVELs now, a knob's 0 .. 127 in 1/256 of a step (0 .. KICK_MOD_TOP), after their LFOs; taken once a
  * call, and the engine glides inside so that nothing clicks. tempo: BPM, 10 .. 300. hit_at: the frame of this call (0 .. frames - 1)
@@ -652,17 +670,53 @@ static void kick_render(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t
         kick->g1.now += kick->g1.move;
         kick->g2.now += kick->g2.move;
     }
-    kick_glide_end(&kick->body_level);
-    kick_glide_end(&kick->click_level);
-    kick_glide_end(&kick->g1);
-    kick_glide_end(&kick->g2);
-    kick_glide_end(&kick->texture_level);
-    kick_glide_end(&kick->texture_noise);
-    kick_glide_end(&kick->texture_reverb);
-    kick_glide_end(&kick->texture_low);
-    kick_glide_end(&kick->rumble_level);
-    kick_glide_end(&kick->grit);
-    kick_glide_end(&kick->rumble_reverb);
+    kick_glides_end(kick);
+}
+
+/* a hit still moves: a voice runs (its output can be 0, a MOD LEVEL at 0, and come back with the MOD LEVEL up), or a low cut still falls.
+ * A low cut under 512 with nothing in stays where it is (kick_small takes nothing of it): kick_idle can hold it */
+static uint32_t kick_playing(const kick_t *kick)
+{
+    uint32_t j, falls = 0u;
+    for (j = 0u; j < 6u; j++) falls |= kick->cut_y[j] >= 512 || kick->cut_y[j] <= -512 || kick->cut_x[j] != (j % 3u ? kick->cut_y[j - 1u] : 0);
+    return kick->voice[0].on | kick->voice[1].on | falls;
+}
+
+/* the kick at rest (drone.h). From a silence (no voice, its output at 0 for KICK_QUIET_FRAMES): the voices and the texture, which the
+ * output shows, are set to 0 at once. The rumble is not: its gate can hide what its lines still hold, and the next hit opens the gate on
+ * it; kick_idle runs it on. Nor are the low cuts: a silence leaves them stuck a little off 0 (kick_small takes nothing of under 512),
+ * and that goes on into the rumble. What the texture keeps after a silence (kick_mul's low bits) is under 2 of the output's steps after
+ * a hit (tests/kick_test.c). Muted (`all`), a hit may still sound: nothing of it is kept, the low cuts and the rumble's lines too; the
+ * rumble's gate, its LFO and the values go on */
+static void kick_hush(kick_t *kick, uint32_t all)
+{
+    kick_zero(kick->voice, sizeof kick->voice);
+    kick->texture_sum = kick->grain_sum = kick->texture_out = kick->texture_move = 0;
+    kick_texture_clear(kick);
+    if (all) {
+        kick_zero_words(kick->cut_y, 6u);
+        kick_zero_words(kick->cut_x, 6u);
+        kick->rumble_sum = kick->rumble_out = kick->rumble_move = 0;
+        kick_rumble_clear(kick);
+    }
+}
+
+/* a call of a hushed kick with no hit, WRITTEN to out as kick_render: its values and glides, the grid of the sub-rates, and the rumble,
+ * which goes on with what the low cuts give with nothing in (each its own stuck value). The rest stays at 0 with nothing in, so it is
+ * not run: a call costs the rumble's steps (one frame in KICK_RUMBLE_EVERY) and a frame loop of two adds */
+static void kick_idle(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t tempo, int32_t *out, uint32_t frames)
+{
+    int32_t stuck = kick->cut_y[2] + kick->cut_y[5];      /* kick_cut3's body and click, with 0 in */
+    uint32_t n;
+    if (!frames) return;
+    kick_take(kick, mod_q8, tempo, frames);
+    for (n = 0u; n < frames; n++) {
+        kick->rumble_sum += stuck;
+        if ((++kick->tick & (KICK_RUMBLE_EVERY - 1u)) == 0u) kick_rumble_step(kick);
+        kick->rumble_out += kick->rumble_move;
+        out[n] = kick_down(kick->rumble_out, 9u);      /* kick_render's, with the rest at 0 */
+    }
+    kick_glides_end(kick);
 }
 
 /* the body's phase step now (2^32 a cycle a frame), 0 when no hit sounds: for the tests and a picture */

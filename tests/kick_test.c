@@ -406,6 +406,79 @@ static void delay_follows_tempo(void)
     }
 }
 
+/* a hit after a rest against the same hit after the same silence with no rest. The kick rests (kick_hush once, then kick_idle a call) as the
+ * FM-1 rests it: no hit in the call, no voice, and its output at 0 for KICK_QUIET_FRAMES; the twin never rests. Both get the same calls
+ * of 250 frames (no power of 2: the hit falls at another place of the /4 and /8 grid with each length of silence). `in_rest`: the MOD
+ * LEVELs while it rests (0: as `mod`), `rest_tempo` its tempo (0: as `tempo`). `first_hit` 0: no hit before the silence. The worst gap of a frame from the first rest on, the
+ * rest and the hit after it; -1 if the kick never rested, -2 if the two differ before it rests (they must be the same, to the bit) */
+static int32_t rest_gap(const int32_t mod[KICK_PARTS], const int32_t *in_rest, uint32_t tempo, uint32_t rest_tempo, uint32_t first_hit, uint32_t silence,
+                        int32_t hit_at)
+{
+    static kick_t kick, twin;
+    int32_t out[250], twin_out[250], gap = 0;
+    uint32_t call, n, quiet = 0u, resting = 0u, rested = 0u;
+    kick_rest(&kick);
+    kick_rest(&twin);
+    for (call = 0u; call < first_hit + silence + 400u; call++) {
+        int32_t hit = (first_hit && call == first_hit) || call == first_hit + silence ? hit_at : KICK_NO_HIT;
+        const int32_t *now = resting && in_rest ? in_rest : mod;
+        uint32_t bpm = resting && rest_tempo ? rest_tempo : tempo;
+        if (hit == KICK_NO_HIT && quiet >= KICK_QUIET_FRAMES && !kick_playing(&kick)) {
+            if (!resting) kick_hush(&kick, 0u);
+            resting = rested = 1u;
+            kick_idle(&kick, now, bpm, out, 250u);
+        } else {
+            resting = 0u;
+            kick_render(&kick, now, bpm, hit, out, 250u);
+        }
+        kick_render(&twin, now, bpm, hit, twin_out, 250u);
+        for (n = 0u; n < 250u; n++) {
+            int32_t d = out[n] > twin_out[n] ? out[n] - twin_out[n] : twin_out[n] - out[n];
+            quiet = out[n] ? 0u : quiet + 1u;
+            if (!rested && d) return -2;
+            gap = d > gap ? d : gap;
+        }
+    }
+    return rested ? gap : -1;
+}
+static void rest(void)
+{
+    static const int32_t sets[4][KICK_PARTS] = { { 64, 64, 64, 64 }, { 127, 127, 127, 127 }, { 64, 64, 64, 0 }, { 30, 100, 90, 110 } };
+    static const char *const names[4] = { "the start", "the tops", "RUMBLE 0", "30 100 90 110" };
+    static const int32_t hits[3] = { 0, 37, 249 };
+    static const uint32_t silences[3] = { 853u, 1153u, 1502u };      /* 4.8 .. 8.5 s: at 60 BPM the rumble's gate shuts at 4 s, on what its lines still hold */
+    int32_t mod[KICK_PARTS], top[KICK_PARTS] = { KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP }, worst, gap, never, moved, slower;
+    uint32_t set, h, s, k, tempo;
+    char what[200];
+    for (set = 0u; set < 4u; set++) {
+        mods_of(sets[set], mod);
+        worst = 0;
+        for (h = 0u; h < 3u; h++)
+            for (s = 0u; s < 3u; s++)
+                for (tempo = 60u; tempo <= 120u; tempo += 60u) {
+                    gap = rest_gap(mod, 0, tempo, 0u, 2u, silences[s], hits[h]);
+                    snprintf(what, sizeof what, "%s, %u BPM, a hit at frame %d after %u calls of silence: it rested, and the rest and the hit after it are within 2 of the twin (%d)",
+                             names[set], tempo, hits[h], silences[s], gap);
+                    check(what, gap >= 0 && gap <= 2);
+                    worst = gap > worst ? gap : worst;
+                }
+        never = rest_gap(mod, 0, 120u, 0u, 0u, 600u, 37);
+        snprintf(what, sizeof what, "%s: no hit since kick_rest: it rests, and its first hit is within 2 of the twin (%d)", names[set], never);
+        check(what, never >= 0 && never <= 2);
+        moved = rest_gap(mod, top, 120u, 0u, 2u, 853u, 37);
+        snprintf(what, sizeof what, "%s: every MOD LEVEL up to its top while it rests: the rest and the hit after it within 2 (%d)", names[set], moved);
+        check(what, moved >= 0 && moved <= 2);
+        slower = rest_gap(mod, 0, 120u, 10u, 2u, 853u, 37);      /* LENGTH grows past the time since the hit: the rumble's gate opens again */
+        snprintf(what, sizeof what, "%s: the tempo from 120 down to 10 BPM while it rests: the rest and the hit after it within 2 (%d)", names[set], slower);
+        check(what, slower >= 0 && slower <= 2);
+        printf("rest, %s: the worst gap against the twin with no rest: after a silence %d, never hit %d, MOD LEVELs up in the rest %d, tempo down in the rest %d\n",
+               names[set], worst, never, moved, slower);
+    }
+    for (k = 0u; k < KICK_PARTS; k++) mod[k] = 64 * 256;
+    gap = rest_gap(mod, 0, 120u, 0u, 2u, 300u, 37);
+    check("a silence shorter than its tail and KICK_QUIET_FRAMES (1.7 s): it does not rest", gap == -1);
+}
+
 static void mod_percent(void)
 {
     check("kick_mod_percent(0) is 0", kick_mod_percent(0u) == 0u);
@@ -426,6 +499,7 @@ int main(void)
     glide();
     delay_follows_tempo();
     mod_percent();
+    rest();
     printf("kick_test: %s\n", failed ? "FAIL" : "ok");
     return failed;
 }

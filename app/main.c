@@ -109,6 +109,7 @@ static volatile drone_controls_t drone_controls;        /* the main loop writes,
 static volatile uint32_t render_ticks_peak;             /* the longest render since the main loop took it */
 static volatile uint32_t voices_sounding;               /* the voices that ran in the last render */
 static volatile uint32_t voices_resting;                /* a bit for each voice on that rested in it: muted, and no link hears it */
+static volatile uint32_t kick_resting;                  /* the kick rested in it: muted, or silent (drone_kick_run) */
 static int audio_start_error;                           /* not 0: the audio did not start (FM1_AUDIO_ERR_*) */
 extern void isr_alnk0(void);
 
@@ -125,6 +126,7 @@ void fm1_alnk0_irq(void)
         fm1_audio_ack_half();
         voices_sounding = drone_voices_sounding(&drone_engine);
         voices_resting = drone_voices_resting(&drone_engine, &controls_now);
+        kick_resting = (uint32_t)drone_kick_resting(&drone_engine);
         took = fm1_ticks() - started;           /* with the key scan's interrupts in it: the time really gone */
         if (took > render_ticks_peak)
             render_ticks_peak = took;
@@ -1140,6 +1142,8 @@ static void serial_command(char c, uint32_t flash_id)
             serial_hex(style_now(&play_voice[v]), 1);
             serial_text(voices_resting >> v & 1u ? " rested" : "");
         }
+        serial_text(mixer_muted >> MIXER_KICK & 1u ? " kick=muted" : " kick=heard");
+        serial_text(kick_resting ? " rested" : "");
         serial_text("  (u: update mode, r: restart)\r\n");
         break;
     }

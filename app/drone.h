@@ -682,6 +682,8 @@ typedef struct {                        /* the kick (drone_kick_run): what it ke
     uint16_t point, left;               /* the point frames go into now (DRONE_KICK_POINTS: the picture is done), and its frames left */
     uint8_t hits_seen;                  /* the controls' count of the hits by hand, at the last call */
     uint8_t moving;                     /* it has run since drone_init: its values glide from where they are */
+    uint8_t resting;                    /* 0: it runs; 1: silent, at rest; 2: muted, at rest: its channel starts from rest when it is heard again */
+    uint32_t quiet;                     /* the frames its engine has given 0 in a row, up to KICK_QUIET_FRAMES */
     drone_kick_view_t view;
 } drone_kick_t;
 
@@ -1826,6 +1828,8 @@ static void drone_init(drone_t *d)
     d->kick.point = DRONE_KICK_POINTS;          /* no hit yet: the picture is done, and flat */
     d->kick.left = DRONE_KICK_EVERY;
     d->kick.moving = 0;
+    d->kick.resting = 0;
+    d->kick.quiet = KICK_QUIET_FRAMES;          /* no hit since kick_rest: nothing in it can sound */
     d->kick.view.wanted = 0;
 }
 
@@ -2782,10 +2786,9 @@ static uint32_t drone_fade_step(uint32_t fade)
  * fader's place with `level_log`), at the side its pan says (-64 .. 64), and into the delay and the reverb by its two sends, from
  * before the level or after it (`post`; all in 1/256 of a step); `muted`, the three fade to nothing by `fade_step` a frame (drone_fade_step),
  * and back. From rest (`from_rest`) there is nothing to fade or glide: the mute and the values are as they are set */
-static void drone_out(drone_t *d, drone_out_t *o, const int32_t *sample, int32_t level_q8, int level_log, int32_t send_q8, int32_t send_reverb_q8,
-                      int32_t pan, int muted, int post, uint32_t fade_step, int from_rest, uint32_t frames)
+static void drone_out_glides(drone_out_t *o, int32_t level_q8, int level_log, int32_t send_q8, int32_t send_reverb_q8, int32_t pan, int muted,
+                             int from_rest, uint32_t frames)
 {
-    uint32_t i;
     pan = drone_limited(pan, 64);
     if (from_rest)
         o->heard_q16 = muted ? 0 : DRONE_LEVEL_TOP;
@@ -2795,6 +2798,12 @@ static void drone_out(drone_t *d, drone_out_t *o, const int32_t *sample, int32_t
     /* in the centre both sides have all of it; to one side, the other side goes down to nothing */
     drone_glide_to(&o->left, pan <= 0 ? 32768 : (64 - pan) * 512, frames, from_rest);
     drone_glide_to(&o->right, pan >= 0 ? 32768 : (64 + pan) * 512, frames, from_rest);
+}
+static void drone_out(drone_t *d, drone_out_t *o, const int32_t *sample, int32_t level_q8, int level_log, int32_t send_q8, int32_t send_reverb_q8,
+                      int32_t pan, int muted, int post, uint32_t fade_step, int from_rest, uint32_t frames)
+{
+    uint32_t i;
+    drone_out_glides(o, level_q8, level_log, send_q8, send_reverb_q8, pan, muted, from_rest, frames);
     for (i = 0; i < frames; i++) {
         int32_t heard, sent, unmuted;
         if (muted)
@@ -2809,6 +2818,22 @@ static void drone_out(drone_t *d, drone_out_t *o, const int32_t *sample, int32_t
         d->send[i] += (sent * DRONE_GLIDE(o->send)) >> 15;
         d->send_reverb[i] += (sent * DRONE_GLIDE(o->send_reverb)) >> 15;
     }
+}
+/* drone_out of a call of silence: it adds nothing to the mix or the sends, but its glides and its mute's fade move as frame by frame */
+static void drone_out_silent(drone_out_t *o, int32_t level_q8, int level_log, int32_t send_q8, int32_t send_reverb_q8, int32_t pan, int muted,
+                             uint32_t fade_step, int from_rest, uint32_t frames)
+{
+    uint32_t move = fade_step * frames;         /* 10249915 * 256 at most: under 2^32 */
+    drone_out_glides(o, level_q8, level_log, send_q8, send_reverb_q8, pan, muted, from_rest, frames);
+    o->level.now += o->level.step * (int32_t)frames;
+    o->send.now += o->send.step * (int32_t)frames;
+    o->send_reverb.now += o->send_reverb.step * (int32_t)frames;
+    o->left.now += o->left.step * (int32_t)frames;
+    o->right.now += o->right.step * (int32_t)frames;
+    if (muted)
+        o->heard_q16 = o->heard_q16 > move ? o->heard_q16 - move : 0;
+    else
+        o->heard_q16 = DRONE_LEVEL_TOP - o->heard_q16 > move ? o->heard_q16 + move : DRONE_LEVEL_TOP;
 }
 /* the end of every voice: `wave` through the fade, as an on and off at the FADE's rate (in place: `wave` is the voice's after it), then drone_out
  * by its level, sends, pan and mute. The wave's filters have bent it already: here it is only cut off at a full
@@ -2870,6 +2895,18 @@ static void drone_kick_filter(drone_dj_t *f, const uint16_t *dj_cut, const uint8
         drone_dj_on(f, place);
     }
 }
+/* drone_kick_filter of a silence with its states at 0: they stay at 0, and only the cuts' places move, as frame by frame */
+static void drone_kick_filter_silent(drone_dj_t *f, const uint16_t *dj_cut, const uint8_t *dj_res, uint32_t frames)
+{
+    int32_t now[2], k[2][2], place[2];
+    uint32_t at;
+    if (!drone_dj_start(f, dj_cut, dj_res, now, k))
+        return;
+    for (at = 0; at < frames; at += DRONE_BAND_PIECE) {
+        drone_dj_step(f, now, place);
+        drone_dj_on(f, place);
+    }
+}
 /* DRIVE (0 .. 127 in 1/256 of a step): 0 leaves the sound as it is. Up from there, the sound times a gain of 1 to 16 (24 dB, the same dB a
  * step) into the engine's soft bound (drone_soft: flat at a full sample), mixed with the sound as it was by DRIVE's part, so a small DRIVE is a
  * little of it. The bent sound is made as loud as a half sample comes out of it (16384 / drone_soft(16384 * gain)): a kick hit near a full sample
@@ -2923,7 +2960,10 @@ static void drone_kick_ask(drone_kick_view_t *view)     /* the main loop asks fo
 }
 /* the kick for a call: a hit by hand (a new count) at the first frame, or by the TRIG LFO (`bank_was`: the bank's outputs at the call before);
  * its engine with its four MOD LEVELs, its filter and DRIVE, a full sample at most, then drone_out by its channel: its own mute's fade is a voice's
- * at the start (it has no FADE). `d->source_wave` holds the kick's sound after the call: the voices are done with it */
+ * at the start (it has no FADE). `d->source_wave` holds the kick's sound after the call: the voices are done with it.
+ * It rests, and costs little (kick_idle, the filter's and the channel's glides), when nothing needs it: muted, once its mute's fade is at 0 (a
+ * muted kick from rest starts there); its hits are then dropped, not kept for later, and do not draw. Or silent: no hit in the call, no voice
+ * left, and its engine at 0 for KICK_QUIET_FRAMES; a hit wakes it at its frame, within 2 of the same hit with no rest (kick_hush) */
 static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t tempo, const int32_t *bank_was, const int32_t *bank_now, uint32_t frames)
 {
     drone_kick_t *k = &d->kick;
@@ -2931,7 +2971,8 @@ static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t 
     uint8_t knob[DRONE_DJ_NKNOB];
     uint16_t dj_cut[DRONE_DJ_CUTS];
     uint8_t dj_res[DRONE_DJ_CUTS];
-    uint32_t i;
+    uint32_t i, silent = 1, fade_step = drone_fade_step(drone_param_spec[DRONE_FADE].start);
+    int muted = c->muted && (!k->moving || !k->out.heard_q16), from_rest = !k->moving || k->resting == 2;
     if (!k->moving)                             /* the count the controls start with is no hit */
         k->hits_seen = c->hits;
     if (c->hits != k->hits_seen)                /* by hand: at once. One hit a call: an LFO's in the same call is left out */
@@ -2940,19 +2981,55 @@ static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t 
         hit_at = drone_kick_trig_at(bank_was[c->trig - 1u], bank_now[c->trig - 1u], frames);
     k->hits_seen = c->hits;
     drone_kick_values(c, bank_now, value_q8);
-    kick_render(&k->kick, value_q8, tempo, hit_at, wave, frames);
     knob[DRONE_DJ_KNOB_FILTER] = (uint8_t)drone_bank_whole(value_q8[DRONE_KICK_FILTER]);
     knob[DRONE_DJ_KNOB_LOW_RES] = (uint8_t)drone_bank_whole(value_q8[DRONE_KICK_LPQ]);
     knob[DRONE_DJ_KNOB_HIGH_RES] = (uint8_t)drone_bank_whole(value_q8[DRONE_KICK_HPQ]);
     drone_dj_of_knobs(knob, dj_cut, dj_res);
+    if (muted || (hit_at == KICK_NO_HIT && k->quiet >= KICK_QUIET_FRAMES && !kick_playing(&k->kick))) {    /* muted: its hit is dropped */
+        if (k->resting != (muted ? 2u : 1u)) {  /* what still holds sound goes to 0: the engine's, the filter's; muted, all of it */
+            kick_hush(&k->kick, (uint32_t)muted);
+            for (i = 0; i < 4u; i++)
+                k->filter.state[0][0][i] = k->filter.state[0][1][i] = 0;
+            k->quiet = KICK_QUIET_FRAMES;
+        }
+        k->resting = muted ? 2u : 1u;
+        kick_idle(&k->kick, value_q8, tempo, wave, frames);     /* the rumble goes on: its gate can open on its tail */
+    } else {
+        k->resting = 0;
+        kick_render(&k->kick, value_q8, tempo, hit_at, wave, frames);
+    }
+    for (i = 0; i < frames; i++) {
+        if (muted)                              /* a muted kick at rest is heard by nothing */
+            wave[i] = 0;
+        silent &= !wave[i];
+        k->quiet = wave[i] ? 0 : k->quiet < KICK_QUIET_FRAMES ? k->quiet + 1u : KICK_QUIET_FRAMES;
+    }
+    if (k->resting && silent) {
+        drone_kick_filter_silent(&k->filter, dj_cut, dj_res, frames);
+        if (muted)
+            drone_kick_picture(k, wave, KICK_NO_HIT, 0);        /* it gives the picture when asked, and draws nothing */
+        else {
+            drone_kick_picture(k, wave, KICK_NO_HIT, k->point < DRONE_KICK_POINTS ? frames : 0);
+            drone_out_silent(&k->out, (c->level & 127) * 256, 1, (c->send & 127) * 256, (c->send_reverb & 127) * 256, c->pan, c->muted,
+                             fade_step, from_rest, frames);
+        }
+        k->moving = 1;
+        return;
+    }
     drone_kick_filter(&k->filter, dj_cut, dj_res, wave, frames);
     drone_kick_drive(value_q8[DRONE_KICK_DRIVE], wave, frames);
     for (i = 0; i < frames; i++)
         wave[i] = drone_limited(wave[i], 32767);
     drone_kick_picture(k, wave, hit_at, frames);
     drone_out(d, &k->out, wave, (c->level & 127) * 256, 1, (c->send & 127) * 256, (c->send_reverb & 127) * 256, c->pan, c->muted, c->post,
-              drone_fade_step(drone_param_spec[DRONE_FADE].start), !k->moving, frames);
+              fade_step, from_rest, frames);
     k->moving = 1;
+}
+
+/* the kick rested in the last render: muted, or silent (drone_kick_run) */
+static int drone_kick_resting(const drone_t *d)
+{
+    return d->kick.resting != 0;
 }
 
 static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, uint32_t frames)
