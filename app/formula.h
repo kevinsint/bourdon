@@ -87,7 +87,7 @@ static void formula_render(formula_t *voice, uint32_t clock_step, const uint8_t 
 {
     uint32_t (*const at)(uint32_t, uint32_t, uint32_t) = formula_functions[formula_zone(value[FORMULA_WHICH])];
     const uint32_t a = formula_zone(value[FORMULA_A]), b = formula_zone(value[FORMULA_B]), count = formula_loops[formula_zone(value[FORMULA_LOOP])];
-    uint32_t down, gap, quot, rem, err = 0u, sum, n;
+    uint32_t down, gap, quot, rem, err = 0u, sum, n, held;
     if (voice->fresh) {
         voice->step = clock_step;
         voice->fresh = 0u;
@@ -97,6 +97,7 @@ static void formula_render(formula_t *voice, uint32_t clock_step, const uint8_t 
     quot = gap / frames;
     rem = gap - quot * frames;
     if (count != 0u && voice->t >= count) voice->t = 0u;        /* LOOP made shorter than t */
+    held = at(voice->t, a, b);          /* a new FORMULA, A or B is heard at once; then the formula only where t steps: it holds between */
     for (n = 0u; n < frames; n++) {
         int32_t x, mean;
         voice->step = down ? voice->step - quot : voice->step + quot;
@@ -109,10 +110,11 @@ static void formula_render(formula_t *voice, uint32_t clock_step, const uint8_t 
         if (sum < voice->acc) {         /* the accumulator wrapped: t takes one step */
             voice->t++;
             if (count != 0u && voice->t >= count) voice->t = 0u;
+            held = at(voice->t, a, b);
         }
         voice->acc = sum;
-        voice->last = at(voice->t, a, b);      /* the sample holds between steps; a new FORMULA, A or B is heard at once */
-        x = ((int32_t)voice->last - 128) * FORMULA_SCALE;
+        voice->last = held;             /* the sample holds between steps */
+        x = ((int32_t)held - 128) * FORMULA_SCALE;
         mean = voice->dcq >> FORMULA_DC_SHIFT;
         voice->dcq += x - mean;
         x -= mean;

@@ -214,7 +214,10 @@ static void metal_rest(metal_t *voice)
     voice->fresh = 1u;
 }
 
-/* `frames` samples (at most 256) of the voice into out. step: FREQ's phase step (2^32 a cycle), the lowest mode. Over the
+#define METAL_MOST_FRAMES 256u
+static int32_t metal_low2[METAL_MOST_FRAMES];      /* a call's low2, frame by frame (metal_render): the voices take turns, so one is enough */
+
+/* `frames` samples (at most METAL_MOST_FRAMES) of the voice into out. step: FREQ's phase step (2^32 a cycle), the lowest mode. Over the
  * call each mode's e glides to the one of the new step and SHAPE; RING, DUST and HIT take their new values at the call's
  * start, as the page's block(n) */
 static void metal_render(metal_t *voice, uint32_t step, const uint8_t *value, int32_t *out, uint32_t frames)
@@ -257,8 +260,8 @@ static void metal_render(metal_t *voice, uint32_t step, const uint8_t *value, in
     make_up = make_up > 33554432u ? 33554432u : make_up;
     grain_wide = metal_wide((uint32_t)(metal_wide(metal_dust_scale[dust], metal_ring_scale[ring]) >> 7), (uint32_t)make_up) >> 16;      /* the first part is under 2^27 */
     grain = grain_wide > METAL_GRAIN_MAX - 1u ? METAL_GRAIN_MAX - 1u : (uint32_t)grain_wide;
-    for (n = 0u; n < frames; n++) {
-        int32_t amp = 0, acc = 0;
+    for (n = 0u; n < frames; n++) {      /* the dust through the two low-passes first: every mode takes low2, frame by frame */
+        int32_t amp = 0;
         voice->seed = voice->seed * 1664525u + 1013904223u;
         if (voice->seed < threshold) {
             int32_t strength;
@@ -268,18 +271,31 @@ static void metal_render(metal_t *voice, uint32_t step, const uint8_t *value, in
         }
         voice->low1 += metal_lowpass(amp - voice->low1, alpha);
         voice->low2 += metal_lowpass(voice->low1 - voice->low2, alpha);
-        for (k = 0u; k < count; k++) {
-            int32_t e = voice->turn[k] += change[k], hi = e >> 11, lo = e & 2047, xi, yi;
-            xi = voice->x[k] - metal_qm(voice->y[k], hi, lo);
-            if ((n & mask[k]) == 0u) xi -= metal_qm(xi, decay[k] >> 11, decay[k] & 2047);
-            yi = voice->y[k] + metal_qm(xi, hi, lo) + voice->low2;
-            voice->x[k] = xi > METAL_STATE_MAX ? METAL_STATE_MAX : xi < -METAL_STATE_MAX ? -METAL_STATE_MAX : xi;
-            voice->y[k] = yi > METAL_STATE_MAX ? METAL_STATE_MAX : yi < -METAL_STATE_MAX ? -METAL_STATE_MAX : yi;
-            acc += xi >> 4;      /* eight of under 2^26 */
-        }
-        out[n] = metal_soft(acc >> 6);
+        metal_low2[n] = voice->low2;
+        out[n] = 0;
     }
-    for (k = 0u; k < count; k++) voice->turn[k] = turn_to[k];
+    /* then one mode at a time over the call, its states in registers: a mode takes nothing from another, and the sum of the modes is the
+     * same in any order (xi is under 2^30, so each xi >> 4 is under 2^26 and the eight together under 2^29) */
+    for (k = 0u; k < count; k++) {
+        int32_t x = voice->x[k], y = voice->y[k], e = voice->turn[k], fall_hi = decay[k] >> 11, fall_lo = decay[k] & 2047;
+        for (n = 0u; n < frames; n++) {
+            int32_t hi, lo, xi, yi;
+            e += change[k];
+            hi = e >> 11;
+            lo = e & 2047;
+            xi = x - metal_qm(y, hi, lo);
+            if ((n & mask[k]) == 0u) xi -= metal_qm(xi, fall_hi, fall_lo);
+            yi = y + metal_qm(xi, hi, lo) + metal_low2[n];
+            x = xi > METAL_STATE_MAX ? METAL_STATE_MAX : xi < -METAL_STATE_MAX ? -METAL_STATE_MAX : xi;
+            y = yi > METAL_STATE_MAX ? METAL_STATE_MAX : yi < -METAL_STATE_MAX ? -METAL_STATE_MAX : yi;
+            out[n] += xi >> 4;
+        }
+        voice->x[k] = x;
+        voice->y[k] = y;
+        voice->turn[k] = turn_to[k];
+    }
+    for (n = 0u; n < frames; n++)
+        out[n] = metal_soft(out[n] >> 6);
 }
 
 /* what the screen shows for a knob's value, as the page's metalShown: SHAPE in percent from the string (0) to the bell
