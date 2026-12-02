@@ -3618,6 +3618,97 @@ int main(int argc, char **argv)
         check("the LFO key held: shown again, nothing is drawn", draws == 0 && as_if_drawn_again(&k));
     }
 
+    {   /* ---- the preview: SELECT turned with the LFO key held, the chosen LFO's wave in small on the top line for a second, still ---- */
+        static const uint8_t page_of[4] = { PANEL_PLAY, PANEL_KICK, PANEL_BANK, PANEL_SEL };
+        static uint16_t top_was[22][240];
+        uint32_t n, p;
+        for (n = 0; n < 4u; n++) {
+            view_model_t pre = bank_model();
+            int on_voice = page_of[n] == PANEL_PLAY || page_of[n] == PANEL_KICK, x = on_voice ? 136 : 192, w = 232 - x;
+            pre.page = page_of[n];
+            pre.selected = page_of[n] == PANEL_KICK ? PANEL_KICK_OP : 0;
+            pre.lfo_held = 1;
+            pre.bank_lfo = pre.bank_source = 11;        /* the widest top line: LFO 12 > LFO 12 */
+            for (p = 0; p < DRONE_BANK_NPARAM; p++)
+                pre.bank_knob[p] = pre.bank_source_knob[p] = drone_bank_spec[p].start;
+            pre.bank_knob[DRONE_BANK_SHAPE] = DRONE_BANK_SINE;
+            pre.bank_source_knob[DRONE_BANK_SHAPE] = DRONE_BANK_SINE;
+            view_reset();
+            view_show(&pre);
+            check("the LFO key held, SELECT not turned: no wave on the top line", pixels_of(VIEW_TURQUOISE, x, 0, w, 22) == 0);
+            memcpy(top_was, screen, sizeof top_was);
+            pre.lfo_preview = 1;
+            watch();
+            view_show(&pre);
+            check("SELECT turned: the wave in turquoise at the top line's right, in every column, up and down from its middle; only the top line is drawn again",
+                  first_column_of(VIEW_TURQUOISE, x, 4, w, 18) == x && last_column_of(VIEW_TURQUOISE, x, 4, w, 18) == 231
+                  && pixels_of(VIEW_TURQUOISE, x, 4, w, 4) > 3 && pixels_of(VIEW_TURQUOISE, x, 18, w, 4) > 3 && pixels_of(VIEW_TURQUOISE, x, 0, w, 4) == 0
+                  && pixels_of(VIEW_TURQUOISE, x - 8, 4, 8, 18) == 0 && pixels_of(VIEW_LILAC, x, 4, w, 18) == 0 && bottom_drawn <= 22 && as_if_drawn_again(&pre));
+            save(directory, on_voice ? page_of[n] == PANEL_PLAY ? "11_play_preview" : "9m_kick_preview" : page_of[n] == PANEL_BANK ? "10_bank_preview" : "9k_sel_preview");
+            watch();
+            pre.bank_out[11] = 20000;
+            pre.bank_phase += 0x30000000u;
+            pre.bank_step++;
+            pre.bank_value[DRONE_BANK_LEVEL] = 20;      /* a cable moves it */
+            pre.bank_value[DRONE_BANK_WIDTH] = 90;
+            view_show(&pre);
+            check("the LFO goes on, and a cable moves its values: the preview does not move", draws == 0 || top_drawn >= 22);
+            {
+                static uint16_t sine[18][240];
+                memcpy(sine, &screen[4], sizeof sine);
+                pre.bank_knob[DRONE_BANK_SHAPE] = pre.bank_source_knob[DRONE_BANK_SHAPE] = DRONE_BANK_GATE;
+                pre.bank_lfo = pre.bank_source = 10;
+                view_show(&pre);
+                check("another LFO, a GATE: its own wave", memcmp(sine, &screen[4], sizeof sine) != 0 && pixels_of(VIEW_TURQUOISE, x, 4, w, 18) > w && as_if_drawn_again(&pre));
+            }
+            pre.bank_lfo = pre.bank_source = 11;
+            pre.bank_knob[DRONE_BANK_SHAPE] = pre.bank_source_knob[DRONE_BANK_SHAPE] = DRONE_BANK_SINE;
+            pre.lfo_preview = 0;
+            view_show(&pre);
+            check("the second is over: the top line as it was", memcmp(top_was, screen, sizeof top_was) == 0 && as_if_drawn_again(&pre));
+            pre.lfo_preview = 1;
+            pre.lfo_held = 0;
+            view_show(&pre);
+            check("the LFO key let go: no preview", pixels_of(VIEW_TURQUOISE, 0, 0, 240, 22) == 0 && as_if_drawn_again(&pre));
+        }
+        {   /* the wave's name in the place of the preview: each name with each LFO's number, on the play page and the kick's */
+            view_model_t named = bank_model();
+            uint32_t shape, l, clear = 1, sized = 1;
+            named.lfo_held = 1;
+            for (n = 0; n < 2u; n++)
+                for (shape = 0; shape < DRONE_BANK_NSHAPE; shape++)
+                    for (l = 0; l < DRONE_BANK_LFOS; l++) {
+                        char number[8];
+                        const char *name = view_bank_shape_name[shape];
+                        uint32_t room, scale;
+                        named.page = page_of[n];
+                        named.selected = page_of[n] == PANEL_KICK ? PANEL_KICK_OP : 0;
+                        named.bank_lfo = (uint8_t)l;
+                        named.bank_knob[DRONE_BANK_SHAPE] = (uint8_t)shape;
+                        view_show(&named);
+                        view_put_number(view_put(number, "LFO "), l + 1u);
+                        room = 232u - 56u - font_text_width(number, 2);
+                        scale = font_text_width(name, 2) + 12u <= room ? 2u : 1u;
+                        clear &= pixels_of(VIEW_TURQUOISE, 56, 4, 176, 18) == (int)(4u * glyph_pixels(number))
+                              && first_column_of(VIEW_LILAC, 56, 4, 176, 18) - last_column_of(VIEW_TURQUOISE, 56, 4, 176, 18) >= 12;
+                        sized &= pixels_of(VIEW_LILAC, 56, 4, 176, 18) == (int)(scale * scale * glyph_pixels(name));
+                    }
+            check("the LFO key held: no wave's name covers or touches the LFO's number", clear);
+            check("a name with room is in the large size, one without (SOFT RANDOM; TRAPEZOID with LFO 12) in half of it", sized);
+            check("and the last one drawn is as if drawn again", as_if_drawn_again(&named));
+        }
+        {   /* the values of the LFO that SELECT chooses: the source's on the bank's page, whatever the shown one's are */
+            view_model_t pre = bank_model();
+            static drone_controls_t given;
+            static drone_bank_view_t engine;
+            given.tempo = 120;
+            for (p = 0; p < DRONE_BANK_NPARAM; p++)
+                given.bank[4][p] = (uint8_t)(p + 1u);
+            view_bank_take(&pre, &given, &engine, 2, 4, PANEL_BANK_WAVE);
+            check("view_bank_take gives the source's own values", memcmp(pre.bank_source_knob, (const void *)given.bank[4], DRONE_BANK_NPARAM) == 0);
+        }
+    }
+
     outside = 0;
     r = 23;
     for (i = 0; i < 4000; i++) {                /* any values on the bank's page and the play page: nothing outside the screen */
@@ -3627,6 +3718,7 @@ int main(int argc, char **argv)
         m.layer = (uint8_t)(r >> 4 & 1u);
         m.bank_set = (uint8_t)(r >> 9 & 3u);
         m.lfo_held = (uint8_t)(r >> 5 & 1u);
+        m.lfo_preview = (uint8_t)(r >> 6 & 1u);
         m.touched = (uint8_t)(r >> 10 & 31u);
         m.amount_touched = (uint8_t)(r >> 14 & 7u);
         m.bank_lfo = (uint8_t)(r >> 17 & 15u);
@@ -3654,6 +3746,7 @@ int main(int argc, char **argv)
         for (p = 0; p < DRONE_BANK_NPARAM; p++) {     /* any values, also out of their ranges: the screen keeps them in */
             m.bank_knob[p] = (uint8_t)(r >> (p % 24u));
             m.bank_value[p] = (uint8_t)(r >> ((p + 5u) % 24u) ^ r >> 20);
+            m.bank_source_knob[p] = (uint8_t)(r >> ((p + 9u) % 24u) ^ r >> 18);
         }
         for (p = 0; p < 4u * DRONE_BANK_LFOS; p++)
             m.bank_cabled[p / DRONE_BANK_LFOS][p % DRONE_BANK_LFOS] = (int8_t)(r >> (p % 23u));

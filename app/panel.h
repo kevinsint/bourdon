@@ -605,6 +605,12 @@ static int panel_band_graph(uint32_t turned_at, uint32_t now_ms)
 {
     return turned_at && now_ms - turned_at < PANEL_BAND_GRAPH_MS;
 }
+/* the LFO key held or latched: the chosen LFO's wave on the top line, from SELECT's click (at `chosen_at`; 0: none) to a second after the last one */
+#define PANEL_LFO_PREVIEW_MS 1000u
+static int panel_lfo_preview(uint32_t chosen_at, uint32_t now_ms)
+{
+    return chosen_at && now_ms - chosen_at < PANEL_LFO_PREVIEW_MS;
+}
 
 /* the band is open: no low cut (LOW 0) and no high cut (HIGH 127). POSITION moves both cuts, so it does nothing to a band that is open: left away from its
  * start, it would still sound as if it did something when the band is closed again. A turn of LOW or HIGH that takes the band from closed to open

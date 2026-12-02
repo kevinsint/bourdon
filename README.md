@@ -181,6 +181,9 @@ real range: an LFO that goes up only moves the value to one side of the line, an
 While you hold the key, the arc is turquoise and shows the range of the chosen LFO alone. Under each dial, small marks show
 the LFOs that move that knob.
 
+Each time you choose an LFO with `SELECT` while `LFO` is held (or in assign mode), the top line shows its wave, small and
+still, for a second: on the play page, the kick's page, the LFO page and the `SEL` page.
+
 **The end of the chain (EOC).** Its modules are in a row: the mixer (MIX), the duck, the delay, the reverb, the DJ filter, the compressor.
 `SELECT` moves along twelve stops: MIX, MIX OP1 to MIX OP5, MIX OP6 (the kick), DUCK, DLY, REV, FILT, COMP. Two lights are in the row:
 under MIX, a yellow SAT while the voices together are so loud that their sum saturates; under OUT, a pink CLIP while

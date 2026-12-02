@@ -227,6 +227,7 @@ static uint32_t scope_asked_at;                 /* ms */
 static uint32_t bank_lfo;                       /* the bank's LFO on its page, and the one the LFO key's amounts are of on the play page */
 static uint32_t bank_source;                    /* the LFO key held on the bank's page: the LFO whose amounts the knobs are */
 static uint8_t amount_touched = PANEL_ENC_VALUES;       /* the encoder turned last for an amount, with the LFO key held */
+static uint32_t lfo_chosen_at;                  /* ms: SELECT's last click with the LFO key held (panel_lfo_preview); 0: none since the key went down */
 static drone_bank_view_t bank_now, bank_shown;  /* the bank as the engine gave it last: the key lights follow it, the screen
                                                  * takes it ten times a second */
 static uint32_t bank_shown_at;                  /* ms */
@@ -454,6 +455,15 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
         play_apply(v);
 }
 
+/* SELECT's clicks with the LFO key held: they choose an LFO, and the top line shows its wave for a second */
+static int32_t lfo_select_take(void)
+{
+    int32_t clicks = fm1_enc_take(ENC_SELECT);
+    if (clicks)
+        lfo_chosen_at = loop_ms ? loop_ms : 1u;
+    return clicks;
+}
+
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; in the second layer the FREQ, the
  * GAIN and a THROUGH voice's OWN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
@@ -464,7 +474,7 @@ static void amount_controls(uint32_t v, int layer, int snap)
     play_voice_t *play = &play_voice[v];
     uint32_t i;
     int changed = 0;
-    bank_lfo = panel_bank_select(bank_lfo, fm1_enc_take(ENC_SELECT));
+    bank_lfo = panel_bank_select(bank_lfo, lfo_select_take());
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
         int32_t clicks = fm1_enc_take(i), banked = panel_banked(i, layer, panel_play_kind(play->link_kind, style_now(play)));
         int8_t *amount;
@@ -491,7 +501,7 @@ static void bank_controls(int snap, int held, int key_held, int oct_up_pressed, 
 {
     volatile uint8_t *knob;
     uint32_t i;
-    panel_bank_choose(&bank_lfo, &bank_source, held, fm1_enc_take(ENC_SELECT));
+    panel_bank_choose(&bank_lfo, &bank_source, held, held ? lfo_select_take() : fm1_enc_take(ENC_SELECT));
     knob = drone_controls.bank[bank_lfo];
     if (!key_held && key_set >= 0) {            /* a new set: its first value is the one on the value line; the physical key held keeps them off, assign mode does not */
         panel.bank_set = (uint8_t)key_set;
@@ -524,7 +534,7 @@ static void bank_controls(int snap, int held, int key_held, int oct_up_pressed, 
 static void sel_controls(int snap, int held)
 {
     uint32_t i;
-    int32_t select = fm1_enc_take(ENC_SELECT);
+    int32_t select = held ? lfo_select_take() : fm1_enc_take(ENC_SELECT);
     if (held)
         bank_source = panel_bank_select(bank_source, select);
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
@@ -603,7 +613,7 @@ static void kick_controls(int snap, int held, uint32_t now_ms)
     volatile drone_kick_controls_t *kick = &drone_controls.kick;
     uint32_t i;
     if (held)
-        bank_lfo = panel_bank_select(bank_lfo, fm1_enc_take(ENC_SELECT));
+        bank_lfo = panel_bank_select(bank_lfo, lfo_select_take());
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
         int32_t clicks = fm1_enc_take(i), knob = held ? panel_kick_banked(i, panel.kick_layer) : panel_kick_knob(i, panel.kick_layer);
         if (!clicks || knob < 0)
@@ -1032,6 +1042,9 @@ static void controls_show(uint32_t now_ms)
     bank_take(now_ms);                          /* the bank: the shown LFO as the engine gave it, its cables, the selected voice's amounts */
     view_bank_take(&model, &drone_controls, &bank_shown, bank_lfo, bank_source, panel.bank_set);
     model.amount_touched = amount_touched;
+    if (!lfo_down)                              /* the key let go: the preview is over, and the next press starts without it */
+        lfo_chosen_at = 0;
+    model.lfo_preview = (uint8_t)panel_lfo_preview(lfo_chosen_at, now_ms);
     model.bank_used = (uint16_t)panel_bank_used(play_voice);
     for (i = 0; i < DRONE_KICK_NKNOB * DRONE_BANK_LFOS; i++)     /* the kick's amounts too: an LFO that hits nothing else is in use */
         model.bank_used |= (uint16_t)((drone_controls.kick.bank_amount[i / DRONE_BANK_LFOS][i % DRONE_BANK_LFOS] != 0) << (i % DRONE_BANK_LFOS));

@@ -25,6 +25,7 @@
  * its wave as the engine plays it, those values, and below them the row of the twelve LFOs, its pattern or its loop;
  * the LFO key held, the range a source LFO moves each of them over, in turquoise. On the play page the bank adds marks
  * under the dials, and while the LFO key is held, in turquoise, the range the current LFO moves each knob over.
+ * The LFO key held, on any page that gives LFOs: SELECT turned shows the wave of the LFO it chose on the top line for a second, still.
  *
  * The SEL page has SEL in the voice's place, then the version and the processor's load. Below: the tempo and the key in large (120 BPM, G HARM MIN, MODE 3), then four dials,
  * TEMPO, ROOT, SCALE and MODE (a list's dial is its place in the list), each with its name under it; the value line is the one turned last. The LFO key held: the path from the source LFO to
@@ -98,11 +99,13 @@ typedef struct {                        /* all that the screen shows */
     uint8_t bank_source;                /* the LFO key held on the bank's page: the LFO whose amounts the knobs are */
     uint8_t bank_set;                   /* the set of values the knobs hold there: PANEL_BANK_WAVE .. */
     uint8_t amount_touched;             /* the LFO key held: the encoder turned last */
+    uint8_t lfo_preview;                /* and SELECT has just chosen the LFO: its wave on the top line (panel_lfo_preview) */
     uint16_t tempo;                     /* BPM */
     uint16_t bank_used;                 /* bit l: a voice has an amount of the bank's LFO l */
     uint16_t bank_synced;               /* bit l: the bank's LFO l is synced */
     uint8_t bank_knob[DRONE_BANK_NPARAM];       /* the shown LFO's own values, as its knobs set them */
     uint8_t bank_value[DRONE_BANK_NPARAM];      /* and as the engine takes them, with what the cables add */
+    uint8_t bank_source_knob[DRONE_BANK_NPARAM];        /* the source LFO's own values, for its preview */
     int8_t bank_cabled[4][DRONE_BANK_LFOS];     /* the amounts onto the values KNOB1 .. KNOB4 hold in the set without shift: [knob][from] */
     int8_t tempo_amount[DRONE_BANK_LFOS];       /* each LFO's amount onto the tempo, as the SEL page shows them */
     uint8_t key_root, key_scale, key_mode;      /* the global key (drone_key_t), as the SEL page shows it */
@@ -1604,6 +1607,7 @@ static void view_bank_take(view_model_t *m, const volatile drone_controls_t *c, 
     for (p = 0; p < DRONE_BANK_NPARAM; p++) {
         m->bank_knob[p] = c->bank[lfo][p];
         m->bank_value[p] = engine->value[lfo][p];
+        m->bank_source_knob[p] = c->bank[source][p];
     }
     for (n = 0; n < 4u; n++)
         for (l = 0; l < DRONE_BANK_LFOS; l++)
@@ -1805,18 +1809,21 @@ static int32_t view_bank_y(int32_t out)        /* in the canvas */
 /* how wide a step of the shown LFO's picture is: 56 pixels while a step takes half a second or more, then a half of
  * that each time the LFO is twice as fast, down to 7: the wave goes left at 112 pixels a second at most, until a step
  * is shorter than 1/8 s. A synced LFO's step from the tempo and its ratio, a free one's from its RATE */
-static int32_t view_bank_points(const view_model_t *m)
+static int32_t view_step_points(const uint8_t *value, uint32_t tempo)  /* from an LFO's values (view_bank_kept) */
 {
-    uint8_t value[DRONE_BANK_NPARAM];
-    uint32_t frames, ratio;
+    uint32_t frames, ratio = value[DRONE_BANK_RATIO] < DRONE_BANK_RATIOS ? value[DRONE_BANK_RATIO] : DRONE_BANK_RATIOS - 1u;
     int32_t points = VIEW_BANK_POINTS;
-    view_bank_values(m, value);
-    ratio = value[DRONE_BANK_RATIO] < DRONE_BANK_RATIOS ? value[DRONE_BANK_RATIO] : DRONE_BANK_RATIOS - 1u;
-    frames = value[DRONE_BANK_SYNC] ? 44118u * 60u / view_tempo(m) * drone_bank_beats[ratio] / drone_bank_times[ratio]
+    frames = value[DRONE_BANK_SYNC] ? 44118u * 60u / tempo * drone_bank_beats[ratio] / drone_bank_times[ratio]
                                     : view_bank_cycle_frames(value[DRONE_BANK_RATE]);
     for (; points > 7 && frames < 22000u; frames *= 2u)     /* half a second, less what the divisions above lose */
         points /= 2;
     return points;
+}
+static int32_t view_bank_points(const view_model_t *m)
+{
+    uint8_t value[DRONE_BANK_NPARAM];
+    view_bank_values(m, value);
+    return view_step_points(value, view_tempo(m));
 }
 /* the steps of the picture before the one the LFO is in: enough to fill it from its left edge to the yellow mark */
 static int32_t view_bank_steps_before(int32_t points)
@@ -1945,6 +1952,64 @@ static void view_bank_picture(const view_model_t *m, const view_model_t *shown, 
         view_canvas_send_part(8, VIEW_BANK_Y, VIEW_BANK_NOW - 2, 5);
     else
         view_canvas_send(8, VIEW_BANK_Y);
+}
+
+/* ---- the preview: the LFO key held and SELECT turned, the wave of the LFO it chose, at the top line's right for a second ----
+ * As its own knobs set it (no cable moves it) and from its start, as PLAY starts it: so it stands still. Its steps are as wide as the
+ * bank's picture's, in small: a fast LFO's are narrower. On the play page and the kick's it takes the place of the wave's name; the paths
+ * of the bank's page and the SEL page leave it less room */
+#define VIEW_PREVIEW_Y 4u
+#define VIEW_PREVIEW_H 18
+#define VIEW_PREVIEW_REACH 7            /* a full output, up or down from its middle */
+static int view_preview_voice(const view_model_t *m)   /* the chosen LFO is the shown one; on the two other pages it is the source */
+{
+    return m->page == PANEL_PLAY || m->page == PANEL_KICK;
+}
+static int view_preview_on(const view_model_t *m)
+{
+    return m->lfo_preview && m->lfo_held && (view_preview_voice(m) || m->page == PANEL_BANK || m->page == PANEL_SEL);
+}
+static uint32_t view_preview_lfo(const view_model_t *m)
+{
+    return view_preview_voice(m) ? view_bank_lfo(m) : view_bank_source(m);
+}
+static const uint8_t *view_preview_knob(const view_model_t *m)
+{
+    return view_preview_voice(m) ? m->bank_knob : m->bank_source_knob;
+}
+static int view_preview_new(const view_model_t *m, const view_model_t *shown)
+{
+    int on = view_preview_on(m);
+    return on != view_preview_on(shown)
+        || (on && (view_preview_lfo(m) != view_preview_lfo(shown) || view_tempo(m) != view_tempo(shown)
+                   || !view_same(view_preview_knob(m), view_preview_knob(shown), DRONE_BANK_NPARAM)));
+}
+static void view_preview(const view_model_t *m)
+{
+    uint32_t lfo = view_preview_lfo(m), p;
+    int32_t w = view_preview_voice(m) ? 96 : 40, points, on, i, height, most, before = 0;
+    uint8_t value[DRONE_BANK_NPARAM];
+    view_bank_at_t at = { 0, 0, 0 };
+    for (p = 0; p < DRONE_BANK_NPARAM; p++)
+        value[p] = (uint8_t)view_bank_kept(p, view_preview_knob(m)[p]);
+    points = view_step_points(value, view_tempo(m)) * 5 / 7;    /* 40, 20, 10 or 5: a slow LFO's whole cycle in the least room */
+    on = (int32_t)value[DRONE_BANK_PHASE] * points / 128;
+    most = drone_bank_slew_limit(0xFFFFFFFFu / (uint32_t)points, value[DRONE_BANK_SLEW]);
+    height = drone_bank_height(lfo, value, 0, 0, 0, 0);
+    view_canvas_start(w, VIEW_PREVIEW_H, 0, VIEW_INK_NIGHT);
+    for (i = 0; i < w; i += 8)
+        view_canvas_rect(i, VIEW_PREVIEW_H / 2, 4, 1, VIEW_INK_DIM);
+    for (i = -points; i < on + w; i++) {        /* from a step before its first, not drawn: the slew comes from there */
+        int32_t y;
+        if (i > 0 && i % points == 0)
+            at = view_bank_after(lfo, value, at);
+        height += drone_limited(drone_bank_height(lfo, value, at.step, at.loop, (uint32_t)((i + points) % points) * (0xFFFFFFFFu / (uint32_t)points), at.held) - height, most);
+        y = VIEW_PREVIEW_H / 2 - 1 - drone_bank_out(height, value) * VIEW_PREVIEW_REACH / 32767;
+        if (i >= on)
+            view_canvas_rect(i - on, y < before ? y : before, 1, (y < before ? before - y : y - before) + 2, VIEW_INK_TURQUOISE);
+        before = y;
+    }
+    view_canvas_send(232u - (uint32_t)w, VIEW_PREVIEW_Y);
 }
 
 static void view_bank_value_line(const view_model_t *m, const view_model_t *shown, int all)
@@ -3336,6 +3401,7 @@ static void view_show(const view_model_t *m)
                || (dis >= 0 && view_dis_on(m, (uint32_t)dis) != view_dis_on(shown, (uint32_t)dis))
                || (bank && view_bank_top_new(m, shown))
                || (kick && (m->lfo_held != shown->lfo_held || m->kick_trig != shown->kick_trig))
+               || view_preview_new(m, shown)
                || (kick && m->lfo_held && (view_bank_lfo(m) != view_bank_lfo(shown)
                                            || view_bank_own(m, DRONE_BANK_SHAPE) != view_bank_own(shown, DRONE_BANK_SHAPE)));
     uint32_t i;
@@ -3382,12 +3448,15 @@ static void view_show(const view_model_t *m)
             view_bank_path(m);
         } else if (bank) {
             view_bank_top(m);
-        } else if ((play || kick) && m->lfo_held) {     /* the LFO key held: the current LFO, and its wave */
+        } else if ((play || kick) && m->lfo_held) {     /* the LFO key held: the current LFO, and its wave's name, or just chosen the wave itself */
             char lfo[8];
             const char *wave = view_bank_shape_name[view_bank_own(m, DRONE_BANK_SHAPE)];
             view_put_number(view_put(lfo, "LFO "), view_bank_lfo(m) + 1u);
             font_draw_text(56, 6, 2, lfo, VIEW_TURQUOISE);
-            font_draw_text(232u - font_text_width(wave, 2), 6, 2, wave, VIEW_LILAC);
+            if (!view_preview_on(m)) {          /* no room for the name after the number and a space (SOFT RANDOM): at half the size, in the line's middle */
+                uint32_t scale = 56u + font_text_width(lfo, 2) + 12u + font_text_width(wave, 2) > 232u ? 1u : 2u;
+                font_draw_text(232u - font_text_width(wave, scale), scale == 1u ? 9u : 6u, scale, wave, VIEW_LILAC);
+            }
         } else if (kick) {                      /* KICK, and what hits it: the bank's LFO in white, OFF in lilac */
             char trig[8];
             view_kick_trig_text(trig, m->kick_trig);
@@ -3404,6 +3473,8 @@ static void view_show(const view_model_t *m)
             const char *page_name = m->page == PANEL_VOICE ? "PATCH" : panel_page_name[m->page < PANEL_NPAGE ? m->page : PANEL_VOICE];
             font_draw_text(232u - font_text_width(page_name, 2), 6, 2, page_name, VIEW_LILAC);
         }
+        if (view_preview_on(m))
+            view_preview(m);
     }
 
     if (bank && !m->lfo_held && (top_new || view_bank_beat_lit(m) != view_bank_beat_lit(shown)))

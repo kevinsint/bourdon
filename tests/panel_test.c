@@ -1149,6 +1149,9 @@ int main(void)
     check("the band's graph: from a band knob's turn to a second after it; never before one is turned",
           !panel_band_graph(0, 0) && !panel_band_graph(0, 500) && panel_band_graph(1, 1) && panel_band_graph(5000, 5999)
           && !panel_band_graph(5000, 6000) && panel_band_graph(0xFFFFFF00u, 100));
+    check("the LFO's preview: from SELECT's click with the LFO key held, for a second; none before the first click; the clock going round changes nothing",
+          !panel_lfo_preview(0, 0) && !panel_lfo_preview(0, 500) && panel_lfo_preview(1, 1) && panel_lfo_preview(5000, 5999)
+          && !panel_lfo_preview(5000, 6000) && panel_lfo_preview(0xFFFFFF00u, 100));
 
     /* ---- the band's reset: LOW at 0 and HIGH at 127 is a band that is open, and POSITION goes to its start then ---- */
     check("the band is open when LOW is 0 and HIGH is 127, and not otherwise", panel_band_open(0, 127) && !panel_band_open(1, 127) && !panel_band_open(0, 126));

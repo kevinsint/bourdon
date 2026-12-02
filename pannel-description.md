@@ -291,7 +291,7 @@ The SEL button (button 3), pressed, opens the page, and pressed again it goes ba
 | KNOB3 (encoder 4) | SCALE: MAJOR, HARM MIN (harmonic minor), MELO MIN (melodic minor, the way up), one a click; MAJOR at power-on. No LFO |
 | KNOB4 (encoder 5) | MODE: 1 to 7, the step of the scale that the way up from the ROOT starts at (ROOT C, MAJOR, MODE 2: C dorian); 1 at power-on. On MAJOR the screen shows its name: IONIAN, DORIAN, PHRYGIAN, LYDIAN, MIXOLYD, AEOLIAN, LOCRIAN; on the two others "MODE 3". No LFO |
 | SELECT, ALGORITHM, PRESETS | nothing (their clicks are dropped). With the LFO key held, SELECT chooses the source LFO, 1 to 12 |
-| LFO key | pressed and let go: the bank's page, and from there the LFO key goes back to the SEL page; held: the amount onto the tempo, as above. The screen's top line is then the path, "LFO 4 > TEMPO", and the row of the twelve LFOs is at the bottom with the source in the turquoise frame |
+| LFO key | pressed and let go: the bank's page, and from there the LFO key goes back to the SEL page; held: the amount onto the tempo, as above. The screen's top line is then the path, "LFO 4 > TEMPO" (after a click of SELECT the LFO's wave too: see "The preview" below), and the row of the twelve LFOs is at the bottom with the source in the turquoise frame |
 
 ROOT, SCALE and MODE are `drone_controls_t`'s `key` (`drone_key_t`): on the play page the FREQ's note name is white when the note is in this key and lilac when it is not (`view_pitch_in_key` in `app/view.h`); the engine's TUNE (`drone_tune_intervals` in `app/drone.h`) has its chords in it, but no knob holds TUNE. They are saved with SAVE (store layout 9 on). The screen draws the three lists as names where a dial would be (they are lists, as the STYLE is), each with the knob's name under it; the one turned last is white, and the value line says "ROOT G", "SCALE HARM MIN" or "MODE DORIAN". The marks under the TEMPO dial are the LFOs that have an amount on the tempo.
 
@@ -353,7 +353,7 @@ power-on; it stays between two holds). KNOB1 to KNOB4 are the source's amounts, 
 notch by notch; with OCT-: to the next of -100, -50, 0, 50, 100), on the four values of the layer in hand, for the shown
 LFO: RATE, WIDTH, LEVEL, OFFSET; PROB, STEPS, TRIGS, SHIFT; LOOP, NAP, WAKE, L SHIFT; and, from V0.37, layer 4's PHASE, SLEW, PAD, RAND (each its whole range at 100, kept in its knob's range: a PHASE that an LFO moves stops at its ends, it does not go round). PRESETS is the source's amount on the tempo (100: twice
 or half). While the key is down the knobs do not change the LFO's own values. An amount on RATE does nothing on a
-synced LFO. The top line shows the path (LFO 4 > LFO 1), each dial has in turquoise the range the source alone moves its
+synced LFO. The top line shows the path (LFO 4 > LFO 1) and, after a click of SELECT, the source's wave (see "The preview" below), each dial has in turquoise the range the source alone moves its
 value over, with the knob's line on the value, and the row of twelve has a turquoise frame on the source.
 
 **The amounts.** Hold the LFO key on the play page. SELECT chooses the LFO (the same one the bank's page shows). Then:
@@ -377,10 +377,17 @@ list's ends. A new style is a new patch (other oscillators, another filter), so 
 line shows the style the voice sounds in now, and the value line the style ALGORITHM is on, when it is turned. The main loop makes the
 change, from the bank as the engine gave it last (one render call, 5.8 ms, or a few). A
 turn while the LFO key is down: its release opens no page. The top line shows LFO and its number in turquoise in the place
-of the style, and its wave in lilac in the place of the frequency; each dial has in turquoise the range this LFO alone moves
+of the style, and its wave's name in lilac in the place of the frequency (at half the size when there is no room for it: SOFT RANDOM, and a name of 9 letters with LFO 10 to 12); each dial has in turquoise the range this LFO alone moves
 its knob over, and the dot where it has it now, with the knob's line where the knob is; its mark under each dial is
 turquoise; the value line is the knob's name and the amount (TONE +38); the row of the twelve LFOs is in the place of the
 links, with a turquoise frame on the chosen one. Let go of the key: the page is as before.
+
+**The preview.** With the LFO key held or latched, a click of SELECT shows the wave of the LFO it chose at the right of the
+top line, in turquoise, until a second after the last click (`panel_lfo_preview` in `app/panel.h`, `view_preview` in
+`app/view.h`). It does not move: it is the wave as the LFO's own knobs set it (no cable of another LFO), from its first step,
+as PLAY starts it, with its PHASE. A faster LFO has narrower steps, as in the bank's picture. On the play page and the kick's
+page it is 96 pixels wide, in the place of the wave's name; on the bank's page and the SEL page, where the chosen LFO is the
+source, it is 40 pixels wide, after the path. Let go of the key: it is gone at once.
 
 Code: `drone_bank_spec`, `drone_bank_shape`, `drone_bank_height` and `drone_bank_view_t` in `app/drone.h`; `bank_amount` in `play_voice_t`
 and `style_patch` in `app/style.h`; `panel_lfo_key`, `panel_bank_holds`, `panel_bank_turned`, `panel_bank_apply`, `panel_tempo_turned`,
