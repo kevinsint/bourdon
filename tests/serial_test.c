@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
-/* The serial port's commands: S<voice><style>, M<hex><hex>, H. A whole command comes out at its last character; a wrong
+/* The serial port's commands: S<voice><style>, M<hex><hex>, D<0-5><hex><hex>, H. A whole command comes out at its last character; a wrong
  * character cancels it and is dropped (it is never 'u' or 'r'); with no command waiting a character is plain. */
 #include <stdio.h>
 #include "serial_cmd.h"
@@ -53,6 +53,19 @@ int main(void)
           && feed("1", &a, &b) == SERIAL_WAIT && feed("M", &a, &b) == SERIAL_CANCEL && feed("H", &a, &b) == SERIAL_HIT);
     check("characters between commands are plain", feed("?", &a, &b) == SERIAL_PLAIN && feed("\r", &a, &b) == SERIAL_PLAIN && feed("s", &a, &b) == SERIAL_PLAIN
           && feed("h", &a, &b) == SERIAL_PLAIN && feed("S11", &a, &b) == SERIAL_STYLE && feed("\n", &a, &b) == SERIAL_PLAIN);
+    check("D: the depth, 7F and 00", feed("D07F", &a, &b) == SERIAL_DUCK && a == 0 && b == 0x7F && feed("D000", &a, &b) == SERIAL_DUCK && a == 0 && b == 0);
+    check("D: voices 1 to 5 with a value", feed("D11F", &a, &b) == SERIAL_DUCK && a == 1 && b == 0x1F && feed("D250", &a, &b) == SERIAL_DUCK && a == 2 && b == 0x50
+          && feed("D40c", &a, &b) == SERIAL_DUCK && a == 4 && b == 0x0C
+          && feed("D57f", &a, &b) == SERIAL_DUCK && a == 5 && b == 0x7F);
+    check("D: waiting after its letter, its target and its first digit", feed("D", &a, &b) == SERIAL_WAIT && feed("2", &a, &b) == SERIAL_WAIT
+          && feed("4", &a, &b) == SERIAL_WAIT && feed("B", &a, &b) == SERIAL_DUCK && a == 2 && b == 0x4B);
+    check("D: target 6 cancels", feed("D6", &a, &b) == SERIAL_CANCEL);
+    check("D: a value above 7F cancels at its first digit", feed("D18", &a, &b) == SERIAL_CANCEL && feed("D1F", &a, &b) == SERIAL_CANCEL);
+    check("D: a wrong character cancels, and 'u' and 'r' are dropped", feed("Dx", &a, &b) == SERIAL_CANCEL && feed("D1g", &a, &b) == SERIAL_CANCEL
+          && feed("D12z", &a, &b) == SERIAL_CANCEL && feed("D1u", &a, &b) == SERIAL_CANCEL && feed("D12r", &a, &b) == SERIAL_CANCEL
+          && feed("u", &a, &b) == SERIAL_PLAIN && feed("r", &a, &b) == SERIAL_PLAIN);
+    check("D: a fourth digit is plain, no command waits", feed("D1", &a, &b) == SERIAL_WAIT && feed("2", &a, &b) == SERIAL_WAIT
+          && feed("3", &a, &b) == SERIAL_DUCK && feed("4", &a, &b) == SERIAL_PLAIN);
     if (failed)
         return 1;
     printf("serial_test: ok\n");

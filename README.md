@@ -21,7 +21,7 @@ Version V0.40. This is early work. Until V0.33 its name was DR1.
 
 - The ten styles and the ranges of the knobs are a first estimate.
 - The processor has a limit. The thin line at the bottom of the screen is its load, red above 80 %; at 100 % the sound breaks up. Five voices
-  take about 63 %, and about 80 % with the kick hit four times a second. A METAL voice takes the most: five METAL voices reach 100 %.
+  take about 66 %, and about 85 % with the kick hit four times a second and the duck on. A METAL voice takes the most: five METAL voices go over 100 %.
   A muted voice that no link hears, a silent kick, and a delay and a reverb with nothing in them take almost nothing.
 - The firmware saves the values only when you press `SAVE`. At power-on it starts with the values saved last, and
   the same voices muted (one voice is always heard at a start: if all five were muted, `OP1` is not). The DJ filter's

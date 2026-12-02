@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
-/* The serial port's commands, from the characters that come in one by one: S<voice 1-5><style 0-9>, M<hex><hex> and H.
+/* The serial port's commands, from the characters that come in one by one: S<voice 1-5><style 0-9>, M<hex><hex>, D<0-5><hex><hex> and H.
  * No I/O here. A wrong character inside a command cancels it and is dropped, so that it is never taken for 'u' or 'r'. */
 #pragma once
 #include <stdint.h>
@@ -11,13 +11,15 @@ typedef enum {
     SERIAL_CANCEL,      /* a wrong character: the command is gone and the character is dropped */
     SERIAL_STYLE,       /* whole: *a is the voice, 0 to 4, *b the style, 0 to 9 */
     SERIAL_MUTES,       /* whole: *a is the mask, 0 to 255 */
-    SERIAL_HIT          /* whole: one hit of the kick */
+    SERIAL_HIT,         /* whole: one hit of the kick */
+    SERIAL_DUCK         /* whole: *a is 0 for the duck's DEPTH or a voice 1 to 5, *b the value, 0 to 127 */
 } serial_kind_t;
 
 typedef struct {
     char letter;        /* the command waiting, or 0 */
     uint8_t digits;     /* how many of its digits came */
     uint8_t first;      /* the first one's value */
+    uint8_t second;     /* the second one's value (D only) */
 } serial_cmd_t;
 
 static inline void serial_cmd_init(serial_cmd_t *cmd)
@@ -25,6 +27,7 @@ static inline void serial_cmd_init(serial_cmd_t *cmd)
     cmd->letter = 0;
     cmd->digits = 0;
     cmd->first = 0;
+    cmd->second = 0;
 }
 
 /* the value of a hex digit (either case), or -1 */
@@ -37,7 +40,7 @@ static serial_kind_t serial_cmd_feed(serial_cmd_t *cmd, char c, uint32_t *a, uin
 {
     int32_t digit;
     if (!cmd->letter) {
-        if (c != 'S' && c != 'M' && c != 'H')
+        if (c != 'S' && c != 'M' && c != 'H' && c != 'D')
             return SERIAL_PLAIN;
         if (c == 'H')
             return SERIAL_HIT;
@@ -47,7 +50,11 @@ static serial_kind_t serial_cmd_feed(serial_cmd_t *cmd, char c, uint32_t *a, uin
     }
     if (cmd->letter == 'S')
         digit = cmd->digits == 0 ? (c >= '1' && c <= '5' ? c - '1' : -1) : (c >= '0' && c <= '9' ? c - '0' : -1);
-    else
+    else if (cmd->letter == 'D' && cmd->digits < 2) {       /* the target 0 to 5, then the value's first digit: 0 to 7, the value is 127 at most */
+        digit = serial_hex_digit(c);
+        if (digit > (cmd->digits == 0 ? 5 : 7))
+            digit = -1;
+    } else
         digit = serial_hex_digit(c);
     if (digit < 0) {
         serial_cmd_init(cmd);
@@ -58,9 +65,18 @@ static serial_kind_t serial_cmd_feed(serial_cmd_t *cmd, char c, uint32_t *a, uin
         cmd->digits = 1;
         return SERIAL_WAIT;
     }
-    *a = cmd->letter == 'S' ? cmd->first : (uint32_t)cmd->first << 4 | (uint32_t)digit;
-    *b = cmd->letter == 'S' ? (uint32_t)digit : 0u;
+    if (cmd->letter == 'D' && cmd->digits == 1) {
+        cmd->second = (uint8_t)digit;
+        cmd->digits = 2;
+        return SERIAL_WAIT;
+    }
+    if (cmd->letter == 'D')
+        *a = cmd->first, *b = (uint32_t)cmd->second << 4 | (uint32_t)digit;
+    else
+        *a = cmd->letter == 'S' ? cmd->first : (uint32_t)cmd->first << 4 | (uint32_t)digit;
+    if (cmd->letter != 'D')
+        *b = cmd->letter == 'S' ? (uint32_t)digit : 0u;
     c = cmd->letter;
     serial_cmd_init(cmd);
-    return c == 'S' ? SERIAL_STYLE : SERIAL_MUTES;
+    return c == 'S' ? SERIAL_STYLE : c == 'D' ? SERIAL_DUCK : SERIAL_MUTES;
 }

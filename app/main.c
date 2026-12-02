@@ -4,8 +4,9 @@
  *   - the boot guard: two starts in a row that do not stay up 2 s end in the chip's update mode
  *   - the update entry: the installer (bsp/tools/fm1_install.py) replaces this firmware over USB-MIDI
  *   - update mode on request: the USB-MIDI command, or 'u' on the serial port; 'r' restarts, any other character prints the status line
- *   - three test commands on the serial port, each answered with the status line (serial_cmd.h): S<voice 1-5><style 0-9> sets a voice's style as
- *     the play page's STYLE knob does, M<hex><hex> sets the mutes (bit 0 to 4 OP1 to OP5, bit 5 the kick), H hits the kick once
+ *   - four test commands on the serial port, each answered with the status line (serial_cmd.h): S<voice 1-5><style 0-9> sets a voice's style as
+ *     the play page's STYLE knob does, M<hex><hex> sets the mutes (bit 0 to 4 OP1 to OP5, bit 5 the kick), H hits the kick once, D<0-5><hh> sets a voice's DUCK
+ *     (1 to 5) or the duck's DEPTH (0), hh from 00 to 7F, as OCT- with the level's knob and KNOB4 of the DUCK page do
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
  *   - a press of the voice's key selects it, on every page (in the mixer its channel too); the voices always run
@@ -1163,6 +1164,11 @@ static void serial_status(uint32_t flash_id)
     serial_text(kick_resting ? " rested" : "");
     serial_text(ends_resting & 2u ? " rev=rests" : " rev=runs");
     serial_text(ends_resting & 1u ? " dly=rests" : " dly=runs");
+    serial_text(" duck=");                      /* the DEPTH, then the DUCK of OP1 to OP5 */
+    serial_hex(drone_controls.duck[DRONE_DUCK_DEPTH], 2);
+    serial_text(":");
+    for (v = 0; v < DRONE_VOICES; v++)
+        serial_hex(mixer_duck[v], 2);
     serial_text("  (u: update mode, r: restart)\r\n");
 }
 
@@ -1184,6 +1190,14 @@ static void serial_command(char c, uint32_t flash_id)
         break;
     case SERIAL_HIT:
         drone_controls.kick.hits++;
+        break;
+    case SERIAL_DUCK:                           /* a voice's DUCK as OCT- and the level's knob sets it; 0: the DEPTH, as KNOB4 of the DUCK page */
+        if (a) {
+            mixer_duck[a - 1u] = (uint8_t)b;
+            play_apply(a - 1u);
+        } else {
+            drone_controls.duck[DRONE_DUCK_DEPTH] = (uint8_t)b;
+        }
         break;
     case SERIAL_WAIT:
         return;

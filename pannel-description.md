@@ -458,7 +458,7 @@ a link hears of the voice does not change, and the kick is never pulled. A muted
 choice): the pump with no kick heard. With every DUCK OFF, or DEP at 0, the sound is the same to the sample as with no
 duck, and it takes none of the processor. The page's picture is the level around one hit, from the four values, with a
 mark at the hit. Code: `drone_kick_hit`, `drone_duck_run`, `drone_duck_places_q8` and `drone_ducked` in `app/drone.h`
-(one value of the envelope a call; the channel's glides make the way), `drone_duck_spec`; `view_eoc` in `app/view.h`.
+(one value of the envelope a call; the channel's glides make the way), `drone_duck_spec`; `view_eoc` in `app/view.h`. The serial port's `D<n><hh>` (a test command) sets a voice's DUCK (n 1 to 5) or the DEPTH (n 0) to hh, 00 to 7F, as the knobs do; the status line's `duck=<DEPTH>:<OP1>..<OP5>` says them (two hex digits each).
 
 The delay and the reverb rest when nothing goes into them (the reverb takes the echoes too) and their lines have held only 0 for their
 whole length (a second, and 98 ms): only the places they read move on, so a send wakes them with the sound the same, to the sample, as
