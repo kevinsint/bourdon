@@ -27,7 +27,8 @@
 #define KICK_RUMBLE_EVERY 8u        /* the rumble runs one frame in 8 */
 #endif
 #ifndef KICK_TEXTURE_EVERY
-#define KICK_TEXTURE_EVERY 4u       /* the texture one frame in 4 */
+#define KICK_TEXTURE_EVERY 8u       /* the texture one frame in 8: its top is 2.75 kHz. One in 4 (5.5 kHz) was a little brighter and up to 2 dB louder on a
+                                     * noisy texture, at twice the texture's cost; taken by ear on the page's TEXTURE RATE (2026-12-02) */
 #endif
 #include "kick_values.h"
 

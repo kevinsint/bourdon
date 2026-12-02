@@ -1482,7 +1482,11 @@ static uint32_t ends_script(drone_controls_t *c, uint32_t *seed, uint32_t call)
     return r % 8u == 0u ? 1u + (r >> 3) % DRONE_BLOCK_FRAMES : DRONE_BLOCK_FRAMES;
 }
 #define ENDS_SCRIPT_CALLS 24000u
+#if KICK_TEXTURE_EVERY == 8u            /* the script has kick hits: its sound follows the rate of the kick's texture (app/kick.h) */
+#define ENDS_SCRIPT_HASH 0xBC7FB52Au
+#else                                   /* one frame in 4, as at 123689c */
 #define ENDS_SCRIPT_HASH 0x2365DCAFu
+#endif
 static void ends_rest_tests(void)
 {
     static const uint8_t decays[] = { 0, 64, 100, 127 }, repeats[] = { 16, 64, 124 };
@@ -1624,7 +1628,7 @@ static void ends_rest_tests(void)
     }
     printf("the script: the delay rested in %u calls, the reverb in %u, of %u; its hash 0x%08X\n", delay_rested, reverb_rested, ENDS_SCRIPT_CALLS, hash);
     check("a long script: every sample the twin's, and the delay and the reverb rested in it", ends_same && delay_rested > 1000u && reverb_rested > 1000u);
-    check("the script's sound is the one before the rests (123689c), to the bit", hash == ENDS_SCRIPT_HASH);
+    check("the script's sound is the one before the rests (123689c, and its kick's texture at this rate), to the bit", hash == ENDS_SCRIPT_HASH);
 }
 
 int main(void)

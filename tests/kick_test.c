@@ -15,7 +15,8 @@
 #define RATE (24e6 / 544.0)
 #define PI 3.14159265358979323846
 #define LEVEL_DB 1.0          /* the level over 1.5 s */
-#define WINDOW_DB 2.0         /* the level in each 10 ms, where the page's is above WINDOW_FLOOR */
+#define WINDOW_DB 2.5         /* the level in each 10 ms, where the page's is above WINDOW_FLOOR: 2.3 dB at the worst with the texture one frame in 8
+                               * (1.3 dB with one in 4), taken by ear on the page's TEXTURE RATE, FM-1 HALF (2026-12-02) */
 #define WINDOW_FLOOR (-40.0)
 #define PITCH_SHARE 0.02      /* the body's pitch at 20 and 200 ms */
 #define BAND_DB 2.0           /* the power in each band, where the page's is above BAND_FLOOR */
@@ -527,8 +528,11 @@ static void pinned(void)
         }
     }
     printf("pinned: the script's hash %08x, its loudest sample %d\n", h, most);
-#if KICK_RUMBLE_EVERY == 8u && KICK_TEXTURE_EVERY == 4u
-    snprintf(what, sizeof what, "the script's every sample as f86d507's: hash %08x", h);
+#if KICK_RUMBLE_EVERY == 8u && KICK_TEXTURE_EVERY == 8u
+    snprintf(what, sizeof what, "the script's every sample, the texture one frame in 8: hash %08x", h);
+    check(what, h == 0x32404dd1u);
+#elif KICK_RUMBLE_EVERY == 8u && KICK_TEXTURE_EVERY == 4u
+    snprintf(what, sizeof what, "the script's every sample as f86d507's, the texture one frame in 4: hash %08x", h);
     check(what, h == 0xaf6fafbau);
 #elif KICK_RUMBLE_EVERY == 1u && KICK_TEXTURE_EVERY == 1u
     snprintf(what, sizeof what, "the script's every sample as f86d507's, every part at the full rate: hash %08x", h);
