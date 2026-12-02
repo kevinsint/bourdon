@@ -479,6 +479,65 @@ static void rest(void)
     check("a silence shorter than its tail and KICK_QUIET_FRAMES (1.7 s): it does not rest", gap == -1);
 }
 
+/* the sound pinned to the sample: a hash (FNV-1a over the bytes) of every sample of a long script, as f86d507 rendered it. Hits at many
+ * frames and gaps, the MOD LEVELs through 0, the middle and the top (and moving each call for a while), the tempo moved, calls of 1 .. 256
+ * frames, and rests as drone.h takes them (kick_hush, kick_idle), muted ones too: each call's way is in the hash. A change that only makes
+ * the kick cost less keeps it */
+static void pinned(void)
+{
+    static kick_t kick;
+    static const int32_t places[4] = { 0, 64 * 256, KICK_MOD_TOP, 0 };
+    static const uint32_t tempi[6] = { 120u, 60u, 300u, 40u, 10u, 175u }, gaps[8] = { 43u, 3u, 11u, 43u, 120u, 1500u, 7u, 600u };
+    int32_t out[256], mod[KICK_PARTS] = { 0, 0, 0, 0 }, most = 0;
+    uint32_t call, n, k, seed = 2024u, h = 0x811c9dc5u, frames, tempo = 120u, gap = 43u, since = 0u, quiet = KICK_QUIET_FRAMES, resting = 0u;
+    char what[160];
+    kick_rest(&kick);
+    for (call = 0u; call < 24000u; call++) {
+        int32_t hit = KICK_NO_HIT;
+        uint32_t muted = call % 6000u >= 5000u && call % 6000u < 5400u, moving = call % 3000u >= 2000u && call % 3000u < 2300u;
+        if (call % 300u == 0u || moving)      /* each MOD LEVEL at 0, the middle, the top or anywhere */
+            for (k = 0u; k < KICK_PARTS; k++) {
+                seed = seed * 1664525u + 1013904223u;
+                mod[k] = seed >> 30 == 3u ? (int32_t)((seed >> 8) % (KICK_MOD_TOP + 1u)) : places[seed >> 30];
+            }
+        if (call % 300u == 0u) gap = gaps[(seed >> 12) & 7u];
+        if (call % 1000u == 0u) tempo = tempi[call / 1000u % 6u];
+        seed = seed * 1664525u + 1013904223u;
+        frames = seed & 3u ? 256u : 1u + (seed >> 24);
+        if (++since >= gap) {
+            hit = (int32_t)((seed >> 8) % frames);
+            since = 0u;
+        }
+        if (muted || (hit == KICK_NO_HIT && quiet >= KICK_QUIET_FRAMES && !kick_playing(&kick))) {
+            if (resting != (muted ? 2u : 1u)) {
+                kick_hush(&kick, muted);
+                h = (h ^ (2u + muted)) * 0x01000193u;      /* where it rests is pinned too */
+            }
+            resting = muted ? 2u : 1u;
+            kick_idle(&kick, mod, tempo, out, frames);
+        } else {
+            resting = 0u;
+            kick_render(&kick, mod, tempo, hit, out, frames);
+        }
+        h = (h ^ resting) * 0x01000193u;
+        for (n = 0u; n < frames; n++) {
+            quiet = out[n] ? 0u : quiet < KICK_QUIET_FRAMES ? quiet + 1u : KICK_QUIET_FRAMES;
+            most = out[n] > most ? out[n] : -out[n] > most ? -out[n] : most;
+            for (k = 0u; k < 32u; k += 8u) h = (h ^ (((uint32_t)out[n] >> k) & 255u)) * 0x01000193u;
+        }
+    }
+    printf("pinned: the script's hash %08x, its loudest sample %d\n", h, most);
+#if KICK_RUMBLE_EVERY == 8u && KICK_TEXTURE_EVERY == 4u
+    snprintf(what, sizeof what, "the script's every sample as f86d507's: hash %08x", h);
+    check(what, h == 0xaf6fafbau);
+#elif KICK_RUMBLE_EVERY == 1u && KICK_TEXTURE_EVERY == 1u
+    snprintf(what, sizeof what, "the script's every sample as f86d507's, every part at the full rate: hash %08x", h);
+    check(what, h == 0x087f9a9eu);
+#else
+    (void)what;
+#endif
+}
+
 static void mod_percent(void)
 {
     check("kick_mod_percent(0) is 0", kick_mod_percent(0u) == 0u);
@@ -500,6 +559,7 @@ int main(void)
     delay_follows_tempo();
     mod_percent();
     rest();
+    pinned();
     printf("kick_test: %s\n", failed ? "FAIL" : "ok");
     return failed;
 }
