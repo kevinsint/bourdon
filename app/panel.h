@@ -36,10 +36,10 @@
 /* a patch's pages (between the first two: that LFO of the voice), then the end of the chain's, then the page the
  * instrument is played on, the mixer's, the disruptors' and the bank's (from V0.20 the patch's pages have no key:
  * they wait for the EDIT key) */
-enum { PANEL_VOICE, PANEL_FEEDBACK = 1 + DRONE_LFOS, PANEL_NPATCH, PANEL_DELAY = PANEL_NPATCH, PANEL_REVERB, PANEL_FILTER, PANEL_COMP, PANEL_PLAY, PANEL_MIXER, PANEL_NOISE, PANEL_CHOP, PANEL_RING,
+enum { PANEL_VOICE, PANEL_FEEDBACK = 1 + DRONE_LFOS, PANEL_NPATCH, PANEL_DUCK = PANEL_NPATCH, PANEL_DELAY, PANEL_REVERB, PANEL_FILTER, PANEL_COMP, PANEL_PLAY, PANEL_MIXER, PANEL_NOISE, PANEL_CHOP, PANEL_RING,
        PANEL_BANK, PANEL_SEL, PANEL_KICK, PANEL_NPAGE };
 _Static_assert(PANEL_RING - PANEL_NOISE + 1 == DRONE_DISRUPTORS, "a page for each disruptor, in the engine's order");
-static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK", "SEL", "KICK" };
+static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DUCK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK", "SEL", "KICK" };
 
 static int32_t panel_page_lfo(uint32_t page)    /* the LFO a page is of, or -1 */
 {
@@ -74,7 +74,7 @@ static uint32_t panel_home_page(const panel_t *panel)   /* the page of the one s
 
 static int panel_page_eoc(uint32_t page)        /* a page of the end of the chain: the mixer, its first module, then the effects */
 {
-    return page == PANEL_MIXER || (page >= PANEL_DELAY && page <= PANEL_COMP);
+    return page == PANEL_MIXER || (page >= PANEL_DUCK && page <= PANEL_COMP);
 }
 static int panel_in_eoc(const panel_t *panel)
 {
@@ -152,22 +152,22 @@ static void panel_fx_key(panel_t *panel)        /* the FX key: the first disrupt
     panel->page = (uint8_t)(panel_page_dis(panel->page) < 0 ? PANEL_NOISE : panel->page == PANEL_RING ? panel_home_page(panel) : panel->page + 1u);
 }
 /* SELECT in the end of the chain: a stop for the mixer with no channel, one for each of its channels (`channel`: 0
- * none, 1 .. the voices', then the kick's, MIXER_KICK + 1: its strip is the sixth), then the delay, the reverb, the DJ filter, the compressor; it stops at the ends.
+ * none, 1 .. the voices', then the kick's, MIXER_KICK + 1: its strip is the sixth), then the duck, the delay, the reverb, the DJ filter, the compressor; it stops at the ends.
  * Leaving the mixer keeps its channel */
-#define PANEL_EOC_STOPS (DRONE_VOICES + 6u)
+#define PANEL_EOC_STOPS (DRONE_VOICES + 7u)
 static void panel_eoc_select(panel_t *panel, uint32_t *channel, int32_t clicks)
 {
     int32_t stop;
     if (!panel_in_eoc(panel) || !clicks)
         return;
-    stop = panel->page != PANEL_MIXER ? (int32_t)(DRONE_VOICES + 2u + panel->page - PANEL_DELAY)
+    stop = panel->page != PANEL_MIXER ? (int32_t)(DRONE_VOICES + 2u + panel->page - PANEL_DUCK)
          : (int32_t)(*channel == MIXER_KICK + 1u ? DRONE_VOICES + 1u : *channel <= DRONE_VOICES ? *channel : 0u);
     stop = param_turned(&(param_spec_t){ PANEL_EOC_STOPS - 1u, 1, 0 }, stop, clicks);
     if (stop <= (int32_t)DRONE_VOICES + 1) {
         panel->page = PANEL_MIXER;
         *channel = stop == (int32_t)DRONE_VOICES + 1 ? MIXER_KICK + 1u : (uint32_t)stop;
     } else {
-        panel->page = (uint8_t)(PANEL_DELAY + (uint32_t)stop - DRONE_VOICES - 2u);
+        panel->page = (uint8_t)(PANEL_DUCK + (uint32_t)stop - DRONE_VOICES - 2u);
     }
 }
 
@@ -279,7 +279,7 @@ static const param_spec_t *panel_patch_spec(uint32_t at, uint32_t type, uint32_t
 /* the parameter an encoder holds on a page of the end of the chain, or 0: none. The four right encoders, in the
  * order of the engine's lists; the reverb's first one has none (it was a voice's send: the mixer's now), then the
  * reverb's own three; the DJ filter's three knobs, and its last one has none */
-_Static_assert(DRONE_DELAY_NPARAM == 4 && DRONE_REVERB_NPARAM == 3 && DRONE_COMP_NPARAM == 4 && DRONE_DJ_NKNOB == 3,
+_Static_assert(DRONE_DELAY_NPARAM == 4 && DRONE_REVERB_NPARAM == 3 && DRONE_COMP_NPARAM == 4 && DRONE_DUCK_NPARAM == 4 && DRONE_DJ_NKNOB == 3,
                "an effect's page fits the four right encoders");
 static const param_spec_t *panel_eoc_spec(uint32_t page, uint32_t encoder)
 {
@@ -288,6 +288,8 @@ static const param_spec_t *panel_eoc_spec(uint32_t page, uint32_t encoder)
         return 0;
     if (page == PANEL_FILTER)
         return n < DRONE_DJ_NKNOB ? &drone_dj_knob_spec[n] : 0;
+    if (page == PANEL_DUCK)
+        return &drone_duck_spec[n];
     return page == PANEL_DELAY ? &drone_delay_spec[n] : page == PANEL_COMP ? &drone_comp_spec[n]
          : page != PANEL_REVERB || !n ? 0 : &drone_reverb_spec[n - 1u];
 }
@@ -441,7 +443,7 @@ _Static_assert(MIXER_KICK == PANEL_CHANNELS - 1u, "the kick's channel is OP6's, 
  * Each voice's key, as felucca-bsp numbers the 27 note keys from the left: 0 is F, so these are the first five black
  * keys, the ones the panel labels OP1 to OP5 (F sharp, G sharp, A sharp, C sharp, D sharp; OP4's 8 and OP5's 10 are "assumed": pannel-description.md). A press selects its voice. With OCT- held
  * (the shift key) it changes the voice's mute, on every page, and selects nothing: the one way to mute a voice (until
- * V0.39 the white key at the left of each OP key did it in the end of the chain). Its light is always on; a muted
+ * V0.40 the white key at the left of each OP key did it in the end of the chain). Its light is always on; a muted
  * voice's blinks: on for 1.9 s, off for 0.1 s */
 static const uint8_t panel_op_key[] = { 1, 3, 5, 8, 10 };
 _Static_assert(sizeof panel_op_key == DRONE_VOICES, "a key for each voice");
@@ -676,14 +678,17 @@ static const uint8_t panel_mixer_knob[4] = { MIXER_LEVEL, MIXER_SEND_DELAY, MIXE
 _Static_assert(sizeof panel_mixer_knob == MIXER_NVALUE, "a knob for each value of a channel");
 
 /* the value an encoder holds on the mixer's page: whose channel (`strip`: a voice, 0 .., or MIXER_KICK) and which of its values; 0: the encoder has none.
- * With no channel, the four are the first four voices' levels */
-static int panel_mixer_value(uint32_t channel, uint32_t encoder, uint32_t *strip, uint32_t *value)
+ * With no channel, the four are the first four voices' levels. With `duck_held` (OCT- held in the mixer) the levels are the voices' DUCKs (MIXER_DUCK) in their place:
+ * a channel OP1 to OP5's KNOB1, or with no channel the four; the kick has no DUCK, its KNOB1 is its level still. The other knobs are as ever */
+static int panel_mixer_value(uint32_t channel, uint32_t encoder, int duck_held, uint32_t *strip, uint32_t *value)
 {
     uint32_t n = encoder - PANEL_ENC_VALUES;
     if (encoder < PANEL_ENC_VALUES || n >= MIXER_NVALUE || (channel > DRONE_VOICES && channel != MIXER_KICK + 1u))
         return 0;
     *strip = channel ? channel - 1u : n;
     *value = channel ? panel_mixer_knob[n] : MIXER_LEVEL;
+    if (duck_held && *value == MIXER_LEVEL && *strip != MIXER_KICK)
+        *value = MIXER_DUCK;
     return 1;
 }
 

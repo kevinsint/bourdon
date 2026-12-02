@@ -168,6 +168,8 @@ _Static_assert((DRONE_STRING_MAX >> 8) * 2u / 5u + 3u <= DRONE_STRING_BRIDGE && 
  * the two into the compressor */
 enum { DRONE_DELAY_TIME, DRONE_DELAY_REPEATS, DRONE_DELAY_TONE, DRONE_DELAY_LEVEL, DRONE_DELAY_NPARAM };
 enum { DRONE_COMP_THRESHOLD, DRONE_COMP_RATIO, DRONE_COMP_RELEASE, DRONE_COMP_GAIN, DRONE_COMP_NPARAM };
+/* the duck (V0.40): each hit of the kick pulls the voices down for a time, each voice by its own amount (drone_voice_controls_t's `duck`) */
+enum { DRONE_DUCK_ATTACK, DRONE_DUCK_HOLD, DRONE_DUCK_RELEASE, DRONE_DUCK_DEPTH, DRONE_DUCK_NPARAM };
 /* the DJ filter's two cuts: the low cut (a high-pass) and the high cut (a low-pass) */
 enum { DRONE_DJ_HIGH, DRONE_DJ_LOW, DRONE_DJ_CUTS };
 /* and its knobs on the panel: FILTER, one knob for the two cuts, then the resonance of the low-pass and of the high-pass */
@@ -332,6 +334,20 @@ static const param_spec_t drone_comp_spec[DRONE_COMP_NPARAM] = {
     [DRONE_COMP_RELEASE] = { 127, 4, 64 },      /* 20 ms .. 2 s for the gain to come back up 20 dB; 64: 0.2 s */
     [DRONE_COMP_GAIN] = { 127, 4, 0 },          /* louder after it: 0 .. 24 dB */
 };
+static const param_spec_t drone_duck_spec[DRONE_DUCK_NPARAM] = {
+    [DRONE_DUCK_ATTACK] = { 127, 4, 5 },        /* the way down: 1 ms .. 100 ms (drone_duck_attack_ms); 5: 5 ms */
+    [DRONE_DUCK_HOLD] = { 127, 4, 10 },         /* down for 0 .. 508 ms (drone_duck_hold_ms); 10: 40 ms */
+    [DRONE_DUCK_RELEASE] = { 127, 4, 64 },      /* the way back up: 20 ms .. 2 s, the compressor's times (drone_release_ms); 64: 0.2 s */
+    [DRONE_DUCK_DEPTH] = { 127, 4, 127 },       /* how much of each voice's own amount a hit takes: none .. all (drone_duck_depth_percent) */
+};
+#define DRONE_DUCK_FULL (1u << 22)     /* the envelope at the bottom: 2^22 keeps a call's frames (256) times it under 2^32 */
+enum { DRONE_DUCK_IDLE, DRONE_DUCK_ATTACK_STAGE, DRONE_DUCK_HOLD_STAGE, DRONE_DUCK_RELEASE_STAGE };
+#define DRONE_DUCK_RATE 44118u          /* frames a second */
+#define DRONE_DUCK_DB 50u               /* a voice's amount, 0 .. 127: how far a hit pulls it down, a fader's law: 0.39 dB a place, 0 is OFF, 127 is 50 dB */
+static uint32_t drone_duck_attack_ms(uint32_t place) { return 1u + ((place & 127u) * 99u + 63u) / 127u; }
+static uint32_t drone_duck_hold_ms(uint32_t place) { return (place & 127u) * 4u; }
+static uint32_t drone_duck_depth_percent(uint32_t place) { return ((place & 127u) * 100u + 63u) / 127u; }
+static uint32_t drone_duck_db(uint32_t amount) { return ((amount & 127u) * DRONE_DUCK_DB + 63u) / 127u; }      /* a voice's amount in dB, rounded */
 static const param_spec_t drone_dj_knob_spec[DRONE_DJ_NKNOB] = {
     [DRONE_DJ_KNOB_FILTER] = { 2 * DRONE_DJ_MIDDLE, 4, DRONE_DJ_MIDDLE },   /* 0: the low-pass at 20 Hz; the middle: no cut; 128: the high-pass at 20 kHz */
     [DRONE_DJ_KNOB_LOW_RES] = { 127, 4, 0 },    /* the low-pass's resonance: flat (a Butterworth's) .. a wide peak of 22 dB at the cut */
@@ -429,6 +445,7 @@ typedef struct {
     uint8_t send;                       /* to the delay (whose echoes go into the reverb) */
     uint8_t send_reverb;                /* to the reverb */
     uint8_t post;                       /* the two sends are taken after the level; 0: before it */
+    uint8_t duck;                       /* how far a hit of the kick pulls it down: 0 OFF .. 127, 50 dB (drone_duck_db) */
     uint8_t muted;                      /* the mixer's mute: the level and the two sends fade to nothing at the FADE's
                                          * rate. It still runs while a link takes it to a voice that is heard; with none, it
                                          * rests after its fade, and starts again from nothing when it is unmuted */
@@ -488,6 +505,7 @@ typedef struct {
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
+    uint8_t duck[DRONE_DUCK_NPARAM];    /* the duck's times and its depth, for all the voices */
     /* the DJ filter (drone_dj): all 0, it is not there */
     uint16_t dj_cut[DRONE_DJ_CUTS];     /* the low cut's place, 1/256 of a step: 0 none, 127 * 256 at 20 kHz (20 Hz * 1000^(step / 127));
                                          * the high cut's, that much below 20 kHz: 0 none, 127 * 256 at 20 Hz */
@@ -692,9 +710,16 @@ typedef struct {                        /* the kick (drone_kick_run): what it ke
     drone_kick_view_t view;
 } drone_kick_t;
 
+typedef struct {                        /* the duck's envelope (drone_duck_run): one value for all the voices, each takes its own amount of it */
+    uint32_t e;                         /* 0 (no duck) .. DRONE_DUCK_FULL, at the end of the last call */
+    uint32_t hold_left;                 /* the frames it stays at the bottom, in the HOLD */
+    uint8_t stage;                      /* DRONE_DUCK_IDLE, _ATTACK, _HOLD or _RELEASE */
+} drone_duck_t;
+
 typedef struct {
     drone_voice_t voice[DRONE_VOICES];
     drone_kick_t kick;
+    drone_duck_t duck;
     drone_scope_t scope;
     drone_bank_t bank;
     drone_reverb_t reverb;
@@ -1866,6 +1891,7 @@ static void drone_init(drone_t *d)
     d->comp.loud_q16 = 0;
     d->comp.moving = 0;
     d->dj = (drone_dj_t){ .moving = 0 };
+    d->duck = (drone_duck_t){ .stage = DRONE_DUCK_IDLE };
     d->mix_bent = d->out_cut = 0;
     d->noise.seed = 1u;
     d->noise.phase = 0;
@@ -1972,7 +1998,7 @@ static int32_t drone_banked_q8(const drone_voice_controls_t *controls, const int
     return low == high ? moved : moved < low ? low : moved > high ? high : moved;
 }
 
-/* ---- the band at the end of every voice (V0.39): a low cut (LOW) and a high cut (HIGH), each of four poles (24 dB an
+/* ---- the band at the end of every voice (V0.40): a low cut (LOW) and a high cut (HIGH), each of four poles (24 dB an
  * octave): two state-variable filters of two poles with the trapezoid's integrators, which stay stable up to the top,
  * one after the other, together a Butterworth's: flat, no peak, 3 dB down at the cut; POSITION
  * moves the two together. The band's width is HIGH less LOW. A cut at its end (LOW 0, HIGH 127) is not there; with both, the voice goes through as it was, to the bit.
@@ -2065,7 +2091,7 @@ static void drone_band(drone_voice_t *v, const drone_voice_controls_t *c, const 
         was[k] = now[k];
 }
 
-/* ---- the DJ filter (V0.39), after the effects and before the compressor: a low cut (a high-pass) and a high cut (a
+/* ---- the DJ filter (V0.40), after the effects and before the compressor: a low cut (a high-pass) and a high cut (a
  * low-pass), each with its own frequency, 20 Hz .. 20 kHz, and its own resonance; for the left and for the right. The
  * panel has one knob for the two (drone_dj_of_knobs): in its middle no cut, down from there the high cut, up the low cut. Each
  * cut has four poles (24 dB an octave): two of the band's filters (drone_band_cut), one after the other. With no
@@ -2854,25 +2880,28 @@ static uint32_t drone_fade_step(uint32_t fade)
  * fader's place with `level_log`), at the side its pan says (-64 .. 64), and into the delay and the reverb by its two sends, from
  * before the level or after it (`post`; all in 1/256 of a step); `muted`, the three fade to nothing by `fade_step` a frame (drone_fade_step),
  * and back. From rest (`from_rest`) there is nothing to fade or glide: the mute and the values are as they are set */
+static int32_t drone_ducked(int32_t gain, int32_t duck_q8);
 static void drone_out_glides(drone_out_t *o, int32_t level_q8, int level_log, int32_t send_q8, int32_t send_reverb_q8, int32_t pan, int muted,
-                             int from_rest, uint32_t frames)
+                             int from_rest, int32_t duck_q8, int post, uint32_t frames)
 {
+    int32_t level = level_log ? drone_between(drone_fader_q8, level_q8) : level_q8;
     pan = drone_limited(pan, 64);
     if (from_rest)
         o->heard_q16 = muted ? 0 : DRONE_LEVEL_TOP;
-    drone_glide_to(&o->level, level_log ? drone_between(drone_fader_q8, level_q8) : level_q8, frames, from_rest);
-    drone_glide_to(&o->send, send_q8, frames, from_rest);
-    drone_glide_to(&o->send_reverb, send_reverb_q8, frames, from_rest);
+    /* a duck (0: none) pulls the level down, and the sends with it when they come from before the level: from after it they take the ducked level */
+    drone_glide_to(&o->level, drone_ducked(level, duck_q8), frames, from_rest);
+    drone_glide_to(&o->send, post ? send_q8 : drone_ducked(send_q8, duck_q8), frames, from_rest);
+    drone_glide_to(&o->send_reverb, post ? send_reverb_q8 : drone_ducked(send_reverb_q8, duck_q8), frames, from_rest);
     /* in the centre both sides have all of it; to one side, the other side goes down to nothing */
     drone_glide_to(&o->left, pan <= 0 ? 32768 : (64 - pan) * 512, frames, from_rest);
     drone_glide_to(&o->right, pan >= 0 ? 32768 : (64 + pan) * 512, frames, from_rest);
 }
 static void drone_out(drone_t *d, drone_out_t *o, const int32_t *sample, int32_t level_q8, int level_log, int32_t send_q8, int32_t send_reverb_q8,
-                      int32_t pan, int muted, int post, uint32_t fade_step, int from_rest, uint32_t frames)
+                      int32_t pan, int muted, int post, uint32_t fade_step, int from_rest, int32_t duck_q8, uint32_t frames)
 {
     drone_out_t g;                              /* its glides and fade in a copy: the stores to the mix do not make it read them again */
     uint32_t i;
-    drone_out_glides(o, level_q8, level_log, send_q8, send_reverb_q8, pan, muted, from_rest, frames);
+    drone_out_glides(o, level_q8, level_log, send_q8, send_reverb_q8, pan, muted, from_rest, duck_q8, post, frames);
     g = *o;
     if (!muted && g.heard_q16 == DRONE_LEVEL_TOP && !(g.level.step | g.left.step | g.right.step | g.send.step | g.send_reverb.step)) {
         /* heard, and every glide where it goes: the same products, with nothing that moves */
@@ -2907,7 +2936,7 @@ static void drone_out_silent(drone_out_t *o, int32_t level_q8, int level_log, in
                              uint32_t fade_step, int from_rest, uint32_t frames)
 {
     uint32_t move = fade_step * frames;         /* 10249915 * 256 at most: under 2^32 */
-    drone_out_glides(o, level_q8, level_log, send_q8, send_reverb_q8, pan, muted, from_rest, frames);
+    drone_out_glides(o, level_q8, level_log, send_q8, send_reverb_q8, pan, muted, from_rest, 0, 0, frames);      /* the kick is never ducked */
     o->level.now += o->level.step * (int32_t)frames;
     o->send.now += o->send.step * (int32_t)frames;
     o->send_reverb.now += o->send_reverb.step * (int32_t)frames;
@@ -2922,7 +2951,7 @@ static void drone_out_silent(drone_out_t *o, int32_t level_q8, int level_log, in
  * by its level, sends, pan and mute. The wave's filters have bent it already: here it is only cut off at a full
  * sample, so a patch with oscillators that add up to more wants a level or a filter after them */
 static void drone_voice_out(drone_t *d, drone_voice_t *v, const drone_voice_controls_t *controls, int32_t *wave,
-                            int32_t level_q8, int32_t send_q8, int32_t send_reverb_q8, uint32_t frames)
+                            int32_t level_q8, int32_t send_q8, int32_t send_reverb_q8, int32_t duck_q8, uint32_t frames)
 {
     uint32_t fade_step = drone_fade_step(controls->param[DRONE_FADE]), i, level_q16 = v->level_q16;   /* in a copy, as `on`: the stores to the wave do not make it read them again */
     int32_t peak = 0, on = controls->on;
@@ -2939,7 +2968,7 @@ static void drone_voice_out(drone_t *d, drone_voice_t *v, const drone_voice_cont
     }
     v->level_q16 = level_q16;
     /* a voice at rest (`moving` 0) has its fade at 0 too: it rests when that gets there (drone_voice_rest) */
-    drone_out(d, &v->out, wave, level_q8, controls->level_log, send_q8, send_reverb_q8, controls->pan, controls->muted, controls->post, fade_step, !v->moving, frames);
+    drone_out(d, &v->out, wave, level_q8, controls->level_log, send_q8, send_reverb_q8, controls->pan, controls->muted, controls->post, fade_step, !v->moving, duck_q8, frames);
     v->loud = peak > v->loud ? peak : v->loud - ((v->loud - peak) >> 3);       /* down by an eighth of the way each call */
     v->moving = 1;
     if (!v->level_q16)                          /* faded out */
@@ -3042,21 +3071,12 @@ static void drone_kick_ask(drone_kick_view_t *view)     /* the main loop asks fo
 {
     view->wanted = 1;
 }
-/* the kick for a call: a hit by hand (a new count) at the first frame, or by the TRIG LFO (`bank_was`: the bank's outputs at the call before);
- * its engine with its four MOD LEVELs, its filter and DRIVE, a full sample at most, then drone_out by its channel: its own mute's fade is a voice's
- * at the start (it has no FADE). `d->source_wave` holds the kick's sound after the call: the voices are done with it.
- * It rests, and costs little (kick_idle, the filter's and the channel's glides), when nothing needs it: muted, once its mute's fade is at 0 (a
- * muted kick from rest starts there); its hits are then dropped, not kept for later, and do not draw. Or silent: no hit in the call, no voice
- * left, and its engine at 0 for KICK_QUIET_FRAMES; a hit wakes it at its frame, within 2 of the same hit with no rest (kick_hush) */
-static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t tempo, const int32_t *bank_was, const int32_t *bank_now, uint32_t frames)
+/* the frame of the kick's hit in this call, or KICK_NO_HIT: by hand (a new count) at the first frame, or by the TRIG LFO (`bank_was`: the bank's
+ * outputs at the call before). It runs before the voices, as the duck starts at the hit; drone_kick_run gets the frame. Muted or not, a hit is found */
+static int32_t drone_kick_hit(drone_t *d, const drone_kick_controls_t *c, const int32_t *bank_was, const int32_t *bank_now, uint32_t frames)
 {
     drone_kick_t *k = &d->kick;
-    int32_t value_q8[DRONE_KICK_NKNOB], *wave = d->source_wave, hit_at = KICK_NO_HIT;
-    uint8_t knob[DRONE_DJ_NKNOB];
-    uint16_t dj_cut[DRONE_DJ_CUTS];
-    uint8_t dj_res[DRONE_DJ_CUTS];
-    uint32_t i, silent = 1, fade_step = drone_fade_step(drone_param_spec[DRONE_FADE].start);
-    int muted = c->muted && (!k->moving || !k->out.heard_q16), from_rest = !k->moving || k->resting == 2;
+    int32_t hit_at = KICK_NO_HIT;
     if (!k->moving)                             /* the count the controls start with is no hit */
         k->hits_seen = c->hits;
     if (c->hits != k->hits_seen)                /* by hand: at once. One hit a call: an LFO's in the same call is left out */
@@ -3064,6 +3084,22 @@ static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t 
     else if (c->trig != DRONE_KICK_TRIG_OFF && c->trig <= DRONE_BANK_LFOS)
         hit_at = drone_kick_trig_at(bank_was[c->trig - 1u], bank_now[c->trig - 1u], frames);
     k->hits_seen = c->hits;
+    return hit_at;
+}
+/* the kick for a call: a hit (drone_kick_hit) at its frame; its engine with its four MOD LEVELs, its filter and DRIVE, a full sample at most, then drone_out by its channel: its own mute's fade is a voice's
+ * at the start (it has no FADE). `d->source_wave` holds the kick's sound after the call: the voices are done with it.
+ * It rests, and costs little (kick_idle, the filter's and the channel's glides), when nothing needs it: muted, once its mute's fade is at 0 (a
+ * muted kick from rest starts there); its hits are then dropped, not kept for later, and do not draw. Or silent: no hit in the call, no voice
+ * left, and its engine at 0 for KICK_QUIET_FRAMES; a hit wakes it at its frame, within 2 of the same hit with no rest (kick_hush) */
+static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t tempo, const int32_t *bank_now, int32_t hit_at, uint32_t frames)
+{
+    drone_kick_t *k = &d->kick;
+    int32_t value_q8[DRONE_KICK_NKNOB], *wave = d->source_wave;
+    uint8_t knob[DRONE_DJ_NKNOB];
+    uint16_t dj_cut[DRONE_DJ_CUTS];
+    uint8_t dj_res[DRONE_DJ_CUTS];
+    uint32_t i, silent = 1, fade_step = drone_fade_step(drone_param_spec[DRONE_FADE].start);
+    int muted = c->muted && (!k->moving || !k->out.heard_q16), from_rest = !k->moving || k->resting == 2;
     drone_kick_values(c, bank_now, value_q8);
     knob[DRONE_DJ_KNOB_FILTER] = (uint8_t)drone_bank_whole(value_q8[DRONE_KICK_FILTER]);
     knob[DRONE_DJ_KNOB_LOW_RES] = (uint8_t)drone_bank_whole(value_q8[DRONE_KICK_LPQ]);
@@ -3106,7 +3142,7 @@ static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t 
         wave[i] = drone_limited(wave[i], 32767);
     drone_kick_picture(k, wave, hit_at, frames);
     drone_out(d, &k->out, wave, (c->level & 127) * 256, 1, (c->send & 127) * 256, (c->send_reverb & 127) * 256, c->pan, c->muted, c->post,
-              fade_step, from_rest, frames);
+              fade_step, from_rest, 0, frames);       /* never ducked */
     k->moving = 1;
 }
 
@@ -3122,6 +3158,66 @@ static uint32_t drone_ends_resting(const drone_t *d)
     return (uint32_t)d->delay.resting | (uint32_t)d->reverb.resting << 1;
 }
 
+/* a gain pulled down by a duck of `duck_q8` fader places (1/256 each, 0.39 dB a place, drone_fader_q8's law): the same dB at any level. 0: as it is */
+static int32_t drone_ducked(int32_t gain, int32_t duck_q8)
+{
+    return duck_q8 ? gain * drone_between(drone_fader_q8, 127 * 256 - duck_q8) / drone_fader_q8[127] : gain;
+}
+/* the duck's envelope over one call: a hit (`hit`, taken as at the call's first frame) starts the attack from where the envelope is, a straight
+ * line to DRONE_DUCK_FULL over the ATTACK; it stays there for the HOLD, then goes back to 0 over the RELEASE (the compressor's times) in a
+ * straight line. The frames left when a stage ends go on into the next. One value for the call, at its end: the channels' glides make the way.
+ * With no depth or no voice that takes some it is idle at 0 (a hit then is dropped), so an off duck costs two tests a call and changes nothing.
+ * The divides are one a call at most, and only while it moves */
+static void drone_duck_run(drone_t *d, const drone_controls_t *c, int hit, uint32_t frames)
+{
+    drone_duck_t *k = &d->duck;
+    uint32_t attack = drone_duck_attack_ms(c->duck[DRONE_DUCK_ATTACK]) * DRONE_DUCK_RATE / 1000u;
+    uint32_t release = drone_release_ms[c->duck[DRONE_DUCK_RELEASE] & 127u] * DRONE_DUCK_RATE / 1000u, left = frames, n, used;
+    int on = 0;
+    for (n = 0; n < DRONE_VOICES; n++)
+        on |= (c->voice[n].duck & 127u) != 0;
+    if (!on || !(c->duck[DRONE_DUCK_DEPTH] & 127u)) {
+        *k = (drone_duck_t){ .stage = DRONE_DUCK_IDLE };
+        return;
+    }
+    if (hit)
+        k->stage = DRONE_DUCK_ATTACK_STAGE;
+    if (k->stage == DRONE_DUCK_ATTACK_STAGE) {
+        used = (((DRONE_DUCK_FULL - k->e) >> 8) * attack) >> 14;       /* the frames to the bottom: (FULL - e) / FULL * attack */
+        if (used <= left) {
+            left -= used;
+            k->e = DRONE_DUCK_FULL;
+            k->stage = DRONE_DUCK_HOLD_STAGE;
+            k->hold_left = drone_duck_hold_ms(c->duck[DRONE_DUCK_HOLD]) * DRONE_DUCK_RATE / 1000u;
+        } else {
+            k->e += (left << 22) / attack;
+            k->e = k->e > DRONE_DUCK_FULL ? DRONE_DUCK_FULL : k->e;
+            left = 0;
+        }
+    }
+    if (k->stage == DRONE_DUCK_HOLD_STAGE && left) {
+        used = k->hold_left < left ? k->hold_left : left;
+        k->hold_left -= used;
+        left -= used;
+        if (!k->hold_left)
+            k->stage = DRONE_DUCK_RELEASE_STAGE;
+    }
+    if (k->stage == DRONE_DUCK_RELEASE_STAGE && left) {
+        used = ((k->e >> 8) * release) >> 14;
+        if (used <= left) {
+            k->e = 0;
+            k->stage = DRONE_DUCK_IDLE;
+        } else {
+            k->e -= (left << 22) / release < k->e ? (left << 22) / release : k->e;
+        }
+    }
+}
+/* how far a voice is pulled down at the end of this call, in 1/256 of a fader place: its own amount by DEPTH, of 127 and 127, by the envelope */
+static int32_t drone_duck_places_q8(const drone_t *d, const drone_controls_t *c, uint32_t amount)
+{
+    return (int32_t)(((((amount & 127u) * (c->duck[DRONE_DUCK_DEPTH] & 127u)) * (d->duck.e >> 6)) >> 8) / 127u);
+}
+
 static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, uint32_t frames)
 {
     uint32_t i, n, l;
@@ -3131,6 +3227,7 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
     int32_t bank_was[DRONE_BANK_LFOS];          /* and in the call before: the kick's TRIG goes up through its line between the two */
     int32_t link_now[DRONE_VOICES];             /* each voice's link in this call: 0 takes nothing of the voice before */
     uint8_t runs[DRONE_VOICES];                 /* it is rendered in this call: heard, or heard through the links */
+    int32_t kick_hit_at;                        /* the frame of the kick's hit in this call, or KICK_NO_HIT */
 
     for (i = 0; i < frames; i++)
         d->mix[2u * i] = d->mix[2u * i + 1u] = d->send[i] = d->send_reverb[i] = 0;
@@ -3141,6 +3238,8 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
     drone_bank_run(&d->bank, c, frames);        /* always: the screen follows it */
     for (l = 0; l < DRONE_BANK_LFOS; l++)
         bank_now[l] = d->bank.lfo[l].out;
+    kick_hit_at = drone_kick_hit(d, &c->kick, bank_was, bank_now, frames);      /* before the voices, as the duck starts at it; the kick runs after them */
+    drone_duck_run(d, c, kick_hit_at != KICK_NO_HIT, frames);
     for (n = 0; n < DRONE_VOICES; n++) {        /* each voice's link this call, with what the bank adds */
         link_now[n] = (int32_t)drone_bank_whole(drone_moved_q8(&drone_link_spec, c->voice[n].link & 127u,
                                                                drone_banked_q8(&c->voice[n], bank_now, DRONE_BANKED_LINK,
@@ -3283,10 +3382,11 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
                         drone_moved_q8(&drone_send_spec, controls->send,
                                        drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
                         drone_moved_q8(&drone_send_spec, controls->send_reverb,     /* an LFO's cable to the send moves the two */
-                                       drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)), frames);
+                                       drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
+                        drone_duck_places_q8(d, c, controls->duck), frames);
     }
     drone_kick_run(d, &c->kick, c->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : c->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : c->tempo,
-                   bank_was, bank_now, frames);     /* after the voices, into the same mix and sends */
+                   bank_now, kick_hit_at, frames);     /* after the voices, into the same mix and sends */
 
     drone_delay(&d->delay, c->delay, d->send, d->echo, frames);
     for (i = 0; i < frames; i++)                /* the delay first, the reverb second: the sends and their echoes go in */

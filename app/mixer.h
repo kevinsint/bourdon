@@ -5,12 +5,15 @@
  * taken before its level (PRE: the voice can be out of the mix and still in the effects) or after it (POST).
  * The level is a fader: a log curve, 0.39 dB a place (the engine's drone_fader_q8).
  * A channel can be muted: the voice still runs, its level and its sends go to nothing (the engine's `muted`).
- * mixer_apply() puts a channel into the engine's controls for its voice, mixer_apply_kick() for the kick. */
+ * A voice's channel has a DUCK too: how far a hit of the kick pulls it down, 0 OFF .. 127 (drone_duck_db). It is not one of the four values (loops over them draw
+ * the row's four): the instrument keeps it beside the channel, and the kick's channel has none.
+ * mixer_apply() puts a channel and its DUCK into the engine's controls for its voice, mixer_apply_kick() for the kick. */
 #pragma once
 #include <stdint.h>
 #include "drone.h"
 
 enum { MIXER_LEVEL, MIXER_PAN, MIXER_SEND_DELAY, MIXER_SEND_REVERB, MIXER_NVALUE };
+#define MIXER_DUCK MIXER_NVALUE         /* what panel_mixer_value gives for a channel's DUCK: after its four values, which it is not one of */
 #define MIXER_PAN_CENTRE 64             /* 0: all to the left; 128: all to the right, as far */
 #define MIXER_FADER_DB 50               /* from the fader's top down to its place 1 */
 static const param_spec_t mixer_spec[MIXER_NVALUE] = {
@@ -58,6 +61,12 @@ static uint32_t mixer_turned(uint32_t value_of, uint32_t value, int32_t steps, i
     return (uint32_t)to;
 }
 
+/* a channel's DUCK after its knob's steps: the level's, as a fader's, and it never snaps (the snap key is what holds the DUCK on the level's knob) */
+static uint32_t mixer_duck_turned(uint32_t duck, int32_t steps)
+{
+    return mixer_turned(MIXER_LEVEL, duck, steps, 0);
+}
+
 static uint32_t mixer_level_db(uint32_t level)          /* how far below its top the fader is, in dB (rounded); not for place 0 */
 {
     return ((127u - (level > 127u ? 127u : level)) * MIXER_FADER_DB + 63u) / 127u;
@@ -68,8 +77,9 @@ static int8_t mixer_pan(const mixer_channel_t *channel)     /* the engine's pan:
     uint32_t pan = channel->value[MIXER_PAN] > mixer_spec[MIXER_PAN].top ? mixer_spec[MIXER_PAN].top : channel->value[MIXER_PAN];
     return (int8_t)((int32_t)pan - MIXER_PAN_CENTRE);
 }
-static void mixer_apply(const mixer_channel_t *channel, int muted, drone_voice_controls_t *patch)
+static void mixer_apply(const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch)
 {
+    patch->duck = (uint8_t)(duck & 127u);
     patch->param[DRONE_LEVEL] = channel->value[MIXER_LEVEL] & 127u;
     patch->level_log = 1;
     patch->pan = mixer_pan(channel);

@@ -48,6 +48,17 @@ static int new_voices_at_start(const store_values_t *taken)
     }
     return ok && DRONE_VOICES == 5u;
 }
+/* the duck of values taken from a record of before layout 14: every voice's amount 0, its four values at their start */
+static int duck_at_start(const store_values_t *taken)
+{
+    uint32_t n;
+    int ok = 1;
+    for (n = 0; n < DRONE_VOICES; n++)
+        ok &= taken->duck_amount[n] == 0;
+    for (n = 0; n < DRONE_DUCK_NPARAM; n++)
+        ok &= taken->duck[n] == drone_duck_spec[n].start;
+    return ok;
+}
 /* the values a save at the start makes (main.c's app_main): the five voices and their channels, the end of the chain, the disruptors, the bank, the tempo, the key and
  * the kick at their start, and a few LFO amounts */
 static void real_values(store_values_t *values)
@@ -75,6 +86,8 @@ static void real_values(store_values_t *values)
     for (i = 0; i < DRONE_KICK_NKNOB; i++)
         values->kick[i] = drone_kick_spec[i].start;
     values->kick_mixer = mixer_channel_new();
+    for (i = 0; i < DRONE_DUCK_NPARAM; i++)
+        values->duck[i] = drone_duck_spec[i].start;
     values->muted = 0x1E;
     values->play[0].bank_amount[PLAY_BANKED_TONE][2] = 40;
     values->play[3].bank_amount[PLAY_BANKED_FREQ][0] = -15;
@@ -98,12 +111,17 @@ int main(void)
     values_in.play[2].bank_amount[PLAY_BANKED_TONE][11] = -100;
     values_in.play[4].knob[PLAY_TONE] = 9;
     values_in.mixer[4].value[MIXER_PAN] = 3;
+    values_in.duck_amount[0] = 127;
+    values_in.duck_amount[3] = 31;
+    values_in.duck[DRONE_DUCK_ATTACK] = 99;
+    values_in.duck[DRONE_DUCK_DEPTH] = 64;
     values_in.muted = 0x12 | 1u << MIXER_KICK;
     check("a record of this layout is sealed", store_seal(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 13", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 13u);
+    check("a sealed record is a saved one, with its count, of layout 14", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 14u);
     memset(&values_out, 0x55, sizeof values_out);
     store_values_take(record, &values_out);
-    check("its values are taken as they were, every byte of them: five voices, five channels, the mutes", !memcmp(&values_in, &values_out, sizeof values_in));
+    check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values", !memcmp(&values_in, &values_out, sizeof values_in)
+          && values_out.duck_amount[0] == 127 && values_out.duck_amount[3] == 31 && values_out.duck[DRONE_DUCK_ATTACK] == 99 && values_out.duck[DRONE_DUCK_DEPTH] == 64);
     check("with one saved record, it is the newest", store_newest(slots) == 0);
 
     record->values[5] ^= 1u;
@@ -682,9 +700,40 @@ int main(void)
               && taken.tempo == 133 && taken.dj[DRONE_DJ_KNOB_HIGH_RES] == 44 && taken.bank_amount[11][DRONE_BANK_TO_RAND][0] == -7
               && taken.scale == DRONE_SCALE_MELODIC);
         check("and OP4 and OP5, which it did not have: each as at a start, its channel as at a start, muted", new_voices_at_start(&taken));
+        check("and no duck: every amount 0, its four values at their start", duck_at_start(&taken));
         old.values.tempo = 134;
         memcpy(&slots[1], &old, sizeof old);
         check("changed after its seal: left", !store_valid(&slots[1]));
+    }
+    /* ---- a record of layout 13 (five voices, no duck): the values packed as they were, before the duck's bytes; the duck is off, at its start ---- */
+    {
+        static store_values_t was, taken;
+        static store_record_t old;
+        uint32_t size;
+        real_values(&was);
+        was.mixer[2].value[MIXER_PAN] = 17;
+        was.kick_mixer.post = 1;
+        was.tempo = 141;
+        was.duck_amount[1] = 90;                        /* what layout 13 held in these bytes: nothing, the padding of its values (zero); here set, so that a take that kept them shows */
+        was.duck[DRONE_DUCK_HOLD] = 77;
+        memset(&old, 0, sizeof old);
+        size = store_pack(&was, STORE_VALUES_V13, old.values, sizeof old.values);
+        old.magic = STORE_MAGIC;
+        old.layout = 13;
+        old.count = 5;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[0], &old, sizeof old);
+        check("a record of layout 13 is a saved one, as long as this layout's", size > 0 && store_size(13) == sizeof(store_record_t) && store_valid(&slots[0]) && store_newest(slots) == 0
+              && STORE_VALUES_V13 == 2u * ((offsetof(store_values_t, duck_amount) + 1u) / 2u));
+        memset(&taken, 0x55, sizeof taken);
+        store_values_take(&slots[0], &taken);
+        check("its values as saved: the channels, the tempo, the kick's channel, the mutes", taken.mixer[2].value[MIXER_PAN] == 17 && taken.kick_mixer.post == 1 && taken.tempo == 141
+              && taken.muted == was.muted && !memcmp(&taken, &was, offsetof(store_values_t, duck_amount)));
+        check("and no duck: every voice's amount 0, its four values at their start", duck_at_start(&taken));
+        old.values[3] ^= 1u;
+        memcpy(&slots[0], &old, sizeof old);
+        check("changed after its seal: left", !store_valid(&slots[0]));
     }
     {   /* layouts 1 and 2 did not have the mutes either */
         static store_record_v1_t old;

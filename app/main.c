@@ -175,6 +175,7 @@ static void boot_guard_pass(void)               /* this start is good, or the re
 
 static play_voice_t play_voice[DRONE_VOICES];   /* what each voice is played with: its style, its frequency, its knobs */
 static mixer_channel_t mixer_channels[DRONE_VOICES];    /* and its channel in the mixer */
+static uint8_t mixer_duck[DRONE_VOICES];        /* and its DUCK, 0 OFF at a start: how far a hit of the kick pulls it down (mixer_apply); the kick's channel has none */
 static uint32_t mixer_selected;                 /* the channel selected on the mixer's page: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
 static uint32_t mixer_muted = MIXER_ALL_MUTED;  /* bit n: voice n's channel is muted, bit MIXER_KICK the kick's. SAVE keeps it; a start has voice 1 heard at least (mixer_muted_at_start) */
 static mixer_channel_t kick_channel;            /* the kick's channel in the mixer, its sixth strip (MIXER_KICK); its knobs, TRIG and amounts are drone_controls.kick's */
@@ -240,7 +241,7 @@ static uint32_t band_turned_at;                 /* ms: a band knob's last click 
 _Static_assert(PANEL_ENC_VALUES + 4u <= FM1_NENC && 0u < PANEL_ENC_KIND && PANEL_ENC_KIND < PANEL_ENC_VALUES,
                "a patch's page fits the encoders");
 static panel_t panel = { .page = PANEL_PLAY, .before_bank = PANEL_PLAY, .before_sel = PANEL_PLAY };     /* the open page, and the choice of a block while OCT- is down */
-static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [PANEL_DELAY] = PANEL_ENC_VALUES + 3u, [PANEL_FILTER] = PANEL_ENC_VALUES, [PANEL_PLAY] = PANEL_ENC_VALUES,
+static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [PANEL_DUCK] = PANEL_ENC_VALUES, [PANEL_DELAY] = PANEL_ENC_VALUES + 3u, [PANEL_FILTER] = PANEL_ENC_VALUES, [PANEL_PLAY] = PANEL_ENC_VALUES,
                                         [PANEL_NOISE] = PANEL_ENC_VALUES + 3u, [PANEL_CHOP] = PANEL_ENC_VALUES + 3u, [PANEL_RING] = PANEL_ENC_VALUES + 3u,
                                         [PANEL_BANK] = DRONE_BANK_RATE, [PANEL_SEL] = PANEL_ENC_VALUES, [PANEL_KICK] = PANEL_ENC_VALUES };      /* the encoder turned last on each page; the bank's: its value */
 static uint32_t load_percent;                   /* the processor's time on the sound; 100: it breaks up */
@@ -345,7 +346,7 @@ static void play_apply(uint32_t v)
 {
     drone_voice_controls_t patch;
     style_patch(&play_voice[v], &patch);
-    mixer_apply(&mixer_channels[v], (int)(mixer_muted >> v & 1u), &patch);
+    mixer_apply(&mixer_channels[v], mixer_duck[v], (int)(mixer_muted >> v & 1u), &patch);
     patch.on = 1;
     drone_controls.voice[v] = patch;
 }
@@ -617,7 +618,9 @@ static void kick_controls(int snap, int held, uint32_t now_ms)
 
 /* the mixer, the end of the chain's first module: SELECT's stops choose a channel (panel_eoc_select; it is the
  * selected voice then, or the kick), the right encoders are the channel's
- * values or, with none selected, the voices' levels and the kick's; OCT+ changes the selected channel's sends from PRE to POST */
+ * values or, with none selected, the voices' levels and the kick's; OCT+ changes the selected channel's sends from PRE to POST.
+ * OCT- held (`snap`) is the DUCK's key (T-007): the levels of the voices are their DUCKs then, turned by the level's steps and never snapped (panel_mixer_value);
+ * the kick's level and the other knobs snap as ever */
 static void mixer_controls(int snap, int oct_up)
 {
     uint32_t i;
@@ -633,11 +636,16 @@ static void mixer_controls(int snap, int oct_up)
     }
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* ALGORITHM and PRESETS too: they hold nothing, their clicks are dropped */
         uint32_t strip, value;
-        int held = panel_mixer_value(mixer_selected, i, &strip, &value);
+        int held = panel_mixer_value(mixer_selected, i, snap, &strip, &value);
         int32_t clicks = fm1_enc_take(i);
         mixer_channel_t *channel;
         if (!clicks || !held)
             continue;
+        if (value == MIXER_DUCK) {
+            mixer_duck[strip] = (uint8_t)mixer_duck_turned(mixer_duck[strip], enc_steps(i, clicks, mixer_spec[MIXER_LEVEL].per_click));
+            play_apply(strip);
+            continue;
+        }
         channel = strip_channel(strip);
         channel->value[value] = (uint8_t)mixer_turned(value, channel->value[value], snap ? clicks : enc_steps(i, clicks, mixer_spec[value % MIXER_NVALUE].per_click), snap);
         strip_apply(strip);
@@ -678,11 +686,13 @@ static void values_move(store_values_t *values, int give)
                    && sizeof values->comp == sizeof drone_controls.comp && sizeof values->dis == sizeof drone_controls.dis
                    && sizeof values->bank == sizeof drone_controls.bank && sizeof values->bank_amount == sizeof drone_controls.bank_amount
                    && sizeof values->tempo_amount == sizeof drone_controls.tempo_amount && sizeof values->play == sizeof play_voice
-                   && sizeof values->mixer == sizeof mixer_channels && sizeof values->dj == sizeof dj_knob && sizeof values->muted * 8u > MIXER_KICK
+                   && sizeof values->mixer == sizeof mixer_channels && sizeof values->duck_amount == sizeof mixer_duck && sizeof values->duck == sizeof drone_controls.duck && sizeof values->dj == sizeof dj_knob && sizeof values->muted * 8u > MIXER_KICK
                    && sizeof values->kick == sizeof drone_controls.kick.knob && sizeof values->kick_amount == sizeof drone_controls.kick.bank_amount,
                    "the saved values are as the instrument has them");
     STORE_BOTH_WAYS(values->play, play_voice);
     STORE_BOTH_WAYS(values->mixer, mixer_channels);
+    STORE_BOTH_WAYS(values->duck_amount, mixer_duck);
+    STORE_BOTH_WAYS(values->duck, drone_controls.duck);
     STORE_BOTH_WAYS(values->reverb, drone_controls.reverb);
     STORE_BOTH_WAYS(values->delay, drone_controls.delay);
     STORE_BOTH_WAYS(values->comp, drone_controls.comp);
@@ -916,8 +926,8 @@ static void controls_show(uint32_t now_ms)
             drone_dj_of_knobs(dj_knob, drone_controls.dj_cut, drone_controls.dj_res);
             touched[panel.page] = (uint8_t)i;
         } else if (spec && clicks) {
-            volatile uint8_t *value = panel.page == PANEL_DELAY ? &drone_controls.delay[n] : panel.page == PANEL_COMP ? &drone_controls.comp[n]
-                                    : &drone_controls.reverb[n - 1u];       /* the reverb's first encoder has no spec */
+            volatile uint8_t *value = panel.page == PANEL_DUCK ? &drone_controls.duck[n] : panel.page == PANEL_DELAY ? &drone_controls.delay[n]
+                                    : panel.page == PANEL_COMP ? &drone_controls.comp[n] : &drone_controls.reverb[n - 1u];       /* the reverb's first encoder has no spec */
             *value = knob_turned(i, spec, *value, clicks, (int)snap);
             touched[panel.page] = (uint8_t)i;
         }
@@ -990,6 +1000,11 @@ static void controls_show(uint32_t now_ms)
         model.delay[i] = drone_controls.delay[i];
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         model.comp[i] = drone_controls.comp[i];
+    for (i = 0; i < DRONE_DUCK_NPARAM; i++)
+        model.duck[i] = drone_controls.duck[i];
+    for (v = 0; v < DRONE_VOICES; v++)
+        model.duck_amount[v] = mixer_duck[v];
+    model.duck_held = (uint8_t)(panel.page == PANEL_MIXER && snap);       /* OCT- held in the mixer: the levels are the DUCKs */
     for (i = 0; i < DRONE_DJ_NKNOB; i++)
         model.dj[i] = dj_knob[i];
     model.dj_locked = (uint8_t)panel_dj_locked(dj_knob[DRONE_DJ_KNOB_FILTER], (int)snap, dj_rest_ms(now_ms));     /* after FILTER's click above: it is the one just made */
@@ -1215,6 +1230,8 @@ static void app_main(void)
         drone_controls.delay[i] = drone_delay_spec[i].start;
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         drone_controls.comp[i] = drone_comp_spec[i].start;
+    for (i = 0; i < DRONE_DUCK_NPARAM; i++)
+        drone_controls.duck[i] = drone_duck_spec[i].start;
     for (i = 0; i < DRONE_DJ_NKNOB; i++)
         dj_knob[i] = drone_dj_knob_spec[i].start;
     drone_dj_of_knobs(dj_knob, drone_controls.dj_cut, drone_controls.dj_res);

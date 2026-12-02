@@ -209,6 +209,8 @@ static view_model_t plain(void)
         m.delay[i] = drone_delay_spec[i].start;
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         m.comp[i] = drone_comp_spec[i].start;
+    for (i = 0; i < DRONE_DUCK_NPARAM; i++)
+        m.duck[i] = drone_duck_spec[i].start;
     for (i = 0; i < DRONE_DJ_NKNOB; i++)
         m.dj[i] = drone_dj_knob_spec[i].start;
     m.load_percent = 31;
@@ -561,7 +563,7 @@ int main(int argc, char **argv)
     check("the DJ filter's page: the cursor on its cell, between the reverb's and the compressor's; all six cells on the screen",
           pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_FILTER), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_COMP), 35, 28, 26) == 0
           && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_REVERB), 35, 28, 26) == 0 && eoc_x(VIEW_EOC_REVERB) < eoc_x(VIEW_EOC_FILTER)
-          && eoc_x(VIEW_EOC_FILTER) < eoc_x(VIEW_EOC_COMP) && eoc_x(VIEW_EOC_OUT) + 28 <= 232 && VIEW_EOC_CELLS == 6);
+          && eoc_x(VIEW_EOC_FILTER) < eoc_x(VIEW_EOC_COMP) && eoc_x(VIEW_EOC_OUT) + 28 <= 234 && VIEW_EOC_CELLS == 7);
     /* the large picture's inside: x 16 .. 111, y 110 .. 155; 0 dB is a quarter of the way down, at 121 */
     check("in the middle: a straight line all across at 0 dB", pixels_of(VIEW_WHITE, 16, 121, 96, 2) == 96 * 2
           && pixels_of(VIEW_WHITE, 16, 110, 96, 11) == 0 && pixels_of(VIEW_WHITE, 16, 123, 96, 33) == 0);
@@ -1722,7 +1724,7 @@ int main(int argc, char **argv)
     view_show(&m);
     check("another kind of link: KNOB4 has no knob with shift", pixels_of(VIEW_GREY, 178, 150, 52, 7) == 0 && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0
           && pixels_of(VIEW_WHITE, 8, 172, 120, 14) == 0);
-    {   /* the third layer: the band at the end of the voice (V0.39) */
+    {   /* the third layer: the band at the end of the voice (V0.40) */
         view_model_t band = m;
         band.layer = 2;
         band.knob[PLAY_LOW] = 0;
@@ -1862,6 +1864,95 @@ int main(int argc, char **argv)
     m.page = PANEL_PLAY;
     view_show(&m);
     check("and back: the play page again", contour_of(3) > 0 && near(knob_line(3), 0) && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60);
+    /* ---- the duck: its cell second of the seven, its picture, its four lines ---- */
+    m = plain();
+    m.page = PANEL_DUCK;
+    m.touched = PANEL_ENC_VALUES;
+    view_reset();
+    view_show(&m);
+    check("the duck's page: the cursor on its cell, between MIX's and the delay's; seven cells in the row, all on the screen; its name in the title line and at the right",
+          pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DUCK), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 35, 28, 26) == 0
+          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 26) == 0 && VIEW_EOC_DUCK == VIEW_EOC_MIX + 1 && VIEW_EOC_DELAY == VIEW_EOC_DUCK + 1
+          && eoc_x(VIEW_EOC_OUT) + 28 <= 240 && pixels_of(VIEW_AMBER, 8, 80, 60, 16) > 40 && pixels_of(VIEW_GREY, 150, 4, 82, 18) > 40
+          && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300);
+    {
+        char lines[4][16];
+        uint32_t n, v;
+        int wide = 0;
+        view_eoc_texts(lines, &m, VIEW_EOC_DUCK);
+        check("at the start values: ATK 5MS, HLD 40MS, REL 204MS, DEP 100% (the engine's times and the compressor's release table)",
+              same(lines[DRONE_DUCK_ATTACK], "ATK 5MS") && same(lines[DRONE_DUCK_HOLD], "HLD 40MS") && same(lines[DRONE_DUCK_RELEASE], "REL 204MS")
+              && same(lines[DRONE_DUCK_DEPTH], "DEP 100%"));
+        for (n = 0; n < DRONE_DUCK_NPARAM; n++)
+            m.duck[n] = 0;
+        view_eoc_texts(lines, &m, VIEW_EOC_DUCK);
+        check("at the bottoms: ATK 1MS, HLD 0MS, REL 20MS, DEP 0%", same(lines[0], "ATK 1MS") && same(lines[1], "HLD 0MS") && same(lines[2], "REL 20MS") && same(lines[3], "DEP 0%"));
+        for (n = 0; n < DRONE_DUCK_NPARAM; n++)
+            m.duck[n] = 127;
+        view_eoc_texts(lines, &m, VIEW_EOC_DUCK);
+        check("at the tops: ATK 100MS, HLD 508MS, REL 2.0S, DEP 100%", same(lines[0], "ATK 100MS") && same(lines[1], "HLD 508MS") && same(lines[2], "REL 2.0S") && same(lines[3], "DEP 100%"));
+        for (n = 0; n < DRONE_DUCK_NPARAM; n++)
+            for (v = 0; v < 128u; v++) {
+                m.duck[n] = (uint8_t)v;
+                view_eoc_texts(lines, &m, VIEW_EOC_DUCK);
+                wide |= font_text_width(lines[n], 2) > 110u;
+            }
+        check("every line of every value fits the 110 pixels it has (a line too wide is not drawn)", !wide);
+        m = plain();
+        m.page = PANEL_DUCK;
+        m.touched = PANEL_ENC_VALUES;
+    }
+    view_reset();
+    view_show(&m);
+    check("the four lines: the one turned last (ATK) in white, the others grey", pixels_of(VIEW_WHITE, 122, 104, 110, 14) > 20 && pixels_of(VIEW_WHITE, 122, 122, 110, 50) == 0
+          && pixels_of(VIEW_GREY, 122, 122, 110, 14) > 20 && pixels_of(VIEW_GREY, 122, 140, 110, 14) > 20 && pixels_of(VIEW_GREY, 122, 158, 110, 14) > 20);
+    check("its picture: a mark at the hit in amber, the line of the level in white", pixels_of(VIEW_AMBER, 10, 104, 108, 58) > 10 && picture_ink() > 60);
+    save(directory, "31_eoc_duck");
+    m.duck[DRONE_DUCK_DEPTH] = 0;
+    view_show(&m);
+    check("DEPTH 0: no dip, the line goes straight across (nothing in the lower half of the picture)", pixels_of(VIEW_WHITE, 10, 134, 108, 28) == 0 && as_if_drawn_again(&m));
+    m.duck[DRONE_DUCK_DEPTH] = 127;
+    m.duck[DRONE_DUCK_HOLD] = 0;
+    view_show(&m);
+    i = (uint32_t)pixels_of(VIEW_WHITE, 10, 140, 108, 22);
+    m.duck[DRONE_DUCK_HOLD] = 127;
+    view_show(&m);
+    check("DEPTH at the top: the line goes down into the lower half; a longer HOLD, a longer low stretch", pixels_of(VIEW_WHITE, 10, 134, 108, 28) > 10
+          && (uint32_t)pixels_of(VIEW_WHITE, 10, 140, 108, 22) > i + 10 && as_if_drawn_again(&m));
+    m.duck[DRONE_DUCK_RELEASE] = 127;
+    m.duck[DRONE_DUCK_ATTACK] = 127;
+    view_show(&m);
+    check("the longest times: the picture still ends inside its frame", as_if_drawn_again(&m) && last_column_of(VIEW_WHITE, 10, 104, 108, 58) <= 118);
+    m.duck[DRONE_DUCK_ATTACK] = 0;
+    watch();
+    view_show(&m);
+    check("a value changed: only the picture and the four lines are drawn again", top_drawn >= 100 && bottom_drawn <= 176 && as_if_drawn_again(&m));
+    watch();
+    view_show(&m);
+    check("the duck's page shown again with nothing new: nothing is drawn", draws == 0);
+    m.touched = PANEL_ENC_VALUES + 2;
+    watch();
+    view_show(&m);
+    check("another encoder turned last: REL in white, ATK grey", pixels_of(VIEW_WHITE, 122, 140, 110, 14) > 20 && pixels_of(VIEW_WHITE, 122, 104, 110, 14) == 0 && as_if_drawn_again(&m));
+    m.page = PANEL_DELAY;
+    view_show(&m);
+    check("on to the delay: the cursor on its cell, the third; nothing of the duck's cell left lit", pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
+          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DUCK), 35, 28, 26) == 0 && as_if_drawn_again(&m));
+    {                                           /* any values on the duck's page: nothing outside the screen */
+        uint32_t p;
+        outside = 0;
+        m = plain();
+        m.page = PANEL_DUCK;
+        r = 31;
+        for (i = 0; i < 2000; i++) {
+            r = r * 1664525u + 1013904223u;
+            for (p = 0; p < DRONE_DUCK_NPARAM; p++)
+                m.duck[p] = (uint8_t)(r >> (p * 8u));
+            m.touched = (uint8_t)(r >> 5 & 7u);
+            view_show(&m);
+        }
+        check("the duck's page with any values: nothing drawn outside the screen", !outside);
+    }
     /* ---- the mixer ---- */
     view_pan_text(text, MIXER_PAN_CENTRE);
     check("the pan in the centre is 0", same(text, "0"));
@@ -1888,7 +1979,7 @@ int main(int argc, char **argv)
     view_show(&m);
     check("the mixer: the end of the chain, EOC in the voice's place and MIX at the right; its cell, the first of the chain, in the amber frame",
           pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_GREY, 190, 4, 42, 18) > 30 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 35, 28, 2) == 28 * 2
-          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 0 && eoc_x(VIEW_EOC_OUT) + 28 <= 232);
+          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 0 && eoc_x(VIEW_EOC_OUT) + 28 <= 234);
     check("below the chain six strips: the five voices' and the kick's (OP6) in a dim frame, OP4's and OP5's live (muted: red marks); nothing amber",
           pixels_of(VIEW_DIM, 8, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 84, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 122, 76, 34, 1) == 34
           && pixels_of(VIEW_DIM, 160, 76, 34, 1) == 34 && pixels_of(VIEW_RED, 122, 76, 34, 86) > 60 && pixels_of(VIEW_RED, 160, 76, 34, 86) > 60
@@ -1982,6 +2073,96 @@ int main(int argc, char **argv)
         view_show(&m);
     }
     check("the mixer with any values: nothing drawn outside the screen", !outside);
+    /* ---- the mixer's DUCK: a bar on each strip, and the row with OCT- held ---- */
+    m = plain();
+    m.page = PANEL_MIXER;
+    m.selected = DRONE_VOICES;
+    for (i = 0; i < PANEL_CHANNELS; i++) {
+        uint32_t p;
+        for (p = 0; p < MIXER_NVALUE; p++)
+            m.mixer[i][p] = mixer_spec[p].start;
+    }
+    m.voices_heard = 0x3Fu;
+    view_reset();
+    view_show(&m);
+    check("every amount 0 (OFF): no cyan on any strip, the row of values as it was", pixels_of(VIEW_CYAN, 0, 74, 240, 166) == 0);
+    m.duck_amount[1] = 31;
+    m.duck_amount[2] = 127;
+    watch();
+    view_show(&m);
+    i = (uint32_t)(top_drawn >= 76 && bottom_drawn <= 191);
+    {
+        int a = pixels_of(VIEW_CYAN, VIEW_STRIP_X(1), 76, 34, 86), b = pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 86);
+        /* the fader's handle at level 96 has its foot at 110; the line's end is at 148 (VIEW_STRIP_Y + 16 + 56) */
+        check("a bar on a strip from the fader's handle down: 31 reaches 13 pixels, 127 is cut at the fader's bottom; none above the handle, none below the line",
+              a > 3 * 13 - 1 && a < 3 * 13 + 14 && b > 3 * 37 && b < 3 * 38 + 14 && pixels_of(VIEW_CYAN, VIEW_STRIP_X(1), 76, 34, 34) == 0
+              && pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 34) == 0 && pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 148, 34, 14) == 0
+              && pixels_of(VIEW_CYAN, VIEW_STRIP_X(1), 110, 34, 13) > 20 && pixels_of(VIEW_CYAN, VIEW_STRIP_X(0), 76, 34, 86) == 0
+              && pixels_of(VIEW_CYAN, VIEW_STRIP_X(3), 76, 34, 86) == 0 && as_if_drawn_again(&m));
+    }
+    check("only the strips and the row of values are drawn again", i);
+    m.mixer[2][MIXER_LEVEL] = 0;
+    view_show(&m);
+    check("the fader at its bottom: the handle is at the line's end, no room below it: no bar", pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 86) == 0 && as_if_drawn_again(&m));
+    m.mixer[2][MIXER_LEVEL] = 96;
+    m.duck_amount[2] = 1;
+    view_show(&m);
+    check("an amount of 1 is a bar a pixel long, still", pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 86) > 2 && pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 86) < 12);
+    m.duck_amount[MIXER_KICK] = 127;
+    view_show(&m);
+    check("the kick's strip (OP6) never has one", pixels_of(VIEW_CYAN, VIEW_STRIP_X(MIXER_KICK), 76, 34, 86) == 0 && as_if_drawn_again(&m));
+    m.duck_amount[MIXER_KICK] = 0;
+    m.duck_amount[2] = 0;
+    m.duck_amount[0] = 0;
+    view_show(&m);
+    m.duck_held = 1;
+    watch();
+    view_show(&m);
+    i = (uint32_t)(top_drawn >= 166 && bottom_drawn <= 191);
+    check("OCT- held, no channel: the four levels are the DUCKs of OP1 to OP4: their names in cyan, OP2's -12 with DB, OP1's OFF with none",
+          pixels_of(VIEW_CYAN, 8, 166, 56, 7) == (int)glyph_pixels("OP1") && pixels_of(VIEW_CYAN, 66, 166, 56, 7) == (int)glyph_pixels("OP2")
+          && pixels_of(VIEW_CYAN, 124, 166, 56, 7) == (int)glyph_pixels("OP3") && pixels_of(VIEW_CYAN, 182, 166, 56, 7) == (int)glyph_pixels("OP4")
+          && pixels_of(VIEW_WHITE, 66 + 38, 184, 12, 7) == (int)glyph_pixels("DB") && pixels_of(VIEW_WHITE, 66, 177, 34, 14) > 30
+          && pixels_of(VIEW_WHITE, 8 + 38, 184, 12, 7) == 0 && pixels_of(VIEW_WHITE, 8, 177, 34, 14) > 30 && as_if_drawn_again(&m));
+    check("only the row of values is drawn", i);
+    save(directory, "11_mixer_duck_held");
+    view_show(&m);
+    m.duck_amount[1] = 127;
+    view_show(&m);
+    check("its amount at the top: -50", pixels_of(VIEW_WHITE, 66, 177, 34, 14) > 30 && pixels_of(VIEW_WHITE, 66 + 38, 184, 12, 7) == (int)glyph_pixels("DB") && as_if_drawn_again(&m));
+    m.duck_amount[1] = 31;
+    m.selected = 1;
+    m.channel = 2;
+    view_show(&m);
+    check("OCT- held, OP2 selected: KNOB1 is DUCK in cyan, -12 DB; KNOB2 to KNOB4 are SEND 1, SEND 2, PAN as ever",
+          pixels_of(VIEW_CYAN, 8, 166, 56, 7) == (int)glyph_pixels("DUCK") && pixels_of(VIEW_WHITE, 8 + 38, 184, 12, 7) == (int)glyph_pixels("DB")
+          && pixels_of(VIEW_GREY, 66, 166, 56, 7) == (int)glyph_pixels("SEND 1") && pixels_of(VIEW_GREY, 124, 166, 56, 7) == (int)glyph_pixels("SEND 2")
+          && pixels_of(VIEW_GREY, 182, 166, 56, 7) == (int)glyph_pixels("PAN") && pixels_of(VIEW_CYAN, 66, 166, 172, 7) == 0 && as_if_drawn_again(&m));
+    m.duck_held = 0;
+    view_show(&m);
+    check("OCT- let go: LEVEL again in grey, no DB, no cyan in the row", pixels_of(VIEW_GREY, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(VIEW_CYAN, 0, 166, 240, 25) == 0
+          && as_if_drawn_again(&m));
+    m.channel = MIXER_KICK + 1u;
+    m.selected = 0;
+    m.duck_held = 1;
+    view_show(&m);
+    check("OCT- held, the kick's channel: it has no DUCK, KNOB1 is its LEVEL in grey, no cyan in the row", pixels_of(VIEW_GREY, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL")
+          && pixels_of(VIEW_CYAN, 0, 166, 240, 25) == 0 && as_if_drawn_again(&m));
+    outside = 0;
+    r = 41;
+    for (i = 0; i < 3000; i++) {                /* any values, any channel, OCT- held or not: nothing outside the screen */
+        uint32_t p;
+        r = r * 1664525u + 1013904223u;
+        m.selected = (uint8_t)(r >> 3 & 3u);
+        m.channel = (uint8_t)(r >> 6 & 7u);
+        m.duck_held = (uint8_t)(r >> 9 & 1u);
+        for (p = 0; p < PANEL_CHANNELS; p++) {
+            m.duck_amount[p] = (uint8_t)(r >> (p + 10u));
+            m.mixer[p][MIXER_LEVEL] = (uint8_t)(r >> (p + 13u));
+        }
+        view_show(&m);
+    }
+    check("the mixer with any DUCK amounts: nothing drawn outside the screen", !outside);
     m = plain();
     m.page = PANEL_PLAY;
     m.touched = PANEL_ENC_VALUES;
@@ -2085,7 +2266,7 @@ int main(int argc, char **argv)
     check("at the bottom: tenths", same(text, "8.2 HZ"));
     view_dis_text(text, DRONE_DIS_NOISE, DRONE_NOISE_BITS, 11);
     check("the noise's BITS count from 1", same(text, "12"));
-    {   /* what a knob sets, in its unit: not its place (V0.39) */
+    {   /* what a knob sets, in its unit: not its place (V0.40) */
         static const struct { uint8_t dis, param, value; const char *text; } dis_line[] = {
             { DRONE_DIS_NOISE, DRONE_NOISE_DUST, 0, "0%" }, { DRONE_DIS_NOISE, DRONE_NOISE_DUST, 64, "50%" }, { DRONE_DIS_NOISE, DRONE_NOISE_DUST, 127, "99%" },
             { DRONE_DIS_CHOP, DRONE_CHOP_SKIP, 0, "0%" }, { DRONE_DIS_CHOP, DRONE_CHOP_SKIP, 32, "25%" }, { DRONE_DIS_CHOP, DRONE_CHOP_SKIP, 127, "99%" },

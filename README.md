@@ -11,13 +11,13 @@ guide, with the screens, is at [kevinsint.live/apps/bourdon](https://kevinsint.l
 
 It has five voices, `OP1` to `OP5`. Each voice has a style that you choose, a free frequency (no notes, no keyboard), a few knobs
 that you play, and a link to the voice before it. A kick drum is on `OP6`. A mixer and a chain of effects (delay, reverb, DJ filter, compressor) come
-after the voices and the kick.
+after the voices and the kick. The kick can duck the voices: each hit pulls them down for a moment.
 
 BOURDON is not a product of M-VAVE, and M-VAVE does not support it.
 
 ## State
 
-Version V0.39. This is early work. Until V0.33 its name was DR1.
+Version V0.40. This is early work. Until V0.33 its name was DR1.
 
 - The ten styles and the ranges of the knobs are a first estimate.
 - The processor has a limit. The thin line at the bottom of the screen is its load, red above 80 %; at 100 % the sound breaks up. Five voices

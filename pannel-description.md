@@ -26,7 +26,7 @@ The exact place of the four left knobs in their cluster is not confirmed (drawn 
 | Label | What it is | Code reference | Sure? | Use in BOURDON today |
 |---|---|---|---|---|
 | MASTER | a potentiometer (it has end stops) | `fm1_adc_read(FM1_ADC_MASTER)`, 0..1023 | named | the output level: `drone_controls.master` |
-| SELECT | an encoder (no end stops, 23 clicks a turn) | encoder 0: `fm1_enc_take(0)`, `ENC_SELECT` in `app/main.c` | measured (in use) | the end of the chain's module, and the mixer's channel (eleven stops), the bank's LFO (and with the LFO key held, the LFO the amounts are of). On the play page and the kick's page: the voice, OP1 to OP5, then the kick (it held the FREQ until V0.35; with the LFO key held or latched it chooses the LFO). On the disruptors' pages: none |
+| SELECT | an encoder (no end stops, 23 clicks a turn) | encoder 0: `fm1_enc_take(0)`, `ENC_SELECT` in `app/main.c` | measured (in use) | the end of the chain's module, and the mixer's channel (twelve stops), the bank's LFO (and with the LFO key held, the LFO the amounts are of). On the play page and the kick's page: the voice, OP1 to OP5, then the kick (it held the FREQ until V0.35; with the LFO key held or latched it chooses the LFO). On the disruptors' pages: none |
 | PRESETS | an encoder | encoder 6 | measured | nothing on the bank's page, the SEL page and the play page without the LFO key (it was the clock's tempo, and with the LFO key held the amount onto the tempo: both are KNOB1 of the SEL page now); with the LFO key held on the play page: the amount onto FREQ |
 | ALGORITHM | an encoder | encoder 1 | measured | in the play page's first layer: the selected voice's style; in its second layer: the kind of its link; in the others: none. On the bank's page: the LFO's shape (V0.33). On the kick's page: its TRIG (first layer) |
 
@@ -34,7 +34,7 @@ The exact place of the four left knobs in their cluster is not confirmed (drawn 
 
 | Label | Code reference | Sure? | Use in BOURDON today |
 |---|---|---|---|
-| OCT- | button 0: `FM1_BTN_OCT_DOWN` | named | the snap key: held, a knob snaps to its places (see "A knob's turn" below) |
+| OCT- | button 0: `FM1_BTN_OCT_DOWN` | named | the snap key: held, a knob snaps to its places (see "A knob's turn" below); in the mixer, held, the knob of a voice's level is its DUCK and does not snap (V0.40) |
 | OCT+ | button 1: `FM1_BTN_OCT_UP` | named | held: the FREQ (KNOB1 of the play page's second layer) moves by octaves (V0.31); in the mixer: PRE or POST; on the bank's page: the LFO's SYNC (V0.32) |
 
 ## Centre: the screen
@@ -65,7 +65,7 @@ free, in steps of 1/128 of a semitone, and the screen shows it in Hz.
 | Control | Layer 1 (white key 1; at power-on) | Layer 2 (white key 2) |
 |---|---|---|
 | White keys 1 to 3, the three leftmost (keys 0, 2, 4; until V0.38 only 1 and 2; until V0.36: white keys 13 and 14); a BOW voice has a fourth and a fifth layer on white keys 4 and 5 (keys 6 and 7); a RUNG, METAL or FORM voice has a fourth on white key 4 (key 6) | the layer in hand: what the four right knobs and ALGORITHM hold. The keys are lit; the one in hand blinks. A voice of another style has three layers and the keys past its layers do nothing; when the voice in hand on a layer stops having it (its style changes, an LFO on STYLE too: a BOW's fifth on a RUNG, or any fourth on FLOOR) or another voice is selected, layer 1 is in hand. On the screen, at the left of the dials: a small square for each layer, layer 1 at the top, the layer in hand's in amber (V0.37) | the same |
-| OP1 to OP5 keys | a press selects the voice (from V0.39; until V0.38 a short press turned it on or off, and a hold of 1 s selected it). The voices are always on: a voice is silenced by its mute: its OP key with OCT- held, on every page | the same |
+| OP1 to OP5 keys | a press selects the voice (from V0.40; until V0.38 a short press turned it on or off, and a hold of 1 s selected it). The voices are always on: a voice is silenced by its mute: its OP key with OCT- held, on every page | the same |
 | SELECT (encoder 0) | the voice: the next or the one before, OP1 to OP5, then the kick (OP6), a click each, stopping at the ends, as an OP key selects it (`panel_voice_select` in `app/panel.h`; `controls_show` in `app/main.c`). It held the FREQ until V0.35; the FREQ is on KNOB1 of layer 2 now. With the LFO key held or latched (assign mode): the LFO, see the bank's page. While EDIT's menu is open: the action | the same |
 | ALGORITHM (encoder 1) | STYLE: the voice's style, one a click (FLOOR, REED, GLASS, GROWL, TIDE, PULSE, BOW, RUNG, METAL, FORM); it stops at the ends. It has no dial: the value line shows the style's name ("GROWL"), and the top line the style the voice sounds in now. An LFO can move it: with the LFO key held, ALGORITHM is the amount ("STYLE +40") | the kind of the voice's link (V0.22): FOLLOW, THROUGH, FM (V0.28) |
 | KNOB1 (encoder 2) | TONE: dark to bright (the screen: 0 to 100 %, as the style moves a cutoff, a resonance or a cable with it). On a BOW voice: PRESS, where the bow is and how hard it presses. From 32 up the bow is on the string, with a force: 0 at 32, half at 64 (power-on: the sound PRESS 64 always had), all of it at 127, in two straight lines; the friction's slope comes from the force, 6 to 0.4 (up the knob is a heavier bow). The screen: the force, "PRESS 50%" (0 % at 32, 100 % at 127). Under 32 the bow is in the air, at a height of the top one (0: all of it, 31: a 32nd), and does not touch the string: the screen says "AIR 60%". The bow has a body (a mass on a soft spring, 3.5 Hz, to the place PRESS gives, and a stiff one-sided spring, 150 Hz, under the string's line): when PRESS goes from the air to the string the bow lands, and a short hit (a half sine of 1 ms, as big as the speed of the landing) goes into the string at the bow; the bow jumps again, each time lower, as BOUNCE says, and when PRESS goes back to the air the bow lifts and its force on the string is 0 within a few ms, then the string rings by RING. The bow's push goes from 0 to all of it over the first 5 % of the force: no hard switch. A landing with SPEED 0 is a struck string, the one sound a still bow can make. The bow never jumps at a start or at a style change: it starts at rest on the place PRESS gives | FREQ: the voice's frequency (V0.31's steps): a very slow click (250 ms or more) is 1/128 semitone; turned faster, a click is 1/64, 1/16, 1/4, 1, then 2 semitones (a click in less than 15 ms): a quarter of a turn, 6 clicks, is then an octave. With OCT+ held: an octave a click. With OCT- held: by notes, the first click to the nearest note that way, then a semitone a click. An LFO can move it (its dial shows the range) |
@@ -79,7 +79,7 @@ free, in steps of 1/128 of a semitone, and the screen shows it in Hz.
 | LFO | pressed and let go: the bank's page (V0.32). Held: the amounts of the bank's LFOs on the selected voice (see the bank's page). With OCT- held, a press of LFO is assign mode (`panel_lfo_button`, `panel_t.lfo_latched`): the key is held for us, on every page, until LFO or HOME is pressed; the latching press and the ending press, and their releases, open no page. Its light blinks fast (off every other 128 ms); on the bank's page the white keys 1 to 4 choose the layer (they do not while the key itself is down). OCT- still snaps the amounts and OCT- with an OP key still mutes. Not saved: off at power-on | the same |
 | SEL | pressed: the SEL page, and back to the page before (before, held: the version and the load) | the same |
 
-Layer 3 (white key 3, V0.39): the band at the end of the voice, after its chain and its disruptors and before its
+Layer 3 (white key 3, V0.40): the band at the end of the voice, after its chain and its disruptors and before its
 fade, the mixer and the sends. It is a low cut and a high cut (four poles, 24 dB an octave each, Butterworth: flat, no peak, 3 dB down at the cut), from 20 Hz to
 20 kHz over a knob's 127 steps; its width is HIGH less LOW (`drone_band` in `app/drone.h`). At power-on, and in a save of V0.38, it is open: the voice sounds
 as it did.
@@ -97,10 +97,10 @@ A BOW voice has a fourth layer (white key 4):
 | Control | Layer 4 (a BOW voice only) |
 |---|---|
 | KNOB1 (encoder 2) | STRUCTURE: a long allpass in the string's loop (as the string of Mutable Instruments Rings) that pulls the partials out of tune, up toward a bell, glass or metal, down toward a gong, while the pitch stays. 64 at power-on: the allpass has no gain, the string is in tune and the second partial is 2.00 times the pitch. The gain is (value - 64) / 64 * 0.6: at 127 about +0.6, the second partial at 2.5 times the pitch (the partials 1, 2.5, 3.8, 4.6); at 0 it is -0.6, the second partial at 1.8 (1, 1.8, 2.4, 3.3). The allpass is a quarter of the string's period long, and the neck's line is shorter by the delay it makes at the pitch, so the pitch stays on a string that is struck (L is a whole number of frames; what it is short of a quarter of the period is taken off the neck's line too, exact at 64). A bow, which pushes the string toward a harmonic wave, pulls the partials back toward tune: struck it is strongest. A bowed string keeps its pitch (the strongest line is 1.00 at 0, 1.01 at 100 and 0.98 at 127 times the pitch, the other values at power-on) and has the second partial near 1.8 and 2.5. The screen: the second partial as a multiple of the pitch, "2ND X2.52" (a table of the loop's phase, 2.00 at 64); name STRUCT. An LFO can move it (its dial shows the range) |
-| KNOB2 (encoder 3) | FEEDBACK: how much of the string's sound goes back into the bow, through the loop of layer 5 (V0.39): 0 % (none, at power-on: the string is alone) to 100 % at 64 (a full sample back is the bow's top speed) and on to 198 % at 127 (nearly twice). The sound goes back into the bow's speed, so the whole speed grips and slips; it works only while the bow touches the string. Above 100 %, or with a high RESONANCE, the string can sing by itself after the bow lifts, at a steady level, and it can be loud. At 0 the loop does no work and the voice sounds as it did, sample for sample. The screen: "FEEDBACK 100%"; name FEEDBACK. An LFO can move it (its dial shows the range), no further than the knob's ends |
+| KNOB2 (encoder 3) | FEEDBACK: how much of the string's sound goes back into the bow, through the loop of layer 5 (V0.40): 0 % (none, at power-on: the string is alone) to 100 % at 64 (a full sample back is the bow's top speed) and on to 198 % at 127 (nearly twice). The sound goes back into the bow's speed, so the whole speed grips and slips; it works only while the bow touches the string. Above 100 %, or with a high RESONANCE, the string can sing by itself after the bow lifts, at a steady level, and it can be loud. At 0 the loop does no work and the voice sounds as it did, sample for sample. The screen: "FEEDBACK 100%"; name FEEDBACK. An LFO can move it (its dial shows the range), no further than the knob's ends |
 | KNOB3 (encoder 4), KNOB4 (encoder 5), ALGORITHM (encoder 1) | nothing. The value line has the whole width, as in layers 3 and 5 |
 
-A BOW voice has a fifth layer (white key 5, key 7; V0.39): the loop that FEEDBACK goes through, a comb filter and then a low-pass of four poles (`drone_loop_piece` in `app/drone.h`, the same samples as the Bow Craft page's engine). It is in the loop only: the sound you hear is not filtered.
+A BOW voice has a fifth layer (white key 5, key 7; V0.40): the loop that FEEDBACK goes through, a comb filter and then a low-pass of four poles (`drone_loop_piece` in `app/drone.h`, the same samples as the Bow Craft page's engine). It is in the loop only: the sound you hear is not filtered.
 
 | Control | Layer 5 (a BOW voice only) |
 |---|---|
@@ -196,18 +196,28 @@ when a turn goes over the centre; the next turn leaves it.
 
 | Control | Alone | With OCT- held (snap) |
 |---|---|---|
-| SELECT (encoder 0) | the end of the chain's stops: MIX (no channel, at power-on), MIX OP1 to MIX OP5, MIX OP6 (the kick), then the delay, the reverb, the DJ filter, the compressor. A selected channel's voice is the selected voice; leaving the mixer keeps its channel | the same |
+| SELECT (encoder 0) | the end of the chain's stops: MIX (no channel, at power-on), MIX OP1 to MIX OP5, MIX OP6 (the kick), then the duck, the delay, the reverb, the DJ filter, the compressor. A selected channel's voice is the selected voice; leaving the mixer keeps its channel | the same |
 | OP1 to OP5 keys | as on the play page; the voice it selects is the selected channel too. Its light is always on, and goes off for 0.1 s every 2 s (1.9 s on) while its voice is muted (`panel_op_lights` in `app/panel.h`) | on every page: the voice's mute, or not; it selects nothing (`panel_op_mutes`) |
-| KNOB1 to KNOB4, no channel selected | the levels of OP1, OP2, OP3, OP4 (OP5's and the kick's are set on their channel) | each click to the next of the value's places |
-| KNOB1 to KNOB4, a channel selected | its LEVEL, its SEND 1, its SEND 2, its PAN (`panel_mixer_knob` in `app/panel.h`; the saved record keeps `mixer_channel_t`'s order: level, pan, send 1, send 2) | each click to the next of the value's places |
+| KNOB1 to KNOB4, no channel selected | the levels of OP1, OP2, OP3, OP4 (OP5's and the kick's are set on their channel) | the DUCKs of OP1, OP2, OP3, OP4 (V0.40; OP5's is set on its channel); they do not snap |
+| KNOB1 to KNOB4, a channel selected | its LEVEL, its SEND 1, its SEND 2, its PAN (`panel_mixer_knob` in `app/panel.h`; the saved record keeps `mixer_channel_t`'s order: level, pan, send 1, send 2) | KNOB1: the channel's DUCK (V0.40), which does not snap; the kick has none, so its LEVEL snaps there. KNOB2 to KNOB4: each click to the next of the value's places |
 | OCT+ | the selected channel's sends: PRE or POST | the same |
 
+A voice's DUCK (V0.40) is how far a hit of the kick pulls the voice down: OFF at power-on (0), then 0.39 dB a place, as
+the fader, to 50 dB (127). It is on the knob of the voice's level with OCT- held, so a level does not snap in the mixer
+(Kevin's choice: "level volume need no snap"); it turns by the level's steps and stops at its ends. The value row then
+shows it in the level's place, its name in cyan (DUCK, or OP1 to OP4 with no channel) and its value in dB below the
+voice's level ("-12 DB", "OFF"). On a voice's strip a cyan bar goes from the fader's handle down by the DUCK, on the
+fader's own scale: where a hit takes the level. The kick's strip has none. The duck's times are a module of the end of
+the chain (see below). Code: `mixer_duck` in `app/main.c`, `MIXER_DUCK`, `mixer_duck_turned` and `mixer_apply` in
+`app/mixer.h`, `panel_mixer_value` in `app/panel.h`. The DUCKs and the duck's four values are saved (layout 14; a record
+of an older layout is loaded with every DUCK OFF and the four values as at power-on).
+
 The pan in the centre has all of the voice at both sides; to one side, the other side goes down to nothing. The
-screen has the end of the chain's row at the top, MIX in the amber frame, and below it six strips (V0.39): one for
+screen has the end of the chain's row at the top, MIX in the amber frame, and below it six strips (V0.40): one for
 each voice (the pan's mark, the level's fader, the two sends as thin bars, PRE or POST), OP1 to OP5, and the kick's, OP6. The selected channel's strip has the amber frame; a muted channel's marks are red. Below
 them a row with the name and the value of what each right knob holds. At the bottom, as the keys are: a box for each
 OP key (the selected one's with the amber frame); a muted voice's box is red. A voice's mute is its OP key with OCT-
-held, on every page (the white keys at the left of the OP keys muted in the end of the chain for a time in V0.39's
+held, on every page (the white keys at the left of the OP keys muted in the end of the chain for a time in V0.40's
 making: no more). The channel and its two sends fade out at the voice's FADE. A muted voice still runs while a link takes it
 to a voice that is heard; a muted voice that no link hears rests (it takes no time of the processor), and takes its sound up
 again from its start when it is unmuted. A link at 0 hears nothing, unless an LFO of the bank moves it (`runs` in
@@ -272,7 +282,7 @@ Code: `drone_noise`, `drone_chop`, `drone_ring` and `drone_dis_spec` in `app/dro
 
 ### The SEL page: the tempo and the global scale
 
-The SEL button (button 3), pressed, opens the page, and pressed again it goes back to the page before (`panel_sel_key`; its light blinks while the page is open). Until V0.39, SEL held showed the version and the processor's load over any page: the page shows them now (SEL, the version and the load in the top line; the load is also the thin line at the bottom, as on every page).
+The SEL button (button 3), pressed, opens the page, and pressed again it goes back to the page before (`panel_sel_key`; its light blinks while the page is open). Until V0.40, SEL held showed the version and the processor's load over any page: the page shows them now (SEL, the version and the load in the top line; the load is also the thin line at the bottom, as on every page).
 
 | Control | Value |
 |---|---|
@@ -310,7 +320,7 @@ The four right knobs, by layer:
 
 | Set | KNOB1 | KNOB2 | KNOB3 | KNOB4 |
 |---|---|---|---|---|
-| WAVE | free: RATE, one cycle in 62.6 s to 24.5 cycles a second (2 a click). Synced: the RATIO, one of 26 (V0.39; 12 before): one cycle in 32, 24, 16, 12, 8, 7, 5, 4, 3, 2 beats; 2 cycles in 3 beats, 5 in 7, 3 in 4; 1 beat; 4 in 3, 7 in 5, 3 in 2; then 2, 3, 4, 5, 6, 7, 8, 12, 16 cycles a beat. The screen says "4 BEATS", "2 IN 3 BEATS", "X5" | WIDTH, 0 to 100 %: the shape's own | LEVEL, 0 to 100 %: how far it goes; all its amounts share it | OFFSET, -100 to +100 %: a fixed height that is added |
+| WAVE | free: RATE, one cycle in 62.6 s to 24.5 cycles a second (2 a click). Synced: the RATIO, one of 26 (V0.40; 12 before): one cycle in 32, 24, 16, 12, 8, 7, 5, 4, 3, 2 beats; 2 cycles in 3 beats, 5 in 7, 3 in 4; 1 beat; 4 in 3, 7 in 5, 3 in 2; then 2, 3, 4, 5, 6, 7, 8, 12, 16 cycles a beat. The screen says "4 BEATS", "2 IN 3 BEATS", "X5" | WIDTH, 0 to 100 %: the shape's own | LEVEL, 0 to 100 %: how far it goes; all its amounts share it | OFFSET, -100 to +100 %: a fixed height that is added |
 | STEPS | PROB, 0 to 100 %: how often a step plays | STEPS, OFF or 1 to 16: the Euclidean pattern's length | TRIGS, 1 to 16: how many of the steps play, as far from each other as possible | SHIFT, 0 to 15: turns the pattern |
 | LOOP | LOOP, OFF or 1 to 32: the beats (a free LFO: the cycles) before it starts again | NAP, OFF or 1 to 8: the loops it sleeps | WAKE, 1 to 8: the loops it plays before it sleeps | L SHIFT, 0 to 8: moves the start of the wake and the nap |
 | Layer 4 | PHASE: where the LFO is in its cycle, 2.8 degrees a step; it goes round. A synced LFO: its place against the clock | SLEW: 0 none; 127: a full swing takes a whole cycle; the screen: the part of a cycle a full swing takes, 0 to 100 % | PAD, 0 to 8: empty steps at the pattern's end | RAND, 0 to 8: random trigs in the empty steps |
@@ -324,7 +334,7 @@ RANDOM; UP for the others.
 
 One cycle of the shape is one step. A step plays when its cell of the pattern is a trig (or STEPS is OFF), its chance
 is below PROB, and the LFO is not in a nap. A step that does not play keeps the height the last step that played had at its end,
-for every shape, so the output does not jump (from V0.39; until V0.38 only RANDOM and SOFT RANDOM kept it, the others went to the OFFSET alone). Every random choice comes from the LFO's number and the step's number, so a loop plays the
+for every shape, so the output does not jump (from V0.40; until V0.38 only RANDOM and SOFT RANDOM kept it, the others went to the OFFSET alone). Every random choice comes from the LFO's number and the step's number, so a loop plays the
 same heights and the same steps each time round.
 
 The screen: LFO and its number at the top, then WAVE, STEPS and LOOP with a line under the set in hand, FREE or SYNC
@@ -352,9 +362,9 @@ value over, with the knob's line on the value, and the row of twelve has a cyan 
 |---|---|---|
 | KNOB1 to KNOB4 and ALGORITHM, layer 1 | the LFO's amount on the selected voice's TONE, SPEED, GRIT, LINK and STYLE (on a BOW voice: PRESS, SPEED, POINT, LINK and STYLE; the value line says PRESS +38; an LFO on PRESS that crosses 32 lands and lifts the bow): -100 to 100, as any knob (1 a click notch by notch, then 3, 5, 10, 20); 0 is none, below 0 the LFO upside down | to the next of -100, -50, 0, 50, 100 |
 | KNOB1, KNOB3 and KNOB4, layer 2 | the amounts on its FREQ (at 100, an octave each way), its GAIN and, on a THROUGH voice, its OWN (at 100, the knob's whole travel each way, no further than its ends) (V0.37); on a BOW voice KNOB2 is the amount on its RING and KNOB4 the amount on its BOUNCE (where OWN is on another voice), on another voice KNOB2 holds nothing. The rule: each value that KNOB1 to KNOB4 hold, in each layer, takes an LFO | the same snap |
-| KNOB1 to KNOB4, layer 3 | the amounts on its LOW, POSITION and HIGH (at 100, the knob's whole travel each way, no further than its ends) (V0.39); on a BOW voice KNOB3 is the amount on its BRIGHT | the same snap |
+| KNOB1 to KNOB4, layer 3 | the amounts on its LOW, POSITION and HIGH (at 100, the knob's whole travel each way, no further than its ends) (V0.40); on a BOW voice KNOB3 is the amount on its BRIGHT | the same snap |
 | KNOB1 and KNOB2, layer 4 (a BOW voice) | the amounts on its STRUCTURE and its FEEDBACK (at 100, the knob's whole travel each way, no further than its ends); the value line says "STRUCT +38", "FEEDBACK +38" | the same snap |
-| KNOB1 to KNOB4, layer 5 (a BOW voice) | the amounts on its COMB, COMB FREQ, CUTOFF and RESONANCE (at 100, the knob's whole travel each way, no further than its ends; V0.39); the value line says "COMB +38", "COMB FREQ +38", "CUTOFF +38", "RESONANCE +38" | the same snap |
+| KNOB1 to KNOB4, layer 5 (a BOW voice) | the amounts on its COMB, COMB FREQ, CUTOFF and RESONANCE (at 100, the knob's whole travel each way, no further than its ends; V0.40); the value line says "COMB +38", "COMB FREQ +38", "CUTOFF +38", "RESONANCE +38" | the same snap |
 | KNOB1 to KNOB4, layer 4 (a RUNG, METAL or FORM voice) | the amounts on its four (at 100, the knob's whole travel each way, no further than its ends); the value line says the style's name for each, "RATE +38", "SHAPE +38", "FORM +38" | the same snap |
 | PRESETS | the amount on its FREQ, in all the layers | the same snap |
 | ALGORITHM in layers 2 and 3, OCT+ | nothing | nothing |
@@ -427,17 +437,28 @@ power-on).
 
 The GLO button goes from the play page to the end of the chain, on the module open last (the mixer the first time);
 its light blinks there. GLO again goes back to the play page. The screen shows EOC in the place of OP1, and the path as
-a row (V0.38): the mixer (MIX), whose sends go into the delay (DLY), the delay into the reverb (REV); the mixer's dry
-sound (DRY) joins them before the DJ filter (FILT, V0.39), then the compressor (COMP), then OUT. SELECT moves the cursor
-over eleven stops: MIX, MIX OP1 to MIX OP5, MIX OP6 (see the mixer above), DLY, REV, FILT, COMP; it stops at the ends. KNOB1 to KNOB4 are the open effect's values;
+a row (V0.38): the mixer (MIX), then the duck (DUCK, V0.40), which pulls the voices down as they leave the mixer; the mixer's sends go into the delay (DLY), the delay into the reverb (REV); the mixer's dry
+sound (DRY) joins them before the DJ filter (FILT, V0.40), then the compressor (COMP), then OUT. SELECT moves the cursor
+over twelve stops: MIX, MIX OP1 to MIX OP5, MIX OP6 (see the mixer above), DUCK, DLY, REV, FILT, COMP; it stops at the ends. KNOB1 to KNOB4 are the open effect's values;
 with OCT- held they snap to their places (`knob_turned` in `app/main.c`), the FILTER's first knob apart (it is free, see below). The LFO key does nothing there.
 
 | Effect | KNOB1 | KNOB2 | KNOB3 | KNOB4 |
 |---|---|---|---|---|
+| DUCK (V0.40) | ATK, the way down: 1 ms to 100 ms (5 ms at power-on) | HLD, the hold at the bottom: 0 to 508 ms (40 ms) | REL, the way back up: 20 ms to 2 s, the compressor's times (204 ms) | DEP, the depth: how much of each voice's own DUCK a hit takes, 0 to 100 % (100 %) |
 | DELAY | TIME, 1 ms to 0.99 s (small steps at the short end; a new time bends the echoes, as a tape) | RPT, the repeats: 0 one echo, 127 they go on; the screen: what goes back in, 0 to 102 % | LP, the echoes' highs (TONE): the cut of a low-pass, 938 Hz to 34 kHz, then OPEN | LVL, the echoes heard and into the reverb; 0 at power-on: no delay; the screen: dB below the top, OFF at 0 |
 | REVERB | none from V0.24 (a voice's sends are the mixer's) | the DECAY's time | LP, the tail's highs (TONE): the cut, as the delay's | RET, the return, in dB below the top, OFF at 0 |
-| FILTER (V0.39) | the filter, one knob for a low-pass and a high-pass, 0 to 128: 64, the middle, is OFF (at power-on); below it the low-pass (LP) from 20 kHz down, above it the high-pass (HP) from 20 Hz up. It stops at its limits: LP at 100 Hz (15), HP at 4 kHz (113). Every click is 4 steps, however fast the knob turns (`PANEL_DJ_CLICK`): 12 clicks, about half a turn, from the middle to a limit. The cut glides to its new place (most of the way in 50 ms, `drone_dj` in `app/drone.h`), so a sweep is smooth. It always stops in the middle, and stays there until the knob has been still for half a second (`PANEL_DJ_REST_MS`); the next turn leaves. While it holds, a small padlock (9 x 11 pixels, white) is beside the name FILTER (`panel_dj_locked` in `app/panel.h` says it; `view_dj_lock` in `app/view.h` draws it, and only it, when it comes or goes); it is not there with OCT- held. With OCT- held it does not snap and is free: it goes past the limits, to 20 Hz and 20 kHz, and through the middle with no stop and no rest (`panel_dj_filter_turned` in `app/panel.h`). The screen says the side and the cut in Hz | LPQ, the low-pass's resonance, 0 to 127; the screen says its peak's height at the cut, -3 dB (none) to 22 dB | HPQ, the high-pass's, the same | none |
+| FILTER (V0.40) | the filter, one knob for a low-pass and a high-pass, 0 to 128: 64, the middle, is OFF (at power-on); below it the low-pass (LP) from 20 kHz down, above it the high-pass (HP) from 20 Hz up. It stops at its limits: LP at 100 Hz (15), HP at 4 kHz (113). Every click is 4 steps, however fast the knob turns (`PANEL_DJ_CLICK`): 12 clicks, about half a turn, from the middle to a limit. The cut glides to its new place (most of the way in 50 ms, `drone_dj` in `app/drone.h`), so a sweep is smooth. It always stops in the middle, and stays there until the knob has been still for half a second (`PANEL_DJ_REST_MS`); the next turn leaves. While it holds, a small padlock (9 x 11 pixels, white) is beside the name FILTER (`panel_dj_locked` in `app/panel.h` says it; `view_dj_lock` in `app/view.h` draws it, and only it, when it comes or goes); it is not there with OCT- held. With OCT- held it does not snap and is free: it goes past the limits, to 20 Hz and 20 kHz, and through the middle with no stop and no rest (`panel_dj_filter_turned` in `app/panel.h`). The screen says the side and the cut in Hz | LPQ, the low-pass's resonance, 0 to 127; the screen says its peak's height at the cut, -3 dB (none) to 22 dB | HPQ, the high-pass's, the same | none |
 | COMP | THR, the threshold in dB below a full sample, 0 to -47 | the ratio, 1.0 TO 1 (nothing, at power-on) to LIMIT | the release: 20 ms to 2 s for 20 dB | GAIN, 0 to 24 dB louder |
+
+The duck (V0.40): each hit of the kick, by an LFO, by hand or by the serial port's `H`, pulls the voices OP1 to OP5 down
+for a moment, each by its own DUCK (the mixer, above) times DEP. The level goes down in a straight line in dB over ATK,
+stays for HLD, and comes back up over REL; a hit during a duck goes on from where the level is. It pulls down what the
+voice gives to the mix and to its two sends, PRE or POST, as a mute does, so the echoes and the reverb duck with it; what
+a link hears of the voice does not change, and the kick is never pulled. A muted kick still ducks the voices (Kevin's
+choice): the pump with no kick heard. With every DUCK OFF, or DEP at 0, the sound is the same to the sample as with no
+duck, and it takes none of the processor. The page's picture is the level around one hit, from the four values, with a
+mark at the hit. Code: `drone_kick_hit`, `drone_duck_run`, `drone_duck_places_q8` and `drone_ducked` in `app/drone.h`
+(one value of the envelope a call; the channel's glides make the way), `drone_duck_spec`; `view_eoc` in `app/view.h`.
 
 The delay and the reverb rest when nothing goes into them (the reverb takes the echoes too) and their lines have held only 0 for their
 whole length (a second, and 98 ms): only the places they read move on, so a send wakes them with the sound the same, to the sample, as
@@ -451,18 +472,18 @@ height. No LFO moves it. Code: `drone_dj` and `drone_dj_of_knobs` in `app/drone.
 record of before is still loaded, with the filter OFF and each synced LFO at the ratio it had. At every start FILTER is
 in its middle (OFF), also after a record is read; the two resonances stay as saved (`store_values_at_start`).
 
-The row has two lights (V0.39): under MIX an amber box with SAT while the voices' sum is above three quarters of a
+The row has two lights (V0.40): under MIX an amber box with SAT while the voices' sum is above three quarters of a
 full sample, where it is bent (`mix_bent` in `app/drone.h`); under OUT a red box with CLIP while the output of the
 compressor is cut at a full sample (`out_cut`). Each stays 300 ms (`MIX_LIGHT_MS` in `app/main.c`).
 
 A value on the screen is what the knob sets, not the knob's place (Kevin's rule, 2026-11-27): the DJ filter's cut in Hz
 and its resonance's peak in dB; on play layer 3, LOW and HIGH in Hz and POSITION as the band, "180-3.5K"
-(`view_band_text` in `app/view.h`). It is the same on the other pages that have a key (V0.39): in dB for a linear gain (the sends, LVL, RET, OWN), a percent for what moves more than one thing (TONE, GRIT, LINK, a disruptor's amount for a voice, and the LFO's SLEW), RPT as what goes back in, the tone filters' cut in Hz (`LP`; the cell has no room for TONE and OPEN), SPEED as a factor, a disruptor's FOLD as a factor, DRIFT in semitones. The older patch pages still show places for some values.
+(`view_band_text` in `app/view.h`). It is the same on the other pages that have a key (V0.40): in dB for a linear gain (the sends, LVL, RET, OWN), a percent for what moves more than one thing (TONE, GRIT, LINK, a disruptor's amount for a voice, and the LFO's SLEW), RPT as what goes back in, the tone filters' cut in Hz (`LP`; the cell has no room for TONE and OPEN), SPEED as a factor, a disruptor's FOLD as a factor, DRIFT in semitones. The older patch pages still show places for some values.
 
-A new SHAPE on an LFO that runs does not click (V0.39): its height goes to the new shape's in 20 ms at the fastest
+A new SHAPE on an LFO that runs does not click (V0.40): its height goes to the new shape's in 20 ms at the fastest
 (`DRONE_BANK_SOFT_FRAMES` in `app/drone.h`). A shape's own edges, a gate's, are still at once.
 
-The LFO page's picture (V0.39): a step is 56 pixels while it takes half a second or more, then 28, 14 and 7 pixels as
+The LFO page's picture (V0.40): a step is 56 pixels while it takes half a second or more, then 28, 14 and 7 pixels as
 the LFO gets twice as fast each time, so the wave goes left at 112 pixels a second at most (`view_bank_points` in
 `app/view.h`).
 
@@ -493,8 +514,8 @@ Bottom row:
 
 | Label | Code reference | Sure? | Use in BOURDON today |
 |---|---|---|---|
-| HOME | button 8: `PANEL_BTN_HOME` in `app/panel.h` | assumed | back to the play page, the selected OP's, from any page (V0.39). GLO then opens the module that was open; it also ends assign mode (`panel_home_key`) |
-| SAVE | button 9: `PANEL_BTN_SAVE` in `app/panel.h` | measured (in use) | saves all the values the player sets (V0.38; a BOW's RING and BRIGHT and their LFO amounts from layout 5, its BOUNCE and its amounts from layout 6 and its STRUCTURE and its amounts from layout 7, its SYMPA and CHORD and their amounts from layout 8 (the CHORD was never released: a record of layout 8 is loaded with TUNE 64 and no amount on it), from layout 9 its TUNE (in the CHORD's place) and the global scale: ROOT, SCALE, MODE, and from layout 10 its loop, FEEDBACK, COMB, COMB FREQ, CUTOFF and RESONANCE, and their amounts (V0.39), and from layout 11 the four knobs of RUNG, METAL and FORM and their amounts (SYMPA and TUNE have no knob: a record of layout 8 or 9 is loaded with SYMPA 0 and TUNE 64 and no amount on them, and with the loop at its power-on values; a record of layout 10 or older is loaded with the four knobs at their power-on values and no amount on them); a record of layouts 1 to 7 is still loaded with what it did not have at its power-on values, a saved PRESS of layout 5 as it is: that layout was never released): `app/store.h`, two slots in the flash at `0xE5000` and `0xE6000`. A start reads the newest one back, with the mutes (layout 4; a record of an older layout has all the voices muted); if all the voices are muted, voice 1 is heard. Its light flickers for a second after a good save and stays dark after one that failed; the serial port's line has `save=` and the erase's time |
+| HOME | button 8: `PANEL_BTN_HOME` in `app/panel.h` | assumed | back to the play page, the selected OP's, from any page (V0.40). GLO then opens the module that was open; it also ends assign mode (`panel_home_key`) |
+| SAVE | button 9: `PANEL_BTN_SAVE` in `app/panel.h` | measured (in use) | saves all the values the player sets (V0.38; a BOW's RING and BRIGHT and their LFO amounts from layout 5, its BOUNCE and its amounts from layout 6 and its STRUCTURE and its amounts from layout 7, its SYMPA and CHORD and their amounts from layout 8 (the CHORD was never released: a record of layout 8 is loaded with TUNE 64 and no amount on it), from layout 9 its TUNE (in the CHORD's place) and the global scale: ROOT, SCALE, MODE, and from layout 10 its loop, FEEDBACK, COMB, COMB FREQ, CUTOFF and RESONANCE, and their amounts (V0.40), and from layout 11 the four knobs of RUNG, METAL and FORM and their amounts (SYMPA and TUNE have no knob: a record of layout 8 or 9 is loaded with SYMPA 0 and TUNE 64 and no amount on them, and with the loop at its power-on values; a record of layout 10 or older is loaded with the four knobs at their power-on values and no amount on them); a record of layouts 1 to 7 is still loaded with what it did not have at its power-on values, a saved PRESS of layout 5 as it is: that layout was never released): `app/store.h`, two slots in the flash at `0xE5000` and `0xE6000`. A start reads the newest one back, with the mutes (layout 4; a record of an older layout has all the voices muted); if all the voices are muted, voice 1 is heard. Its light flickers for a second after a good save and stays dark after one that failed; the serial port's line has `save=` and the erase's time |
 | ARP | button 10 | assumed | mutes all the voices |
 | SEQ | button 11 | assumed | mutes all the voices |
 | PLAY/STOP | button 12 | assumed | mutes all the voices |
@@ -504,7 +525,7 @@ SEL at 3 and LFO at 5 agree with a top row that counts 2 to 7 from the left; the
 pattern only.
 
 Each button has a light: `fm1_led_key(n, on)`, n = the button's number. From V0.38 the buttons that have a use
-(OCT-, OCT+, FX, SEL, LFO, EDIT, GLO, SAVE; HOME from V0.39) are lit on every page, and the one of the open page blinks with the layers' keys: FX on a
+(OCT-, OCT+, FX, SEL, LFO, EDIT, GLO, SAVE; HOME from V0.40) are lit on every page, and the one of the open page blinks with the layers' keys: FX on a
 disruptor's page, LFO on the bank's page, SEL on the SEL page, GLO in the end of the chain, EDIT while its menu is open (`panel_button_lights` in
 `app/panel.h`). SAVE's light also says how the last save went (`panel_save_light`). The five others are dark; a button held is lit. Until V0.37 a button was lit only while held, and
 FX, LFO and GLO stayed on while their page was open.
@@ -520,7 +541,7 @@ The black keys and their labels:
 
 | Label | Note | Code reference | Sure? | Use in BOURDON today |
 |---|---|---|---|---|
-| OP1 | F sharp | key 1: `panel_op_key[0]` in `app/panel.h` | measured | voice 1: a press selects it (V0.39), and in the mixer its channel |
+| OP1 | F sharp | key 1: `panel_op_key[0]` in `app/panel.h` | measured | voice 1: a press selects it (V0.40), and in the mixer its channel |
 | OP2 | G sharp | key 3: `panel_op_key[1]` | measured (in use) | voice 2 |
 | OP3 | A sharp | key 5: `panel_op_key[2]` | measured (in use) | voice 3 |
 | OP4 | C sharp | key 8: `panel_op_key[3]` in `app/panel.h` | assumed | voice 4: as OP1 (a press selects it, with OCT- held its mute; its light), the mixer's fourth strip (store layout 13) |
@@ -537,7 +558,7 @@ The white keys:
 
 | Keys | Sure? | Use in BOURDON today |
 |---|---|---|
-| the first five: 0, 2, 4, 6, 7 (`panel_layer_key` in `app/panel.h`; 7 is C, the white key next to B, 6) | assumed (the numbers come from the pattern of the black keys); in use from V0.32 to V0.35 for the LFOs | the layers (V0.37): on the play page 0, 2 and 4 (layers 1 to 3; 4 from V0.39), and 6 and 7 on a BOW voice (layer 4, STRUCTURE and FEEDBACK; layer 5, the loop, V0.39), and 6 on a RUNG, METAL or FORM voice (layer 4, its engine's four); on the bank's page the four, WAVE, STEPS, LOOP and layer 4. In the end of the chain: none (until V0.39's making, 0, 2 and 4 muted OP1 to OP3 there; a voice's mute is its OP key with OCT- held now) |
+| the first five: 0, 2, 4, 6, 7 (`panel_layer_key` in `app/panel.h`; 7 is C, the white key next to B, 6) | assumed (the numbers come from the pattern of the black keys); in use from V0.32 to V0.35 for the LFOs | the layers (V0.37): on the play page 0, 2 and 4 (layers 1 to 3; 4 from V0.40), and 6 and 7 on a BOW voice (layer 4, STRUCTURE and FEEDBACK; layer 5, the loop, V0.40), and 6 on a RUNG, METAL or FORM voice (layer 4, its engine's four); on the bank's page the four, WAVE, STEPS, LOOP and layer 4. In the end of the chain: none (until V0.40's making, 0, 2 and 4 muted OP1 to OP3 there; a voice's mute is its OP key with OCT- held now) |
 | the next seven: 9, 11, 12, 14, 16, 18, 19 | assumed, as above | on the kick's page, a hit by hand (`panel_kick_hit`: every white key but 0 and 2, which are its two layers). Elsewhere none. From V0.32 to V0.35 a press of one of the first twelve chose one of the bank's LFOs and their lights were on; SELECT alone chooses it now |
 | the last four: 21, 23, 24, 26 | 21, 23, 24: were in use; 26: assumed | on the kick's page, a hit by hand, as the seven before (and 4, 6, 7). Elsewhere none. In V0.36 they were the layers' keys |
 

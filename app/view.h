@@ -56,6 +56,7 @@ typedef struct {                        /* all that the screen shows */
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
     uint8_t comp[DRONE_COMP_NPARAM];
+    uint8_t duck[DRONE_DUCK_NPARAM];    /* the duck's page: its times and its depth (drone_duck_spec) */
     uint8_t dj[DRONE_DJ_NKNOB];         /* the DJ filter's knobs (drone_dj_knob_spec) */
     uint8_t dj_locked;                  /* the DJ filter's page: FILTER is in its middle and a click would not move it (panel_dj_locked): a padlock */
     uint8_t saturated;                  /* the end of the chain: the voices' sum is bent now (the engine's mix_bent, held a moment) */
@@ -84,6 +85,8 @@ typedef struct {                        /* all that the screen shows */
     uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK) */
     uint8_t post[PANEL_CHANNELS];       /* its sends are taken after its level */
     uint8_t channel;                    /* the channel selected there: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
+    uint8_t duck_amount[PANEL_CHANNELS];        /* each voice's DUCK, 0 OFF .. 127 (drone_duck_db): a cyan bar on its strip. The kick's (MIXER_KICK) is 0, and never drawn */
+    uint8_t duck_held;                  /* the mixer, OCT- held: the levels are the voices' DUCKs (panel_mixer_value) */
     uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];    /* the disruptors' pages: each one's values */
     uint8_t dis_send[DRONE_DISRUPTORS][DRONE_VOICES];   /* how much of it each voice takes */
     uint8_t dis_to[DRONE_DISRUPTORS][DRONE_VOICES];     /* and where: DRONE_TO_... */
@@ -190,6 +193,18 @@ static void view_time_text(char *to, uint32_t ms)
         to = view_put_number(to, (ms + 500u) / 1000u);
     }
     view_put(to, " S");
+}
+/* a time in the little room of the duck's lines (no space before its unit): "5MS", "508MS", "1.1S", "2.0S" */
+static void view_short_time_text(char *to, uint32_t ms)
+{
+    if (ms < 1000u) {
+        view_put(view_put_number(to, ms), "MS");
+        return;
+    }
+    ms = (ms + 50u) / 100u;                             /* tenths of a second */
+    to = view_put_number(to, ms / 10u);
+    *to++ = '.';
+    view_put(view_put_number(to, ms % 10u), "S");
 }
 static uint32_t view_fade_ms(uint32_t value)            /* drone_render's fade: the whole way, at 44118 frames a second */
 {
@@ -870,12 +885,12 @@ static void view_patch(const view_model_t *m, const view_model_t *shown, int all
 /* ---- the end of the chain ----
  * A row of its modules, the mixer first, the cursor's in the amber frame; below it the module's own page. The
  * mixer's dry sound goes over the effects into the DJ filter, then the compressor */
-enum { VIEW_EOC_MIX, VIEW_EOC_DELAY, VIEW_EOC_REVERB, VIEW_EOC_FILTER, VIEW_EOC_COMP, VIEW_EOC_OUT, VIEW_EOC_CELLS };
-#define VIEW_EOC_STEP 39u               /* six cells of 28 and the gaps between them: 8 .. 231 */
+enum { VIEW_EOC_MIX, VIEW_EOC_DUCK, VIEW_EOC_DELAY, VIEW_EOC_REVERB, VIEW_EOC_FILTER, VIEW_EOC_COMP, VIEW_EOC_OUT, VIEW_EOC_CELLS };
+#define VIEW_EOC_STEP 33u               /* seven cells of 28 and the gaps between them: 8 .. 233 */
 #define VIEW_EOC_X(cell) (8u + (cell) * VIEW_EOC_STEP)
 #define VIEW_EOC_GAP (VIEW_EOC_STEP - VIEW_CELL_W)
-static const char *const view_eoc_name[VIEW_EOC_CELLS] = { "MIX", "DLY", "REV", "FILT", "COMP", "OUT" };
-_Static_assert(VIEW_EOC_FILTER - VIEW_EOC_DELAY == PANEL_FILTER - PANEL_DELAY && VIEW_EOC_COMP - VIEW_EOC_DELAY == PANEL_COMP - PANEL_DELAY,
+static const char *const view_eoc_name[VIEW_EOC_CELLS] = { "MIX", "DUCK", "DLY", "REV", "FILT", "COMP", "OUT" };
+_Static_assert(VIEW_EOC_FILTER - VIEW_EOC_DUCK == PANEL_FILTER - PANEL_DUCK && VIEW_EOC_COMP - VIEW_EOC_DUCK == PANEL_COMP - PANEL_DUCK,
                "the effects' cells in the order of their pages");
 static void view_mixer(const view_model_t *m, const view_model_t *shown, int all);
 
@@ -1004,6 +1019,29 @@ static void view_dj_curve(int32_t x, int32_t y, int32_t w, int32_t h, const uint
         before = at;
     }
 }
+/* the duck's picture: the voices' level around one hit of the kick (the amber mark): flat up to it, down over ATK, low for HOLD, back up over REL. Large: the times
+ * share 80 % of the width in the proportion of their milliseconds, and the dip goes as far down as DEPTH says (none at 0: a straight line). In the row: the shape alone */
+static void view_duck_curve(const view_model_t *m, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t ink, int large)
+{
+    int32_t top = y + 2, bottom = y + h - 5, hit = x + w / 10, down = hit + w * 3 / 10, low_to = x + w * 5 / 10, up = x + w * 8 / 10;
+    if (large) {
+        int32_t attack = (int32_t)drone_duck_attack_ms(m->duck[DRONE_DUCK_ATTACK]), hold = (int32_t)drone_duck_hold_ms(m->duck[DRONE_DUCK_HOLD]);
+        int32_t release = (int32_t)drone_release_ms[m->duck[DRONE_DUCK_RELEASE] & 127u], total = attack + hold + release, span = w * 8 / 10;
+        down = hit + span * attack / total;
+        low_to = down + span * hold / total;
+        up = low_to + span * release / total;
+        bottom = top + (bottom - top) * (int32_t)drone_duck_depth_percent(m->duck[DRONE_DUCK_DEPTH]) / 100;
+    }
+    view_canvas_line(x, top, hit, top, ink);
+    view_canvas_line(hit, top, down, bottom, ink);
+    view_canvas_line(down, bottom, low_to, bottom, ink);
+    view_canvas_line(low_to, bottom, up, top, ink);
+    view_canvas_line(up, top, x + w - 1, top, ink);
+    if (large) {
+        view_canvas_rect(hit - 1, y + h - 12, 2, 12, VIEW_INK_AMBER);   /* the kick's hit: a mark from the bottom */
+        view_canvas_rect(hit - 3, y + h - 12, 6, 2, VIEW_INK_AMBER);
+    }
+}
 /* an effect's picture: in the row with values that show what it is, below the row with its own */
 static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t ink, int large)
 {
@@ -1017,6 +1055,8 @@ static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, in
             view_canvas_rect(x + 3 + 6 * f, y, 1, h, ink);
             view_canvas_rect(x + 1 + 6 * f, y + knob[f] * (h - 3) / 13, 5, 3, ink);
         }
+    } else if (cell == VIEW_EOC_DUCK) {         /* the voices' level around a hit: flat, down, held, back up */
+        view_duck_curve(m, x, y, w, h, ink, large);
     } else if (cell == VIEW_EOC_DELAY) {
         view_echoes(x, y, w, h, large ? 5 + (int32_t)drone_delay_length(m->delay[DRONE_DELAY_TIME]) * (w / 2) / 43773 : 5,
                     large ? (m->delay[DRONE_DELAY_REPEATS] & 127) + ((m->delay[DRONE_DELAY_REPEATS] & 127) >> 5) : 90,
@@ -1051,7 +1091,12 @@ static void view_eoc_name_draw(const view_model_t *m, uint32_t cell, uint32_t at
 static void view_eoc_texts(char (*text)[16], const view_model_t *m, uint32_t at)
 {
     uint32_t n;
-    if (at == VIEW_EOC_DELAY) {
+    if (at == VIEW_EOC_DUCK) {                  /* three letters each, so that the longest, HLD 508MS, fits the 110 pixels the lines have */
+        view_short_time_text(view_put(text[DRONE_DUCK_ATTACK], "ATK "), drone_duck_attack_ms(m->duck[DRONE_DUCK_ATTACK]));
+        view_short_time_text(view_put(text[DRONE_DUCK_HOLD], "HLD "), drone_duck_hold_ms(m->duck[DRONE_DUCK_HOLD]));
+        view_short_time_text(view_put(text[DRONE_DUCK_RELEASE], "REL "), drone_release_ms[m->duck[DRONE_DUCK_RELEASE] & 127u]);
+        view_put(view_put_number(view_put(text[DRONE_DUCK_DEPTH], "DEP "), drone_duck_depth_percent(m->duck[DRONE_DUCK_DEPTH])), "%");
+    } else if (at == VIEW_EOC_DELAY) {
         view_put(view_put_number(text[DRONE_DELAY_TIME], view_delay_ms(m->delay[DRONE_DELAY_TIME])), " MS");
         view_percent_text(view_put(text[DRONE_DELAY_REPEATS], "RPT "), (m->delay[DRONE_DELAY_REPEATS] & 127u) * 33u / 32u, 128u);   /* + 1/32, as the engine */
         view_tone_text(view_put(text[DRONE_DELAY_TONE], "LP "), m->delay[DRONE_DELAY_TONE] & 127u);
@@ -1090,7 +1135,7 @@ static void view_dj_lock(int locked)
 }
 static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, int page_new)
 {
-    uint32_t cell, at = m->page == PANEL_MIXER ? VIEW_EOC_MIX : VIEW_EOC_DELAY + m->page - PANEL_DELAY, row;
+    uint32_t cell, at = m->page == PANEL_MIXER ? VIEW_EOC_MIX : VIEW_EOC_DUCK + m->page - PANEL_DUCK, row;
     uint32_t up = VIEW_EOC_X(VIEW_EOC_MIX) + VIEW_CELL_W / 2u, dry = VIEW_EOC_X(VIEW_EOC_DELAY) + 3u, down = VIEW_EOC_X(VIEW_EOC_FILTER) - 7u;
     char text[4][16];
     if (all) {                                  /* the mixer's dry sound: up from it, over the row with its name in the line, down before FILT */
@@ -1124,7 +1169,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
         return;
     }
     if (!page_new && view_same(m->delay, shown->delay, sizeof m->delay) && view_same(m->comp, shown->comp, sizeof m->comp)
-        && view_same(m->dj, shown->dj, sizeof m->dj) && view_same(m->reverb, shown->reverb, sizeof m->reverb) && m->send == shown->send
+        && view_same(m->duck, shown->duck, sizeof m->duck) && view_same(m->dj, shown->dj, sizeof m->dj) && view_same(m->reverb, shown->reverb, sizeof m->reverb) && m->send == shown->send
         && m->touched == shown->touched) {
         if (at == VIEW_EOC_FILTER && !m->dj_locked != !shown->dj_locked)      /* only the padlock came or went */
             view_dj_lock(m->dj_locked);
@@ -1141,8 +1186,8 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
     view_canvas_send(8, VIEW_PLACE_Y + 30u);
     view_eoc_texts(text, m, at);
     for (row = 0; row < 4u; row++)
-        view_text(128, VIEW_PLACE_Y + 32u + row * 18u, 104, 2, text[row],
-                  row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_GREY, 0);
+        view_text(at == VIEW_EOC_DUCK ? 122 : 128, VIEW_PLACE_Y + 32u + row * 18u, at == VIEW_EOC_DUCK ? 110 : 104, 2, text[row],
+                  row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_GREY, 0);     /* the duck's lines start 6 pixels earlier: HLD 508MS is 106 wide */
 }
 
 /* ---- the play page ----
@@ -2862,6 +2907,16 @@ static void view_strip(const view_model_t *m, uint32_t c)
         FONT_RECT(x + 4u + pan * (VIEW_STRIP_W - 12u) / mixer_spec[MIXER_PAN].top, VIEW_STRIP_Y + 4u, 4, 7, ink);
         FONT_RECT(x + 11u, VIEW_STRIP_Y + 16u, 1, line, VIEW_GREY);                            /* the level: a fader, up is louder */
         FONT_RECT(x + 5u, VIEW_STRIP_Y + 12u + line - (value[MIXER_LEVEL] & 127u) * (line - 4u) / 127u, 13, 5, ink);
+        if (c < DRONE_VOICES && (m->duck_amount[c] & 127u)) {   /* how far a hit of the kick pulls it down: from the handle's foot, as long as the fader would move for that many places, cut at the line's end */
+            int32_t top = (int32_t)(VIEW_STRIP_Y + 17u + line - (value[MIXER_LEVEL] & 127u) * (line - 4u) / 127u), end = (int32_t)(VIEW_STRIP_Y + 16u + line);
+            int32_t tall = (int32_t)(1u + ((m->duck_amount[c] & 127u) - 1u) * (line - 4u) / 127u);
+            tall = top + tall > end ? end - top : tall;
+            if (tall > 0) {
+                int32_t cap = tall > 1 ? 2 : 1;
+                FONT_RECT(x + 10u, (uint32_t)top, 3, (uint32_t)tall, VIEW_CYAN);
+                FONT_RECT(x + 7u, (uint32_t)(top + tall - cap), 9, (uint32_t)cap, VIEW_CYAN);
+            }
+        }
         for (send = 0; send < 2u; send++) {     /* the sends: a thin bar each, up is more */
             uint32_t bx = x + 22u + send * 5u, high = (value[MIXER_SEND_DELAY + send] & 127u) * line / 127u;
             FONT_RECT(bx, VIEW_STRIP_Y + 16u, 3, line - high, VIEW_DIM);
@@ -2884,6 +2939,14 @@ static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes: wh
     }
 }
 
+static void view_duck_text(char *to, uint32_t amount)       /* a voice's DUCK in dB down, "-12", "OFF" with none */
+{
+    uint32_t down = drone_duck_db(amount);
+    if (!(amount & 127u))
+        view_put(to, "OFF");
+    else
+        view_put_number(view_put(to, down ? "-" : ""), down);
+}
 static void view_mixer_text(char *to, const view_model_t *m, uint32_t voice, uint32_t value)
 {
     uint32_t at = m->mixer[voice][value];
@@ -2900,21 +2963,27 @@ static void view_mixer(const view_model_t *m, const view_model_t *shown, int all
     uint32_t v, n, channel = m->channel <= DRONE_VOICES || m->channel == MIXER_KICK + 1u ? m->channel : 0u;
     for (v = 0; v < PANEL_CHANNELS; v++)
         if (all || m->channel != shown->channel || m->post[v] != shown->post[v] || (m->voices_heard ^ shown->voices_heard) >> v & 1u
-            || !view_same(m->mixer[v], shown->mixer[v], sizeof m->mixer[v]))
+            || m->duck_amount[v] != shown->duck_amount[v] || !view_same(m->mixer[v], shown->mixer[v], sizeof m->mixer[v]))
             view_strip(m, v);
     if (all || m->channel != shown->channel || m->voices_heard != shown->voices_heard)
         view_mixer_keys(m);
-    if (!all && m->channel == shown->channel && view_same(m->mixer, shown->mixer, sizeof m->mixer))
+    if (!all && m->channel == shown->channel && view_same(m->mixer, shown->mixer, sizeof m->mixer)
+        && m->duck_held == shown->duck_held && view_same(m->duck_amount, shown->duck_amount, sizeof m->duck_amount))
         return;
     for (n = 0; n < MIXER_NVALUE; n++) {        /* a name and a value for each right encoder that holds one */
         char name[8] = "OP1", text[8] = "";
         uint32_t voice, value, x = 8u + n * 58u;
-        int held = panel_mixer_value(channel, PANEL_ENC_VALUES + n, &voice, &value);
+        int held = panel_mixer_value(channel, PANEL_ENC_VALUES + n, m->duck_held, &voice, &value);
+        int duck = held && value == MIXER_DUCK;     /* OCT- held: the level is the voice's DUCK, in cyan, in dB down with a small DB, or OFF */
         name[2] = (char)('1' + voice);              /* with no channel: OP1 to OP4 */
-        if (held)
+        if (duck)
+            view_duck_text(text, m->duck_amount[voice]);
+        else if (held)
             view_mixer_text(text, m, voice, value);
-        view_text(x, VIEW_MIXER_ROW_Y, 56, 1, !held ? "" : channel ? value_name[value] : name, VIEW_GREY, 0);
+        view_text(x, VIEW_MIXER_ROW_Y, 56, 1, !held ? "" : duck && channel ? "DUCK" : channel ? value_name[value] : name, duck ? VIEW_CYAN : VIEW_GREY, 0);
         view_text(x, VIEW_MIXER_ROW_Y + 11u, 56, 2, text, VIEW_WHITE, 0);
+        if (duck && m->duck_amount[voice] & 127u)   /* "-12" is 34 pixels wide: the unit, small, after it */
+            view_text(x + 38u, VIEW_MIXER_ROW_Y + 18u, 12, 1, "DB", VIEW_WHITE, 0);
     }
 }
 

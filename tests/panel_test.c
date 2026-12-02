@@ -22,7 +22,7 @@ int main(void)
     uint32_t block = DRONE_BLOCK_VCO, i, channel = 0;
     drone_block_controls_t chain[DRONE_SLOTS] = { { 0 } };
 
-    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 12);
+    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 13);
     for (i = 1; i <= DRONE_LFOS; i++)           /* the patch's pages have no key: they wait for the EDIT key */
         check("a patch's LFO page for each of its LFOs", panel_page_lfo(i) == (int32_t)i - 1);
     panel.page = PANEL_FEEDBACK;
@@ -41,21 +41,36 @@ int main(void)
     panel_eoc_select(&panel, &channel, 1);
     check("then the kick's, the sixth strip", panel.page == PANEL_MIXER && channel == MIXER_KICK + 1u && MIXER_KICK == PANEL_CHANNELS - 1u);
     panel_eoc_select(&panel, &channel, 1);
-    check("then the delay; the mixer's channel stays", panel.page == PANEL_DELAY && channel == MIXER_KICK + 1u && panel_in_eoc(&panel));
+    check("then the duck's page; the mixer's channel stays", panel.page == PANEL_DUCK && channel == MIXER_KICK + 1u && panel_in_eoc(&panel) && panel_page_eoc(PANEL_DUCK)
+          && panel_page_lfo(PANEL_DUCK) < 0 && !strcmp(panel_page_name[PANEL_DUCK], "DUCK") && PANEL_DUCK + 1 == PANEL_DELAY);
+    panel_eoc_select(&panel, &channel, 1);
+    check("then the delay", panel.page == PANEL_DELAY && channel == MIXER_KICK + 1u && panel_in_eoc(&panel));
     panel_eoc_select(&panel, &channel, 1);
     check("the reverb", panel.page == PANEL_REVERB);
     panel_eoc_select(&panel, &channel, 1);
-    check("the DJ filter, after the effects and before the compressor", panel.page == PANEL_FILTER && panel_in_eoc(&panel) && PANEL_EOC_STOPS == DRONE_VOICES + 6u);
+    check("the DJ filter, after the effects and before the compressor", panel.page == PANEL_FILTER && panel_in_eoc(&panel) && PANEL_EOC_STOPS == DRONE_VOICES + 7u);
     panel_eoc_select(&panel, &channel, 5);
     check("then the compressor, and it stops there", panel.page == PANEL_COMP);
-    panel_eoc_select(&panel, &channel, -4);
-    check("back four: the mixer on the kick's channel", panel.page == PANEL_MIXER && channel == MIXER_KICK + 1u);
+    panel_eoc_select(&panel, &channel, -5);
+    check("back five: the mixer on the kick's channel", panel.page == PANEL_MIXER && channel == MIXER_KICK + 1u);
     panel_eoc_select(&panel, &channel, -1);
     check("and one more: OP5's", panel.page == PANEL_MIXER && channel == 5);
     panel_eoc_select(&panel, &channel, -9);
     check("SELECT stops at the mixer with no channel", panel.page == PANEL_MIXER && channel == 0);
-    panel_eoc_select(&panel, &channel, 8);
-    check("eight on: the reverb (MIX, MIX OP1 to OP5, OP6, DLY, REV)", panel.page == PANEL_REVERB && channel == 0 && PANEL_EOC_STOPS == 11u);
+    panel_eoc_select(&panel, &channel, 9);
+    check("nine on: the reverb (MIX, MIX OP1 to OP5, OP6, DUCK, DLY, REV)", panel.page == PANEL_REVERB && channel == 0 && PANEL_EOC_STOPS == 12u);
+    panel_eoc_select(&panel, &channel, 100);
+    check("a long turn on stops at the compressor, the twelfth stop", panel.page == PANEL_COMP);
+    panel_eoc_select(&panel, &channel, -100);
+    check("a long turn back stops at the mixer with no channel, the first", panel.page == PANEL_MIXER && channel == 0);
+    panel_eoc_select(&panel, &channel, 7);
+    check("seven on from there: the duck's page, the mixer's channel as it was", panel.page == PANEL_DUCK && channel == 0);
+    panel_glo_key(&panel);
+    check("GLO from the duck's page: the play page", panel.page == PANEL_PLAY);
+    panel_glo_key(&panel);
+    check("and GLO back: the duck's page, the module open last", panel.page == PANEL_DUCK);
+    panel_eoc_select(&panel, &channel, 2);
+    check("on to the reverb for what follows", panel.page == PANEL_REVERB && channel == 0);
     panel_glo_key(&panel);
     check("the GLO key again: the play page", panel.page == PANEL_PLAY && !panel_in_eoc(&panel));
     panel_eoc_select(&panel, &channel, 1);
@@ -73,6 +88,14 @@ int main(void)
     check("the compressor's page: its four",
           panel_eoc_spec(PANEL_COMP, PANEL_ENC_VALUES) == &drone_comp_spec[DRONE_COMP_THRESHOLD]
           && panel_eoc_spec(PANEL_COMP, PANEL_ENC_VALUES + 3) == &drone_comp_spec[DRONE_COMP_GAIN]);
+    check("the duck's page: ATK, HOLD, REL, DEPTH on the four right encoders, by the duck's spec; none on the others",
+          panel_eoc_spec(PANEL_DUCK, PANEL_ENC_VALUES) == &drone_duck_spec[DRONE_DUCK_ATTACK] && panel_eoc_spec(PANEL_DUCK, PANEL_ENC_VALUES + 1) == &drone_duck_spec[DRONE_DUCK_HOLD]
+          && panel_eoc_spec(PANEL_DUCK, PANEL_ENC_VALUES + 2) == &drone_duck_spec[DRONE_DUCK_RELEASE]
+          && panel_eoc_spec(PANEL_DUCK, PANEL_ENC_VALUES + 3) == &drone_duck_spec[DRONE_DUCK_DEPTH]
+          && !panel_eoc_spec(PANEL_DUCK, PANEL_ENC_KIND) && !panel_eoc_spec(PANEL_DUCK, 0));
+    check("with OCT- held they snap, as the compressor's: ATK from 5 ms up to the middle and back to 0; DEPTH from the top down to the middle",
+          param_snapped(panel_eoc_spec(PANEL_DUCK, PANEL_ENC_VALUES), 5, 1) == 64 && param_snapped(panel_eoc_spec(PANEL_DUCK, PANEL_ENC_VALUES), 5, -1) == 0
+          && param_snapped(panel_eoc_spec(PANEL_DUCK, PANEL_ENC_VALUES + 3), 127, -1) == 64 && drone_duck_spec[DRONE_DUCK_DEPTH].start == 127);
     check("the DJ filter's page: FILTER, one knob for the low-pass and the high-pass, then each one's resonance; KNOB4 holds nothing",
           panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES) == &drone_dj_knob_spec[DRONE_DJ_KNOB_FILTER]
           && panel_eoc_spec(PANEL_FILTER, PANEL_ENC_VALUES + 1) == &drone_dj_knob_spec[DRONE_DJ_KNOB_LOW_RES]
@@ -545,21 +568,21 @@ int main(void)
         check("a channel starts: its level low, its pan in the centre, its sends a little open, taken before the level",
               channel.value[MIXER_LEVEL] == 96 && channel.value[MIXER_PAN] == MIXER_PAN_CENTRE && channel.value[MIXER_SEND_DELAY] == 32
               && channel.value[MIXER_SEND_REVERB] == 32 && !channel.post);
-        mixer_apply(&channel, 0, &patch);
+        mixer_apply(&channel, 0, 0, &patch);
         check("the channel into the voice: its level, its sends, the pan in the centre, not muted; the rest of the voice as it was",
               patch.param[DRONE_LEVEL] == 96 && patch.level_log && patch.send == 32 && patch.send_reverb == 32 && patch.pan == 0 && !patch.post
               && !patch.muted && patch.on && patch.param[DRONE_FADE] == 96);
-        mixer_apply(&channel, 1, &patch);
+        mixer_apply(&channel, 0, 1, &patch);
         check("muted: the voice is muted, its values kept for when it is not", patch.muted == 1 && patch.param[DRONE_LEVEL] == 96 && patch.send == 32);
         channel.value[MIXER_PAN] = 0;
         channel.value[MIXER_SEND_DELAY] = 90;
         channel.value[MIXER_SEND_REVERB] = 7;
         channel.post = 1;
-        mixer_apply(&channel, 0, &patch);
+        mixer_apply(&channel, 0, 0, &patch);
         check("the pan at 0 is all to the left; send 1 is the delay's, send 2 the reverb's; POST", patch.pan == -64 && patch.send == 90
               && patch.send_reverb == 7 && patch.post == 1);
         channel.value[MIXER_PAN] = 128;
-        mixer_apply(&channel, 0, &patch);
+        mixer_apply(&channel, 0, 0, &patch);
         check("the pan at the top is all to the right, as far as the left", patch.pan == 64 && mixer_spec[MIXER_PAN].top == 2 * MIXER_PAN_CENTRE);
         check("the pan from each end comes back to the centre", mixer_turned(MIXER_PAN, 128, -64, 0) == MIXER_PAN_CENTRE
               && mixer_turned(MIXER_PAN, 0, 64, 0) == MIXER_PAN_CENTRE);
@@ -578,27 +601,27 @@ int main(void)
               && mixer_level_db(96) == 12 && mixer_level_db(1) == 50);
 
         check("no channel selected: KNOB1 to KNOB4 are the levels of OP1 to OP4 (OP5's and the kick's are set with their channel)",
-              panel_mixer_value(0, PANEL_ENC_VALUES, &voice, &value) && voice == 0 && value == MIXER_LEVEL
-              && panel_mixer_value(0, PANEL_ENC_VALUES + 2, &voice, &value) && voice == 2 && value == MIXER_LEVEL
-              && panel_mixer_value(0, PANEL_ENC_VALUES + 3, &voice, &value) && voice == 3 && value == MIXER_LEVEL);
+              panel_mixer_value(0, PANEL_ENC_VALUES, 0, &voice, &value) && voice == 0 && value == MIXER_LEVEL
+              && panel_mixer_value(0, PANEL_ENC_VALUES + 2, 0, &voice, &value) && voice == 2 && value == MIXER_LEVEL
+              && panel_mixer_value(0, PANEL_ENC_VALUES + 3, 0, &voice, &value) && voice == 3 && value == MIXER_LEVEL);
         check("OP5's channel: KNOB1 its level, KNOB4 its pan, as the others'",
-              panel_mixer_value(5, PANEL_ENC_VALUES, &voice, &value) && voice == 4 && value == MIXER_LEVEL
-              && panel_mixer_value(5, PANEL_ENC_VALUES + 3, &voice, &value) && voice == 4 && value == MIXER_PAN);
+              panel_mixer_value(5, PANEL_ENC_VALUES, 0, &voice, &value) && voice == 4 && value == MIXER_LEVEL
+              && panel_mixer_value(5, PANEL_ENC_VALUES + 3, 0, &voice, &value) && voice == 4 && value == MIXER_PAN);
         check("the kick's channel: KNOB1 its level, KNOB2 its send 1, KNOB3 its send 2, KNOB4 its pan, as a voice's",
-              panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES, &voice, &value) && voice == MIXER_KICK && value == MIXER_LEVEL
-              && panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES + 1, &voice, &value) && voice == MIXER_KICK && value == MIXER_SEND_DELAY
-              && panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES + 3, &voice, &value) && voice == MIXER_KICK && value == MIXER_PAN
-              && !panel_mixer_value(MIXER_KICK + 2u, PANEL_ENC_VALUES, &voice, &value));
+              panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES, 0, &voice, &value) && voice == MIXER_KICK && value == MIXER_LEVEL
+              && panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES + 1, 0, &voice, &value) && voice == MIXER_KICK && value == MIXER_SEND_DELAY
+              && panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES + 3, 0, &voice, &value) && voice == MIXER_KICK && value == MIXER_PAN
+              && !panel_mixer_value(MIXER_KICK + 2u, PANEL_ENC_VALUES, 0, &voice, &value));
         check("a channel selected: KNOB1 its level, KNOB2 its send 1, KNOB3 its send 2, KNOB4 its pan",
-              panel_mixer_value(2, PANEL_ENC_VALUES, &voice, &value) && voice == 1 && value == MIXER_LEVEL
-              && panel_mixer_value(2, PANEL_ENC_VALUES + 1, &voice, &value) && voice == 1 && value == MIXER_SEND_DELAY
-              && panel_mixer_value(2, PANEL_ENC_VALUES + 2, &voice, &value) && value == MIXER_SEND_REVERB
-              && panel_mixer_value(3, PANEL_ENC_VALUES + 3, &voice, &value) && voice == 2 && value == MIXER_PAN);
+              panel_mixer_value(2, PANEL_ENC_VALUES, 0, &voice, &value) && voice == 1 && value == MIXER_LEVEL
+              && panel_mixer_value(2, PANEL_ENC_VALUES + 1, 0, &voice, &value) && voice == 1 && value == MIXER_SEND_DELAY
+              && panel_mixer_value(2, PANEL_ENC_VALUES + 2, 0, &voice, &value) && value == MIXER_SEND_REVERB
+              && panel_mixer_value(3, PANEL_ENC_VALUES + 3, 0, &voice, &value) && voice == 2 && value == MIXER_PAN);
         check("the saved record's order is not the knobs': the enum stays level, pan, send 1, send 2",
               MIXER_LEVEL == 0 && MIXER_PAN == 1 && MIXER_SEND_DELAY == 2 && MIXER_SEND_REVERB == 3);
         {   /* the pan's centre stop and the snap work on the pan's own knob, KNOB4 */
             uint32_t knob;
-            panel_mixer_value(1, PANEL_ENC_VALUES + 3, &voice, &knob);
+            panel_mixer_value(1, PANEL_ENC_VALUES + 3, 0, &voice, &knob);
             check("KNOB4's value turned over the centre stops there", mixer_turned(knob, 61, 4, 0) == MIXER_PAN_CENTRE
                   && mixer_turned(knob, MIXER_PAN_CENTRE, 1, 1) == 2 * MIXER_PAN_CENTRE);
         }
@@ -607,8 +630,31 @@ int main(void)
               && mixer_muted_at_start(0x06) == 0x06 && mixer_muted_at_start(0xC0 | 0x05) == 0x05 && mixer_muted_at_start(0xF8 | 0x05) == (0x1D | MIXER_KICK_MUTED)
               && MIXER_ALL_MUTED == 0x1Fu
               && mixer_muted_at_start(0) == 0 && mixer_muted_at_start(MIXER_KICK_MUTED) == MIXER_KICK_MUTED);
-        check("the left encoders hold no value of the mixer", !panel_mixer_value(1, 0, &voice, &value) && !panel_mixer_value(1, PANEL_ENC_KIND, &voice, &value)
-              && !panel_mixer_value(1, PANEL_ENC_MOVE, &voice, &value));
+        check("OCT- held (the duck's key), a channel OP1 to OP5 selected: KNOB1 is its DUCK in place of its LEVEL; KNOB2 to KNOB4 are as before",
+              panel_mixer_value(2, PANEL_ENC_VALUES, 1, &voice, &value) && voice == 1 && value == MIXER_DUCK
+              && panel_mixer_value(5, PANEL_ENC_VALUES, 1, &voice, &value) && voice == 4 && value == MIXER_DUCK
+              && panel_mixer_value(2, PANEL_ENC_VALUES + 1, 1, &voice, &value) && voice == 1 && value == MIXER_SEND_DELAY
+              && panel_mixer_value(2, PANEL_ENC_VALUES + 2, 1, &voice, &value) && voice == 1 && value == MIXER_SEND_REVERB
+              && panel_mixer_value(2, PANEL_ENC_VALUES + 3, 1, &voice, &value) && voice == 1 && value == MIXER_PAN);
+        check("OCT- held, no channel: KNOB1 to KNOB4 are the DUCKs of OP1 to OP4",
+              panel_mixer_value(0, PANEL_ENC_VALUES, 1, &voice, &value) && voice == 0 && value == MIXER_DUCK
+              && panel_mixer_value(0, PANEL_ENC_VALUES + 3, 1, &voice, &value) && voice == 3 && value == MIXER_DUCK
+              && MIXER_DUCK >= MIXER_NVALUE);
+        check("OCT- held, the kick's channel: it has no DUCK, KNOB1 is its LEVEL still (and snaps), the others as before",
+              panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES, 1, &voice, &value) && voice == MIXER_KICK && value == MIXER_LEVEL
+              && panel_mixer_value(MIXER_KICK + 1u, PANEL_ENC_VALUES + 3, 1, &voice, &value) && voice == MIXER_KICK && value == MIXER_PAN);
+        check("OCT- held, the left encoders and a channel that is none hold nothing",
+              !panel_mixer_value(1, 0, 1, &voice, &value) && !panel_mixer_value(1, PANEL_ENC_KIND, 1, &voice, &value) && !panel_mixer_value(MIXER_KICK + 2u, PANEL_ENC_VALUES, 1, &voice, &value));
+        check("a DUCK turns by the level's steps, never snapped, and stops at 0 and 127",
+              mixer_duck_turned(0, 8) == 8 && mixer_duck_turned(100, -3) == 97 && mixer_duck_turned(96, 1) == 97 && mixer_duck_turned(120, 40) == 127
+              && mixer_duck_turned(127, 1) == 127 && mixer_duck_turned(5, -9) == 0 && mixer_duck_turned(0, -1) == 0 && mixer_duck_turned(10, 1) == 11);
+        check("its amount in dB is the fader's: 0.39 dB a place, 127 is 50", drone_duck_db(127) == 50 && drone_duck_db(96) == 38 && drone_duck_db(0) == 0);
+        mixer_apply(&channel, 77, 0, &patch);
+        check("mixer_apply gives the voice its DUCK amount; the rest as ever", patch.duck == 77 && patch.param[DRONE_LEVEL] == 96 && !patch.muted);
+        mixer_apply(&channel, 0, 0, &patch);
+        check("and 0 is OFF", patch.duck == 0);
+        check("the left encoders hold no value of the mixer", !panel_mixer_value(1, 0, 0, &voice, &value) && !panel_mixer_value(1, PANEL_ENC_KIND, 0, &voice, &value)
+              && !panel_mixer_value(1, PANEL_ENC_MOVE, 0, &voice, &value));
     }
 
     /* ---- an encoder turned fast moves its value further ---- */

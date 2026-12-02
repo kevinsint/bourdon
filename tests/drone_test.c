@@ -1631,6 +1631,243 @@ static void ends_rest_tests(void)
     check("the script's sound is the one before the rests (123689c, and its kick's texture at this rate), to the bit", hash == ENDS_SCRIPT_HASH);
 }
 
+
+/* ---- the DUCK: each hit of the kick pulls the voices down for a moment, each by its own amount (drone_duck_run). The kick is muted in most of these
+ * (a muted kick still ducks), so the mix holds only the voices. Each is measured against a twin: the same engine with every voice's duck at 0,
+ * which plays the same sound, so the energy of a call of the mix or of a send is the gain squared ---- */
+#define DUCK_BOTTOM_ATTACK 12u                  /* 10 ms */
+#define DUCK_HOLD 25u                           /* 100 ms */
+#define DUCK_RELEASE 64u                        /* 0.2 s */
+static drone_controls_t duck_start(uint32_t only, uint32_t amount)       /* voice `only` on (DRONE_VOICES: all five), each with `amount`; kick muted */
+{
+    drone_controls_t c = ends_start();
+    uint32_t v;
+    for (v = 0; v < DRONE_VOICES; v++) {
+        c.voice[v].on = only == DRONE_VOICES || only == v;
+        c.voice[v].duck = (uint8_t)amount;
+        c.voice[v].param[DRONE_LEVEL] = 100;
+        c.voice[v].send = c.voice[v].send_reverb = 100;
+        c.voice[v].post = 0;
+    }
+    c.kick.muted = 1;
+    c.duck[DRONE_DUCK_ATTACK] = DUCK_BOTTOM_ATTACK;
+    c.duck[DRONE_DUCK_HOLD] = DUCK_HOLD;
+    c.duck[DRONE_DUCK_RELEASE] = DUCK_RELEASE;
+    c.duck[DRONE_DUCK_DEPTH] = 127;
+    return c;
+}
+static drone_controls_t duck_off(drone_controls_t c)    /* the twin's controls: no voice takes a duck */
+{
+    uint32_t v;
+    for (v = 0; v < DRONE_VOICES; v++)
+        c.voice[v].duck = 0;
+    return c;
+}
+static double duck_db_mix, duck_db_send, duck_db_reverb;       /* the last call's mix and sends against the twin's, in dB */
+static int duck_same_sent;                      /* every voice's `sent` and `loud` were the twin's */
+static double duck_db_of(double was, double now)
+{
+    return now > 0.0 ? 10.0 * log10(was / now) : was > 0.0 ? -99.0 : 0.0;
+}
+static void duck_step(const drone_controls_t *c)       /* one call of the engine with `c` and of the twin with the same but no duck */
+{
+    drone_controls_t off = duck_off(*c);
+    double mix[2] = { 0, 0 }, send[2] = { 0, 0 }, reverb[2] = { 0, 0 };
+    uint32_t i, v;
+    drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+    drone_render(&twin, &off, twin_out, DRONE_BLOCK_FRAMES);
+    for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+        mix[0] += (double)engine.mix[2u * i] * engine.mix[2u * i];
+        mix[1] += (double)twin.mix[2u * i] * twin.mix[2u * i];
+        send[0] += (double)engine.send[i] * engine.send[i];
+        send[1] += (double)twin.send[i] * twin.send[i];
+        reverb[0] += (double)engine.send_reverb[i] * engine.send_reverb[i];
+        reverb[1] += (double)twin.send_reverb[i] * twin.send_reverb[i];
+    }
+    for (v = 0; v < DRONE_VOICES; v++)
+        duck_same_sent &= !memcmp(engine.voice[v].sent, twin.voice[v].sent, sizeof engine.voice[v].sent) && engine.voice[v].loud == twin.voice[v].loud;
+    duck_db_mix = duck_db_of(mix[0], mix[1]);
+    duck_db_send = duck_db_of(send[0], send[1]);
+    duck_db_reverb = duck_db_of(reverb[0], reverb[1]);
+}
+static void duck_twins(const drone_controls_t *c, uint32_t calls)      /* both from drone_init, `calls` calls of settling */
+{
+    uint32_t n;
+    drone_init(&engine);
+    drone_init(&twin);
+    duck_same_sent = 1;
+    for (n = 0; n < calls; n++)
+        duck_step(c);
+}
+static uint32_t duck_calls(uint32_t frames)    { return (frames + DRONE_BLOCK_FRAMES - 1u) / DRONE_BLOCK_FRAMES; }
+static uint32_t duck_frames(uint32_t ms)       { return ms * SECOND / 1000u; }
+static int duck_all_same(const drone_controls_t *c, const drone_controls_t *other, uint32_t calls, uint32_t hit_every)
+{
+    uint32_t n;
+    int same = 1;
+    drone_controls_t a = *c, b = *other;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (n = 0; n < calls; n++) {
+        if (n % hit_every == hit_every - 1u)
+            a.kick.hits++, b.kick.hits++;
+        drone_render(&engine, &a, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &b, twin_out, DRONE_BLOCK_FRAMES);
+        same &= !memcmp(out, twin_out, sizeof out) && !memcmp(engine.mix, twin.mix, sizeof engine.mix) && !memcmp(engine.send, twin.send, sizeof engine.send)
+                && !memcmp(engine.send_reverb, twin.send_reverb, sizeof engine.send_reverb) && engine.duck.e == 0;
+    }
+    return same;
+}
+static void duck_tests(void)
+{
+    drone_controls_t c, off;
+    uint32_t n, v, attack = duck_frames(drone_duck_attack_ms(DUCK_BOTTOM_ATTACK)), hold = duck_frames(drone_duck_hold_ms(DUCK_HOLD));
+    uint32_t release = duck_frames(drone_release_ms[DUCK_RELEASE]), total = duck_calls(attack + hold + release);
+    double bottom31, bottom61, db[400];
+
+    /* a. a duck of 0 on every voice, or a DEPTH of 0, or a duck before any hit: the twin's sound to the sample, with hits by hand and by TRIG */
+    c = duck_start(DRONE_VOICES, 0);
+    for (n = 0; n < DRONE_BANK_LFOS; n++)
+        for (v = 0; v < DRONE_BANK_NPARAM; v++)
+            c.bank[n][v] = drone_bank_spec[v].start;
+    c.bank[2][DRONE_BANK_SHAPE] = DRONE_BANK_TRIANGLE;
+    c.bank[2][DRONE_BANK_RANGE] = 0;
+    c.bank[2][DRONE_BANK_RATE] = 100;
+    c.kick.trig = 3;
+    c.kick.muted = 0;                           /* the kick sounds, and its hits are the engine's too */
+    off = c;
+    off.duck[DRONE_DUCK_DEPTH] = 0;
+    check("a duck of 0 on all the voices, hits by hand and by TRIG: every sample the twin's over 2400 calls", duck_all_same(&c, &off, 2400, 97));
+    c = duck_start(DRONE_VOICES, 61);
+    c.kick.muted = 0;
+    off = c;
+    off.duck[DRONE_DUCK_DEPTH] = 0;
+    c.duck[DRONE_DUCK_DEPTH] = 0;
+    check("DEPTH 0 with every voice's duck up: the sound with no duck at all, over 2400 calls", duck_all_same(&c, &off, 2400, 97));
+    c = duck_start(DRONE_VOICES, 61);
+    off = duck_off(c);
+    check("a duck up with no hit: the envelope stays at 0, the sound the twin's", duck_all_same(&c, &off, 400, 100000));
+
+    /* b. the bottom: duck 31 is 12 dB down, 61 is 24 dB down, on the mix, in the two sends, with the level a linear or a fader's */
+    for (n = 0; n < 2u; n++) {
+        c = duck_start(0, 31);
+        c.voice[0].level_log = (uint8_t)n;
+        duck_twins(&c, 100);
+        c.kick.hits++;
+        for (v = 0; v < duck_calls(attack) + 2u; v++)
+            duck_step(&c);
+        bottom31 = duck_db_mix;
+        check("duck 31 at the bottom: 12 dB down on the mix (within 0.5 dB)", fabs(bottom31 + 12.0) < 0.5);
+        c = duck_start(0, 61);
+        c.voice[0].level_log = (uint8_t)n;
+        duck_twins(&c, 100);
+        c.kick.hits++;
+        for (v = 0; v < duck_calls(attack) + 2u; v++)
+            duck_step(&c);
+        bottom61 = duck_db_mix;
+        check("duck 61 at the bottom: 24 dB down on the mix (within 0.5 dB)", fabs(bottom61 + 24.0) < 0.5);
+    }
+
+    /* c. timing: at the bottom after the ATTACK (a call of slack), still there at the end of the HOLD, half way back in dB half way through the
+     * RELEASE, the twin's sound after all three (a call of slack) */
+    c = duck_start(0, 61);
+    duck_twins(&c, 100);
+    c.kick.hits++;
+    for (n = 0; n < total + 8u; n++) {
+        duck_step(&c);
+        db[n] = duck_db_mix;
+    }
+    check("after the ATTACK (and a call): at the bottom", fabs(db[duck_calls(attack) + 1u] + 24.0) < 0.5);
+    check("the hit's own call is on its way down, not at the bottom", db[0] < -1.0 && db[0] > -23.0);
+    check("at the end of the HOLD: still at the bottom", fabs(db[(attack + hold) / DRONE_BLOCK_FRAMES - 1u] + 24.0) < 0.5);
+    check("half way through the RELEASE: half way back, in dB", fabs(db[(attack + hold + release / 2u) / DRONE_BLOCK_FRAMES] + 12.0) < 1.5);
+    check("after the ATTACK, the HOLD and the RELEASE (a call of slack): back, the sound the twin's", fabs(db[total + 1u]) < 0.001 && engine.duck.e == 0);
+    check("a call before the end of the RELEASE it is still a little down", db[total - 2u] < -0.05 || total < 3u);
+
+    /* d. a muted kick still ducks the voices (it plays nothing); the kick's own state is the same with and without the ducks */
+    c = duck_start(0, 61);
+    duck_twins(&c, 100);
+    c.kick.hits++;
+    duck_step(&c);
+    duck_step(&c);
+    duck_step(&c);
+    check("a muted kick still ducks the voices, and plays nothing", duck_db_mix < -10.0 && engine.kick.resting == 2 && engine.kick.out.heard_q16 == 0);
+    c = duck_start(DRONE_VOICES, 61);
+    c.kick.muted = 0;
+    duck_twins(&c, 100);
+    for (n = 0, v = 1, bottom31 = 0.0; n < 600u; n++) {
+        if (n % 150u == 0u)
+            c.kick.hits++;
+        duck_step(&c);
+        bottom31 = duck_db_mix < bottom31 ? duck_db_mix : bottom31;
+        v &= !memcmp(&engine.kick, &twin.kick, sizeof engine.kick) && !memcmp(engine.source_wave, twin.source_wave, sizeof engine.source_wave);
+    }
+    check("the kick is never ducked: its whole state and its sound are the same with and without the ducks set", v && bottom31 < -10.0);
+
+    /* e. the sends: PRE (from before the level) the same dB as the mix; POST the same dB too, not twice */
+    for (n = 0; n < 2u; n++) {
+        c = duck_start(0, 61);
+        c.voice[0].post = (uint8_t)n;
+        duck_twins(&c, 100);
+        c.kick.hits++;
+        for (v = 0; v < duck_calls(attack) + 2u; v++)
+            duck_step(&c);
+        check(n ? "a POST send: 24 dB down like the mix, not twice" : "a PRE send: 24 dB down like the mix",
+              fabs(duck_db_send + 24.0) < 0.5 && fabs(duck_db_reverb + 24.0) < 0.5 && fabs(duck_db_mix + 24.0) < 0.5);
+    }
+
+    /* f. a hit in the middle of the RELEASE starts from where the duck is: no jump up, and no steeper than the attack */
+    c = duck_start(0, 61);
+    duck_twins(&c, 100);
+    c.kick.hits++;
+    for (n = 0; n < duck_calls(attack + hold + release / 2u); n++)
+        duck_step(&c);
+    {
+        double was = duck_db_mix, worst = 0.0, slope = 24.0 * DRONE_BLOCK_FRAMES / attack;     /* dB a call, at the attack's rate */
+        c.kick.hits++;
+        for (n = 0; n < 12u; n++) {
+            duck_step(&c);
+            worst = fabs(duck_db_mix - was) > worst ? fabs(duck_db_mix - was) : worst;
+            was = duck_db_mix;
+        }
+        check("a hit in the release: the level never changes by more than the attack's slope from a call to the next", worst <= slope + 0.7);
+        check("and it ends at the bottom", fabs(duck_db_mix + 24.0) < 0.5);
+    }
+
+    /* g. DEPTH 64: half the dB; DEPTH 0 is the twin's (a) */
+    c = duck_start(0, 61);
+    c.duck[DRONE_DUCK_DEPTH] = 64;
+    duck_twins(&c, 100);
+    c.kick.hits++;
+    for (v = 0; v < duck_calls(attack) + 2u; v++)
+        duck_step(&c);
+    check("DEPTH 64: half the dB of DEPTH 127 (within 0.5 dB)", fabs(duck_db_mix + 12.0) < 0.5);
+
+    /* h. what the links hear, and each voice's loudness, is the same with and without the ducks, on all five voices, through a hit and its release */
+    c = duck_start(DRONE_VOICES, 0);
+    for (v = 0; v < DRONE_VOICES; v++)
+        c.voice[v].duck = (uint8_t)(20 + 25 * v);
+    duck_twins(&c, 60);
+    c.kick.hits++;
+    for (n = 0; n < total + 10u; n++)
+        duck_step(&c);
+    check("each voice's `sent` and `loud` are the same with and without a duck", duck_same_sent && duck_db_mix < 0.01);
+
+    /* a duck never wakes a voice that rests, the kick, the delay or the reverb: muted voices and a muted kick, nothing sent, hits and a duck on */
+    c = duck_start(DRONE_VOICES, 61);
+    for (v = 0; v < DRONE_VOICES; v++)
+        c.voice[v].on = 0, c.voice[v].send = c.voice[v].send_reverb = 0;
+    c.kick.send = c.kick.send_reverb = 0;
+    drone_init(&engine);
+    for (n = 0; n < 400u; n++) {
+        if (n % 40u == 0u)
+            c.kick.hits++;
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    }
+    check("a duck wakes nothing: no voice, the kick, the delay or the reverb runs for it", !engine.voice[0].moving && drone_kick_resting(&engine)
+          && drone_ends_resting(&engine) == 3u);
+}
+
 int main(void)
 {
     drone_controls_t c;
@@ -3641,7 +3878,7 @@ int main(void)
             check("a gate's own edges are still at once: a full swing in one call", edge > 60000);
         }
 
-        /* V0.39's ratios: so many cycles in so many beats, the two more than one; more beats a cycle, more cycles a beat */
+        /* V0.40's ratios: so many cycles in so many beats, the two more than one; more beats a cycle, more cycles a beat */
         bank = banked();
         {
             static const uint8_t cycles_in[8][2] = { { 2, 3 }, { 5, 7 }, { 3, 4 }, { 4, 3 }, { 7, 5 }, { 3, 2 }, { 1, 24 }, { 7, 1 } };
@@ -4334,7 +4571,7 @@ int main(void)
         check_pinned("the LFOs' cables, with the bank running, its routes there and its amounts 0", hash, 0xFD64190Fu);
     }
 
-    /* ---- the band at the end of each voice: a low cut, a high cut, both moved by POSITION, four poles each (V0.39) ---- */
+    /* ---- the band at the end of each voice: a low cut, a high cut, both moved by POSITION, four poles each (V0.40) ---- */
     {
         static const double saw_f = 174.6;      /* plain(): a saw at F3, its harmonics up to the top */
         drone_controls_t band = plain();
@@ -4450,7 +4687,7 @@ int main(void)
               engine.mix_bent && !engine.out_cut);
     }
 
-    /* ---- the DJ filter (V0.39): after the effects, before the compressor. A low cut and a high cut of four poles ---- */
+    /* ---- the DJ filter (V0.40): after the effects, before the compressor. A low cut and a high cut of four poles ---- */
     {
         drone_controls_t dj = plain();          /* a saw at 174.6 Hz, quiet: a peak of the resonance has room */
         const double saw_f = 174.614;
@@ -5862,6 +6099,7 @@ int main(void)
     mute_rest_tests();
     kick_tests();
     ends_rest_tests();
+    duck_tests();
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");
     return failed;
 }
