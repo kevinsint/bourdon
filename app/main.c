@@ -12,7 +12,7 @@
  *   - a press of the voice's key selects it, on every page (in the mixer its channel too); the voices always run
  *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks slowly while its voice is muted
- *   - any button but OCT-, OCT+, SEL, the LFO key, FX, GLO, EDIT and SAVE mutes all the voices; the MASTER knob is the level
+ *   - any button but OCT-, OCT+, SEL, the LFO key, FX, GLO, EDIT, HOME and SAVE mutes all the voices and the kick; the MASTER knob is the level
  *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP5 on the play page, selects it and opens its page; its white keys hit it, or a bank
  *     LFO (TRIG); OCT- and OP6 mute it; its channel is the mixer's sixth strip
  *   - SAVE writes all the values the player sets into the flash, and a start reads them back (store.h); EDIT opens a menu
