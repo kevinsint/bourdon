@@ -957,6 +957,213 @@ static void kick_tests(void)
     }
 }
 
+/* ---- a muted voice that no link hears rests: it is not rendered until it is heard again. A voice is heard when it is not muted (or its
+ * mute's fade is still going down), or when the voice after it is heard and takes some of it by its link ---- */
+static drone_t twin;                            /* the same set-up with one change, side by side */
+static int32_t twin_out[2u * DRONE_BLOCK_FRAMES];
+static drone_controls_t muted_ring(void)        /* five saws at their own notes, on, as plain()'s first voice; OP1 muted */
+{
+    drone_controls_t c = plain();
+    uint32_t v;
+    c.voice[0].on = 1;
+    c.voice[0].param[DRONE_FADE] = 96;          /* about 0.3 s, as the styles have it */
+    c.voice[0].param[DRONE_LEVEL] = 32;
+    for (v = 1; v < DRONE_VOICES; v++) {
+        c.voice[v] = c.voice[0];
+        PITCH(c, v) = (uint8_t)(42 + 7 * v);
+    }
+    c.voice[0].muted = 1;
+    return c;
+}
+static void calls_of(drone_t *e, const drone_controls_t *c, uint32_t calls)
+{
+    uint32_t n;
+    for (n = 0; n < calls; n++)
+        drone_render(e, c, out, DRONE_BLOCK_FRAMES);
+}
+static int voice_rests(uint32_t v)              /* not run in the last call: nothing of it for a link, its fade at 0 */
+{
+    uint32_t i;
+    int rests = !engine.voice[v].moving && engine.voice[v].loud == 0 && engine.voice[v].level_q16 == 0;
+    for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
+        rests &= engine.voice[v].sent[i] == 0;
+    return rests;
+}
+#define CALLS(seconds) ((uint32_t)((seconds) * CALLS_A_SECOND))
+static void mute_rest_tests(void)
+{
+    drone_controls_t c, t;
+    uint32_t i, n, kind, same, call;
+    int32_t top, x;
+
+    /* 1. muted, the next voice takes none of it (link 0): after its fade it rests, and the mix is as with it off */
+    c = muted_ring();
+    c.voice[1].on = 1;
+    for (i = 2; i < DRONE_VOICES; i++)
+        c.voice[i].on = 0;
+    t = c;
+    t.voice[0].on = 0;
+    drone_init(&engine);
+    drone_init(&twin);
+    calls_of(&engine, &c, CALLS(1));
+    calls_of(&twin, &t, CALLS(1));
+    check("muted, no link hears it: after its fade it rests, nothing of it for a link", voice_rests(0) && engine.voice[1].moving);
+    for (call = 0, same = 1; call < CALLS(1); call++) {
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &t, twin_out, DRONE_BLOCK_FRAMES);
+        same &= !memcmp(out, twin_out, sizeof out);
+    }
+    check("at rest: the sound is the same, sample for sample, as with the voice off", same && voice_rests(0));
+    check("the voices that ran in the last call: one; the one on that rested: OP1", drone_voices_sounding(&engine) == 1 && drone_voices_resting(&engine, &c) == 1u);
+
+    /* 2. muted, the next voice heard and its link open, for each kind: it runs, and the next one hears it as when it is not muted */
+    for (kind = DRONE_LINK_FOLLOW; kind <= DRONE_LINK_FM; kind++) {
+        c = muted_ring();
+        for (i = 2; i < DRONE_VOICES; i++)
+            c.voice[i].on = 0;
+        c.voice[1].link = 64;
+        c.voice[1].link_kind = (uint8_t)kind;
+        t = c;
+        t.voice[0].muted = 0;
+        drone_init(&engine);
+        drone_init(&twin);
+        for (call = 0, same = 1; call < CALLS(1.5); call++) {
+            drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+            drone_render(&twin, &t, twin_out, DRONE_BLOCK_FRAMES);
+            same &= !memcmp(engine.voice[1].sent, twin.voice[1].sent, sizeof engine.voice[1].sent) && engine.voice[0].moving;
+        }
+        check(kind == DRONE_LINK_FOLLOW ? "muted, heard by a FOLLOW link: it runs, the next voice's sound is as with it not muted"
+              : kind == DRONE_LINK_THROUGH ? "muted, heard by a THROUGH link: it runs, the next voice's sound is as with it not muted"
+                                           : "muted, heard by an FM link: it runs, the next voice's sound is as with it not muted",
+              same && engine.voice[0].loud > 1000 && engine.voice[0].out.heard_q16 == 0);
+    }
+
+    /* 3. a chain: OP1 muted, OP2 muted and its link open, OP3 heard and its link open: OP1 and OP2 run. OP3's link closed: both rest */
+    c = muted_ring();
+    c.voice[1].muted = 1;
+    c.voice[1].link = c.voice[2].link = 64;
+    c.voice[1].link_kind = c.voice[2].link_kind = DRONE_LINK_THROUGH;
+    c.voice[3].on = c.voice[4].on = 0;
+    drone_init(&engine);
+    calls_of(&engine, &c, CALLS(1));
+    check("a chain of muted voices that ends in a heard one: all of it runs", engine.voice[0].moving && engine.voice[1].moving
+          && engine.voice[0].loud > 1000 && engine.voice[1].loud > 1000 && drone_voices_sounding(&engine) == 3 && drone_voices_resting(&engine, &c) == 0);
+    c.voice[2].link = 0;
+    calls_of(&engine, &c, CALLS(1));
+    check("its last link closed: the muted ones rest", voice_rests(0) && voice_rests(1) && engine.voice[2].moving && drone_voices_sounding(&engine) == 1
+          && drone_voices_resting(&engine, &c) == 3u);
+
+    /* 4. all five muted, every link open: no voice is heard, so none runs */
+    c = muted_ring();
+    for (i = 0; i < DRONE_VOICES; i++)
+        c.voice[i].muted = 1, c.voice[i].link = 127, c.voice[i].link_kind = DRONE_LINK_FM;
+    drone_init(&engine);
+    calls_of(&engine, &c, CALLS(1));
+    for (i = 0, same = 1; i < DRONE_VOICES; i++)
+        same &= voice_rests(i);
+    render(&c, SECOND / 4);
+    check("all five muted, their links open: all five rest, silence", same && silent(SECOND / 4) && drone_voices_sounding(&engine) == 0
+          && drone_voices_resting(&engine, &c) == (1u << DRONE_VOICES) - 1u);
+
+    /* 5. unmuted after a rest: it fades in from nothing, as an unmute of a voice that ran muted (a link heard it, at no level) */
+    c = muted_ring();
+    for (i = 1; i < DRONE_VOICES; i++)
+        c.voice[i].on = 0;
+    t = c;
+    t.voice[1].on = 1;                          /* the twin: OP2 hears OP1, so OP1 runs muted; OP2 at no level is not in the mix */
+    t.voice[1].param[DRONE_LEVEL] = 0;
+    t.voice[1].link = 64;
+    drone_init(&engine);
+    drone_init(&twin);
+    calls_of(&engine, &c, CALLS(1));
+    calls_of(&twin, &t, CALLS(1));
+    check("on and muted from the start, no link: it rests; the twin's runs", voice_rests(0) && twin.voice[0].moving);
+    c.voice[0].muted = t.voice[0].muted = 0;
+    drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    x = abs(out[0]) > abs(out[2]) ? abs(out[0]) : abs(out[2]);
+    for (call = 1, same = 1, top = 0; call < CALLS(0.6); call++) {     /* the loudest of each call, the two side by side */
+        int32_t mine = 0, theirs = 0;
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &t, twin_out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++) {
+            mine = abs(out[i]) > mine ? abs(out[i]) : mine;
+            theirs = abs(twin_out[i]) > theirs ? abs(twin_out[i]) : theirs;
+        }
+        top = theirs > top ? theirs : top;
+        same &= abs(mine - theirs) <= theirs / 10 + 40000;     /* the two saws are not in phase: a call's peak can be a call's climb (about 32000) apart */
+    }
+    check("unmuted after a rest: its first frames near nothing, then it climbs at the FADE's rate, as an unmute", x < top / 100 && same && top > 1000000);
+
+    /* 6. the mute's fade ends before the rest: the rest starts at a call where it is silent already */
+    c = muted_ring();
+    for (i = 1; i < DRONE_VOICES; i++)
+        c.voice[i].on = 0;
+    c.voice[0].muted = 0;
+    drone_init(&engine);
+    calls_of(&engine, &c, CALLS(0.5));
+    c.voice[0].muted = 1;
+    for (call = 0, same = 1, n = 0; call < CALLS(1) && !n; call++) {
+        uint32_t heard_was = engine.voice[0].out.heard_q16;
+        int32_t last_was = out[2u * DRONE_BLOCK_FRAMES - 2u];
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        if (!engine.voice[0].moving) {
+            n = 1;
+            for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++)
+                same &= out[i] == 0;
+            same &= heard_was == 0 && last_was == 0;
+        }
+    }
+    check("the mute's fade ends, then it rests: no step in the sound where the rest starts", n && same);
+
+    /* 7. a bank LFO that opens the next voice's LINK from 0 wakes the muted voice: it is heard through the link */
+    c = muted_ring();
+    for (i = 2; i < DRONE_VOICES; i++)
+        c.voice[i].on = 0;
+    for (n = 0; n < DRONE_BANK_LFOS; n++)
+        bank_start(c.bank[n]);
+    bank_steady(&c);
+    c.voice[1].link_kind = DRONE_LINK_THROUGH;
+    drone_init(&engine);
+    calls_of(&engine, &c, CALLS(1));
+    check("the next voice's link closed, no bank amount on it: the muted voice rests", voice_rests(0));
+    c.voice[1].bank_amount[DRONE_BANKED_LINK][BANK_UP] = 100;
+    drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    n = engine.voice[0].moving;
+    calls_of(&engine, &c, CALLS(0.5));
+    check("a bank LFO opens that link: in that call it runs again, heard by the link only", n && engine.voice[0].moving && engine.voice[0].loud > 1000
+          && engine.voice[0].out.heard_q16 == 0);
+    c.voice[1].link = 64;                       /* the knob open, the same LFO takes all of it away: the link is at 0 in each call */
+    c.voice[1].bank_amount[DRONE_BANKED_LINK][BANK_UP] = -100;
+    calls_of(&engine, &c, CALLS(1));
+    check("a bank LFO holds that link at 0: the muted voice runs on, so the LFO does not start its sound again each time it opens",
+          engine.voice[0].moving && engine.voice[0].loud > 1000 && engine.voice[0].out.heard_q16 == 0 && engine.voice[1].loud > 1000);
+
+    /* 8. turned off while it rests, then unmuted: nothing; no fade out of a sound that was not there */
+    c = muted_ring();
+    for (i = 1; i < DRONE_VOICES; i++)
+        c.voice[i].on = 0;
+    drone_init(&engine);
+    calls_of(&engine, &c, CALLS(1));
+    c.voice[0].on = 0;
+    calls_of(&engine, &c, CALLS(0.1));
+    c.voice[0].muted = 0;
+    render(&c, SECOND / 2);
+    check("turned off while at rest, then unmuted: silence", silent(SECOND / 2) && engine.voice[0].level_q16 == 0 && drone_voices_sounding(&engine) == 0
+          && drone_voices_resting(&engine, &c) == 0);
+
+    /* a disruptor that only a resting voice takes does not run */
+    c = muted_ring();
+    for (i = 1; i < DRONE_VOICES; i++)
+        c.voice[i].on = 0;
+    c.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
+    c.voice[0].dis[DRONE_DIS_NOISE] = 64;
+    drone_init(&engine);
+    calls_of(&engine, &c, CALLS(1));
+    n = engine.noise.seed;
+    calls_of(&engine, &c, 4);
+    check("a disruptor that only a resting voice takes does not run", voice_rests(0) && engine.noise.seed == n);
+}
+
 int main(void)
 {
     drone_controls_t c;
@@ -1346,6 +1553,10 @@ int main(void)
     c.reverb[DRONE_REVERB_DECAY] = 0;
     c.reverb[DRONE_REVERB_RETURN] = 127;
     c.delay[DRONE_DELAY_LEVEL] = 0;
+    c.voice[1] = c.voice[0];                    /* OP2 hears it by its link, at no level and no send: OP1 runs muted */
+    c.voice[1].param[DRONE_LEVEL] = 0;
+    c.voice[1].send = c.voice[1].send_reverb = 0;
+    c.voice[1].link = 64;
     render(&c, SECOND);
     x = peak(SECOND);
     c.voice[0].muted = 1;
@@ -5181,6 +5392,7 @@ int main(void)
         }
     }
 
+    mute_rest_tests();
     kick_tests();
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");
     return failed;

@@ -429,7 +429,8 @@ typedef struct {
     uint8_t send_reverb;                /* to the reverb */
     uint8_t post;                       /* the two sends are taken after the level; 0: before it */
     uint8_t muted;                      /* the mixer's mute: the level and the two sends fade to nothing at the FADE's
-                                         * rate; the voice still runs, so its links still hear it */
+                                         * rate. It still runs while a link takes it to a voice that is heard; with none, it
+                                         * rests after its fade, and starts again from nothing when it is unmuted */
     int8_t pan;                         /* -64: all to the left; 0: the centre, all of it at both sides; 64: all to the right */
     uint8_t level_log;                  /* the level is a fader's place: drone_fader_q8 gives how loud */
     uint8_t link;                       /* how much it takes from the voice before it (the last one, for the first) */
@@ -1828,12 +1829,29 @@ static void drone_init(drone_t *d)
     d->kick.view.wanted = 0;
 }
 
-static uint32_t drone_voices_sounding(const drone_t *d)    /* after the last render: on, or still fading out */
+static uint32_t drone_voices_sounding(const drone_t *d)    /* the voices that ran in the last render: on, or still fading out; a voice at rest has its fade at 0 */
 {
     uint32_t n, count = 0;
     for (n = 0; n < DRONE_VOICES; n++)
         count += d->voice[n].level_q16 != 0;
     return count;
+}
+/* a bank LFO moves this voice's link: it can open in any call, so the voice before it is kept running, also while the link is at 0 */
+static int drone_link_banked(const drone_voice_controls_t *controls)
+{
+    uint32_t l;
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        if (controls->bank_amount[DRONE_BANKED_LINK][l])
+            return 1;
+    return 0;
+}
+/* after the last render, with the controls `c` it had: a bit for each voice on that rested (muted, and no link hears it). One that ran has its fade above 0 */
+static uint32_t drone_voices_resting(const drone_t *d, const drone_controls_t *c)
+{
+    uint32_t n, resting = 0;
+    for (n = 0; n < DRONE_VOICES; n++)
+        resting |= (uint32_t)(c->voice[n].on && !d->voice[n].level_q16) << n;
+    return resting;
 }
 
 /* a parameter with what the LFOs add, in 1/256 of its step, kept in its range */
@@ -2808,7 +2826,7 @@ static void drone_voice_out(drone_t *d, drone_voice_t *v, const drone_voice_cont
             v->level_q16 = v->level_q16 > fade_step ? v->level_q16 - fade_step : 0;
         sample = (drone_limited(wave[i], 32767) * (int32_t)(v->level_q16 >> 16)) >> 15;
         peak = sample > peak ? sample : -sample > peak ? -sample : peak;
-        v->sent[i] = (int16_t)sample;               /* the links hear it muted or not */
+        v->sent[i] = (int16_t)sample;               /* the links hear it muted or not, while it runs */
         wave[i] = sample;
     }
     /* a voice at rest (`moving` 0) has its fade at 0 too: it rests when that gets there (drone_voice_rest) */
@@ -2944,6 +2962,8 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
     int32_t loud_before[DRONE_VOICES];          /* each voice at the last call: every link is that much late, in both ways round the ring */
     int32_t bank_now[DRONE_BANK_LFOS];          /* the bank's outputs in this call */
     int32_t bank_was[DRONE_BANK_LFOS];          /* and in the call before: the kick's TRIG goes up through its line between the two */
+    int32_t link_now[DRONE_VOICES];             /* each voice's link in this call: 0 takes nothing of the voice before */
+    uint8_t runs[DRONE_VOICES];                 /* it is rendered in this call: heard, or heard through the links */
 
     for (i = 0; i < frames; i++)
         d->mix[2u * i] = d->mix[2u * i + 1u] = d->send[i] = d->send_reverb[i] = 0;
@@ -2954,9 +2974,29 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
     drone_bank_run(&d->bank, c, frames);        /* always: the screen follows it */
     for (l = 0; l < DRONE_BANK_LFOS; l++)
         bank_now[l] = d->bank.lfo[l].out;
-    for (l = 0; l < DRONE_DISRUPTORS; l++)      /* a disruptor runs only for a voice that takes some and sounds */
+    for (n = 0; n < DRONE_VOICES; n++) {        /* each voice's link this call, with what the bank adds */
+        link_now[n] = (int32_t)drone_bank_whole(drone_moved_q8(&drone_link_spec, c->voice[n].link & 127u,
+                                                               drone_banked_q8(&c->voice[n], bank_now, DRONE_BANKED_LINK,
+                                                                               drone_banked_reach[DRONE_BANKED_LINK])));
+        /* heard: it sounds, and it is not muted or its mute's fade is still going down (from rest a muted voice's starts at 0) */
+        runs[n] = (c->voice[n].on || d->voice[n].level_q16)
+                  && !(c->voice[n].muted && (!d->voice[n].moving || !d->voice[n].out.heard_q16));
+    }
+    /* a muted voice runs only when a link takes it to a voice that is heard: back round the ring from each heard voice, while the
+     * voice takes some of the one before it (a link at 0 that no bank LFO moves takes nothing) and that one sounds. The others
+     * rest: they cost nothing */
+    for (n = 0; n < DRONE_VOICES; n++) {
+        uint32_t hearer = n, before;
+        for (; runs[n] && (link_now[hearer] || drone_link_banked(&c->voice[hearer])); hearer = before) {
+            before = hearer ? hearer - 1u : DRONE_VOICES - 1u;
+            if (runs[before] || (!c->voice[before].on && !d->voice[before].level_q16))
+                break;
+            runs[before] = 1;
+        }
+    }
+    for (l = 0; l < DRONE_DISRUPTORS; l++)      /* a disruptor runs only for a voice that takes some and runs */
         for (n = 0; n < DRONE_VOICES; n++)
-            if ((c->voice[n].dis[l] & 127u) && (c->voice[n].on || d->voice[n].level_q16)) {
+            if ((c->voice[n].dis[l] & 127u) && runs[n]) {
                 if (l == DRONE_DIS_NOISE)
                     drone_noise(&d->noise, c->dis[l], d->dis_out[l], frames);
                 else if (l == DRONE_DIS_CHOP)
@@ -2979,9 +3019,7 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
          * 0 .. DRONE_LINK_REACH steps (the products stay in 32 bits). THROUGH and FM are its sound: this call's for the
          * voices after the first one, the last call's for the first one, which closes the ring. The bank moves the link */
         uint32_t before = n ? n - 1u : DRONE_VOICES - 1u;
-        int32_t link = (int32_t)drone_bank_whole(drone_moved_q8(&drone_link_spec, controls->link & 127u,
-                                                                drone_banked_q8(controls, bank_now, DRONE_BANKED_LINK,
-                                                                                drone_banked_reach[DRONE_BANKED_LINK])));
+        int32_t link = link_now[n];
         int32_t through = controls->link_kind == DRONE_LINK_THROUGH;
         int32_t fm = controls->link_kind == DRONE_LINK_FM && link;
         int32_t link_q8 = through || fm ? 0 : (((loud_before[before] * link) >> 7) * (DRONE_LINK_REACH * 256)) >> 15;
@@ -2994,8 +3032,13 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
         const int16_t *bend = fm ? d->voice[before].sent : 0;
         int32_t bend_depth = link, benders = fm != 0;
         uint32_t k;
-        if (!controls->on && !v->level_q16)
-            continue;                           /* silent: it costs nothing */
+        if (!runs[n]) {                         /* silent, or muted and no link hears it: it costs nothing */
+            if (v->moving || v->level_q16) {   /* muted: it rests once, as a voice that is off, its fade at 0 too: it comes back as a voice turned on, from nothing */
+                drone_voice_rest(v);
+                v->level_q16 = 0;
+            }
+            continue;
+        }
         drone_bank_voice(controls, bank_now, banked_q8);
         drone_string_values(controls, bank_now, string_q8);
         drone_loop_values(controls, bank_now, loop_q8);
