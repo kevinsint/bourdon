@@ -5,13 +5,13 @@
  *   OP1                        PATCH      the voice, the open page
  *   [VCO] [VCF] [VCA] [ + ] [OUT]         a picture for each block, then the empty place while there is room, then OUT
  *   below the row: the place where the cursor is, large, with its values; or what the open page shows
- *   [ 1 ] [ 2 ] [ 3 ] [ 4 ] [ 5 ] [ 6 ]  the voices, then the kick: filled is heard, the amber mark is the selected one
+ *   [ 1 ] [ 2 ] [ 3 ] [ 4 ] [ 5 ] [ 6 ]  the voices, then the kick: filled is heard, the yellow mark is the selected one
  *
- * The place where the cursor is has the amber frame. While a block is chosen for it (OCT- held): the blocks to
+ * The place where the cursor is has the yellow frame. While a block is chosen for it (OCT- held): the blocks to
  * choose from. Above each picture, three small marks: the LFOs with a cable to it, the open LFO's brighter. On an
  * LFO's page the LFO is below the row: its wave, its speed and the list of its cables. While the LFO key is
  * held, the place's values give way to the amounts of that LFO's cables to them; on an LFO's page, to the LFO's
- * cables to the two other LFOs. The feedback cable is a green line over the row, from the output of its first block
+ * cables to the two other LFOs. The feedback cable is a violet line over the row, from the output of its first block
  * back to the input of its second one, with arrows that show its direction, and has a page with its four values.
  *
  * The end of the chain (the GLO key) has the same frame, with EOC in the voice's place: its row is what the voices'
@@ -23,8 +23,8 @@
  *
  * The bank's page (the LFO key) has the shown LFO's number in the voice's place and the set of values the knobs hold,
  * its wave as the engine plays it, those values, and below them the row of the twelve LFOs, its pattern or its loop;
- * the LFO key held, the range a source LFO moves each of them over, in cyan. On the play page the bank adds marks
- * under the dials, and while the LFO key is held, in cyan, the range the current LFO moves each knob over.
+ * the LFO key held, the range a source LFO moves each of them over, in turquoise. On the play page the bank adds marks
+ * under the dials, and while the LFO key is held, in turquoise, the range the current LFO moves each knob over.
  *
  * The SEL page has SEL in the voice's place, then the version and the processor's load. Below: the tempo and the key in large (120 BPM, G HARM MIN, MODE 3), then four dials,
  * TEMPO, ROOT, SCALE and MODE (a list's dial is its place in the list), each with its name under it; the value line is the one turned last. The LFO key held: the path from the source LFO to
@@ -40,8 +40,10 @@
 #include "drone.h"
 #include "panel.h"
 
-enum { VIEW_BLACK = 0x0000, VIEW_WHITE = 0xFFFF, VIEW_GREY = 0x8410, VIEW_DIM = 0x4208, VIEW_FAINT = 0x2104, VIEW_RED = 0xF800,
-       VIEW_AMBER = 0xFD20, VIEW_CYAN = 0x5EFC, VIEW_SEA = 0x1249, VIEW_GREEN = 0x5F2B };
+/* the palette NIGHT, as RGB565: the ground, the values and the text, the names, the frames, the faint marks; pink (muted, cut, a fault, a load over 80 %), yellow (in hand),
+ * turquoise (the LFO key held, DUCK), sea (cabled, not the current LFO), violet (ON, feedback) */
+enum { VIEW_NIGHT = 0x1067, VIEW_WHITE = 0xFFFF, VIEW_LILAC = 0xA4B9, VIEW_DIM = 0x5A53, VIEW_FAINT = 0x312D, VIEW_PINK = 0xF151,
+       VIEW_YELLOW = 0xF665, VIEW_TURQUOISE = 0x3E38, VIEW_SEA = 0x1249, VIEW_VIOLET = 0x9B7F };
 #define VIEW_ENCODERS 7u
 
 typedef struct {                        /* all that the screen shows */
@@ -85,7 +87,7 @@ typedef struct {                        /* all that the screen shows */
     uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK) */
     uint8_t post[PANEL_CHANNELS];       /* its sends are taken after its level */
     uint8_t channel;                    /* the channel selected there: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
-    uint8_t duck_amount[PANEL_CHANNELS];        /* each voice's DUCK, 0 OFF .. 127 (drone_duck_db): a cyan bar on its strip. The kick's (MIXER_KICK) is 0, and never drawn */
+    uint8_t duck_amount[PANEL_CHANNELS];        /* each voice's DUCK, 0 OFF .. 127 (drone_duck_db): a turquoise bar on its strip. The kick's (MIXER_KICK) is 0, and never drawn */
     uint8_t duck_held;                  /* the mixer, OCT- held: the levels are the voices' DUCKs (panel_mixer_value) */
     uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];    /* the disruptors' pages: each one's values */
     uint8_t dis_send[DRONE_DISRUPTORS][DRONE_VOICES];   /* how much of it each voice takes */
@@ -295,15 +297,15 @@ static void view_frame(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t 
 static void view_text(uint32_t x, uint32_t y, uint32_t w, uint32_t scale, const char *text, uint16_t colour, int right)
 {
     uint32_t width = font_text_width(text, scale);
-    FONT_RECT(x, y, w, 7u * scale, VIEW_BLACK);
+    FONT_RECT(x, y, w, 7u * scale, VIEW_NIGHT);
     if (width <= w)
         font_draw_text(right ? x + w - width : x, y, scale, text, colour);
 }
 
 /* A picture with lines is drawn here first, then sent row by row: one pass over the screen, so it does not flicker.
  * One byte a pixel: an ink. */
-enum { VIEW_INK_BLACK, VIEW_INK_WHITE, VIEW_INK_GREY, VIEW_INK_DIM, VIEW_INK_AMBER, VIEW_INK_CYAN, VIEW_INK_GREEN };
-static const uint16_t view_ink[] = { VIEW_BLACK, VIEW_WHITE, VIEW_GREY, VIEW_DIM, VIEW_AMBER, VIEW_CYAN, VIEW_GREEN };
+enum { VIEW_INK_NIGHT, VIEW_INK_WHITE, VIEW_INK_LILAC, VIEW_INK_DIM, VIEW_INK_YELLOW, VIEW_INK_TURQUOISE, VIEW_INK_VIOLET };
+static const uint16_t view_ink[] = { VIEW_NIGHT, VIEW_WHITE, VIEW_LILAC, VIEW_DIM, VIEW_YELLOW, VIEW_TURQUOISE, VIEW_VIOLET };
 #define VIEW_CANVAS_W 226              /* the bank's rows have a frame a pixel each side of the 224 */
 #define VIEW_CANVAS_H 64
 static uint8_t view_canvas[VIEW_CANVAS_W * VIEW_CANVAS_H];
@@ -321,7 +323,7 @@ static void view_canvas_start(int32_t w, int32_t h, uint32_t frame_thick, uint8_
     view_canvas_w = w;
     view_canvas_h = h;
     view_canvas_rect(0, 0, w, h, frame_ink);
-    view_canvas_rect((int32_t)frame_thick, (int32_t)frame_thick, w - 2 * (int32_t)frame_thick, h - 2 * (int32_t)frame_thick, VIEW_INK_BLACK);
+    view_canvas_rect((int32_t)frame_thick, (int32_t)frame_thick, w - 2 * (int32_t)frame_thick, h - 2 * (int32_t)frame_thick, VIEW_INK_NIGHT);
 }
 static void view_canvas_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint8_t ink)       /* two pixels thick; x0 <= x1 */
 {
@@ -489,19 +491,19 @@ static void view_cell_draw(const view_cell_t *c, uint32_t cell)      /* the pict
     uint32_t x = VIEW_CELL_X(cell), l;
     const char *name = view_cell_name(c);
     for (l = 0; l < DRONE_LFOS; l++)            /* the LFOs with a cable to it */
-        FONT_RECT(x + 1u + l * 9u, VIEW_CELL_Y - 5u, 8, 3, !(c->cabled >> l & 1u) ? VIEW_BLACK : l == c->lfo_current ? VIEW_CYAN : VIEW_SEA);
+        FONT_RECT(x + 1u + l * 9u, VIEW_CELL_Y - 5u, 8, 3, !(c->cabled >> l & 1u) ? VIEW_NIGHT : l == c->lfo_current ? VIEW_TURQUOISE : VIEW_SEA);
     if (cell)
-        FONT_RECT(x - 6u, VIEW_CELL_Y + 12u, 6, 2, c->at == VIEW_AT_NOTHING ? VIEW_BLACK : VIEW_GREY);
-    FONT_RECT(x, VIEW_CELL_Y + VIEW_CELL_H + 3u, VIEW_CELL_W, 7, VIEW_BLACK);
+        FONT_RECT(x - 6u, VIEW_CELL_Y + 12u, 6, 2, c->at == VIEW_AT_NOTHING ? VIEW_NIGHT : VIEW_LILAC);
+    FONT_RECT(x, VIEW_CELL_Y + VIEW_CELL_H + 3u, VIEW_CELL_W, 7, VIEW_NIGHT);
     if (c->at == VIEW_AT_NOTHING) {
-        FONT_RECT(x, VIEW_CELL_Y, VIEW_CELL_W, VIEW_CELL_H, VIEW_BLACK);
+        FONT_RECT(x, VIEW_CELL_Y, VIEW_CELL_W, VIEW_CELL_H, VIEW_NIGHT);
         return;
     }
-    view_canvas_start(VIEW_CELL_W, VIEW_CELL_H, c->cursor ? 2 : 1, c->cursor ? VIEW_INK_AMBER : VIEW_INK_DIM);
-    view_picture(c, 5, 5, VIEW_CELL_W - 10, VIEW_CELL_H - 10, c->preview ? VIEW_INK_AMBER : VIEW_INK_WHITE);
+    view_canvas_start(VIEW_CELL_W, VIEW_CELL_H, c->cursor ? 2 : 1, c->cursor ? VIEW_INK_YELLOW : VIEW_INK_DIM);
+    view_picture(c, 5, 5, VIEW_CELL_W - 10, VIEW_CELL_H - 10, c->preview ? VIEW_INK_YELLOW : VIEW_INK_WHITE);
     view_canvas_send(x, VIEW_CELL_Y);
     font_draw_text(x + (VIEW_CELL_W - font_text_width(name, 1)) / 2u, VIEW_CELL_Y + VIEW_CELL_H + 3u, 1, name,
-                   c->cursor ? VIEW_AMBER : VIEW_GREY);
+                   c->cursor ? VIEW_YELLOW : VIEW_LILAC);
 }
 
 /* the place's values, one row for each of the right encoders; the one turned last in white */
@@ -527,7 +529,7 @@ static void view_place_values(const view_model_t *m, const view_cell_t *c)
         view_put_number(view_put(text[2], "TONE "), c->block.param[DRONE_FX_TONE] & 127u);
     }
     for (row = 0; row < 3u; row++)
-        view_text(128, VIEW_PLACE_Y + 32u + row * 18u, 104, 2, text[row], row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_GREY, 0);
+        view_text(128, VIEW_PLACE_Y + 32u + row * 18u, 104, 2, text[row], row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_LILAC, 0);
 }
 
 /* a cable's name and amount: "CUT -25" */
@@ -544,7 +546,7 @@ static const char *const view_cable_name[DRONE_NBLOCK][DRONE_BLOCK_NPARAM] = {
 };
 static const char *const view_out_cable_name[DRONE_OUT_NCABLED] = { [DRONE_OUT_LEVEL] = "LVL", [DRONE_OUT_SEND] = "SND" };
 
-/* the LFO key held: in the values' rows, the amount of the LFO's cable to each value; a row with no cable is grey */
+/* the LFO key held: in the values' rows, the amount of the LFO's cable to each value; a row with no cable is lilac */
 static void view_place_amounts(const view_model_t *m, const view_cell_t *c)
 {
     uint32_t row, lfo = m->lfo_current < DRONE_LFOS ? m->lfo_current : 0u;
@@ -555,7 +557,7 @@ static void view_place_amounts(const view_model_t *m, const view_cell_t *c)
             amount = c->at == PANEL_AT_OUT ? c->out_amount[cable][lfo] : c->block.amount[cable][lfo];
             view_amount_text(text, c->at == PANEL_AT_OUT ? view_out_cable_name[cable] : view_cable_name[c->block.type][cable], amount);
         }
-        view_text(128, VIEW_PLACE_Y + 32u + row * 18u, 104, 2, text, amount ? VIEW_CYAN : VIEW_GREY, 0);
+        view_text(128, VIEW_PLACE_Y + 32u + row * 18u, 104, 2, text, amount ? VIEW_TURQUOISE : VIEW_LILAC, 0);
     }
 }
 
@@ -589,7 +591,7 @@ static void view_cable_row(const char *text, uint32_t *row, uint32_t *more)
     if (*row >= VIEW_CABLE_ROWS - 1u)           /* the last row stays free for how many more there are */
         (*more)++;
     else
-        view_text(128, VIEW_CABLE_Y + (*row)++ * 12u, 104, 1, text, VIEW_CYAN, 0);
+        view_text(128, VIEW_CABLE_Y + (*row)++ * 12u, 104, 1, text, VIEW_TURQUOISE, 0);
 }
 static const char *const view_lfo_cable_name[DRONE_LFO_NCABLED] = { [DRONE_LFO_TO_SPEED] = "SPD", [DRONE_LFO_TO_DEPTH] = "DEP" };
 
@@ -601,10 +603,10 @@ static void view_place_lfo(const view_model_t *m, const view_model_t *shown, int
     int touched_new = all || m->touched != shown->touched;
     if (all) {
         view_lfo_name(text, lfo);
-        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, text, VIEW_CYAN);
+        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, text, VIEW_TURQUOISE);
     }
     if (touched_new || m->lfo[DRONE_LFO_WAVE] != shown->lfo[DRONE_LFO_WAVE])
-        view_text(80, VIEW_PLACE_Y + 8u, 152, 2, view_lfo_wave_name[wave], m->touched == PANEL_ENC_KIND ? VIEW_WHITE : VIEW_GREY, 1);
+        view_text(80, VIEW_PLACE_Y + 8u, 152, 2, view_lfo_wave_name[wave], m->touched == PANEL_ENC_KIND ? VIEW_WHITE : VIEW_LILAC, 1);
     if (all || m->lfo[DRONE_LFO_WAVE] != shown->lfo[DRONE_LFO_WAVE] || m->lfo[DRONE_LFO_DEPTH] != shown->lfo[DRONE_LFO_DEPTH]) {
         int32_t x, before = 31, reach = 1 + (m->lfo[DRONE_LFO_DEPTH] & 127) * 22 / 127;     /* two cycles */
         view_canvas_start(112, 62, 1, VIEW_INK_DIM);
@@ -612,18 +614,18 @@ static void view_place_lfo(const view_model_t *m, const view_model_t *shown, int
             view_canvas_rect(x, 31, 2, 1, VIEW_INK_DIM);
         for (x = 6; x < 106; x++) {
             int32_t y = 31 - drone_lfo_wave(wave, (uint32_t)(x - 6) * (0xFFFFFFFFu / 50u)) * reach / 32767;
-            view_canvas_rect(x, y < before ? y : before, 2, (y < before ? before - y : y - before) + 2, VIEW_INK_CYAN);
+            view_canvas_rect(x, y < before ? y : before, 2, (y < before ? before - y : y - before) + 2, VIEW_INK_TURQUOISE);
             before = y;
         }
         view_canvas_send(8, VIEW_PLACE_Y + 30u);
     }
     if (touched_new || m->lfo[DRONE_LFO_SPEED] != shown->lfo[DRONE_LFO_SPEED]) {
         view_time_text(text, view_lfo_ms(m->lfo[DRONE_LFO_SPEED] & 127u));
-        view_text(128, VIEW_PLACE_Y + 32u, 104, 2, text, m->touched == PANEL_ENC_VALUES ? VIEW_WHITE : VIEW_GREY, 0);
+        view_text(128, VIEW_PLACE_Y + 32u, 104, 2, text, m->touched == PANEL_ENC_VALUES ? VIEW_WHITE : VIEW_LILAC, 0);
     }
     if (touched_new || m->lfo[DRONE_LFO_DEPTH] != shown->lfo[DRONE_LFO_DEPTH]) {
         view_put_number(view_put(text, "DEP "), m->lfo[DRONE_LFO_DEPTH] & 127u);
-        view_text(128, VIEW_PLACE_Y + 50u, 104, 2, text, m->touched == PANEL_ENC_VALUES + 1u ? VIEW_WHITE : VIEW_GREY, 0);
+        view_text(128, VIEW_PLACE_Y + 50u, 104, 2, text, m->touched == PANEL_ENC_VALUES + 1u ? VIEW_WHITE : VIEW_LILAC, 0);
     }
     if (!all && view_same(m->block, shown->block, sizeof m->block) && view_same(m->out_amount, shown->out_amount, sizeof m->out_amount)
         && view_same(m->lfo_amount, shown->lfo_amount, sizeof m->lfo_amount) && view_same(m->fb_amount, shown->fb_amount, sizeof m->fb_amount))
@@ -657,13 +659,13 @@ static void view_place_lfo(const view_model_t *m, const view_model_t *shown, int
         view_cable_row(text, &row, &more);
     }
     if (!row && !more)
-        view_text(128, VIEW_CABLE_Y + row++ * 12u, 104, 1, "NO CABLE", VIEW_GREY, 0);
+        view_text(128, VIEW_CABLE_Y + row++ * 12u, 104, 1, "NO CABLE", VIEW_LILAC, 0);
     if (more) {
         view_put(view_put_number(view_put(text, "+"), more), " MORE");
-        view_text(128, VIEW_CABLE_Y + row++ * 12u, 104, 1, text, VIEW_GREY, 0);
+        view_text(128, VIEW_CABLE_Y + row++ * 12u, 104, 1, text, VIEW_LILAC, 0);
     }
     for (; row < VIEW_CABLE_ROWS; row++)
-        view_text(128, VIEW_CABLE_Y + row * 12u, 104, 1, "", VIEW_GREY, 0);
+        view_text(128, VIEW_CABLE_Y + row * 12u, 104, 1, "", VIEW_LILAC, 0);
 }
 
 /* the LFO key held on an LFO's page: its cables to the two other LFOs, a row for each right encoder */
@@ -674,7 +676,7 @@ static void view_place_lfo_to(const view_model_t *m, const view_model_t *shown, 
     if (all) {
         view_lfo_name(text, lfo);
         view_put(text + 5, " TO");
-        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, text, VIEW_CYAN);
+        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, text, VIEW_TURQUOISE);
     }
     if (!all && view_same(m->lfo_amount, shown->lfo_amount, sizeof m->lfo_amount))
         return;
@@ -683,7 +685,7 @@ static void view_place_lfo_to(const view_model_t *m, const view_model_t *shown, 
         *to++ = (char)('1' + target);
         *to++ = ' ';
         view_amount_text(to, what == DRONE_LFO_TO_SPEED ? "SPEED" : "DEPTH", m->lfo_amount[target][what][lfo]);
-        view_text(8, VIEW_PLACE_Y + 32u + n * 18u, 224, 2, text, m->lfo_amount[target][what][lfo] ? VIEW_CYAN : VIEW_GREY, 0);
+        view_text(8, VIEW_PLACE_Y + 32u + n * 18u, 224, 2, text, m->lfo_amount[target][what][lfo] ? VIEW_TURQUOISE : VIEW_LILAC, 0);
     }
 }
 
@@ -707,25 +709,25 @@ static void view_fb_cable(const view_model_t *m, const view_model_t *shown, int 
     if (!all && view_same(&now, &before, sizeof now))
         return;
     if (!all) {
-        FONT_RECT(0, VIEW_CELL_Y - 12u, 240, 6, VIEW_BLACK);
+        FONT_RECT(0, VIEW_CELL_Y - 12u, 240, 6, VIEW_NIGHT);
         for (cell = 0; cell < VIEW_CELLS; cell++)
-            FONT_RECT(VIEW_CELL_X(cell) - 6u, VIEW_CELL_Y - 6u, 6, 18, VIEW_BLACK);
+            FONT_RECT(VIEW_CELL_X(cell) - 6u, VIEW_CELL_Y - 6u, 6, 18, VIEW_NIGHT);
     }
     if (!now.on)
         return;
-    FONT_RECT(from_x, VIEW_CELL_Y - 10u, 2, 22, VIEW_GREEN);
-    FONT_RECT(to_x, VIEW_CELL_Y - 10u, 2, 22, VIEW_GREEN);
-    FONT_RECT(from_x < to_x ? from_x : to_x, VIEW_CELL_Y - 10u, (from_x < to_x ? to_x - from_x : from_x - to_x) + 2u, 2, VIEW_GREEN);
-    FONT_RECT(to_x - 1u, VIEW_CELL_Y + 9u, 4, 2, VIEW_GREEN);           /* the head at its input: the gap is 6 wide */
-    FONT_RECT(to_x - 2u, VIEW_CELL_Y + 7u, 6, 2, VIEW_GREEN);
+    FONT_RECT(from_x, VIEW_CELL_Y - 10u, 2, 22, VIEW_VIOLET);
+    FONT_RECT(to_x, VIEW_CELL_Y - 10u, 2, 22, VIEW_VIOLET);
+    FONT_RECT(from_x < to_x ? from_x : to_x, VIEW_CELL_Y - 10u, (from_x < to_x ? to_x - from_x : from_x - to_x) + 2u, 2, VIEW_VIOLET);
+    FONT_RECT(to_x - 1u, VIEW_CELL_Y + 9u, 4, 2, VIEW_VIOLET);           /* the head at its input: the gap is 6 wide */
+    FONT_RECT(to_x - 2u, VIEW_CELL_Y + 7u, 6, 2, VIEW_VIOLET);
     if (from_x == to_x)                                                 /* to the next block: no line over the row */
         return;
-    FONT_RECT(from_x < to_x ? middle - 2u : middle - 1u, VIEW_CELL_Y - 11u, 4, 4, VIEW_GREEN);
-    FONT_RECT(from_x < to_x ? middle - 2u : middle + 1u, VIEW_CELL_Y - 12u, 2, 6, VIEW_GREEN);
+    FONT_RECT(from_x < to_x ? middle - 2u : middle - 1u, VIEW_CELL_Y - 11u, 4, 4, VIEW_VIOLET);
+    FONT_RECT(from_x < to_x ? middle - 2u : middle + 1u, VIEW_CELL_Y - 12u, 2, 6, VIEW_VIOLET);
 }
 
 /* the feedback's page, below the row. At the left the scope: the sound that comes down the chain to where the
- * cable goes back in (white) and the sound the cable brings (green), over 9.4 ms; the time is right when the two go
+ * cable goes back in (white) and the sound the cable brings (violet), over 9.4 ms; the time is right when the two go
  * up and down together. At the right its four values, a row for each right encoder; with the LFO key held, the
  * LFO's cable to its level in place of the level */
 static void view_scope_line(const int8_t *points, uint8_t ink)
@@ -744,14 +746,14 @@ static void view_place_fb(const view_model_t *m, const view_model_t *shown, int 
     uint32_t hundredths = (DRONE_FB_FRAMES(m->fb[DRONE_FB_TIME]) * 2267u + 500u) / 1000u;       /* of a millisecond: a frame is 22.67 us */
     view_fb_t fb = view_fb(m);
     if (all)
-        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, "FEEDBACK", VIEW_GREEN);
+        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, "FEEDBACK", VIEW_VIOLET);
     if (all || !view_same(m->scope, shown->scope, sizeof m->scope)) {
         int32_t x;
         view_canvas_start(112, 62, 1, VIEW_INK_DIM);
         for (x = 4; x < 108; x += 4)
             view_canvas_rect(x, 31, 2, 1, VIEW_INK_DIM);
         view_scope_line(m->scope[0], VIEW_INK_WHITE);
-        view_scope_line(m->scope[1], VIEW_INK_GREEN);
+        view_scope_line(m->scope[1], VIEW_INK_VIOLET);
         view_canvas_send(8, VIEW_PLACE_Y + 30u);
     }
     if (!all && view_same(m->fb, shown->fb, sizeof m->fb) && view_same(m->fb_amount, shown->fb_amount, sizeof m->fb_amount)
@@ -772,7 +774,7 @@ static void view_place_fb(const view_model_t *m, const view_model_t *shown, int 
     view_put(to, " MS");
     for (row = 0; row < DRONE_FB_NPARAM; row++)
         view_text(128, VIEW_PLACE_Y + 32u + row * 18u, 104, 2, text[row],
-                  m->lfo_held && row == DRONE_FB_LEVEL ? VIEW_CYAN : row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_GREY, 0);
+                  m->lfo_held && row == DRONE_FB_LEVEL ? VIEW_TURQUOISE : row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_LILAC, 0);
 }
 
 /* what is below the row; the first three are of the place where the cursor is */
@@ -803,7 +805,7 @@ static void view_place(const view_model_t *m, const view_model_t *shown, int all
     mode = view_place_mode(m, now.at);
     if (!all && (now.at != before.at || now.block.type != before.block.type || mode != view_place_mode(shown, before.at)
                  || (mode <= VIEW_SHOW_AMOUNTS && m->place != shown->place) || m->lfo_current != shown->lfo_current)) {
-        FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, VIEW_VOICES_Y - VIEW_PLACE_Y - 2u, VIEW_BLACK);
+        FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, VIEW_VOICES_Y - VIEW_PLACE_Y - 2u, VIEW_NIGHT);
         all = 1;
     }
     content_new = all || !view_same(&now, &before, sizeof now);
@@ -811,18 +813,18 @@ static void view_place(const view_model_t *m, const view_model_t *shown, int all
     if (all)
         FONT_RECT(8, VIEW_PLACE_Y, 224, 1, VIEW_DIM);
 
-    if (mode == VIEW_SHOW_CHOICE) {             /* the blocks to choose from, the chosen one amber */
+    if (mode == VIEW_SHOW_CHOICE) {             /* the blocks to choose from, the chosen one yellow */
         uint32_t x = 8;
         if (all) {
-            font_draw_text(8, VIEW_PLACE_Y + 8u, 2, "PUT", VIEW_AMBER);
-            font_draw_text(8, VIEW_PLACE_Y + 74u, 1, "LET GO OF OCT- TO KEEP", VIEW_GREY);
+            font_draw_text(8, VIEW_PLACE_Y + 8u, 2, "PUT", VIEW_YELLOW);
+            font_draw_text(8, VIEW_PLACE_Y + 74u, 1, "LET GO OF OCT- TO KEEP", VIEW_LILAC);
         }
         for (i = 0; i < DRONE_NBLOCK; i++) {
             const char *name = i != DRONE_BLOCK_NONE ? view_block_name[i] : now.at == PANEL_AT_BLOCK ? "DEL" : "NONE";
             uint32_t w = font_text_width(name, 2);
             if (all || m->choice != shown->choice) {
-                font_draw_text(x, VIEW_PLACE_Y + 40u, 2, name, i == m->choice ? VIEW_AMBER : VIEW_GREY);
-                FONT_RECT(x, VIEW_PLACE_Y + 58u, w, 3, i == m->choice ? VIEW_AMBER : VIEW_BLACK);
+                font_draw_text(x, VIEW_PLACE_Y + 40u, 2, name, i == m->choice ? VIEW_YELLOW : VIEW_LILAC);
+                FONT_RECT(x, VIEW_PLACE_Y + 58u, w, 3, i == m->choice ? VIEW_YELLOW : VIEW_NIGHT);
             }
             x += w + 14u;
         }
@@ -842,21 +844,21 @@ static void view_place(const view_model_t *m, const view_model_t *shown, int all
     }
     if (now.at == PANEL_AT_NEW) {
         if (all) {
-            font_draw_text(8, VIEW_PLACE_Y + 8u, 2, "EMPTY", VIEW_AMBER);
+            font_draw_text(8, VIEW_PLACE_Y + 8u, 2, "EMPTY", VIEW_YELLOW);
             font_draw_text(8, VIEW_PLACE_Y + 40u, 1, "HOLD OCT- AND TURN SELECT", VIEW_WHITE);
             font_draw_text(8, VIEW_PLACE_Y + 54u, 1, "TO PUT A BLOCK HERE", VIEW_WHITE);
         }
         return;
     }
     if (all)
-        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, view_cell_name(&now), VIEW_AMBER);
+        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, view_cell_name(&now), VIEW_YELLOW);
     if (mode == VIEW_SHOW_AMOUNTS && all) {     /* whose cables: the LFO's name where the kind is */
         char name[8];
         view_lfo_name(name, m->lfo_current);
-        view_text(60, VIEW_PLACE_Y + 8u, 172, 2, name, VIEW_CYAN, 1);
+        view_text(60, VIEW_PLACE_Y + 8u, 172, 2, name, VIEW_TURQUOISE, 1);
     }
     if (mode == VIEW_SHOW_PLACE && (content_new || touched_new))
-        view_text(60, VIEW_PLACE_Y + 8u, 172, 2, view_kind_name(&now), m->touched == PANEL_ENC_KIND ? VIEW_WHITE : VIEW_GREY, 1);
+        view_text(60, VIEW_PLACE_Y + 8u, 172, 2, view_kind_name(&now), m->touched == PANEL_ENC_KIND ? VIEW_WHITE : VIEW_LILAC, 1);
     if (content_new) {
         view_canvas_start(112, 62, 1, VIEW_INK_DIM);
         view_picture(&now, 10, 10, 92, 42, VIEW_INK_WHITE);
@@ -878,12 +880,12 @@ static void view_patch(const view_model_t *m, const view_model_t *shown, int all
     }
     view_fb_cable(m, shown, all);
     if (page_new && !all)
-        FONT_RECT(0, VIEW_PLACE_Y, 240, VIEW_VOICES_Y - VIEW_PLACE_Y, VIEW_BLACK);
+        FONT_RECT(0, VIEW_PLACE_Y, 240, VIEW_VOICES_Y - VIEW_PLACE_Y, VIEW_NIGHT);
     view_place(m, shown, page_new);
 }
 
 /* ---- the end of the chain ----
- * A row of its modules, the mixer first, the cursor's in the amber frame; below it the module's own page. The
+ * A row of its modules, the mixer first, the cursor's in the yellow frame; below it the module's own page. The
  * mixer's dry sound goes over the effects into the DJ filter, then the compressor */
 enum { VIEW_EOC_MIX, VIEW_EOC_DUCK, VIEW_EOC_DELAY, VIEW_EOC_REVERB, VIEW_EOC_FILTER, VIEW_EOC_COMP, VIEW_EOC_OUT, VIEW_EOC_CELLS };
 #define VIEW_EOC_STEP 33u               /* seven cells of 28 and the gaps between them: 8 .. 233 */
@@ -1019,7 +1021,7 @@ static void view_dj_curve(int32_t x, int32_t y, int32_t w, int32_t h, const uint
         before = at;
     }
 }
-/* the duck's picture: the voices' level around one hit of the kick (the amber mark): flat up to it, down over ATK, low for HOLD, back up over REL. Large: the times
+/* the duck's picture: the voices' level around one hit of the kick (the yellow mark): flat up to it, down over ATK, low for HOLD, back up over REL. Large: the times
  * share 80 % of the width in the proportion of their milliseconds, and the dip goes as far down as DEPTH says (none at 0: a straight line). In the row: the shape alone */
 static void view_duck_curve(const view_model_t *m, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t ink, int large)
 {
@@ -1038,8 +1040,8 @@ static void view_duck_curve(const view_model_t *m, int32_t x, int32_t y, int32_t
     view_canvas_line(low_to, bottom, up, top, ink);
     view_canvas_line(up, top, x + w - 1, top, ink);
     if (large) {
-        view_canvas_rect(hit - 1, y + h - 12, 2, 12, VIEW_INK_AMBER);   /* the kick's hit: a mark from the bottom */
-        view_canvas_rect(hit - 3, y + h - 12, 6, 2, VIEW_INK_AMBER);
+        view_canvas_rect(hit - 1, y + h - 12, 2, 12, VIEW_INK_YELLOW);   /* the kick's hit: a mark from the bottom */
+        view_canvas_rect(hit - 3, y + h - 12, 6, 2, VIEW_INK_YELLOW);
     }
 }
 /* an effect's picture: in the row with values that show what it is, below the row with its own */
@@ -1060,7 +1062,7 @@ static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, in
     } else if (cell == VIEW_EOC_DELAY) {
         view_echoes(x, y, w, h, large ? 5 + (int32_t)drone_delay_length(m->delay[DRONE_DELAY_TIME]) * (w / 2) / 43773 : 5,
                     large ? (m->delay[DRONE_DELAY_REPEATS] & 127) + ((m->delay[DRONE_DELAY_REPEATS] & 127) >> 5) : 90,
-                    !large || (m->delay[DRONE_DELAY_TONE] & 127) >= 64 ? ink : VIEW_INK_GREY);
+                    !large || (m->delay[DRONE_DELAY_TONE] & 127) >= 64 ? ink : VIEW_INK_LILAC);
     } else if (cell == VIEW_EOC_FILTER) {
         view_dj_curve(x, y, w, h, large ? m->dj : dj_in_row, ink, large);
     } else if (cell == VIEW_EOC_COMP) {
@@ -1075,16 +1077,16 @@ static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, in
     }
 }
 
-/* a cell's name under it, the cursor's in amber. In its place while it is on, a light: under MIX an amber box with
- * SAT, the voices' sum saturates (it is bent on its way to a full sample); under OUT a red box with CLIP, the output is
+/* a cell's name under it, the cursor's in yellow. In its place while it is on, a light: under MIX a yellow box with
+ * SAT, the voices' sum saturates (it is bent on its way to a full sample); under OUT a pink box with CLIP, the output is
  * cut flat at a full sample */
 static void view_eoc_name_draw(const view_model_t *m, uint32_t cell, uint32_t at)
 {
     uint32_t x = VIEW_EOC_X(cell), y = VIEW_CELL_Y + VIEW_CELL_H + 3u;
     int lit = cell == VIEW_EOC_MIX ? m->saturated : cell == VIEW_EOC_OUT ? m->clipped : 0;
     const char *text = !lit ? view_eoc_name[cell] : cell == VIEW_EOC_MIX ? "SAT" : "CLIP";
-    FONT_RECT(x, y - 1u, VIEW_CELL_W, 9, !lit ? VIEW_BLACK : cell == VIEW_EOC_MIX ? VIEW_AMBER : VIEW_RED);
-    font_draw_text(x + (VIEW_CELL_W - font_text_width(text, 1)) / 2u, y, 1, text, lit ? VIEW_BLACK : cell == at ? VIEW_AMBER : VIEW_GREY);
+    FONT_RECT(x, y - 1u, VIEW_CELL_W, 9, !lit ? VIEW_NIGHT : cell == VIEW_EOC_MIX ? VIEW_YELLOW : VIEW_PINK);
+    font_draw_text(x + (VIEW_CELL_W - font_text_width(text, 1)) / 2u, y, 1, text, lit ? VIEW_NIGHT : cell == at ? VIEW_YELLOW : VIEW_LILAC);
 }
 /* an effect's four lines: what each knob sets, in its unit. `text` has 16 characters a line; the cell has room for 8,
  * so the TONE is "LP", the low-pass it sets, as the DJ filter's: "LP OPEN" */
@@ -1119,7 +1121,7 @@ static void view_eoc_texts(char (*text)[16], const view_model_t *m, uint32_t at)
     }
 }
 /* the DJ filter's padlock, 9 x 11 pixels, in the title's line at the right of its name (the name is 70 pixels wide, from x 8): a shackle over a solid body, in white; or the
- * place cleared. It is in no place that anything else is drawn on, so a change of the lock draws only it. Its rectangles, white then the keyhole black: the kick's
+ * place cleared. It is in no place that anything else is drawn on, so a change of the lock draws only it. Its rectangles, white then the keyhole dark violet: the kick's
  * page draws the same padlock in its picture (view_kick_picture) */
 #define VIEW_LOCK_X 90u
 #define VIEW_LOCK_Y (VIEW_PLACE_Y + 8u)
@@ -1129,9 +1131,9 @@ static const uint8_t view_lock_rect[5][4] = { { 2, 0, 5, 2 }, { 2, 0, 2, 5 }, { 
 static void view_dj_lock(int locked)
 {
     uint32_t r;
-    FONT_RECT(VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H, VIEW_BLACK);
+    FONT_RECT(VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H, VIEW_NIGHT);
     for (r = 0; locked && r < 5u; r++)
-        FONT_RECT(VIEW_LOCK_X + view_lock_rect[r][0], VIEW_LOCK_Y + view_lock_rect[r][1], view_lock_rect[r][2], view_lock_rect[r][3], r < 4u ? VIEW_WHITE : VIEW_BLACK);
+        FONT_RECT(VIEW_LOCK_X + view_lock_rect[r][0], VIEW_LOCK_Y + view_lock_rect[r][1], view_lock_rect[r][2], view_lock_rect[r][3], r < 4u ? VIEW_WHITE : VIEW_NIGHT);
 }
 static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, int page_new)
 {
@@ -1139,19 +1141,19 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
     uint32_t up = VIEW_EOC_X(VIEW_EOC_MIX) + VIEW_CELL_W / 2u, dry = VIEW_EOC_X(VIEW_EOC_DELAY) + 3u, down = VIEW_EOC_X(VIEW_EOC_FILTER) - 7u;
     char text[4][16];
     if (all) {                                  /* the mixer's dry sound: up from it, over the row with its name in the line, down before FILT */
-        FONT_RECT(up, VIEW_CELL_Y - 8u, 2, 8, VIEW_GREY);
-        FONT_RECT(up, VIEW_CELL_Y - 8u, dry - 3u - up, 2, VIEW_GREY);
-        font_draw_text(dry, VIEW_CELL_Y - 11u, 1, "DRY", VIEW_GREY);
-        FONT_RECT(dry + font_text_width("DRY", 1) + 3u, VIEW_CELL_Y - 8u, down - dry - font_text_width("DRY", 1) - 3u, 2, VIEW_GREY);
-        FONT_RECT(down, VIEW_CELL_Y - 8u, 2, 20, VIEW_GREY);
+        FONT_RECT(up, VIEW_CELL_Y - 8u, 2, 8, VIEW_LILAC);
+        FONT_RECT(up, VIEW_CELL_Y - 8u, dry - 3u - up, 2, VIEW_LILAC);
+        font_draw_text(dry, VIEW_CELL_Y - 11u, 1, "DRY", VIEW_LILAC);
+        FONT_RECT(dry + font_text_width("DRY", 1) + 3u, VIEW_CELL_Y - 8u, down - dry - font_text_width("DRY", 1) - 3u, 2, VIEW_LILAC);
+        FONT_RECT(down, VIEW_CELL_Y - 8u, 2, 20, VIEW_LILAC);
         FONT_RECT(8, VIEW_PLACE_Y, 224, 1, VIEW_DIM);
     }
     if (page_new)
         for (cell = 0; cell < VIEW_EOC_CELLS; cell++) {
             uint32_t x = VIEW_EOC_X(cell);
             if (cell)
-                FONT_RECT(x - VIEW_EOC_GAP, VIEW_CELL_Y + 12u, VIEW_EOC_GAP, 2, VIEW_GREY);
-            view_canvas_start(VIEW_CELL_W, VIEW_CELL_H, cell == at ? 2 : 1, cell == at ? VIEW_INK_AMBER : VIEW_INK_DIM);
+                FONT_RECT(x - VIEW_EOC_GAP, VIEW_CELL_Y + 12u, VIEW_EOC_GAP, 2, VIEW_LILAC);
+            view_canvas_start(VIEW_CELL_W, VIEW_CELL_H, cell == at ? 2 : 1, cell == at ? VIEW_INK_YELLOW : VIEW_INK_DIM);
             view_eoc_picture(m, cell, 5, 5, VIEW_CELL_W - 10, VIEW_CELL_H - 10, VIEW_INK_WHITE, 0);
             view_canvas_send(x, VIEW_CELL_Y);
             view_eoc_name_draw(m, cell, at);
@@ -1164,7 +1166,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
     }
     if (at == VIEW_EOC_MIX) {                   /* the mixer's strips below the row */
         if (page_new)                           /* down to the load's line: the mixer has its own keys' boxes */
-            FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, 236u - VIEW_PLACE_Y - 2u, VIEW_BLACK);
+            FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, 236u - VIEW_PLACE_Y - 2u, VIEW_NIGHT);
         view_mixer(m, shown, page_new);
         return;
     }
@@ -1176,8 +1178,8 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
         return;
     }
     if (page_new) {
-        FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, VIEW_VOICES_Y - VIEW_PLACE_Y - 2u, VIEW_BLACK);
-        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, panel_page_name[m->page], VIEW_AMBER);
+        FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, VIEW_VOICES_Y - VIEW_PLACE_Y - 2u, VIEW_NIGHT);
+        font_draw_text(8, VIEW_PLACE_Y + 8u, 2, panel_page_name[m->page], VIEW_YELLOW);
     }
     if (at == VIEW_EOC_FILTER && (page_new || !m->dj_locked != !shown->dj_locked))
         view_dj_lock(m->dj_locked);
@@ -1187,14 +1189,14 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
     view_eoc_texts(text, m, at);
     for (row = 0; row < 4u; row++)
         view_text(at == VIEW_EOC_DUCK ? 122 : 128, VIEW_PLACE_Y + 32u + row * 18u, at == VIEW_EOC_DUCK ? 110 : 104, 2, text[row],
-                  row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_GREY, 0);     /* the duck's lines start 6 pixels earlier: HLD 508MS is 106 wide */
+                  row + PANEL_ENC_VALUES == m->touched ? VIEW_WHITE : VIEW_LILAC, 0);     /* the duck's lines start 6 pixels earlier: HLD 508MS is 106 wide */
 }
 
 /* ---- the play page ----
  * The selected voice's sound as it is now, over 9.4 ms; below it a dial for each right encoder with its knob's name,
  * and the name and the value of the knob turned last. In the second layer: the knobs' second set. Over the
  * voices' boxes, the links: an arrow into each voice from the voice before it (into the first one from the last, back
- * over the others), thicker as its LINK is more open, amber for the selected voice's; in dashes when the link is
+ * over the others), thicker as its LINK is more open, yellow for the selected voice's; in dashes when the link is
  * FOLLOW (it carries a loudness), whole when it is THROUGH (it carries the sound), in dots when it is FM (it bends the
  * pitch). The selected voice's kind of link has its name at the right of the knob's value. In the band's layer, while
  * its knobs are turned and a second after: the band's graph in the sound's place. */
@@ -1259,6 +1261,8 @@ static int view_freq_note_text(char *to, uint32_t freq)
  * the range LFOs move the value over (as each one's RANGE, LEVEL and OFFSET are set: an LFO that goes up only moves it
  * to one side of the knob's line only), and a lit dot, the value as the LFOs have it now. A position on the dial is one of VIEW_DIAL_STEPS + 1, 0 at the bottom left. Both are drawn in a block of
  * pixels that is sent at once: smooth edges (each edge pixel takes its share of the colour), and no flicker.
+ * Each of the four knobs on the row has its own colour (pink, yellow, turquoise, violet, by its place), for its face, lighter to the top left, and its
+ * contour; its line is dark (the ground's colour: white would not read on the yellow face).
  * The sizes are in 1/16 of a pixel. */
 #define VIEW_DIAL_STEPS 192u
 #define VIEW_NO_DOT 0xFFu               /* a dial without a dot, or a knob without its line */
@@ -1334,14 +1338,16 @@ static uint16_t view_glow(uint16_t under, uint16_t light, uint32_t much)       /
     uint32_t b = (under & 31) + (light & 31) * much / 256u;
     return (uint16_t)((r > 31 ? 31 : r) << 11 | (g > 63 ? 63 : g) << 5 | (b > 31 ? 31 : b));
 }
-static uint16_t view_grey(int32_t level)        /* 0 .. 255 */
+/* the four knobs' own colours, by the knob's place on the row (RGB888): pink, yellow, turquoise, violet. They are not palette roles */
+static const uint8_t view_knob_face[4][3] = { { 0xE8, 0x1B, 0x86 }, { 0xEB, 0xCD, 0x31 }, { 0x39, 0xC5, 0xC7 }, { 0x8A, 0x66, 0xE0 } };
+static uint16_t view_knob_colour(uint32_t knob, int32_t much)  /* knob's colour, each channel * much / 255; much 0 .. 255 */
 {
-    level = level < 0 ? 0 : level > 255 ? 255 : level;
-    return (uint16_t)((level >> 3) << 11 | (level >> 2) << 5 | (level >> 3));
+    uint32_t r = view_knob_face[knob][0] * (uint32_t)much / 255u, g = view_knob_face[knob][1] * (uint32_t)much / 255u, b = view_knob_face[knob][2] * (uint32_t)much / 255u;
+    return (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | b >> 3);
 }
 
 /* the ring: its contour, the lit arc from `from` to `to` in `ink`, and the lit dot at `dot` */
-static void view_ring(view_dial_block_t block, uint32_t from, uint32_t to, uint32_t dot, uint16_t ink)
+static void view_ring(view_dial_block_t block, uint32_t knob, uint32_t from, uint32_t to, uint32_t dot, uint16_t ink)
 {
     int32_t dot_x = 0, dot_y = 0, i, j;
     uint32_t arc_from = view_dial_angle(from), arc_to = view_dial_angle(to);
@@ -1359,7 +1365,7 @@ static void view_ring(view_dial_block_t block, uint32_t from, uint32_t to, uint3
             if (angle >= VIEW_TURN / 8u && angle <= VIEW_TURN * 7u / 8u) {
                 int32_t to_end = (int32_t)(angle - VIEW_TURN / 8u < VIEW_TURN * 7u / 8u - angle ? angle - VIEW_TURN / 8u : VIEW_TURN * 7u / 8u - angle);
                 uint32_t contour = view_cover(VIEW_RING_LINE - off), end = view_cover(to_end * r * 201 / 131072);   /* 2 pi / 4096 */
-                *pixel = view_mix(*pixel, view_grey(92), contour < end ? contour : end);
+                *pixel = view_mix(*pixel, view_knob_colour(knob, 210), contour < end ? contour : end);
                 if (from <= to && angle + 1u >= arc_from && angle <= arc_to + 1u) {
                     int32_t in = (int32_t)(angle - arc_from < arc_to - angle ? angle - arc_from : arc_to - angle);
                     uint32_t arc = view_cover(VIEW_RING_ARC - off);
@@ -1379,7 +1385,7 @@ static void view_ring(view_dial_block_t block, uint32_t from, uint32_t to, uint3
 }
 
 /* the knob: round, lit from the top left, with a line to `at`; VIEW_NO_DOT: no line */
-static void view_knob(view_dial_block_t block, uint32_t at)
+static void view_knob(view_dial_block_t block, uint32_t knob, uint32_t at)
 {
     int32_t line_x = 0, line_y = 0, i, j;
     if (at != VIEW_NO_DOT) {
@@ -1398,26 +1404,27 @@ static void view_knob(view_dial_block_t block, uint32_t at)
             light = 58 + (-x - y) * 22 / (2 * VIEW_KNOB_R) - r * r * 18 / (VIEW_KNOB_R * VIEW_KNOB_R);
             rim = view_cover(r - (VIEW_KNOB_R - 20));
             light += (int32_t)rim * ((-x - y) * 40 / (2 * VIEW_KNOB_R)) / 256;
-            *pixel = view_mix(*pixel, view_grey(light), view_cover(VIEW_KNOB_R - r));
+            light = light < 20 ? 0 : light > 80 ? 60 : light - 20;      /* 0 .. 60 */
+            *pixel = view_mix(*pixel, view_knob_colour(knob, 120 + 135 * light / 60), view_cover(VIEW_KNOB_R - r));
             if (at != VIEW_NO_DOT) {
                 int32_t along = (x * line_x + y * line_y) / 4096, far;
                 along = along < VIEW_KNOB_LINE_FROM ? VIEW_KNOB_LINE_FROM : along > VIEW_KNOB_LINE_TO ? VIEW_KNOB_LINE_TO : along;
                 far = (int32_t)view_root((uint32_t)((x - along * line_x / 4096) * (x - along * line_x / 4096)
                                                     + (y - along * line_y / 4096) * (y - along * line_y / 4096)));
-                *pixel = view_mix(*pixel, VIEW_WHITE, view_cover(VIEW_KNOB_LINE - far));
+                *pixel = view_mix(*pixel, VIEW_NIGHT, view_cover(VIEW_KNOB_LINE - far));
             }
         }
 }
 
-static void view_dial(uint32_t x, const view_dial_t *d)
+static void view_dial(uint32_t n, const view_dial_t *d)     /* the dial of the knob n (0 .. 3) on the row: its x, and its colour */
 {
     static view_dial_block_t block;
     uint32_t k;
     for (k = 0; k < VIEW_DIAL_SIZE * VIEW_DIAL_SIZE; k++)
-        block[k] = VIEW_BLACK;
-    view_knob(block, d->knob);
-    view_ring(block, d->from, d->to, d->dot, d->ink);
-    VIEW_BLIT(x - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_SIZE, block);
+        block[k] = VIEW_NIGHT;
+    view_knob(block, n, d->knob);
+    view_ring(block, n, d->from, d->to, d->dot, d->ink);
+    VIEW_BLIT(VIEW_DIAL_X(n) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_SIZE, block);
 }
 /* a dial's position for a value in 1/256 of a step, 0 .. top * 256 */
 static uint8_t view_dial_at(int32_t value_q8, uint32_t top)
@@ -1454,10 +1461,10 @@ static void view_link_line(uint32_t x, uint32_t y, uint32_t w, uint32_t thick, u
 static void view_links(const view_model_t *m)
 {
     uint32_t v;
-    FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+    FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
     for (v = 0; v < DRONE_VOICES; v++) {
         uint32_t thick = 1u + (m->link[v] & 127u) / 32u, to = 8u + v * VIEW_VOICE_STEP + VIEW_VOICE_W / 2u;      /* the middle of its box */
-        uint16_t colour = v == m->selected ? VIEW_AMBER : VIEW_GREY;
+        uint16_t colour = v == m->selected ? VIEW_YELLOW : VIEW_LILAC;
         uint32_t kind = m->link_kind[v] < DRONE_NLINK ? m->link_kind[v] : DRONE_LINK_FOLLOW;
         if (!(m->link[v] & 127u))
             continue;
@@ -1486,21 +1493,21 @@ static void view_links(const view_model_t *m)
  * first quarter of each beat. Its wave: the step before, this step and the next ones to the right end, drawn with the
  * engine's own functions from what the engine gave of the LFO, so as it plays them (a step that plays or not by its
  * pattern, its chance and its loop, the random heights and the one a random shape holds, its loop starting again, the
- * slew, the range, LEVEL and OFFSET), a dim line between two steps; the amber mark where the LFO is now stays a step in
+ * slew, the range, LEVEL and OFFSET), a dim line between two steps; the yellow mark where the LFO is now stays a step in
  * from the left and the wave goes left under it; a synced LFO slower than a beat has a tick for each beat. Then the name and the value turned last, large, with the shape's name at the right when there is
  * room; a dial for each value the knobs hold now, with the range the cables move it over and its value now, and under it
  * twelve marks: the LFOs with an amount on that value. The bottom row, with the WAVE set: the twelve LFOs, each one's
- * bar follows its output, the shown one has the amber frame, a brighter number when a voice has an amount of it, a
- * short line under a synced one. With STEPS: the pattern, a cell for each step (white a trig, grey a random trig, a
- * dot a pad, a dim frame an empty cell), the amber frame on the cell it is on. With LOOP: the loop as a bar with a
- * mark for each beat (a free LFO: each cycle) and the amber place where it is; under it the loops it plays (white)
- * and rests (framed), the amber frame on the one it is in.
- * The LFO key held there: the top line is the path from the source LFO (cyan) to the shown one (amber), the dials
- * have in cyan the range the source alone moves each value over, its marks cyan, and the bottom row the twelve LFOs with the
- * source in the cyan frame. */
+ * bar follows its output, the shown one has the yellow frame, a brighter number when a voice has an amount of it, a
+ * short line under a synced one. With STEPS: the pattern, a cell for each step (white a trig, lilac a random trig, a
+ * dot a pad, a dim frame an empty cell), the yellow frame on the cell it is on. With LOOP: the loop as a bar with a
+ * mark for each beat (a free LFO: each cycle) and the yellow place where it is; under it the loops it plays (white)
+ * and rests (framed), the yellow frame on the one it is in.
+ * The LFO key held there: the top line is the path from the source LFO (turquoise) to the shown one (yellow), the dials
+ * have in turquoise the range the source alone moves each value over, its marks turquoise, and the bottom row the twelve LFOs with the
+ * source in the turquoise frame. */
 #define VIEW_BANK_POINTS 56             /* a step of a slow LFO's picture: four fill the canvas. A faster LFO's steps are
                                          * narrower (view_bank_points): more of them, so the wave does not go by too fast to see */
-#define VIEW_BANK_NOW 56u               /* the amber mark, in the canvas: no more than a step before it, as the engine's
+#define VIEW_BANK_NOW 56u               /* the yellow mark, in the canvas: no more than a step before it, as the engine's
                                          * picture gives no more (view_bank_before) */
 #define VIEW_BANK_STEPS 34              /* the most steps drawn, with the narrowest: 9 before the one it is in, it, 24 after */
 #define VIEW_BANK_Y 26u                 /* the picture: 64 high */
@@ -1515,7 +1522,7 @@ static void view_links(const view_model_t *m)
 #define VIEW_BANK_ROW_W 226
 #define VIEW_BANK_ROW_H 30
 #define VIEW_BANK_CELLS 24u             /* the most cells a pattern has: 16 steps and 8 pads */
-enum { VIEW_FRAME_NONE, VIEW_FRAME_AMBER, VIEW_FRAME_CYAN };
+enum { VIEW_FRAME_NONE, VIEW_FRAME_YELLOW, VIEW_FRAME_TURQUOISE };
 static const char *const view_bank_shape_name[DRONE_BANK_NSHAPE] = {
     "GATE", "RATCHET 2", "RATCHET 4", "SOFT GATE", "TRIANGLE", "TRAPEZOID", "SINE", "HUMP", "EXP", "SOFT EXP", "LOG", "SOFT LOG",
     "RANDOM", "SOFT RANDOM",
@@ -1734,10 +1741,10 @@ static void view_bank_top(const view_model_t *m)
     char text[12];
     int sync = view_bank_sync(m);
     view_put_number(view_put(text, "LFO "), view_bank_lfo(m) + 1u);
-    font_draw_text(8, 6, 2, text, VIEW_AMBER);
-    font_draw_text(232u - font_text_width(sync ? "SYNC" : "FREE", 1), 5, 1, sync ? "SYNC" : "FREE", sync ? VIEW_WHITE : VIEW_GREY);
+    font_draw_text(8, 6, 2, text, VIEW_YELLOW);
+    font_draw_text(232u - font_text_width(sync ? "SYNC" : "FREE", 1), 5, 1, sync ? "SYNC" : "FREE", sync ? VIEW_WHITE : VIEW_LILAC);
     view_put(view_put_number(text, view_tempo(m)), " BPM");
-    font_draw_text(232u - font_text_width(text, 1), 14, 1, text, VIEW_GREY);
+    font_draw_text(232u - font_text_width(text, 1), 14, 1, text, VIEW_LILAC);
 }
 /* the LFO key held: the path from the source LFO to the shown one, "LFO 2 > LFO 5" */
 static void view_bank_path(const view_model_t *m)
@@ -1747,9 +1754,9 @@ static void view_bank_path(const view_model_t *m)
     view_put_number(view_put(from, "LFO "), view_bank_source(m) + 1u);
     view_put_number(view_put(to, "LFO "), view_bank_lfo(m) + 1u);
     x = 8u + font_text_width(from, 2) + 14u;    /* a space, and 2 */
-    font_draw_text(8, 6, 2, from, VIEW_CYAN);
-    font_draw_text(x, 6, 2, ">", VIEW_GREY);
-    font_draw_text(x + 24u, 6, 2, to, VIEW_AMBER);
+    font_draw_text(8, 6, 2, from, VIEW_TURQUOISE);
+    font_draw_text(x, 6, 2, ">", VIEW_LILAC);
+    font_draw_text(x + 24u, 6, 2, to, VIEW_YELLOW);
 }
 static int view_bank_beat_lit(const view_model_t *m)
 {
@@ -1759,7 +1766,7 @@ static void view_bank_beat(const view_model_t *m)
 {
     char text[12];
     view_put(view_put_number(text, view_tempo(m)), " BPM");
-    FONT_RECT(232u - font_text_width(text, 1) - 10u, 15, 5, 5, view_bank_beat_lit(m) ? VIEW_WHITE : VIEW_BLACK);
+    FONT_RECT(232u - font_text_width(text, 1) - 10u, 15, 5, 5, view_bank_beat_lit(m) ? VIEW_WHITE : VIEW_NIGHT);
 }
 static int view_bank_top_new(const view_model_t *m, const view_model_t *shown)
 {
@@ -1811,7 +1818,7 @@ static int32_t view_bank_points(const view_model_t *m)
         points /= 2;
     return points;
 }
-/* the steps of the picture before the one the LFO is in: enough to fill it from its left edge to the amber mark */
+/* the steps of the picture before the one the LFO is in: enough to fill it from its left edge to the yellow mark */
 static int32_t view_bank_steps_before(int32_t points)
 {
     return ((int32_t)VIEW_BANK_NOW + points - 1) / points + 1;
@@ -1921,7 +1928,7 @@ static void view_bank_picture(const view_model_t *m, const view_model_t *shown, 
         return;
     for (x = 0; x < VIEW_BANK_COLS; x++)
         view_bank_drawn[x] = col[x];
-    view_canvas_start(4 * VIEW_BANK_POINTS, 64, 0, VIEW_INK_BLACK);
+    view_canvas_start(4 * VIEW_BANK_POINTS, 64, 0, VIEW_INK_NIGHT);
     for (x = start % 8 - 8; x < 4 * VIEW_BANK_POINTS; x += 8)   /* the middle's dashes go with the wave */
         view_canvas_rect(x, VIEW_BANK_MID, 4, 1, VIEW_INK_DIM);
     for (x = 0; x < 4 * VIEW_BANK_POINTS; x++) {
@@ -1929,11 +1936,11 @@ static void view_bank_picture(const view_model_t *m, const view_model_t *shown, 
         if (col[x + 1].lines & VIEW_BANK_LINE)
             view_canvas_rect(x, 0, 1, 64, VIEW_INK_DIM);
         if (col[x + 1].lines & VIEW_BANK_TICK)
-            view_canvas_rect(x, 61, 1, 3, VIEW_INK_GREY);
+            view_canvas_rect(x, 61, 1, 3, VIEW_INK_LILAC);
         view_canvas_rect(x, y < before_y ? y : before_y, 1, (y < before_y ? before_y - y : y - before_y) + 2, VIEW_INK_WHITE);
     }
-    view_canvas_rect(VIEW_BANK_NOW, 0, 1, 64, VIEW_INK_AMBER);
-    view_canvas_rect(VIEW_BANK_NOW - 2, mark.y - 2, 5, 5, VIEW_INK_AMBER);
+    view_canvas_rect(VIEW_BANK_NOW, 0, 1, 64, VIEW_INK_YELLOW);
+    view_canvas_rect(VIEW_BANK_NOW - 2, mark.y - 2, 5, 5, VIEW_INK_YELLOW);
     if (same)
         view_canvas_send_part(8, VIEW_BANK_Y, VIEW_BANK_NOW - 2, 5);
     else
@@ -1951,15 +1958,15 @@ static void view_bank_value_line(const view_model_t *m, const view_model_t *show
         return;
     view_text(8, VIEW_BANK_VALUE_Y, 224, 2, text, VIEW_WHITE, 0);
     if (right)
-        font_draw_text(232u - font_text_width(right, 2), VIEW_BANK_VALUE_Y, 2, right, VIEW_GREY);
+        font_draw_text(232u - font_text_width(right, 2), VIEW_BANK_VALUE_Y, 2, right, VIEW_LILAC);
 }
 
 /* ---- the dials ---- */
-/* under a dial, twelve marks: the LFOs with an amount (`amount`, one for each) on its value; `cyan`: the one in cyan,
+/* under a dial, twelve marks: the LFOs with an amount (`amount`, one for each) on its value; `turquoise`: the one in turquoise,
  * or DRONE_BANK_LFOS: none. `amount` 0: the value takes no LFO, no marks */
 #define VIEW_MARKS_Y 168u               /* their bottom: between the dials' names and the play page's value line */
 /* a page's layers, at the left of the dials: a square for each, the first at the top as the layers' keys go from
- * the left, and the one in hand in amber. No names: a page with fewer layers has its squares at the same places, and the
+ * the left, and the one in hand in yellow. No names: a page with fewer layers has its squares at the same places, and the
  * places of the layers it has not are cleared (a voice that stops being a BOW leaves its fourth and fifth) */
 #define VIEW_LAYER_X 4u
 #define VIEW_LAYER_Y 117u
@@ -1967,24 +1974,24 @@ static void view_layers(uint32_t layers, uint32_t in_hand)
 {
     uint32_t l;
     for (l = 0; l < layers; l++) {
-        FONT_RECT(VIEW_LAYER_X, VIEW_LAYER_Y + 8u * l, 5, 5, l == in_hand ? VIEW_AMBER : VIEW_GREY);
+        FONT_RECT(VIEW_LAYER_X, VIEW_LAYER_Y + 8u * l, 5, 5, l == in_hand ? VIEW_YELLOW : VIEW_LILAC);
         if (l != in_hand)
-            FONT_RECT(VIEW_LAYER_X + 1u, VIEW_LAYER_Y + 8u * l + 1u, 3, 3, VIEW_BLACK);
+            FONT_RECT(VIEW_LAYER_X + 1u, VIEW_LAYER_Y + 8u * l + 1u, 3, 3, VIEW_NIGHT);
     }
     for (; l < PANEL_LAYER_KEYS; l++)
-        FONT_RECT(VIEW_LAYER_X, VIEW_LAYER_Y + 8u * l, 5, 5, VIEW_BLACK);
+        FONT_RECT(VIEW_LAYER_X, VIEW_LAYER_Y + 8u * l, 5, 5, VIEW_NIGHT);
 }
 
-static void view_marks(uint32_t n, const int8_t *amount, uint32_t cyan)
+static void view_marks(uint32_t n, const int8_t *amount, uint32_t turquoise)
 {
     uint32_t l, x = VIEW_DIAL_X(n) - 23u;
-    FONT_RECT(x, VIEW_MARKS_Y - 5u, 4u * DRONE_BANK_LFOS - 1u, 5, VIEW_BLACK);
+    FONT_RECT(x, VIEW_MARKS_Y - 5u, 4u * DRONE_BANK_LFOS - 1u, 5, VIEW_NIGHT);
     for (l = 0; amount && l < DRONE_BANK_LFOS; l++) {
         uint32_t high = amount[l] ? 5u : 2u;
-        FONT_RECT(x + 4u * l, VIEW_MARKS_Y - high, 3, high, l == cyan ? VIEW_CYAN : amount[l] ? VIEW_GREY : VIEW_FAINT);
+        FONT_RECT(x + 4u * l, VIEW_MARKS_Y - high, 3, high, l == turquoise ? VIEW_TURQUOISE : amount[l] ? VIEW_LILAC : VIEW_FAINT);
     }
 }
-static uint32_t view_bank_cyan(const view_model_t *m)  /* the LFO key held: the source's mark is cyan */
+static uint32_t view_bank_turquoise(const view_model_t *m)  /* the LFO key held: the source's mark is turquoise */
 {
     return m->lfo_held ? view_bank_source(m) : DRONE_BANK_LFOS;
 }
@@ -2018,7 +2025,7 @@ static view_bank_dial_t view_bank_dial(const view_model_t *m, uint32_t n)
     view_bank_dial_t d;
     view_moved_t moved;
     /* the value the knob holds; the LFO key held: the value the source's amount is on (a synced LFO: its RATE, not
-     * its RATIO), and in cyan the range the source alone moves it over */
+     * its RATIO), and in turquoise the range the source alone moves it over */
     d.param = held && cable < DRONE_BANK_NCABLED ? (uint8_t)drone_bank_cabled_param[cable]
                                                  : panel_bank_holds(view_bank_set(m), PANEL_ENC_VALUES + n, 0, view_bank_sync(m)).which;
     d.bright = held ? m->amount_touched == PANEL_ENC_VALUES + n
@@ -2027,7 +2034,7 @@ static view_bank_dial_t view_bank_dial(const view_model_t *m, uint32_t n)
     cabled = cable < DRONE_BANK_NCABLED && d.param == drone_bank_cabled_param[cable];
     moved = view_moved(m, m->bank_cabled[n], cabled ? drone_bank_cable_reach[cable] : 0, held ? view_bank_source(m) : DRONE_BANK_LFOS);
     moved.any = moved.any && cabled;
-    d.dial = view_dial_of((int32_t)view_bank_own(m, d.param) * 256, &moved, drone_bank_spec[d.param].top, held ? VIEW_CYAN : VIEW_AMBER);
+    d.dial = view_dial_of((int32_t)view_bank_own(m, d.param) * 256, &moved, drone_bank_spec[d.param].top, held ? VIEW_TURQUOISE : VIEW_YELLOW);
     return d;
 }
 static void view_bank_dials(const view_model_t *m, const view_model_t *shown, int all)
@@ -2037,28 +2044,28 @@ static void view_bank_dials(const view_model_t *m, const view_model_t *shown, in
         view_layers(PANEL_BANK_NSET, view_bank_set(m));
     for (n = 0; n < 4u; n++) {
         view_bank_dial_t now = view_bank_dial(m, n), before = view_bank_dial(shown, n);
-        if (all || view_bank_cyan(m) != view_bank_cyan(shown) || view_bank_set(m) != view_bank_set(shown)
+        if (all || view_bank_turquoise(m) != view_bank_turquoise(shown) || view_bank_set(m) != view_bank_set(shown)
             || !view_same(m->bank_cabled[n], shown->bank_cabled[n], sizeof m->bank_cabled[n]))
-            view_marks(n, panel_bank_cable(view_bank_set(m), n) < DRONE_BANK_NCABLED ? m->bank_cabled[n] : 0, view_bank_cyan(m));
+            view_marks(n, panel_bank_cable(view_bank_set(m), n) < DRONE_BANK_NCABLED ? m->bank_cabled[n] : 0, view_bank_turquoise(m));
         if (!all && view_same(&now, &before, sizeof now))
             continue;
-        view_dial(VIEW_DIAL_X(n), &now.dial);
-        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
+        view_dial(n, &now.dial);
+        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
         font_draw_text(VIEW_DIAL_X(n) - font_text_width(view_bank_param_name[now.param], 1) / 2u, VIEW_DIAL_NAME_Y, 1,
-                       view_bank_param_name[now.param], now.bright ? VIEW_WHITE : VIEW_GREY);
+                       view_bank_param_name[now.param], now.bright ? VIEW_WHITE : VIEW_LILAC);
     }
 }
 
 /* ---- the bottom row ---- */
-/* the row of the twelve LFOs, at `y`. The bank's page: the shown LFO has the amber frame, the LFO key held the source
- * the cyan one; the SEL page (the LFO key held): the source has the cyan frame; the play page (the LFO key held): the LFO the amounts are of has the cyan frame */
+/* the row of the twelve LFOs, at `y`. The bank's page: the shown LFO has the yellow frame, the LFO key held the source
+ * the turquoise one; the SEL page (the LFO key held): the source has the turquoise frame; the play page (the LFO key held): the LFO the amounts are of has the turquoise frame */
 typedef struct { uint8_t frame, used, sync; int8_t bar; } view_row_cell_t;
 static view_row_cell_t view_row_cell(const view_model_t *m, uint32_t n)
 {
     view_row_cell_t c;
     int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL;
-    c.frame = (uint8_t)((bank || sel) && m->lfo_held && n == view_bank_source(m) ? VIEW_FRAME_CYAN : sel || n != view_bank_lfo(m) ? VIEW_FRAME_NONE
-                        : bank ? VIEW_FRAME_AMBER : VIEW_FRAME_CYAN);
+    c.frame = (uint8_t)((bank || sel) && m->lfo_held && n == view_bank_source(m) ? VIEW_FRAME_TURQUOISE : sel || n != view_bank_lfo(m) ? VIEW_FRAME_NONE
+                        : bank ? VIEW_FRAME_YELLOW : VIEW_FRAME_TURQUOISE);
     c.used = (uint8_t)(m->bank_used >> n & 1u);
     c.sync = (uint8_t)(m->bank_synced >> n & 1u);
     c.bar = (int8_t)(drone_limited(m->bank_out[n], 32767) * VIEW_ROW_BAR / 32767);
@@ -2070,14 +2077,14 @@ static void view_bank_row(const view_model_t *m, const view_model_t *shown, uint
     for (n = 0; n < DRONE_BANK_LFOS; n++) {
         view_row_cell_t now = view_row_cell(m, n), before = view_row_cell(shown, n);
         uint32_t x = 8u + n * VIEW_ROW_STEP, bar = (uint32_t)(now.bar < 0 ? -now.bar : now.bar);
-        uint16_t colour = now.used ? VIEW_WHITE : VIEW_GREY;
+        uint16_t colour = now.used ? VIEW_WHITE : VIEW_LILAC;
         char number[4];
         if (!all && view_same(&now, &before, sizeof now))
             continue;
         view_put_number(number, n + 1u);
-        FONT_RECT(x - 1u, y, VIEW_ROW_STEP, VIEW_ROW_H, VIEW_BLACK);
+        FONT_RECT(x - 1u, y, VIEW_ROW_STEP, VIEW_ROW_H, VIEW_NIGHT);
         if (now.frame)
-            view_frame(x - 1u, y, VIEW_ROW_STEP, VIEW_ROW_H, 1, now.frame == VIEW_FRAME_CYAN ? VIEW_CYAN : VIEW_AMBER);
+            view_frame(x - 1u, y, VIEW_ROW_STEP, VIEW_ROW_H, 1, now.frame == VIEW_FRAME_TURQUOISE ? VIEW_TURQUOISE : VIEW_YELLOW);
         font_draw_text(x + 8u - font_text_width(number, 1) / 2u, y + 2u, 1, number, colour);
         FONT_RECT(x + 3u, y + 13u, 11, 1, VIEW_DIM);                    /* the middle; the bar up or down from it */
         FONT_RECT(x + 5u, now.bar > 0 ? y + 13u - bar : y + 13u, 7, bar + 1u, colour);
@@ -2134,40 +2141,40 @@ static void view_canvas_frame(int32_t x, int32_t y, int32_t w, int32_t h, uint8_
 static void view_bank_steps_draw(const view_bank_steps_t *s)
 {
     int32_t i, x0 = 8 - (int32_t)VIEW_BANK_ROW_X;              /* the screen's x 8 */
-    view_canvas_start(VIEW_BANK_ROW_W, VIEW_BANK_ROW_H, 0, VIEW_INK_BLACK);
+    view_canvas_start(VIEW_BANK_ROW_W, VIEW_BANK_ROW_H, 0, VIEW_INK_NIGHT);
     if (s->row == VIEW_ROW_PATTERN && s->count) {
         int32_t cell = 224 / s->count < 13 ? 224 / s->count : 13;
         for (i = 0; i < s->count; i++) {
             int32_t x = x0 + i * cell;
             if (s->cell[i] == DRONE_BANK_TRIG || s->cell[i] == DRONE_BANK_RANDOM_TRIG)
-                view_canvas_rect(x + 1, 4, cell - 3, 16, s->cell[i] == DRONE_BANK_TRIG ? VIEW_INK_WHITE : VIEW_INK_GREY);
+                view_canvas_rect(x + 1, 4, cell - 3, 16, s->cell[i] == DRONE_BANK_TRIG ? VIEW_INK_WHITE : VIEW_INK_LILAC);
             else if (s->cell[i] == VIEW_BANK_PAD)
-                view_canvas_rect(x + cell / 2 - 1, 11, 2, 2, VIEW_INK_GREY);
+                view_canvas_rect(x + cell / 2 - 1, 11, 2, 2, VIEW_INK_LILAC);
             else
                 view_canvas_frame(x + 1, 4, cell - 3, 16, VIEW_INK_DIM);
             if (i == s->here)
-                view_canvas_frame(x - 1, 2, cell + 1, 20, VIEW_INK_AMBER);
+                view_canvas_frame(x - 1, 2, cell + 1, 20, VIEW_INK_YELLOW);
         }
     } else if (s->row == VIEW_ROW_LOOP && s->count) {
         int32_t total = s->wake + s->nap, cell = total && 224 / total < 24 ? 224 / total : 24;
         view_canvas_frame(x0, 2, 224, 10, VIEW_INK_DIM);
         for (i = 1; i < s->count; i++)          /* a mark for each beat, or cycle */
-            view_canvas_rect(x0 + (i * 224 + s->count / 2) / s->count, 2, 1, 10, VIEW_INK_GREY);
-        view_canvas_rect(x0 + s->place, 0, 2, 14, VIEW_INK_AMBER);
+            view_canvas_rect(x0 + (i * 224 + s->count / 2) / s->count, 2, 1, 10, VIEW_INK_LILAC);
+        view_canvas_rect(x0 + s->place, 0, 2, 14, VIEW_INK_YELLOW);
         for (i = 0; i < total && s->nap; i++) {
             if (i < s->wake)
                 view_canvas_rect(x0 + i * cell + 1, 18, cell - 3, 8, VIEW_INK_WHITE);
             else
-                view_canvas_frame(x0 + i * cell + 1, 18, cell - 3, 8, VIEW_INK_GREY);
+                view_canvas_frame(x0 + i * cell + 1, 18, cell - 3, 8, VIEW_INK_LILAC);
             if (i == s->round)
-                view_canvas_frame(x0 + i * cell - 1, 16, cell + 1, 12, VIEW_INK_AMBER);
+                view_canvas_frame(x0 + i * cell - 1, 16, cell + 1, 12, VIEW_INK_YELLOW);
         }
     }
     view_canvas_send(VIEW_BANK_ROW_X, VIEW_BANK_ROW_Y);
     if (!s->count)
-        font_draw_text(8, VIEW_BANK_ROW_Y + 8u, 1, s->row == VIEW_ROW_PATTERN ? "STEPS OFF. EVERY STEP PLAYS" : "LOOP OFF. IT NEVER STARTS AGAIN", VIEW_GREY);
+        font_draw_text(8, VIEW_BANK_ROW_Y + 8u, 1, s->row == VIEW_ROW_PATTERN ? "STEPS OFF. EVERY STEP PLAYS" : "LOOP OFF. IT NEVER STARTS AGAIN", VIEW_LILAC);
     else if (s->row == VIEW_ROW_LOOP && !s->nap)
-        font_draw_text(8, VIEW_BANK_ROW_Y + 19u, 1, "NAP OFF", VIEW_GREY);
+        font_draw_text(8, VIEW_BANK_ROW_Y + 19u, 1, "NAP OFF", VIEW_LILAC);
 }
 /* drawn again only when what it shows has changed; it is worked out only when what it is made of has changed */
 static void view_bank_steps(const view_model_t *m, const view_model_t *shown, int all)
@@ -2194,7 +2201,7 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
     view_bank_value_line(m, shown, all);
     view_bank_dials(m, shown, all);
     if (!all && strip != was_strip)
-        FONT_RECT(0, VIEW_BANK_ROW_Y, 240, VIEW_VOICES_Y - VIEW_BANK_ROW_Y, VIEW_BLACK);
+        FONT_RECT(0, VIEW_BANK_ROW_Y, 240, VIEW_VOICES_Y - VIEW_BANK_ROW_Y, VIEW_NIGHT);
     if (strip)
         view_bank_row(m, shown, VIEW_BANK_ROW_Y, all || strip != was_strip);
     else
@@ -2205,7 +2212,7 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
  * layer in hand (TONE, SPEED, GRIT, LINK; in the second layer FREQ, GAIN, a THROUGH voice's OWN and a BOW's RING and BOUNCE; in the third
  * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE and FEEDBACK, in the fifth its COMB, COMB FREQ, CUTOFF and RESONANCE; in the
  * fourth, a RUNGLER's, METAL's or FORMULA's four, by their own names (view_source_name); a BOW's TONE and GRIT are called PRESS and POINT), the
- * current one's cyan while the LFO key is held. On a dial: the range the bank moves its value over, and its value
+ * current one's turquoise while the LFO key is held. On a dial: the range the bank moves its value over, and its value
  * now, with what the bank adds */
 static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_FREQ] = "FREQ", [PLAY_BANKED_TONE] = "TONE", [PLAY_BANKED_STYLE] = "STYLE", [PLAY_BANKED_GRIT] = "GRIT", [PLAY_BANKED_LINK] = "LINK", [PLAY_BANKED_SPEED] = "SPEED",
@@ -2238,13 +2245,13 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
     int32_t value = knob == PANEL_PLAY_FREQ ? (int32_t)m->freq * 256 : knob == PANEL_PLAY_GAIN ? (int32_t)view_play_gain(m) * 256
                   : knob < 0 ? 0 : (m->knob[knob] & 127) * 256;
     uint32_t top = knob == PANEL_PLAY_FREQ ? PLAY_FREQ_TOP : knob >= 0 && knob < PLAY_NKNOB ? play_knob_spec[knob].top : 127u;
-    view_dial_t none = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_AMBER };
+    view_dial_t none = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_YELLOW };
     view_moved_t moved;
     if (knob < 0)
         return none;
     if (banked < 0)                             /* it holds nothing */
-        return view_dial_of(value, 0, top, VIEW_AMBER);
-    /* the range the LFOs move it over; the LFO key held: in cyan, the range the current LFO alone moves it over.
+        return view_dial_of(value, 0, top, VIEW_YELLOW);
+    /* the range the LFOs move it over; the LFO key held: in turquoise, the range the current LFO alone moves it over.
      * A knob: as if it went its whole range each way (127). The FREQ: an octave each
      * way, in 1/256 of a semitone, and its dial is in 1/128 of one */
     moved = view_moved(m, m->bank_amount[banked], knob == PANEL_PLAY_FREQ ? drone_banked_reach[DRONE_BANKED_PITCH] : (int32_t)top,
@@ -2254,7 +2261,7 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
         moved.high *= 128;
         moved.now *= 128;
     }
-    return view_dial_of(value, &moved, top, m->lfo_held ? VIEW_CYAN : VIEW_AMBER);
+    return view_dial_of(value, &moved, top, m->lfo_held ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
 /* the LFO key held: the value line is the knob's name and the current LFO's amount on it, "TONE +38" */
 static void view_amount_line_text(char *to, const view_model_t *m)
@@ -2466,8 +2473,8 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
 }
 
 /* the band's graph: how far down each frequency comes out of it, 20 Hz at the left to 20 kHz at the right (as its
- * knobs' 127 steps), 0 dB at the top to 48 dB down at the bottom; dim dashes at 100 Hz, 1 kHz and 10 kHz. In amber
- * the band as the knobs put it, what the hand sets; in grey under it the band now, where the LFOs move it (as the
+ * knobs' 127 steps), 0 dB at the top to 48 dB down at the bottom; dim dashes at 100 Hz, 1 kHz and 10 kHz. In yellow
+ * the band as the knobs put it, what the hand sets; in lilac under it the band now, where the LFOs move it (as the
  * engine took them last) */
 #define VIEW_GRAPH_TOP 6                /* 0 dB, in the canvas; a pixel a dB down from there */
 /* a four-pole cut's way down (drone_band), in 1/4 dB, from 8 steps before it to 34 after: 10 log10(1 + 2^(8 octaves)),
@@ -2521,8 +2528,8 @@ static void view_band_graph(const view_model_t *m)
         for (y = 2; y < 60; y += 8)
             view_canvas_rect(decade_x[i], y, 1, 4, VIEW_INK_DIM);
     if (hand[0] != now[0] || hand[1] != now[1])
-        view_band_curve(now, VIEW_INK_GREY);
-    view_band_curve(hand, VIEW_INK_AMBER);
+        view_band_curve(now, VIEW_INK_LILAC);
+    view_band_curve(hand, VIEW_INK_YELLOW);
     view_canvas_send(8, 30);
 }
 static int view_band_new(const view_model_t *m, const view_model_t *shown)     /* the graph is not as it was drawn */
@@ -2539,8 +2546,8 @@ static int view_band_new(const view_model_t *m, const view_model_t *shown)     /
  * How loud each frequency comes back through the comb (COMB, COMB FREQ) and the low-pass (CUTOFF, RESONANCE), 20 Hz at the left to 20 kHz at the right (the band graph's
  * axis), 0 dB at VIEW_LOOP_ZERO and 0.8 pixel a dB. The comb y = x + g y[n - D] is 1 / (1 - 2 g cos(2 pi f D) + g^2) in power: a tooth of 1 / (1 - g) at each multiple of
  * its frequency; a column shows the least and the most of it over the frequencies it covers, and where a column covers most of a tooth or more, their mean, 1 / (1 - g^2).
- * The low-pass is the DJ filter's law (view_cut_db4). Dim dashes at 100 Hz, 1 kHz, 10 kHz and at 0 dB; grey dots at the voice's FREQ and its multiples, the partials the loop
- * takes back. In amber the loop as the knobs set it; in grey under it the loop now, as the LFOs move it (as the engine took them last). Whole numbers, a table for the log */
+ * The low-pass is the DJ filter's law (view_cut_db4). Dim dashes at 100 Hz, 1 kHz, 10 kHz and at 0 dB; lilac dots at the voice's FREQ and its multiples, the partials the loop
+ * takes back. In yellow the loop as the knobs set it; in lilac under it the loop now, as the LFOs move it (as the engine took them last). Whole numbers, a table for the log */
 #define VIEW_LOOP_ZERO 26               /* 0 dB, in the canvas */
 #define VIEW_LOOP_LOW 58                /* the lowest the curve goes: 40 dB down */
 #define VIEW_LOOP_COLS 222              /* the canvas's columns inside its frame, 1 .. 222 */
@@ -2641,11 +2648,11 @@ static void view_loop_graph(const view_model_t *m)
         if (x > VIEW_LOOP_COLS)
             break;
         for (y = 2; y < 60; y += 3)
-            view_canvas_rect(x, y, 1, 1, VIEW_INK_GREY);
+            view_canvas_rect(x, y, 1, 1, VIEW_INK_LILAC);
     }
     if (!view_same(hand, now, sizeof hand))
-        view_loop_curve(now, VIEW_INK_GREY);
-    view_loop_curve(hand, VIEW_INK_AMBER);
+        view_loop_curve(now, VIEW_INK_LILAC);
+    view_loop_curve(hand, VIEW_INK_YELLOW);
     view_canvas_send(8, 30);
 }
 static int view_loop_new(const view_model_t *m, const view_model_t *shown)     /* the picture is not as it was drawn */
@@ -2686,7 +2693,7 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
             view_canvas_rect(i, 31, 4, 1, VIEW_INK_DIM);
         for (i = 0; i < (int32_t)DRONE_SCOPE_POINTS; i++) {
             int32_t y = 31 - drone_limited(m->scope[0][i], 28);
-            view_canvas_rect(8 + 2 * i, y < before ? y : before, 2, (y < before ? before - y : y - before) + 2, VIEW_INK_AMBER);
+            view_canvas_rect(8 + 2 * i, y < before ? y : before, 2, (y < before ? before - y : y - before) + 2, VIEW_INK_YELLOW);
             before = y;
         }
         view_canvas_send(8, 30);
@@ -2704,9 +2711,9 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
         if (!all && !held_new && m->layer == shown->layer && m->touched == shown->touched && kind == was_kind && m->style == shown->style
             && m->amount_touched == shown->amount_touched && view_same(&now, &before, sizeof now))
             continue;
-        view_dial(VIEW_DIAL_X(n), &now);
-        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
-        font_draw_text(VIEW_DIAL_X(n) - font_text_width(name, 1) / 2u, VIEW_DIAL_NAME_Y, 1, name, bright ? VIEW_WHITE : VIEW_GREY);
+        view_dial(n, &now);
+        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
+        font_draw_text(VIEW_DIAL_X(n) - font_text_width(name, 1) / 2u, VIEW_DIAL_NAME_Y, 1, name, bright ? VIEW_WHITE : VIEW_LILAC);
     }
     if (all || held_new || m->layer != shown->layer || m->touched != shown->touched || kind != was_kind || m->style != shown->style
         || value_new || (held && (amounts_new || m->amount_touched != shown->amount_touched))) {
@@ -2716,20 +2723,20 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
         else
             view_play_value_text(text, m, touched);
         if (wide && font_text_width(text, 2) > 224u) {     /* a formula's own text too long for the line (19 to 21 characters): at half the size, in the line's middle */
-            FONT_RECT(8, VIEW_DIAL_VALUE_Y, 224, 14, VIEW_BLACK);
+            FONT_RECT(8, VIEW_DIAL_VALUE_Y, 224, 14, VIEW_NIGHT);
             font_draw_text(8, VIEW_DIAL_VALUE_Y + 3u, 1, text, VIEW_WHITE);
         } else {
             view_text(8, VIEW_DIAL_VALUE_Y, wide ? 224 : VIEW_DIAL_VALUE_W, 2, text, VIEW_WHITE, 0);
         }
         if (!wide && shown->layer >= 2)         /* from a wide line's layer: it had more at the right */
-            FONT_RECT(8 + VIEW_DIAL_VALUE_W, VIEW_DIAL_VALUE_Y, 224 - VIEW_DIAL_VALUE_W, 14, VIEW_BLACK);
+            FONT_RECT(8 + VIEW_DIAL_VALUE_W, VIEW_DIAL_VALUE_Y, 224 - VIEW_DIAL_VALUE_W, 14, VIEW_NIGHT);
     }
     if (!wide && (all || m->layer != shown->layer || m->selected != shown->selected || !view_same(m->link_kind, shown->link_kind, sizeof m->link_kind)))
         view_text(136, VIEW_DIAL_VALUE_Y, 96, 2, panel_link_name[m->link_kind[m->selected % DRONE_VOICES] < DRONE_NLINK
-                                                                 ? m->link_kind[m->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW], VIEW_GREY, 1);
+                                                                 ? m->link_kind[m->selected % DRONE_VOICES] : DRONE_LINK_FOLLOW], VIEW_LILAC, 1);
     if (held) {                                 /* the row of the twelve LFOs in the links' place */
         if (held_new)
-            FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+            FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
         view_bank_row(m, shown, VIEW_LINKS_Y, held_new);
     } else if (held_new || m->selected != shown->selected || !view_same(m->link, shown->link, sizeof m->link)
                || !view_same(m->link_kind, shown->link_kind, sizeof m->link_kind)) {
@@ -2741,7 +2748,7 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
  * As the play page: OP6 KICK and what hits it (TRIG: OFF, LFO 3) in the top line; the picture; a dial for each right encoder with its name, the layers' squares
  * at their left, the marks of the LFOs with an amount on each; the value line, the whole width. Layer 1's picture is the last hit, 0.75 s of the kick's lowest and
  * highest (drone_kick_view_t); layer 2's the filter's curve, as the DJ filter page draws it, with the padlock in its corner while FILTER rests in its middle. The LFO
- * key held: in cyan the range the current LFO moves each value over, its amount on the value line, and the row of the twelve LFOs in the links' place */
+ * key held: in turquoise the range the current LFO moves each value over, its amount on the value line, and the row of the twelve LFOs in the links' place */
 static const char *const view_kick_name[DRONE_KICK_NKNOB] = {
     [DRONE_KICK_CLICK] = "CLICK", [DRONE_KICK_BODY] = "BODY", [DRONE_KICK_TEXTURE] = "TEXTURE", [DRONE_KICK_RUMBLE] = "RUMBLE",
     [DRONE_KICK_FILTER] = "FILTER", [DRONE_KICK_LPQ] = "LPQ", [DRONE_KICK_HPQ] = "HPQ", [DRONE_KICK_DRIVE] = "DRIVE",
@@ -2803,7 +2810,7 @@ static view_dial_t view_kick_dial(const view_model_t *m, uint32_t n)
     int32_t knob = panel_kick_knob(PANEL_ENC_VALUES + n, (int)view_kick_layer(m));
     uint32_t top = drone_kick_spec[knob].top;
     view_moved_t moved = view_moved(m, m->kick_amount[knob], (int32_t)top, m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
-    return view_dial_of((int32_t)(m->kick_knob[knob] > top ? top : m->kick_knob[knob]) * 256, &moved, top, m->lfo_held ? VIEW_CYAN : VIEW_AMBER);
+    return view_dial_of((int32_t)(m->kick_knob[knob] > top ? top : m->kick_knob[knob]) * 256, &moved, top, m->lfo_held ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
 static int view_kick_picture_new(const view_model_t *m, const view_model_t *shown)
 {
@@ -2824,15 +2831,15 @@ static void view_kick_picture(const view_model_t *m)
         uint8_t dj[DRONE_DJ_NKNOB];
         uint32_t r;
         view_kick_dj_knobs(m, dj);
-        view_dj_curve(8, 8, 208, 46, dj, VIEW_INK_AMBER, 1);
+        view_dj_curve(8, 8, 208, 46, dj, VIEW_INK_YELLOW, 1);
         for (r = 0; m->kick_locked && r < 5u; r++)
-            view_canvas_rect(4 + view_lock_rect[r][0], 4 + view_lock_rect[r][1], view_lock_rect[r][2], view_lock_rect[r][3], r < 4u ? VIEW_INK_WHITE : VIEW_INK_BLACK);
+            view_canvas_rect(4 + view_lock_rect[r][0], 4 + view_lock_rect[r][1], view_lock_rect[r][2], view_lock_rect[r][3], r < 4u ? VIEW_INK_WHITE : VIEW_INK_NIGHT);
     } else {                                    /* the last hit: a bar from each point's lowest to its highest, two pixels wide, as the scope's */
         for (i = 8; i < 216; i += 8)
             view_canvas_rect(i, 31, 4, 1, VIEW_INK_DIM);
         for (i = 0; i < (int32_t)DRONE_KICK_POINTS; i++) {
             int32_t high = 31 - drone_limited(m->kick_picture[1][i], 28), low = 31 - drone_limited(m->kick_picture[0][i], 28);
-            view_canvas_rect(8 + 2 * i, high, 2, (low > high ? low - high : 0) + 2, VIEW_INK_AMBER);
+            view_canvas_rect(8 + 2 * i, high, 2, (low > high ? low - high : 0) + 2, VIEW_INK_YELLOW);
         }
     }
     view_canvas_send(8, 30);
@@ -2856,9 +2863,9 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
             view_marks(n, m->kick_amount[knob], held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
         if (!held_new && !layer_new && bright == bright_was && view_same(&now, &before, sizeof now))
             continue;
-        view_dial(VIEW_DIAL_X(n), &now);
-        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
-        font_draw_text(VIEW_DIAL_X(n) - font_text_width(view_kick_name[knob], 1) / 2u, VIEW_DIAL_NAME_Y, 1, view_kick_name[knob], bright ? VIEW_WHITE : VIEW_GREY);
+        view_dial(n, &now);
+        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
+        font_draw_text(VIEW_DIAL_X(n) - font_text_width(view_kick_name[knob], 1) / 2u, VIEW_DIAL_NAME_Y, 1, view_kick_name[knob], bright ? VIEW_WHITE : VIEW_LILAC);
     }
     view_kick_value_text(text, m);
     view_kick_value_text(was, shown);
@@ -2866,19 +2873,19 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
         view_text(8, VIEW_DIAL_VALUE_Y, 224, 2, text, VIEW_WHITE, 0);
     if (held) {                                 /* the row of the twelve LFOs in the links' place, as on the play page */
         if (held_new)
-            FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+            FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
         view_bank_row(m, shown, VIEW_LINKS_Y, held_new);
     } else if (held_new) {
-        FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+        FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
     }
 }
 
 /* ---- the mixer: the end of the chain's first module ----
  * Below the chain's row, a strip for each of the six channels: its pan as a mark on a line, its level as a fader,
  * its two sends as two thin bars, and PRE or POST for where its sends are taken. OP1 to OP5's are the voices', OP6's the kick's.
- * The selected channel's strip has the amber frame; a muted one's marks are red. Below the strips, a
+ * The selected channel's strip has the yellow frame; a muted one's marks are pink. Below the strips, a
  * row for the four right encoders: the selected channel's four values, or the levels of OP1 to OP4. At the bottom,
- * as the keys are: a box for each OP key, red while its voice is muted. */
+ * as the keys are: a box for each OP key, pink while its voice is muted. */
 #define VIEW_STRIP_Y 76u
 #define VIEW_STRIP_H 86u
 #define VIEW_STRIP_X(c) (8u + (c) * 38u)
@@ -2897,15 +2904,15 @@ static void view_pan_text(char *to, uint32_t pan)       /* "L 64" .. "0" .. "R 6
 static void view_strip(const view_model_t *m, uint32_t c)
 {
     uint32_t x = VIEW_STRIP_X(c), on = m->channel == c + 1u, send, line = VIEW_STRIP_H - 30u;
-    FONT_RECT(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, VIEW_BLACK);
+    FONT_RECT(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, VIEW_NIGHT);
     {
         const uint8_t *value = m->mixer[c];
         uint32_t pan = value[MIXER_PAN] > mixer_spec[MIXER_PAN].top ? mixer_spec[MIXER_PAN].top : value[MIXER_PAN];
-        uint16_t ink = !(m->voices_heard >> c & 1u) ? VIEW_RED : on ? VIEW_AMBER : VIEW_WHITE;
-        view_frame(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, on ? 2 : 1, on ? VIEW_AMBER : VIEW_DIM);
-        FONT_RECT(x + 4u, VIEW_STRIP_Y + 7u, VIEW_STRIP_W - 8u, 1, VIEW_GREY);                 /* the pan: a line, left to right */
+        uint16_t ink = !(m->voices_heard >> c & 1u) ? VIEW_PINK : on ? VIEW_YELLOW : VIEW_WHITE;
+        view_frame(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, on ? 2 : 1, on ? VIEW_YELLOW : VIEW_DIM);
+        FONT_RECT(x + 4u, VIEW_STRIP_Y + 7u, VIEW_STRIP_W - 8u, 1, VIEW_LILAC);                 /* the pan: a line, left to right */
         FONT_RECT(x + 4u + pan * (VIEW_STRIP_W - 12u) / mixer_spec[MIXER_PAN].top, VIEW_STRIP_Y + 4u, 4, 7, ink);
-        FONT_RECT(x + 11u, VIEW_STRIP_Y + 16u, 1, line, VIEW_GREY);                            /* the level: a fader, up is louder */
+        FONT_RECT(x + 11u, VIEW_STRIP_Y + 16u, 1, line, VIEW_LILAC);                            /* the level: a fader, up is louder */
         FONT_RECT(x + 5u, VIEW_STRIP_Y + 12u + line - (value[MIXER_LEVEL] & 127u) * (line - 4u) / 127u, 13, 5, ink);
         if (c < DRONE_VOICES && (m->duck_amount[c] & 127u)) {   /* how far a hit of the kick pulls it down: from the handle's foot, as long as the fader would move for that many places, cut at the line's end */
             int32_t top = (int32_t)(VIEW_STRIP_Y + 17u + line - (value[MIXER_LEVEL] & 127u) * (line - 4u) / 127u), end = (int32_t)(VIEW_STRIP_Y + 16u + line);
@@ -2913,8 +2920,8 @@ static void view_strip(const view_model_t *m, uint32_t c)
             tall = top + tall > end ? end - top : tall;
             if (tall > 0) {
                 int32_t cap = tall > 1 ? 2 : 1;
-                FONT_RECT(x + 10u, (uint32_t)top, 3, (uint32_t)tall, VIEW_CYAN);
-                FONT_RECT(x + 7u, (uint32_t)(top + tall - cap), 9, (uint32_t)cap, VIEW_CYAN);
+                FONT_RECT(x + 10u, (uint32_t)top, 3, (uint32_t)tall, VIEW_TURQUOISE);
+                FONT_RECT(x + 7u, (uint32_t)(top + tall - cap), 9, (uint32_t)cap, VIEW_TURQUOISE);
             }
         }
         for (send = 0; send < 2u; send++) {     /* the sends: a thin bar each, up is more */
@@ -2923,19 +2930,19 @@ static void view_strip(const view_model_t *m, uint32_t c)
             FONT_RECT(bx, VIEW_STRIP_Y + 16u + line - high, 3, high, ink);
         }
         font_draw_text(x + (VIEW_STRIP_W - font_text_width(m->post[c] ? "POST" : "PRE", 1)) / 2u, VIEW_STRIP_Y + VIEW_STRIP_H - 10u, 1,
-                       m->post[c] ? "POST" : "PRE", on ? VIEW_AMBER : VIEW_GREY);
+                       m->post[c] ? "POST" : "PRE", on ? VIEW_YELLOW : VIEW_LILAC);
     }
 }
 
-static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes: white, a muted voice's red, the selected one's in the amber frame */
+static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes: white, a muted voice's pink, the selected one's in the yellow frame */
 {
     uint32_t c;
     for (c = 0; c < PANEL_CHANNELS; c++) {
         uint32_t x = VIEW_STRIP_X(c), on = m->channel == c + 1u, heard = m->voices_heard >> c & 1u;
         char digit[2] = { (char)('1' + c), 0 };
-        FONT_RECT(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? VIEW_BLACK : heard ? VIEW_WHITE : VIEW_RED);
-        view_frame(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? 2 : 1, on ? VIEW_AMBER : heard ? VIEW_WHITE : VIEW_RED);
-        font_draw_text(x + (VIEW_STRIP_W - font_text_width(digit, 2)) / 2u, VIEW_MIXER_OP_Y + 1u, 2, digit, !on ? VIEW_BLACK : heard ? VIEW_AMBER : VIEW_RED);
+        FONT_RECT(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? VIEW_NIGHT : heard ? VIEW_WHITE : VIEW_PINK);
+        view_frame(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? 2 : 1, on ? VIEW_YELLOW : heard ? VIEW_WHITE : VIEW_PINK);
+        font_draw_text(x + (VIEW_STRIP_W - font_text_width(digit, 2)) / 2u, VIEW_MIXER_OP_Y + 1u, 2, digit, !on ? VIEW_NIGHT : heard ? VIEW_YELLOW : VIEW_PINK);
     }
 }
 
@@ -2974,13 +2981,13 @@ static void view_mixer(const view_model_t *m, const view_model_t *shown, int all
         char name[8] = "OP1", text[8] = "";
         uint32_t voice, value, x = 8u + n * 58u;
         int held = panel_mixer_value(channel, PANEL_ENC_VALUES + n, m->duck_held, &voice, &value);
-        int duck = held && value == MIXER_DUCK;     /* OCT- held: the level is the voice's DUCK, in cyan, in dB down with a small DB, or OFF */
+        int duck = held && value == MIXER_DUCK;     /* OCT- held: the level is the voice's DUCK, in turquoise, in dB down with a small DB, or OFF */
         name[2] = (char)('1' + voice);              /* with no channel: OP1 to OP4 */
         if (duck)
             view_duck_text(text, m->duck_amount[voice]);
         else if (held)
             view_mixer_text(text, m, voice, value);
-        view_text(x, VIEW_MIXER_ROW_Y, 56, 1, !held ? "" : duck && channel ? "DUCK" : channel ? value_name[value] : name, duck ? VIEW_CYAN : VIEW_GREY, 0);
+        view_text(x, VIEW_MIXER_ROW_Y, 56, 1, !held ? "" : duck && channel ? "DUCK" : channel ? value_name[value] : name, duck ? VIEW_TURQUOISE : VIEW_LILAC, 0);
         view_text(x, VIEW_MIXER_ROW_Y + 11u, 56, 2, text, VIEW_WHITE, 0);
         if (duck && m->duck_amount[voice] & 127u)   /* "-12" is 34 pixels wide: the unit, small, after it */
             view_text(x + 38u, VIEW_MIXER_ROW_Y + 18u, 12, 1, "DB", VIEW_WHITE, 0);
@@ -2988,14 +2995,14 @@ static void view_mixer(const view_model_t *m, const view_model_t *shown, int all
 }
 
 /* ---- the disruptors' pages ----
- * The disruptor as its values make it (not to a scale of time), amber while a voice that is on takes some, grey while
+ * The disruptor as its values make it (not to a scale of time), yellow while a voice that is on takes some, lilac while
  * it is off:
  *   the noise   a step for each new value, longer as the RATE is lower, its heights by the BITS, its gaps by the DUST
  *   the pulse   closer as the RATE is higher, as wide as the WIDTH; a pulse SKIP leaves out is a dim outline
  *   the sine    more cycles as the FREQ is higher, bent over by FOLD, and with DRIFT its cycles are not all as long
  * Below it a dial for each right encoder, and the name and the value of the one turned last, with where the selected
  * voice takes the disruptor at the right. Over each voice's box: a bar as long as its amount, and an arrow down into
- * the box when it has some; amber for the selected voice's. */
+ * the box when it has some; yellow for the selected voice's. */
 static void view_hz10_text(char *to, uint32_t hz10)     /* tenths of a hertz: "0.7 HZ", "172 HZ", "44K" */
 {
     if (hz10 >= 10000u) {
@@ -3120,7 +3127,7 @@ static void view_dis(const view_model_t *m, const view_model_t *shown, int all, 
     char to_voice[8] = "TO OP1";
     to_voice[5] = (char)('1' + selected);
     if (values_new || on != view_dis_on(shown, dis))
-        view_dis_picture(dis, value, on ? VIEW_INK_AMBER : VIEW_INK_GREY);
+        view_dis_picture(dis, value, on ? VIEW_INK_YELLOW : VIEW_INK_LILAC);
     for (n = 0; n < 4u; n++) {
         const param_spec_t *spec = panel_dis_spec(dis, PANEL_ENC_VALUES + n);
         uint32_t now = n < DRONE_DIS_NPARAM ? value[n] : send[selected] & 127u;
@@ -3129,11 +3136,11 @@ static void view_dis(const view_model_t *m, const view_model_t *shown, int all, 
             continue;
         now = now > spec->top ? spec->top : now;
         {
-            view_dial_t dial = view_dial_of((int32_t)now * 256, 0, spec->top, VIEW_AMBER);
-            view_dial(VIEW_DIAL_X(n), &dial);
+            view_dial_t dial = view_dial_of((int32_t)now * 256, 0, spec->top, VIEW_YELLOW);
+            view_dial(n, &dial);
         }
-        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
-        font_draw_text(VIEW_DIAL_X(n) - font_text_width(knob, 1) / 2u, VIEW_DIAL_NAME_Y, 1, knob, n == touched ? VIEW_WHITE : VIEW_GREY);
+        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
+        font_draw_text(VIEW_DIAL_X(n) - font_text_width(knob, 1) / 2u, VIEW_DIAL_NAME_Y, 1, knob, n == touched ? VIEW_WHITE : VIEW_LILAC);
     }
     if (values_new || sends_new || m->touched != shown->touched) {
         char text[24];
@@ -3141,13 +3148,13 @@ static void view_dis(const view_model_t *m, const view_model_t *shown, int all, 
         view_text(8, VIEW_DIAL_VALUE_Y, 136, 2, text, VIEW_WHITE, 0);
     }
     if (all || m->selected != shown->selected || !view_same(to, shown->dis_to[dis], sizeof m->dis_to[dis]))
-        view_text(148, VIEW_DIAL_VALUE_Y, 84, 2, panel_to_name(dis, to[selected]), VIEW_GREY, 1);
+        view_text(148, VIEW_DIAL_VALUE_Y, 84, 2, panel_to_name(dis, to[selected]), VIEW_LILAC, 1);
     if (sends_new) {
-        FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+        FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
         for (v = 0; v < DRONE_VOICES; v++) {
             uint32_t x = 8u + v * VIEW_VOICE_STEP, amount = send[v] & 127u, w = amount * (VIEW_VOICE_W - 16u) / 127u;
             uint32_t middle = x + VIEW_VOICE_W - 6u;
-            uint16_t colour = v == m->selected ? VIEW_AMBER : VIEW_GREY;
+            uint16_t colour = v == m->selected ? VIEW_YELLOW : VIEW_LILAC;
             FONT_RECT(x, VIEW_LINKS_Y + 6u, VIEW_VOICE_W - 16u, 5, VIEW_FAINT);
             if (!amount)
                 continue;
@@ -3161,8 +3168,8 @@ static void view_dis(const view_model_t *m, const view_model_t *shown, int all, 
 }
 
 /* ---- EDIT's menu ----
- * A box in the middle of the screen over the page: the title, the actions one to a line (the chosen one amber with a
- * marker, the others grey) and a last line for the two keys. The page is not drawn while it is open (nothing could
+ * A box in the middle of the screen over the page: the title, the actions one to a line (the chosen one yellow with a
+ * marker, the others lilac) and a last line for the two keys. The page is not drawn while it is open (nothing could
  * draw over it), and the whole page is drawn when it closes (view_show) */
 #define VIEW_EDIT_W 192u
 #define VIEW_EDIT_H 144u
@@ -3176,16 +3183,16 @@ static void view_edit_menu(const view_model_t *m)
     char title[9] = "EDIT OP1";
     uint32_t row;
     title[7] = (char)('1' + m->edit_voice % DRONE_VOICES);
-    FONT_RECT(VIEW_EDIT_X, VIEW_EDIT_Y, VIEW_EDIT_W, VIEW_EDIT_H, VIEW_BLACK);
-    view_frame(VIEW_EDIT_X, VIEW_EDIT_Y, VIEW_EDIT_W, VIEW_EDIT_H, 1, VIEW_GREY);
+    FONT_RECT(VIEW_EDIT_X, VIEW_EDIT_Y, VIEW_EDIT_W, VIEW_EDIT_H, VIEW_NIGHT);
+    view_frame(VIEW_EDIT_X, VIEW_EDIT_Y, VIEW_EDIT_W, VIEW_EDIT_H, 1, VIEW_LILAC);
     font_draw_text(VIEW_EDIT_X + 8u, VIEW_EDIT_Y + 8u, 2, title, VIEW_WHITE);
     for (row = 0; row < PANEL_EDIT_NACTION; row++) {
         uint32_t y = VIEW_EDIT_ROWS_Y + row * VIEW_EDIT_ROW_STEP, chosen = row == m->edit_choice;
         if (chosen)
-            FONT_RECT(VIEW_EDIT_X + 8u, y + 3u, 8, 8, VIEW_AMBER);
-        font_draw_text(VIEW_EDIT_X + 24u, y, 2, panel_edit_name[row], chosen ? VIEW_AMBER : VIEW_GREY);
+            FONT_RECT(VIEW_EDIT_X + 8u, y + 3u, 8, 8, VIEW_YELLOW);
+        font_draw_text(VIEW_EDIT_X + 24u, y, 2, panel_edit_name[row], chosen ? VIEW_YELLOW : VIEW_LILAC);
     }
-    font_draw_text(VIEW_EDIT_X + 8u, VIEW_EDIT_HINT_Y, 1, PANEL_EDIT_HINT, VIEW_GREY);
+    font_draw_text(VIEW_EDIT_X + 8u, VIEW_EDIT_HINT_Y, 1, PANEL_EDIT_HINT, VIEW_LILAC);
 }
 
 /* ---- the SEL page ----
@@ -3223,14 +3230,14 @@ static void view_sel_value_text(char *to, const view_model_t *m)
     else if (knob < PANEL_SEL_NKNOB)
         view_sel_list_text(view_put(view_put(to, view_sel_name[knob]), " "), m, knob);
 }
-/* a column's dial: the tempo's place in its range, a list's place in its list (ROOT, SCALE, MODE); the LFO key held: the tempo's is the cyan one */
+/* a column's dial: the tempo's place in its range, a list's place in its list (ROOT, SCALE, MODE); the LFO key held: the tempo's is the turquoise one */
 static view_dial_t view_sel_dial(const view_model_t *m, uint32_t n)
 {
     uint32_t scale = m->key_scale < DRONE_NSCALE ? m->key_scale : DRONE_NSCALE - 1u, mode = m->key_mode < 1u ? 1u : m->key_mode > 7u ? 7u : m->key_mode;
     if (n == PANEL_SEL_TEMPO)
-        return view_dial_of(((int32_t)view_tempo(m) - (int32_t)DRONE_TEMPO_LOW) * 256, 0, DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW, m->lfo_held ? VIEW_CYAN : VIEW_AMBER);
+        return view_dial_of(((int32_t)view_tempo(m) - (int32_t)DRONE_TEMPO_LOW) * 256, 0, DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW, m->lfo_held ? VIEW_TURQUOISE : VIEW_YELLOW);
     return view_dial_of((int32_t)(n == PANEL_SEL_ROOT ? (m->key_root < 12u ? m->key_root : 11u) : n == PANEL_SEL_SCALE ? scale : mode - 1u) * 256, 0,
-                        n == PANEL_SEL_ROOT ? 11u : n == PANEL_SEL_SCALE ? DRONE_NSCALE - 1u : 6u, VIEW_AMBER);
+                        n == PANEL_SEL_ROOT ? 11u : n == PANEL_SEL_SCALE ? DRONE_NSCALE - 1u : 6u, VIEW_YELLOW);
 }
 static int view_sel_bright(const view_model_t *m, uint32_t n)     /* the name of the knob turned last is the white one; the LFO key held: the tempo's */
 {
@@ -3247,16 +3254,16 @@ static void view_sel_lines(char line[3][16], const view_model_t *m)
 }
 static void view_sel_top(const view_model_t *m)
 {
-    if (m->lfo_held) {                          /* the path, as the bank's: the source in cyan, then the tempo */
+    if (m->lfo_held) {                          /* the path, as the bank's: the source in turquoise, then the tempo */
         char from[8];
         uint32_t x;
         view_put_number(view_put(from, "LFO "), view_bank_source(m) + 1u);
         x = 8u + font_text_width(from, 2) + 14u;
-        font_draw_text(8, 6, 2, from, VIEW_CYAN);
-        font_draw_text(x, 6, 2, ">", VIEW_GREY);
-        font_draw_text(x + 24u, 6, 2, view_sel_name[PANEL_SEL_TEMPO], VIEW_GREY);
+        font_draw_text(8, 6, 2, from, VIEW_TURQUOISE);
+        font_draw_text(x, 6, 2, ">", VIEW_LILAC);
+        font_draw_text(x + 24u, 6, 2, view_sel_name[PANEL_SEL_TEMPO], VIEW_LILAC);
     } else {
-        font_draw_text(8, 6, 2, panel_page_name[PANEL_SEL], VIEW_AMBER);        /* the load is view_sel's: it changes four times a second, and only its own place is drawn again */
+        font_draw_text(8, 6, 2, panel_page_name[PANEL_SEL], VIEW_YELLOW);        /* the load is view_sel's: it changes four times a second, and only its own place is drawn again */
         font_draw_text(56, 6, 2, APP_VERSION, VIEW_WHITE);
     }
 }
@@ -3269,7 +3276,7 @@ static void view_sel(const view_model_t *m, const view_model_t *shown, int all)
     view_sel_lines(line_was, shown);
     for (n = 0; n < 3u; n++)
         if (all || !view_same(line[n], line_was[n], sizeof line[n]))
-            view_text(8, n ? 36u + n * 22u : 30u, 224, n ? 2 : 3, line[n], n ? VIEW_GREY : VIEW_WHITE, 0);     /* 30, 58 and 80: above the dials' rings */
+            view_text(8, n ? 36u + n * 22u : 30u, 224, n ? 2 : 3, line[n], n ? VIEW_LILAC : VIEW_WHITE, 0);     /* 30, 58 and 80: above the dials' rings */
     for (n = 0; n < PANEL_SEL_NKNOB; n++) {
         view_dial_t now = view_sel_dial(m, n), before = view_sel_dial(shown, n);
         uint32_t x = VIEW_DIAL_X(n);
@@ -3277,16 +3284,16 @@ static void view_sel(const view_model_t *m, const view_model_t *shown, int all)
         if (n == PANEL_SEL_TEMPO && (held_new || !view_same(m->tempo_amount, shown->tempo_amount, sizeof m->tempo_amount) || view_bank_source(m) != view_bank_source(shown)))
             view_marks(n, m->tempo_amount, held ? view_bank_source(m) : DRONE_BANK_LFOS);
         if (dial_new)
-            view_dial(x, &now);
+            view_dial(n, &now);
         if (dial_new || view_sel_bright(m, n) != view_sel_bright(shown, n)) {   /* the name is in the ring's open bottom: a new dial takes it */
-            FONT_RECT(x - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_BLACK);
-            font_draw_text(x - font_text_width(view_sel_name[n], 1) / 2u, VIEW_DIAL_NAME_Y, 1, view_sel_name[n], view_sel_bright(m, n) ? VIEW_WHITE : VIEW_GREY);
+            FONT_RECT(x - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
+            font_draw_text(x - font_text_width(view_sel_name[n], 1) / 2u, VIEW_DIAL_NAME_Y, 1, view_sel_name[n], view_sel_bright(m, n) ? VIEW_WHITE : VIEW_LILAC);
         }
     }
     view_sel_value_text(text, m);
     view_sel_value_text(was, shown);
     if (held_new || !view_same(text, was, sizeof text)) {
-        FONT_RECT(8, VIEW_DIAL_VALUE_Y, 224, 14, VIEW_BLACK);
+        FONT_RECT(8, VIEW_DIAL_VALUE_Y, 224, 14, VIEW_NIGHT);
         view_text(8, VIEW_DIAL_VALUE_Y, 224, 2, text, VIEW_WHITE, 0);
     }
     if (!held && (held_new || m->load_percent != shown->load_percent)) {        /* the load, at the top's right: its own place only */
@@ -3296,10 +3303,10 @@ static void view_sel(const view_model_t *m, const view_model_t *shown, int all)
     }
     if (held) {                                 /* the row of the twelve LFOs in the links' place */
         if (held_new)
-            FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+            FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
         view_bank_row(m, shown, VIEW_LINKS_Y, held_new);
     } else if (held_new) {
-        FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_BLACK);
+        FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
     }
 }
 
@@ -3341,10 +3348,10 @@ static void view_show(const view_model_t *m)
         return;
     }
     if (all)
-        FONT_RECT(0, 0, 240, 240, VIEW_BLACK);
+        FONT_RECT(0, 0, 240, 240, VIEW_NIGHT);
     if (all || m->faults != shown->faults) {    /* a crash before this start; the audio hardware did not start */
-        FONT_RECT(0, 0, 120, 2, m->faults & VIEW_CRASHED ? VIEW_AMBER : VIEW_BLACK);
-        FONT_RECT(120, 0, 120, 2, m->faults & VIEW_NO_AUDIO ? VIEW_RED : VIEW_BLACK);
+        FONT_RECT(0, 0, 120, 2, m->faults & VIEW_CRASHED ? VIEW_YELLOW : VIEW_NIGHT);
+        FONT_RECT(120, 0, 120, 2, m->faults & VIEW_NO_AUDIO ? VIEW_PINK : VIEW_NIGHT);
     }
 
     if (!bare && (row_new || m->selected != shown->selected)) {        /* the voice, or the end of the chain in its place */
@@ -3352,12 +3359,12 @@ static void view_show(const view_model_t *m)
         name[2] = (char)(kick ? '1' + MIXER_KICK : '1' + m->selected);
         dis_name[2] = (char)('1' + dis);
         FONT_RECT(8, 4, 40, 18, VIEW_WHITE);
-        font_draw_text(11, 6, 2, eoc ? "EOC" : dis >= 0 ? dis_name : name, VIEW_BLACK);
+        font_draw_text(11, 6, 2, eoc ? "EOC" : dis >= 0 ? dis_name : name, VIEW_NIGHT);
     }
     if (row_new && !all)                        /* a patch gives way to the end of the chain, or the other way */
-        FONT_RECT(0, 23, 240, VIEW_VOICES_Y - 23u, VIEW_BLACK);
+        FONT_RECT(0, 23, 240, VIEW_VOICES_Y - 23u, VIEW_NIGHT);
     if (top_new) {
-        FONT_RECT(bare ? 8 : 56, 4, bare ? 224 : 176, 18, VIEW_BLACK);      /* the bank's page and the SEL page have no voice's box */
+        FONT_RECT(bare ? 8 : 56, 4, bare ? 224 : 176, 18, VIEW_NIGHT);      /* the bank's page and the SEL page have no voice's box */
         if (sel) {                              /* SEL, the version and the load; the LFO key held: the path to the tempo */
             view_sel_top(m);
         } else if (mixer) {                     /* MIX, the selected channel, and where its sends are taken */
@@ -3366,11 +3373,11 @@ static void view_show(const view_model_t *m)
             view_put(channel + 8, m->post[(m->channel - 1u) % PANEL_CHANNELS] ? "POST" : "PRE");
             if (!m->channel || (m->channel > DRONE_VOICES && m->channel != MIXER_KICK + 1u))
                 channel[3] = 0;
-            font_draw_text(232u - font_text_width(channel, 2), 6, 2, channel, VIEW_GREY);
+            font_draw_text(232u - font_text_width(channel, 2), 6, 2, channel, VIEW_LILAC);
         } else if (dis >= 0) {                  /* which disruptor, and if it runs */
             const char *state = view_dis_on(m, (uint32_t)dis) ? "ON" : "OFF";
             font_draw_text(56, 6, 2, panel_dis_name[dis], VIEW_WHITE);
-            font_draw_text(232u - font_text_width(state, 2), 6, 2, state, view_dis_on(m, (uint32_t)dis) ? VIEW_GREEN : VIEW_GREY);
+            font_draw_text(232u - font_text_width(state, 2), 6, 2, state, view_dis_on(m, (uint32_t)dis) ? VIEW_VIOLET : VIEW_LILAC);
         } else if (bank && m->lfo_held) {       /* the LFO key held: from the source LFO to the shown one */
             view_bank_path(m);
         } else if (bank) {
@@ -3379,23 +3386,23 @@ static void view_show(const view_model_t *m)
             char lfo[8];
             const char *wave = view_bank_shape_name[view_bank_own(m, DRONE_BANK_SHAPE)];
             view_put_number(view_put(lfo, "LFO "), view_bank_lfo(m) + 1u);
-            font_draw_text(56, 6, 2, lfo, VIEW_CYAN);
-            font_draw_text(232u - font_text_width(wave, 2), 6, 2, wave, VIEW_GREY);
-        } else if (kick) {                      /* KICK, and what hits it: the bank's LFO in white, OFF in grey */
+            font_draw_text(56, 6, 2, lfo, VIEW_TURQUOISE);
+            font_draw_text(232u - font_text_width(wave, 2), 6, 2, wave, VIEW_LILAC);
+        } else if (kick) {                      /* KICK, and what hits it: the bank's LFO in white, OFF in lilac */
             char trig[8];
             view_kick_trig_text(trig, m->kick_trig);
             font_draw_text(56, 6, 2, panel_page_name[PANEL_KICK], VIEW_WHITE);
-            font_draw_text(232u - font_text_width(trig, 2), 6, 2, trig, m->kick_trig != DRONE_KICK_TRIG_OFF && m->kick_trig <= DRONE_BANK_LFOS ? VIEW_WHITE : VIEW_GREY);
+            font_draw_text(232u - font_text_width(trig, 2), 6, 2, trig, m->kick_trig != DRONE_KICK_TRIG_OFF && m->kick_trig <= DRONE_BANK_LFOS ? VIEW_WHITE : VIEW_LILAC);
         } else if (play) {                      /* the voice's style and its frequency */
             char hz[12];
-            int on_note = view_freq_note_text(hz, m->freq);  /* on a note: its name in the place of the hertz, in white when the global key has the note: a note out of the key is grey, and is taken as any other */
+            int on_note = view_freq_note_text(hz, m->freq);  /* on a note: its name in the place of the hertz, in white when the global key has the note: a note out of the key is lilac, and is taken as any other */
             if (!on_note)
                 view_freq_text(hz, m->freq);
             font_draw_text(56, 6, 2, style_list[m->style < STYLE_NSTYLE ? m->style : 0u].name, VIEW_WHITE);
-            font_draw_text(232u - font_text_width(hz, 2), 6, 2, hz, on_note && view_pitch_in_key(m, m->freq / 128u) ? VIEW_WHITE : VIEW_GREY);
+            font_draw_text(232u - font_text_width(hz, 2), 6, 2, hz, on_note && view_pitch_in_key(m, m->freq / 128u) ? VIEW_WHITE : VIEW_LILAC);
         } else {
             const char *page_name = m->page == PANEL_VOICE ? "PATCH" : panel_page_name[m->page < PANEL_NPAGE ? m->page : PANEL_VOICE];
-            font_draw_text(232u - font_text_width(page_name, 2), 6, 2, page_name, VIEW_GREY);
+            font_draw_text(232u - font_text_width(page_name, 2), 6, 2, page_name, VIEW_LILAC);
         }
     }
 
@@ -3418,20 +3425,20 @@ static void view_show(const view_model_t *m)
         view_patch(m, shown, row_new, page_new || row_new);
 
     if (!mixer && (all || m->voices_heard != shown->voices_heard || m->selected != shown->selected || shown->page == PANEL_MIXER))
-        for (i = 0; i < VIEW_BOXES; i++) {      /* filled: heard; an outline: muted; the amber mark: the knobs are this one's. The last one is the kick's, "6" */
+        for (i = 0; i < VIEW_BOXES; i++) {      /* filled: heard; an outline: muted; the yellow mark: the knobs are this one's. The last one is the kick's, "6" */
             uint32_t box = i < DRONE_VOICES ? i : MIXER_KICK, x = 8u + i * VIEW_VOICE_STEP, on = m->voices_heard >> box & 1u;
             char digit[2] = { (char)('1' + box), 0 };
-            FONT_RECT(x, VIEW_VOICES_Y, VIEW_VOICE_W, 18, on ? VIEW_WHITE : VIEW_BLACK);
+            FONT_RECT(x, VIEW_VOICES_Y, VIEW_VOICE_W, 18, on ? VIEW_WHITE : VIEW_NIGHT);
             if (!on)
                 view_frame(x, VIEW_VOICES_Y, VIEW_VOICE_W, 18, 2, VIEW_DIM);
-            font_draw_text(x + (VIEW_VOICE_W - font_text_width(digit, 2)) / 2u, VIEW_VOICES_Y + 2u, 2, digit, on ? VIEW_BLACK : VIEW_GREY);
-            FONT_RECT(x, VIEW_VOICES_Y + 20u, VIEW_VOICE_W, 4, i == m->selected ? VIEW_AMBER : VIEW_BLACK);
+            font_draw_text(x + (VIEW_VOICE_W - font_text_width(digit, 2)) / 2u, VIEW_VOICES_Y + 2u, 2, digit, on ? VIEW_NIGHT : VIEW_LILAC);
+            FONT_RECT(x, VIEW_VOICES_Y + 20u, VIEW_VOICE_W, 4, i == m->selected ? VIEW_YELLOW : VIEW_NIGHT);
         }
 
-    if (all || m->load_percent != shown->load_percent) {        /* the load: a thin line; red when the sound is near breaking up */
+    if (all || m->load_percent != shown->load_percent) {        /* the load: a thin line; pink when the sound is near breaking up */
         uint32_t w = (m->load_percent > 100u ? 100u : m->load_percent) * 240u / 100u;
-        FONT_RECT(0, 238, w, 2, m->load_percent > 80u ? VIEW_RED : VIEW_DIM);
-        FONT_RECT(w, 238, 240u - w, 2, VIEW_BLACK);
+        FONT_RECT(0, 238, w, 2, m->load_percent > 80u ? VIEW_PINK : VIEW_DIM);
+        FONT_RECT(w, 238, 240u - w, 2, VIEW_NIGHT);
     }
     view_shown = *m;
     view_all = 0;

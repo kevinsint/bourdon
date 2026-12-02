@@ -64,7 +64,7 @@ free, in steps of 1/128 of a semitone, and the screen shows it in Hz.
 
 | Control | Layer 1 (white key 1; at power-on) | Layer 2 (white key 2) |
 |---|---|---|
-| White keys 1 to 3, the three leftmost (keys 0, 2, 4; until V0.38 only 1 and 2; until V0.36: white keys 13 and 14); a BOW voice has a fourth and a fifth layer on white keys 4 and 5 (keys 6 and 7); a RUNG, METAL or FORM voice has a fourth on white key 4 (key 6) | the layer in hand: what the four right knobs and ALGORITHM hold. The keys are lit; the one in hand blinks. A voice of another style has three layers and the keys past its layers do nothing; when the voice in hand on a layer stops having it (its style changes, an LFO on STYLE too: a BOW's fifth on a RUNG, or any fourth on FLOOR) or another voice is selected, layer 1 is in hand. On the screen, at the left of the dials: a small square for each layer, layer 1 at the top, the layer in hand's in amber (V0.37) | the same |
+| White keys 1 to 3, the three leftmost (keys 0, 2, 4; until V0.38 only 1 and 2; until V0.36: white keys 13 and 14); a BOW voice has a fourth and a fifth layer on white keys 4 and 5 (keys 6 and 7); a RUNG, METAL or FORM voice has a fourth on white key 4 (key 6) | the layer in hand: what the four right knobs and ALGORITHM hold. The keys are lit; the one in hand blinks. A voice of another style has three layers and the keys past its layers do nothing; when the voice in hand on a layer stops having it (its style changes, an LFO on STYLE too: a BOW's fifth on a RUNG, or any fourth on FLOOR) or another voice is selected, layer 1 is in hand. On the screen, at the left of the dials: a small square for each layer, layer 1 at the top, the layer in hand's in yellow (V0.37) | the same |
 | OP1 to OP5 keys | a press selects the voice (from V0.40; until V0.38 a short press turned it on or off, and a hold of 1 s selected it). The voices are always on: a voice is silenced by its mute: its OP key with OCT- held, on every page | the same |
 | SELECT (encoder 0) | the voice: the next or the one before, OP1 to OP5, then the kick (OP6), a click each, stopping at the ends, as an OP key selects it (`panel_voice_select` in `app/panel.h`; `controls_show` in `app/main.c`). It held the FREQ until V0.35; the FREQ is on KNOB1 of layer 2 now. With the LFO key held or latched (assign mode): the LFO, see the bank's page. While EDIT's menu is open: the action | the same |
 | ALGORITHM (encoder 1) | STYLE: the voice's style, one a click (FLOOR, REED, GLASS, GROWL, TIDE, PULSE, BOW, RUNG, METAL, FORM); it stops at the ends. It has no dial: the value line shows the style's name ("GROWL"), and the top line the style the voice sounds in now. An LFO can move it: with the LFO key held, ALGORITHM is the amount ("STYLE +40") | the kind of the voice's link (V0.22): FOLLOW, THROUGH, FM (V0.28) |
@@ -110,7 +110,7 @@ A BOW voice has a fifth layer (white key 5, key 7; V0.40): the loop that FEEDBAC
 | KNOB4 (encoder 5) | RESONANCE: how much the low-pass rings at its cutoff, as the height of its peak there: -3 dB (none, at power-on: a Butterworth's, 3 dB down at the cut) to 22 dB, a wide peak; the FILT page's law. With CUTOFF near a note of the string and RESONANCE high, the loop sings at that note. The screen: "RESONANCE 3 DB"; name RESO |
 | ALGORITHM (encoder 1) | nothing. The value line has the whole width |
 
-In layer 5 the sound's place has a picture of what the loop lets through (`view_loop_graph` in `app/view.h`): 20 Hz at the left to 20 kHz at the right, as the band's graph, 0 dB on a dim dashed line at about a third of the height and 0.8 pixel a dB, the comb's teeth (where more than a tooth falls in a column, their mean) under the low-pass's curve, dim dashes at 100 Hz, 1 kHz and 10 kHz, and grey dots at the voice's FREQ and its multiples, the string's partials. In amber the loop as the knobs set it; in grey under it the loop now, as the bank's LFOs move it. It is drawn again only when one of the four, their LFOs or the FREQ change. The five are saved with SAVE (store layout 10). When the loop comes back on (FEEDBACK from 0, by the knob or an LFO), it starts clear: what it held before does not come back as a click.
+In layer 5 the sound's place has a picture of what the loop lets through (`view_loop_graph` in `app/view.h`): 20 Hz at the left to 20 kHz at the right, as the band's graph, 0 dB on a dim dashed line at about a third of the height and 0.8 pixel a dB, the comb's teeth (where more than a tooth falls in a column, their mean) under the low-pass's curve, dim dashes at 100 Hz, 1 kHz and 10 kHz, and lilac dots at the voice's FREQ and its multiples, the string's partials. In yellow the loop as the knobs set it; in lilac under it the loop now, as the bank's LFOs move it. It is drawn again only when one of the four, their LFOs or the FREQ change. The five are saved with SAVE (store layout 10). When the loop comes back on (FEEDBACK from 0, by the knob or an LFO), it starts clear: what it held before does not come back as a click.
 
 A RUNG, METAL or FORM voice (RUNGLER, METAL and FORMULA in the code: the names have five letters at most, so that the top line has room for the name, a space and a frequency of 8 characters, "159.1 HZ") is a sound engine of its own, then a low-pass and a level (`app/style.h`): its VCO is the engine (`DRONE_RUNGLER`, `DRONE_METAL`, `DRONE_FORMULA` in `app/drone.h`; the engines are `app/rungler.h`, `app/metal.h` and `app/formula.h`, the same samples as the Voice Lab pages'), its VCF a ladder at 3.5 kHz with no resonance, which TONE moves by up to 40 steps each way and GRIT's resonance by up to 60, and one slow sine LFO moves the cutoff by 12 % of its reach, so that SPEED has the job it has on FLOOR; its VCA is 70 on RUNG, 127 on METAL and 90 on FORM, so that the three are about as loud at their start (METAL is still about 6 dB under FLOOR). Layers 1 to 3 are as on any style. A voice has one engine of each: the chain's first VCO of that wave (a second one lets the sound through, as a second STRING); it starts from rest when its block is new or moves along the chain. FORM's counter t takes 64 steps a cycle of the FREQ (125 Hz: 8000 steps a second), at most one a frame (689 Hz and up). It has a fourth layer (white key 4, key 6), the engine's four values. The three share the four knobs (SOURCE1 to SOURCE4 in the code): a value stays on its knob when the style changes, and each style gives it its own name and meaning. At power-on the four are 31, 87, 68 and 64, where each of the three sounds from its first frame and keeps moving.
 
@@ -130,7 +130,7 @@ STRUCTURE is the seventh value of the string (`DRONE_STRING_STRUCTURE`, with its
 
 While LOW, POSITION or HIGH is turned, and a second after the last click, the band's graph is in the sound's place:
 how far down each frequency comes out, 20 Hz at the left to 20 kHz at the right, 0 dB at the top to 48 dB down at
-the bottom, dim dashes at 100 Hz, 1 kHz and 10 kHz. In amber the band where the knobs put it; in grey under it, when the LFOs move it, the band now (it moves with
+the bottom, dim dashes at 100 Hz, 1 kHz and 10 kHz. In yellow the band where the knobs put it; in lilac under it, when the LFOs move it, the band now (it moves with
 them, ten times a second). An LFO's amount onto LOW, POSITION or HIGH turned (the LFO key held) shows the graph too (`view_band_graph` in `app/view.h`, `panel_band_graph` in `app/panel.h`).
 
 When the frequency is on a note, the top line shows the note's name in white (A4 is 440 Hz) in the place of the hertz.
@@ -147,10 +147,10 @@ value that is a list inside the knob's 0 to 127 (FORMULA's FORM, A, B and LOOP: 
 smallest steps. The second sets are layers now, on the leftmost white keys, the first layer on the first key (V0.37; in V0.36 they were on the rightmost).)
 
 A knob at 64 leaves the patch as its style has it. The screen shows the selected voice's sound (9.4 ms of it, ten
-times a second), a dial for each right knob (a round knob with a line where it is set, in a ring), and the name and
+times a second), a dial for each right knob (a round knob with a dark line where it is set, in a ring; each of the four knobs has its own colour: pink, yellow, turquoise and violet), and the name and
 the value of the knob turned last. Under each dial (V0.32), twelve small marks: one for each of the bank's LFOs,
-taller and grey when it has an amount on that knob for the selected voice. When the bank moves a knob's value, an
-amber arc on the ring shows the range the LFOs move it over, and a lit dot on the ring shows the value now. The range
+taller and lilac when it has an amount on that knob for the selected voice. When the bank moves a knob's value, a
+yellow arc on the ring shows the range the LFOs move it over, and a lit dot on the ring shows the value now. The range
 is made of what each LFO gives, as its RANGE, LEVEL and OFFSET are set (not as another LFO moves them), times its
 amount: an LFO that goes up only moves the value to one side of the knob's line only.
 
@@ -175,7 +175,7 @@ The links (V0.21) go round a ring: OP2 listens to OP1, OP3 to OP2, OP4 to OP3, O
   disruptor sent to PITCH; FOLLOW and THROUGH work on it as on any oscillator (OWN takes a part of its sound).
 
 A voice that is off gives nothing. Over the voices' boxes the screen has an arrow for each open link, thicker as the
-LINK is more open, amber for the selected voice's, in dashes for FOLLOW, whole for THROUGH and in dots for FM; the selected voice's
+LINK is more open, yellow for the selected voice's, in dashes for FOLLOW, whole for THROUGH and in dots for FM; the selected voice's
 kind has its name at the right of the knob's value. Engine: `link`, `link_kind` and `own_less` in `drone_voice_controls_t`,
 `loud` and `sent` in `drone_voice_t` (`app/drone.h`).
 
@@ -205,18 +205,18 @@ when a turn goes over the centre; the next turn leaves it.
 A voice's DUCK (V0.40) is how far a hit of the kick pulls the voice down: OFF at power-on (0), then 0.39 dB a place, as
 the fader, to 50 dB (127). It is on the knob of the voice's level with OCT- held, so a level does not snap in the mixer
 (Kevin's choice: "level volume need no snap"); it turns by the level's steps and stops at its ends. The value row then
-shows it in the level's place, its name in cyan (DUCK, or OP1 to OP4 with no channel) and its value in dB below the
-voice's level ("-12 DB", "OFF"). On a voice's strip a cyan bar goes from the fader's handle down by the DUCK, on the
+shows it in the level's place, its name in turquoise (DUCK, or OP1 to OP4 with no channel) and its value in dB below the
+voice's level ("-12 DB", "OFF"). On a voice's strip a turquoise bar goes from the fader's handle down by the DUCK, on the
 fader's own scale: where a hit takes the level. The kick's strip has none. The duck's times are a module of the end of
 the chain (see below). Code: `mixer_duck` in `app/main.c`, `MIXER_DUCK`, `mixer_duck_turned` and `mixer_apply` in
 `app/mixer.h`, `panel_mixer_value` in `app/panel.h`. The DUCKs and the duck's four values are saved (layout 14; a record
 of an older layout is loaded with every DUCK OFF and the four values as at power-on).
 
 The pan in the centre has all of the voice at both sides; to one side, the other side goes down to nothing. The
-screen has the end of the chain's row at the top, MIX in the amber frame, and below it six strips (V0.40): one for
-each voice (the pan's mark, the level's fader, the two sends as thin bars, PRE or POST), OP1 to OP5, and the kick's, OP6. The selected channel's strip has the amber frame; a muted channel's marks are red. Below
+screen has the end of the chain's row at the top, MIX in the yellow frame, and below it six strips (V0.40): one for
+each voice (the pan's mark, the level's fader, the two sends as thin bars, PRE or POST), OP1 to OP5, and the kick's, OP6. The selected channel's strip has the yellow frame; a muted channel's marks are pink. Below
 them a row with the name and the value of what each right knob holds. At the bottom, as the keys are: a box for each
-OP key (the selected one's with the amber frame); a muted voice's box is red. A voice's mute is its OP key with OCT-
+OP key (the selected one's with the yellow frame); a muted voice's box is pink. A voice's mute is its OP key with OCT-
 held, on every page (the white keys at the left of the OP keys muted in the end of the chain for a time in V0.40's
 making: no more). The channel and its two sends fade out at the voice's FADE. A muted voice still runs while a link takes it
 to a voice that is heard; a muted voice that no link hears rests (it takes no time of the processor), and takes its sound up
@@ -291,9 +291,9 @@ The SEL button (button 3), pressed, opens the page, and pressed again it goes ba
 | KNOB3 (encoder 4) | SCALE: MAJOR, HARM MIN (harmonic minor), MELO MIN (melodic minor, the way up), one a click; MAJOR at power-on. No LFO |
 | KNOB4 (encoder 5) | MODE: 1 to 7, the step of the scale that the way up from the ROOT starts at (ROOT C, MAJOR, MODE 2: C dorian); 1 at power-on. On MAJOR the screen shows its name: IONIAN, DORIAN, PHRYGIAN, LYDIAN, MIXOLYD, AEOLIAN, LOCRIAN; on the two others "MODE 3". No LFO |
 | SELECT, ALGORITHM, PRESETS | nothing (their clicks are dropped). With the LFO key held, SELECT chooses the source LFO, 1 to 12 |
-| LFO key | pressed and let go: the bank's page, and from there the LFO key goes back to the SEL page; held: the amount onto the tempo, as above. The screen's top line is then the path, "LFO 4 > TEMPO", and the row of the twelve LFOs is at the bottom with the source in the cyan frame |
+| LFO key | pressed and let go: the bank's page, and from there the LFO key goes back to the SEL page; held: the amount onto the tempo, as above. The screen's top line is then the path, "LFO 4 > TEMPO", and the row of the twelve LFOs is at the bottom with the source in the turquoise frame |
 
-ROOT, SCALE and MODE are `drone_controls_t`'s `key` (`drone_key_t`): on the play page the FREQ's note name is white when the note is in this key and grey when it is not (`view_pitch_in_key` in `app/view.h`); the engine's TUNE (`drone_tune_intervals` in `app/drone.h`) has its chords in it, but no knob holds TUNE. They are saved with SAVE (store layout 9 on). The screen draws the three lists as names where a dial would be (they are lists, as the STYLE is), each with the knob's name under it; the one turned last is white, and the value line says "ROOT G", "SCALE HARM MIN" or "MODE DORIAN". The marks under the TEMPO dial are the LFOs that have an amount on the tempo.
+ROOT, SCALE and MODE are `drone_controls_t`'s `key` (`drone_key_t`): on the play page the FREQ's note name is white when the note is in this key and lilac when it is not (`view_pitch_in_key` in `app/view.h`); the engine's TUNE (`drone_tune_intervals` in `app/drone.h`) has its chords in it, but no knob holds TUNE. They are saved with SAVE (store layout 9 on). The screen draws the three lists as names where a dial would be (they are lists, as the STYLE is), each with the knob's name under it; the one turned last is white, and the value line says "ROOT G", "SCALE HARM MIN" or "MODE DORIAN". The marks under the TEMPO dial are the LFOs that have an amount on the tempo.
 
 ### The LFO bank (V0.32; the shapes, the steps and the loops V0.33)
 
@@ -308,7 +308,7 @@ the bank's page. GLO and FX there open their pages as from the play page.
 
 | Control | Alone | With OCT- held (snap) |
 |---|---|---|
-| White keys 1 to 4, the four leftmost (keys 0, 2, 4, 6; until V0.36: white keys 13 to 16) | the layer in hand, the set the four right knobs hold: layer 1 (WAVE), layer 2 (STEPS), layer 3 (LOOP) and layer 4 (`PANEL_BANK_MORE` in the code). The screen shows no name for them (V0.37; until V0.36 the top line had WAVE, STEPS, LOOP and "+"): at the left of the dials there is a small square for each layer, layer 1 at the top, and the layer in hand's is amber (`view_layers` in `app/view.h`). The four are lit; the one in hand blinks | the same |
+| White keys 1 to 4, the four leftmost (keys 0, 2, 4, 6; until V0.36: white keys 13 to 16) | the layer in hand, the set the four right knobs hold: layer 1 (WAVE), layer 2 (STEPS), layer 3 (LOOP) and layer 4 (`PANEL_BANK_MORE` in the code). The screen shows no name for them (V0.37; until V0.36 the top line had WAVE, STEPS, LOOP and "+"): at the left of the dials there is a small square for each layer, layer 1 at the top, and the layer in hand's is yellow (`view_layers` in `app/view.h`). The four are lit; the one in hand blinks | the same |
 | SELECT | the LFO shown, 1 to 12; it stops at the ends | the same |
 | ALGORITHM | SHAPE: GATE, RATCHET 2, RATCHET 4, SOFT GATE, TRIANGLE, TRAPEZOID, SINE, HUMP, EXP, SOFT EXP, LOG, SOFT LOG, RANDOM, SOFT RANDOM. A new shape sets the RANGE that fits it. In layer 4: the RANGE, BOTH (up and down from the value) or UP (up only) | the same |
 | OCT+ | SYNC on or off | the same |
@@ -339,12 +339,12 @@ same heights and the same steps each time round.
 
 The screen: LFO and its number at the top, then WAVE, STEPS and LOOP with a line under the set in hand, FREE or SYNC
 at the right and the tempo under it, with a small square that is lit in the first quarter of each beat. The wave: this
-step and the next one, as the engine plays them, with an amber mark where the LFO is now. Below it the name and the
-value of the control turned last, with the shape's name in grey; a dial for each right knob, with the amber arc and
+step and the next one, as the engine plays them, with a yellow mark where the LFO is now. Below it the name and the
+value of the control turned last, with the shape's name in lilac; a dial for each right knob, with the yellow arc and
 the lit dot when another LFO moves it. The bottom row, with WAVE: the twelve LFOs, each with a bar that follows
-its output; the shown one has the amber frame, the number is brighter when a voice has an amount of it, and a short
-line is under a synced one. With STEPS: the pattern, a cell for each step (white: a trig; grey: a random trig; a dot:
-a pad; amber frame: the step now). With LOOP: the loop with a mark for each beat and the place of the LFO, and under
+its output; the shown one has the yellow frame, the number is brighter when a voice has an amount of it, and a short
+line is under a synced one. With STEPS: the pattern, a cell for each step (white: a trig; lilac: a random trig; a dot:
+a pad; yellow frame: the step now). With LOOP: the loop with a mark for each beat and the place of the LFO, and under
 it the loops awake (white) and asleep (a frame). The picture, the bars and the square follow the engine ten times a
 second; the keys' lights at once.
 
@@ -353,8 +353,8 @@ power-on; it stays between two holds). KNOB1 to KNOB4 are the source's amounts, 
 notch by notch; with OCT-: to the next of -100, -50, 0, 50, 100), on the four values of the layer in hand, for the shown
 LFO: RATE, WIDTH, LEVEL, OFFSET; PROB, STEPS, TRIGS, SHIFT; LOOP, NAP, WAKE, L SHIFT; and, from V0.37, layer 4's PHASE, SLEW, PAD, RAND (each its whole range at 100, kept in its knob's range: a PHASE that an LFO moves stops at its ends, it does not go round). PRESETS is the source's amount on the tempo (100: twice
 or half). While the key is down the knobs do not change the LFO's own values. An amount on RATE does nothing on a
-synced LFO. The top line shows the path (LFO 4 > LFO 1), each dial has in cyan the range the source alone moves its
-value over, with the knob's line on the value, and the row of twelve has a cyan frame on the source.
+synced LFO. The top line shows the path (LFO 4 > LFO 1), each dial has in turquoise the range the source alone moves its
+value over, with the knob's line on the value, and the row of twelve has a turquoise frame on the source.
 
 **The amounts.** Hold the LFO key on the play page. SELECT chooses the LFO (the same one the bank's page shows). Then:
 
@@ -376,11 +376,11 @@ the STYLE the whole list of styles: the voice takes the style nearest to where t
 list's ends. A new style is a new patch (other oscillators, another filter), so the change is a hard step; the top
 line shows the style the voice sounds in now, and the value line the style ALGORITHM is on, when it is turned. The main loop makes the
 change, from the bank as the engine gave it last (one render call, 5.8 ms, or a few). A
-turn while the LFO key is down: its release opens no page. The top line shows LFO and its number in cyan in the place
-of the style, and its wave in grey in the place of the frequency; each dial has in cyan the range this LFO alone moves
+turn while the LFO key is down: its release opens no page. The top line shows LFO and its number in turquoise in the place
+of the style, and its wave in lilac in the place of the frequency; each dial has in turquoise the range this LFO alone moves
 its knob over, and the dot where it has it now, with the knob's line where the knob is; its mark under each dial is
-cyan; the value line is the knob's name and the amount (TONE +38); the row of the twelve LFOs is in the place of the
-links, with a cyan frame on the chosen one. Let go of the key: the page is as before.
+turquoise; the value line is the knob's name and the amount (TONE +38); the row of the twelve LFOs is in the place of the
+links, with a turquoise frame on the chosen one. Let go of the key: the page is as before.
 
 Code: `drone_bank_spec`, `drone_bank_shape`, `drone_bank_height` and `drone_bank_view_t` in `app/drone.h`; `bank_amount` in `play_voice_t`
 and `style_patch` in `app/style.h`; `panel_lfo_key`, `panel_bank_holds`, `panel_bank_turned`, `panel_bank_apply`, `panel_tempo_turned`,
@@ -422,7 +422,7 @@ On the FEEDBACK page (V0.14, the time and the scope from V0.15, the names and th
 after, KNOB2 is INPUT, the place of the block it goes back in before (arrows on the cable show the direction), KNOB3 the LEVEL (0: none, 64: as loud as it came, 127: twice),
 KNOB4 the TIME, 0.36 to 6.14 ms: 4 frames a click (0.09 ms), 1 frame with OCT- (0.02 ms). With the LFO key held, KNOB3 is
 the cable from the LFO to the level. The scope at the left shows 9.4 ms of the sound that comes down the chain (white) and
-of the sound the cable brings back (green), ten times a second.
+of the sound the cable brings back (violet), ten times a second.
 
 The FX block (V0.16) is a small reverb of the voice's own, in the chain: four short delay lines, one sound and not left
 and right. The first FX block of a patch has it, another FX block lets the sound through (its name shows NO REVERB).
@@ -472,8 +472,8 @@ height. No LFO moves it. Code: `drone_dj` and `drone_dj_of_knobs` in `app/drone.
 record of before is still loaded, with the filter OFF and each synced LFO at the ratio it had. At every start FILTER is
 in its middle (OFF), also after a record is read; the two resonances stay as saved (`store_values_at_start`).
 
-The row has two lights (V0.40): under MIX an amber box with SAT while the voices' sum is above three quarters of a
-full sample, where it is bent (`mix_bent` in `app/drone.h`); under OUT a red box with CLIP while the output of the
+The row has two lights (V0.40): under MIX a yellow box with SAT while the voices' sum is above three quarters of a
+full sample, where it is bent (`mix_bent` in `app/drone.h`); under OUT a pink box with CLIP while the output of the
 compressor is cut at a full sample (`out_cut`). Each stays 300 ms (`MIX_LIGHT_MS` in `app/main.c`).
 
 A value on the screen is what the knob sets, not the knob's place (Kevin's rule, 2026-11-27): the DJ filter's cut in Hz

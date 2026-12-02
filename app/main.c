@@ -934,7 +934,7 @@ static void controls_show(uint32_t now_ms)
         }
     }
 
-    /* on the mixer's page the amber mark is the selected channel's: with none selected, no voice has it. The kick's box has it while the kick is selected, but on the
+    /* on the mixer's page the yellow mark is the selected channel's: with none selected, no voice has it. The kick's box has it while the kick is selected, but on the
      * play page and a disruptor's, which act on a voice */
     model.selected = (uint8_t)(panel.page == PANEL_MIXER && !mixer_selected ? DRONE_VOICES
                                : panel.kick && panel.page != PANEL_PLAY && panel_page_dis(panel.page) < 0 ? PANEL_KICK_OP : selected_voice);

@@ -94,11 +94,63 @@ static uint32_t glyph_pixels(const char *text)     /* the pixels a text has at s
                 n += font_rows(*text)[row] >> col & 1u;
     return n;
 }
+#define SENTINEL 0x0001                         /* a colour that is in no palette */
+static void fill_screen(uint16_t colour)
+{
+    int i, j;
+    for (j = 0; j < 240; j++)
+        for (i = 0; i < 240; i++)
+            screen[j][i] = colour;
+}
+/* The ground is not black: a pixel the view never paints would stay as the screen was. The page just shown, drawn all again on a screen of a colour
+ * that is in no palette, leaves none of it. The screen is as it was after. (EDIT's menu is drawn over the page as it is, so it is not a page.) */
+static view_model_t ground_model;
+static void ground_covered(const char *name)
+{
+    static uint16_t kept[240][240];
+    int i, j, left = 0;
+    if (view_shown.edit_open)
+        return;
+    memcpy(kept, screen, sizeof screen);
+    ground_model = view_shown;
+    fill_screen(SENTINEL);
+    view_reset();
+    view_show(&ground_model);
+    for (j = 0; j < 240; j++)
+        for (i = 0; i < 240; i++)
+            left += screen[j][i] == SENTINEL;
+    if (left)
+        printf("  %s: %d pixels never painted\n", name, left);
+    check("every page paints all 240 x 240 pixels of the ground", !left);
+    memcpy(screen, kept, sizeof screen);
+}
+/* the four knobs' own colours, written out here as the brief of the palette has them (RGB888), and a pixel of one scaled by `much` / 255 */
+static const uint8_t knob_rgb[4][3] = { { 0xE8, 0x1B, 0x86 }, { 0xEB, 0xCD, 0x31 }, { 0x39, 0xC5, 0xC7 }, { 0x8A, 0x66, 0xE0 } };
+static uint16_t knob_scaled(uint32_t n, int much)
+{
+    int r = knob_rgb[n][0] * much / 255, g = knob_rgb[n][1] * much / 255, b = knob_rgb[n][2] * much / 255;
+    return (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | b >> 3);
+}
+/* every page with dials shows four different faces: dial n's centre is knob n's colour, whichever page it is on */
+static void dials_have_faces(const char *name)
+{
+    uint32_t n, page = view_shown.page;
+    int ok = 1;
+    if (view_shown.edit_open || !(page == PANEL_PLAY || page == PANEL_BANK || page == PANEL_KICK || page == PANEL_SEL || panel_page_dis(page) >= 0))
+        return;
+    for (n = 0; n < 4u; n++)
+        ok &= screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 205);
+    if (!ok)
+        printf("  %s: the faces are not the knobs' own\n", name);
+    check("each page with dials shows the four faces: pink, yellow, turquoise, violet", ok);
+}
 static void save(const char *directory, const char *name)
 {
     char path[512];
     FILE *file;
     int i, j;
+    ground_covered(name);
+    dials_have_faces(name);
     if (!directory)
         return;
     snprintf(path, sizeof path, "%s/%s.ppm", directory, name);
@@ -153,7 +205,7 @@ static int near(int got, int want)
 }
 static int knob_line(uint32_t n)                /* where dial n's knob points; -1: it has no line */
 {
-    return seen_on_dial(n, VIEW_WHITE, 0, KNOB_OUT).at;
+    return seen_on_dial(n, VIEW_NIGHT, 0, KNOB_OUT).at;
 }
 static int ring_dot(uint32_t n)                 /* where dial n's lit dot is; -1: none */
 {
@@ -169,13 +221,26 @@ static int arc_is(uint32_t n, uint16_t ink, int from, int to)
     }
     return s.count > 0 && near(s.from, from) && near(s.to, to);
 }
-static int no_arc(uint32_t n)                   /* no lit arc on dial n, amber or cyan */
+/* a pixel of the dial n's knob (its face and its line) is not an arc: the turquoise knob's face has the palette's turquoise at its lightest, so the arc is looked for on the ring */
+static int no_arc(uint32_t n)                   /* no lit arc on dial n, yellow or turquoise */
 {
-    return !seen_on_dial(n, VIEW_AMBER, 0, VIEW_DIAL_HALF + 1).count && !seen_on_dial(n, VIEW_CYAN, 0, VIEW_DIAL_HALF + 1).count;
+    return !seen_on_dial(n, VIEW_YELLOW, KNOB_OUT + 1, VIEW_DIAL_HALF + 1).count && !seen_on_dial(n, VIEW_TURQUOISE, KNOB_OUT + 1, VIEW_DIAL_HALF + 1).count;
 }
-static int contour_of(uint32_t n)               /* dial n's ring is there: its contour's pixels */
+static int pixels_off_the_faces(uint16_t colour, int x, int y, int w, int h)   /* pixels_of, but for the four knobs' faces */
 {
-    return seen_on_dial(n, view_grey(92), RING_IN, RING_OUT).count;
+    int i, j, n, count = 0;
+    for (j = y; j < y + h; j++)
+        for (i = x; i < x + w; i++) {
+            int on_a_face = 0;
+            for (n = 0; n < 4; n++)
+                on_a_face |= (i - (int)VIEW_DIAL_X(n)) * (i - (int)VIEW_DIAL_X(n)) + (j - (int)VIEW_DIAL_Y) * (j - (int)VIEW_DIAL_Y) <= (KNOB_OUT + 1) * (KNOB_OUT + 1);
+            count += !on_a_face && screen[j][i] == colour;
+        }
+    return count;
+}
+static int contour_of(uint32_t n)               /* dial n's ring is there: its contour's pixels, its knob's colour at 210 / 255 */
+{
+    return seen_on_dial(n, knob_scaled(n, 210), RING_IN, RING_OUT).count;
 }
 
 /* the first voice: oscillator, filter, level; the cursor on the filter, its cutoff turned last */
@@ -220,7 +285,7 @@ static int cell_x(int cell) { return (int)VIEW_CELL_X(cell); }
 static int eoc_x(int cell) { return (int)VIEW_EOC_X(cell); }
 static int picture_ink(void)                    /* what is drawn in the large picture below the row, without its frame */
 {
-    return pixels_of(VIEW_WHITE, 10, 104, 108, 58) + pixels_of(VIEW_GREY, 10, 104, 108, 58);
+    return pixels_of(VIEW_WHITE, 10, 104, 108, 58) + pixels_of(VIEW_LILAC, 10, 104, 108, 58);
 }
 
 /* the bank's page: the first LFO, a free sine at its start, the clock at the start of a beat */
@@ -307,14 +372,14 @@ static void engine_take(view_model_t *m, uint32_t lfo, uint32_t source, uint32_t
     view_bank_take(m, &engine_controls, &bank_engine.bank.view, lfo, source, set);
 }
 /* the bank's picture: the screen's column of the point at `phase` in the step `k` after the one the LFO is in (-1:
- * the one before). The amber mark stays at 8 + VIEW_BANK_NOW; the wave goes left under it */
+ * the one before). The yellow mark stays at 8 + VIEW_BANK_NOW; the wave goes left under it */
 static int bank_col(const view_model_t *m, int k, uint32_t phase)
 {
     return 8 + (int)VIEW_BANK_NOW + k * (int)VIEW_BANK_POINTS + (int)(((phase >> 16) * VIEW_BANK_POINTS) >> 16)
         - (int)(((m->bank_phase >> 16) * VIEW_BANK_POINTS) >> 16);
 }
 /* the picture of LFO `lfo` on the screen against the engine run on from where it is: in each column from the mark to
- * the right end, the engine's output is white at its height. Columns at the amber mark are left out. Gives the
+ * the right end, the engine's output is white at its height. Columns at the yellow mark are left out. Gives the
  * columns checked, or -1 when one is not white. For shapes that are flat along a step: the screen samples a column at
  * its start, the engine anywhere in it */
 static int picture_follows_engine(const view_model_t *m, uint32_t lfo)
@@ -343,7 +408,7 @@ static int picture_follows_engine(const view_model_t *m, uint32_t lfo)
     return wrong ? -1 : checked;
 }
 static uint16_t screen_was[240][240];
-/* the picture now, up to column `end`, is the one in screen_was moved `by` columns to the left, all but the amber
+/* the picture now, up to column `end`, is the one in screen_was moved `by` columns to the left, all but the yellow
  * mark's columns */
 static int picture_moved_to(int by, int end)
 {
@@ -439,12 +504,12 @@ int main(int argc, char **argv)
     {
         int boxes_ok = 1;
         for (i = 0; i < VIEW_BOXES; i++)
-            boxes_ok &= pixels_of(VIEW_WHITE, BOX_X(i), 212, BOX_W, 18) > BOX_FILLED && (i + 1u == VIEW_BOXES || pixels_of(VIEW_BLACK, BOX_X(i) + BOX_W, 212, 4, 18) == 4 * 18);
+            boxes_ok &= pixels_of(VIEW_WHITE, BOX_X(i), 212, BOX_W, 18) > BOX_FILLED && (i + 1u == VIEW_BOXES || pixels_of(VIEW_NIGHT, BOX_X(i) + BOX_W, 212, 4, 18) == 4 * 18);
         check("five voices and the kick: six boxes of one width across the row, 34 wide, with a gap of 4 between them", boxes_ok && VIEW_BOXES == 6u && BOX_W == 34
               && BOX_X(5) + BOX_W == 232 && pixels_of(VIEW_WHITE, 0, 212, 8, 18) == 0 && pixels_of(VIEW_WHITE, 232, 212, 8, 18) == 0);
     }
-    check("the selected voice has the amber mark under its box", pixels_of(VIEW_AMBER, BOX_X(2), 232, BOX_W, 4) == BOX_W * 4
-          && pixels_of(VIEW_AMBER, 0, 232, BOX_X(2), 4) == 0 && pixels_of(VIEW_AMBER, BOX_X(3), 232, 240 - BOX_X(3), 4) == 0);
+    check("the selected voice has the yellow mark under its box", pixels_of(VIEW_YELLOW, BOX_X(2), 232, BOX_W, 4) == BOX_W * 4
+          && pixels_of(VIEW_YELLOW, 0, 232, BOX_X(2), 4) == 0 && pixels_of(VIEW_YELLOW, BOX_X(3), 232, 240 - BOX_X(3), 4) == 0);
     save(directory, "2_voices");
     m.voices_heard = 0x1F;
     view_show(&m);
@@ -452,10 +517,10 @@ int main(int argc, char **argv)
     m.voices_heard = 0x18;
     m.selected = 4;
     view_show(&m);
-    check("OP4 and OP5 heard alone: their boxes, the fourth and the fifth, filled, the others outlines; OP5 selected: the amber mark under the fifth",
+    check("OP4 and OP5 heard alone: their boxes, the fourth and the fifth, filled, the others outlines; OP5 selected: the yellow mark under the fifth",
           pixels_of(VIEW_WHITE, BOX_X(3), 212, BOX_W, 18) > BOX_FILLED && pixels_of(VIEW_WHITE, BOX_X(4), 212, BOX_W, 18) > BOX_FILLED
           && pixels_of(VIEW_WHITE, 0, 212, BOX_X(3), 18) == 0 && pixels_of(VIEW_WHITE, BOX_X(5), 212, BOX_W, 18) == 0
-          && pixels_of(VIEW_AMBER, BOX_X(4), 232, BOX_W, 4) == BOX_W * 4 && pixels_of(VIEW_AMBER, 0, 232, BOX_X(4), 4) == 0 && as_if_drawn_again(&m));
+          && pixels_of(VIEW_YELLOW, BOX_X(4), 232, BOX_W, 4) == BOX_W * 4 && pixels_of(VIEW_YELLOW, 0, 232, BOX_X(4), 4) == 0 && as_if_drawn_again(&m));
     save(directory, "2b_voices_op4_op5");
     watch();
     view_show(&m);
@@ -467,9 +532,9 @@ int main(int argc, char **argv)
     m.touched = PANEL_ENC_VALUES + 1;
     view_show(&m);
     check("the end of the chain: its effects and OUT in a row, the cursor on the open one",
-          pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_REVERB), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 26) == 0
-          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_COMP), 35, 28, 26) == 0 && pixels_of(VIEW_WHITE, eoc_x(VIEW_EOC_OUT), 35, 28, 26) > 10);
-    check("EOC in the voice's place", pixels_of(VIEW_BLACK, 8, 4, 40, 18) > 60 && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 400);
+          pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_REVERB), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 26) == 0
+          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_COMP), 35, 28, 26) == 0 && pixels_of(VIEW_WHITE, eoc_x(VIEW_EOC_OUT), 35, 28, 26) > 10);
+    check("EOC in the voice's place", pixels_of(VIEW_NIGHT, 8, 4, 40, 18) > 60 && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 400);
     i = (uint32_t)picture_ink();
     check("the reverb's page: its tail, and the value turned last in white", i > 100 && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 14) > 50
           && pixels_of(VIEW_WHITE, 128, 104, 104, 14) == 0);
@@ -480,7 +545,7 @@ int main(int argc, char **argv)
     m.block[0] = panel_block_new(DRONE_BLOCK_FX);
     view_show(&m);
     check("a patch has an FX block: the reverb's page is as ever, no voice's name and its values not dim",
-          pixels_of(VIEW_AMBER, 128, 80, 104, 14) == 0 && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 14) > 50);
+          pixels_of(VIEW_YELLOW, 128, 80, 104, 14) == 0 && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 14) > 50);
     m.block[0].type = DRONE_BLOCK_NONE;
 
     m.page = PANEL_DELAY;
@@ -488,8 +553,8 @@ int main(int argc, char **argv)
     m.delay[DRONE_DELAY_REPEATS] = 0;
     view_show(&m);
     i = (uint32_t)picture_ink();
-    check("the delay's page: the cursor on it, the sound that goes in as one bar", pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
-          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_REVERB), 35, 28, 26) == 0 && i > 50);
+    check("the delay's page: the cursor on it, the sound that goes in as one bar", pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
+          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_REVERB), 35, 28, 26) == 0 && i > 50);
     m.delay[DRONE_DELAY_REPEATS] = 100;
     view_show(&m);
     check("repeats: more bars", (uint32_t)picture_ink() > 2 * i);
@@ -503,7 +568,7 @@ int main(int argc, char **argv)
     m.comp[DRONE_COMP_THRESHOLD] = 64;
     m.comp[DRONE_COMP_RATIO] = 0;
     view_show(&m);
-    check("the compressor's page: ratio 1, the line goes straight to the top", pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_COMP), 35, 28, 2) == 28 * 2
+    check("the compressor's page: ratio 1, the line goes straight to the top", pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_COMP), 35, 28, 2) == 28 * 2
           && pixels_of(VIEW_WHITE, 10, 104, 108, 16) > 20);
     m.comp[DRONE_COMP_RATIO] = 127;
     view_show(&m);
@@ -515,8 +580,8 @@ int main(int argc, char **argv)
 
     m = plain();
     view_show(&m);
-    check("back on the patch: the chain again, nothing left of the end of the chain", pixels_of(VIEW_AMBER, cell_x(1), 35, 28, 2) == 28 * 2
-          && pixels_of(VIEW_GREY, 0, 24, 46, 9) == 0 && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 400);
+    check("back on the patch: the chain again, nothing left of the end of the chain", pixels_of(VIEW_YELLOW, cell_x(1), 35, 28, 2) == 28 * 2
+          && pixels_of(VIEW_LILAC, 0, 24, 46, 9) == 0 && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 400);
 
     view_ratio_text(text, 0);
     check("a ratio of 1", same(text, "1.0 TO 1"));
@@ -533,27 +598,27 @@ int main(int argc, char **argv)
     m = plain();
     m.page = PANEL_MIXER;
     view_show(&m);
-    i = (uint32_t)(pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) + pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9));
-    check("the mixer with nothing too loud: MIX in amber letters (the cursor's), OUT in grey; no box",
-          pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) < 60 && pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0
-          && pixels_of(VIEW_GREY, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 20);
+    i = (uint32_t)(pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) + pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9));
+    check("the mixer with nothing too loud: MIX in yellow letters (the cursor's), OUT in lilac; no box",
+          pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) < 60 && pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0
+          && pixels_of(VIEW_LILAC, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 20);
     m.saturated = 1;
     view_show(&m);
-    check("the voices' sum saturates: an amber box with SAT under MIX; nothing under OUT", pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 28 * 9 - 60
-          && pixels_of(VIEW_BLACK, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 20 && pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0 && as_if_drawn_again(&m));
+    check("the voices' sum saturates: a yellow box with SAT under MIX; nothing under OUT", pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 28 * 9 - 60
+          && pixels_of(VIEW_NIGHT, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 20 && pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0 && as_if_drawn_again(&m));
     m.clipped = 1;
     view_show(&m);
-    check("the output clips: a red box with CLIP under OUT", pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80
-          && pixels_of(VIEW_BLACK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 30 && as_if_drawn_again(&m));
+    check("the output clips: a pink box with CLIP under OUT", pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80
+          && pixels_of(VIEW_NIGHT, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 30 && as_if_drawn_again(&m));
     save(directory, "10_mixer_sat_clip");
     m.page = PANEL_COMP;
     view_show(&m);
-    check("in the other modules of the end of the chain too", pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80
-          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 28 * 9 - 60);
+    check("in the other modules of the end of the chain too", pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80
+          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 28 * 9 - 60);
     m.saturated = m.clipped = 0;
     view_show(&m);
-    check("they go off: the names again", pixels_of(VIEW_RED, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 63, 28, 9) == 0
-          && pixels_of(VIEW_GREY, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 15 && as_if_drawn_again(&m) && i < 60);
+    check("they go off: the names again", pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) == 0
+          && pixels_of(VIEW_LILAC, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 15 && as_if_drawn_again(&m) && i < 60);
 
     /* the DJ filter: its cell after the reverb's, its curve, its three lines */
     m = plain();
@@ -561,8 +626,8 @@ int main(int argc, char **argv)
     m.touched = PANEL_ENC_VALUES;
     view_show(&m);
     check("the DJ filter's page: the cursor on its cell, between the reverb's and the compressor's; all six cells on the screen",
-          pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_FILTER), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_COMP), 35, 28, 26) == 0
-          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_REVERB), 35, 28, 26) == 0 && eoc_x(VIEW_EOC_REVERB) < eoc_x(VIEW_EOC_FILTER)
+          pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_FILTER), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_COMP), 35, 28, 26) == 0
+          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_REVERB), 35, 28, 26) == 0 && eoc_x(VIEW_EOC_REVERB) < eoc_x(VIEW_EOC_FILTER)
           && eoc_x(VIEW_EOC_FILTER) < eoc_x(VIEW_EOC_COMP) && eoc_x(VIEW_EOC_OUT) + 28 <= 234 && VIEW_EOC_CELLS == 7);
     /* the large picture's inside: x 16 .. 111, y 110 .. 155; 0 dB is a quarter of the way down, at 121 */
     check("in the middle: a straight line all across at 0 dB", pixels_of(VIEW_WHITE, 16, 121, 96, 2) == 96 * 2
@@ -640,7 +705,7 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     check("the half second passed: the padlock goes, and only it is drawn", pixels_of(VIEW_WHITE, VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H) == 0
-          && pixels_of(VIEW_BLACK, VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H) == (int)(VIEW_LOCK_W * VIEW_LOCK_H) && draws > 0 && draws < 8 && as_if_drawn_again(&m));
+          && pixels_of(VIEW_NIGHT, VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H) == (int)(VIEW_LOCK_W * VIEW_LOCK_H) && draws > 0 && draws < 8 && as_if_drawn_again(&m));
     m.dj_locked = 1;
     m.page = PANEL_DELAY;
     view_show(&m);
@@ -652,7 +717,7 @@ int main(int argc, char **argv)
     m = plain();
     m.load_percent = 95;
     view_show(&m);
-    check("a load above 80 %: the line at the bottom is red", pixels_of(VIEW_RED, 0, 238, 240, 2) > 400);
+    check("a load above 80 %: the line at the bottom is pink", pixels_of(VIEW_PINK, 0, 238, 240, 2) > 400);
 
     /* ---- a patch ---- */
     m = plain();
@@ -660,9 +725,9 @@ int main(int argc, char **argv)
     view_show(&m);
     check("a patch: a picture for each block, the empty place and OUT, and no more",
           pixels_of(VIEW_WHITE, cell_x(0), 35, 28, 26) > 20 && pixels_of(VIEW_WHITE, cell_x(2), 35, 28, 26) > 20
-          && pixels_of(VIEW_WHITE, cell_x(4), 35, 28, 26) > 10 && pixels_of(VIEW_BLACK, cell_x(5), 35, 28, 26) == 28 * 26);
-    check("the cursor's block has the amber frame, the others have not",
-          pixels_of(VIEW_AMBER, cell_x(1), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_AMBER, cell_x(0), 35, 28, 2) == 0);
+          && pixels_of(VIEW_WHITE, cell_x(4), 35, 28, 26) > 10 && pixels_of(VIEW_NIGHT, cell_x(5), 35, 28, 26) == 28 * 26);
+    check("the cursor's block has the yellow frame, the others have not",
+          pixels_of(VIEW_YELLOW, cell_x(1), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_YELLOW, cell_x(0), 35, 28, 2) == 0);
     check("and is below the row, large, with its values", pixels_of(VIEW_WHITE, 8, 102, 112, 62) > 100 && pixels_of(VIEW_WHITE, 128, 104, 104, 14) > 50);
     save(directory, "7_patch_filter");
     watch();
@@ -676,8 +741,8 @@ int main(int argc, char **argv)
           && last_column_of(VIEW_WHITE, 8, 104, 112, 20) < low_edge - 15);
     m.place = 0;
     view_show(&m);
-    check("the cursor moved: the frame is on the first block", pixels_of(VIEW_AMBER, cell_x(0), 35, 28, 2) == 28 * 2
-          && pixels_of(VIEW_AMBER, cell_x(1), 35, 28, 2) == 0);
+    check("the cursor moved: the frame is on the first block", pixels_of(VIEW_YELLOW, cell_x(0), 35, 28, 2) == 28 * 2
+          && pixels_of(VIEW_YELLOW, cell_x(1), 35, 28, 2) == 0);
     save(directory, "8_patch_oscillator");
     m.place = 2;
     m.block[2].param[DRONE_VCA_LEVEL] = 127;
@@ -690,19 +755,19 @@ int main(int argc, char **argv)
     m.place = 3;
     view_show(&m);
     check("the cursor on the empty place: it has the frame, and no picture is below",
-          pixels_of(VIEW_AMBER, cell_x(3), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_DIM, 8, 102, 112, 1) == 0);
+          pixels_of(VIEW_YELLOW, cell_x(3), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_DIM, 8, 102, 112, 1) == 0);
     save(directory, "10_patch_empty");
     m.choosing = 1;
     m.choice = DRONE_BLOCK_VCF;
     view_show(&m);
-    check("a block chosen there: the place shows it in amber", pixels_of(VIEW_AMBER, cell_x(3) + 3, 38, 22, 20) > 20);
+    check("a block chosen there: the place shows it in yellow", pixels_of(VIEW_YELLOW, cell_x(3) + 3, 38, 22, 20) > 20);
     save(directory, "11_patch_put");
-    i = (uint32_t)pixels_of(VIEW_AMBER, 0, 100, 240, 40);
+    i = (uint32_t)pixels_of(VIEW_YELLOW, 0, 100, 240, 40);
     m.choice = DRONE_BLOCK_VCA;
     watch();
     view_show(&m);
-    check("another block chosen: the choice moves, with no more amber than before",
-          draws > 0 && (uint32_t)pixels_of(VIEW_AMBER, 0, 100, 240, 40) < i + i / 4 && (uint32_t)pixels_of(VIEW_AMBER, 0, 100, 240, 40) > i - i / 4);
+    check("another block chosen: the choice moves, with no more yellow than before",
+          draws > 0 && (uint32_t)pixels_of(VIEW_YELLOW, 0, 100, 240, 40) < i + i / 4 && (uint32_t)pixels_of(VIEW_YELLOW, 0, 100, 240, 40) > i - i / 4);
     m.choosing = 0;
     m.block[3] = panel_block_new(DRONE_BLOCK_VCA);
     view_show(&m);
@@ -716,48 +781,48 @@ int main(int argc, char **argv)
     m.block[4] = m.block[5] = panel_block_new(DRONE_BLOCK_VCO);
     m.place = 6;
     view_show(&m);
-    check("a full chain: six blocks and OUT fit the screen", pixels_of(VIEW_AMBER, cell_x(6), 35, 28, 2) == 28 * 2 && !outside);
+    check("a full chain: six blocks and OUT fit the screen", pixels_of(VIEW_YELLOW, cell_x(6), 35, 28, 2) == 28 * 2 && !outside);
     save(directory, "13_patch_full");
     /* ---- a patch's LFOs and cables ---- */
     m = plain();
     view_show(&m);
-    check("no cable: no mark above the blocks", pixels_of(VIEW_CYAN, 0, 30, 240, 3) == 0 && pixels_of(VIEW_SEA, 0, 30, 240, 3) == 0);
+    check("no cable: no mark above the blocks", pixels_of(VIEW_TURQUOISE, 0, 30, 240, 3) == 0 && pixels_of(VIEW_SEA, 0, 30, 240, 3) == 0);
     m.block[1].amount[DRONE_VCF_CUTOFF][0] = -25;
     m.block[2].amount[DRONE_VCA_LEVEL][1] = 40;
     m.out_amount[DRONE_OUT_SEND][2] = 10;
     view_show(&m);
     check("a cable from the open LFO: a bright mark above the block, in the LFO's place; from another LFO: a dim one",
-          pixels_of(VIEW_CYAN, cell_x(1) + 1, 30, 8, 3) == 24 && pixels_of(VIEW_SEA, cell_x(2) + 10, 30, 8, 3) == 24
-          && pixels_of(VIEW_SEA, cell_x(4) + 19, 30, 8, 3) == 24 && pixels_of(VIEW_CYAN, cell_x(0), 30, 28, 3) == 0);
+          pixels_of(VIEW_TURQUOISE, cell_x(1) + 1, 30, 8, 3) == 24 && pixels_of(VIEW_SEA, cell_x(2) + 10, 30, 8, 3) == 24
+          && pixels_of(VIEW_SEA, cell_x(4) + 19, 30, 8, 3) == 24 && pixels_of(VIEW_TURQUOISE, cell_x(0), 30, 28, 3) == 0);
     save(directory, "15_patch_cables");
     m.lfo_held = 1;
     watch();
     view_show(&m);
     check("the LFO key held on the filter: the amounts of its cables in place of the values, and the chain is not drawn again",
-          pixels_of(VIEW_CYAN, 128, 104, 104, 14) > 50 && pixels_of(VIEW_CYAN, 128, 122, 104, 14) == 0 && top_drawn >= 72);
+          pixels_of(VIEW_TURQUOISE, 128, 104, 104, 14) > 50 && pixels_of(VIEW_TURQUOISE, 128, 122, 104, 14) == 0 && top_drawn >= 72);
     save(directory, "16_patch_amounts");
     m.lfo_held = 0;
     m.page = 1;
     m.lfo_current = 0;
     m.touched = PANEL_ENC_VALUES;
     view_show(&m);
-    check("a patch's LFO page: the LFO's wave in cyan, its cable in the list, the cursor's frame still on the chain",
-          pixels_of(VIEW_CYAN, 8, 102, 112, 62) > 100 && pixels_of(VIEW_CYAN, 128, 144, 104, 7) > 20 && pixels_of(VIEW_CYAN, 128, 156, 104, 7) == 0
-          && pixels_of(VIEW_AMBER, cell_x(1), 35, 28, 2) == 28 * 2);
+    check("a patch's LFO page: the LFO's wave in turquoise, its cable in the list, the cursor's frame still on the chain",
+          pixels_of(VIEW_TURQUOISE, 8, 102, 112, 62) > 100 && pixels_of(VIEW_TURQUOISE, 128, 144, 104, 7) > 20 && pixels_of(VIEW_TURQUOISE, 128, 156, 104, 7) == 0
+          && pixels_of(VIEW_YELLOW, cell_x(1), 35, 28, 2) == 28 * 2);
     save(directory, "17_patch_lfo");
     m.page = 2;
     m.lfo_current = 1;
     watch();
     view_show(&m);
-    check("the next LFO: its own cable, and its mark is the bright one", pixels_of(VIEW_CYAN, cell_x(2) + 10, 30, 8, 3) == 24
-          && pixels_of(VIEW_SEA, cell_x(1) + 1, 30, 8, 3) == 24 && pixels_of(VIEW_CYAN, 128, 144, 104, 7) > 20);
+    check("the next LFO: its own cable, and its mark is the bright one", pixels_of(VIEW_TURQUOISE, cell_x(2) + 10, 30, 8, 3) == 24
+          && pixels_of(VIEW_SEA, cell_x(1) + 1, 30, 8, 3) == 24 && pixels_of(VIEW_TURQUOISE, 128, 144, 104, 7) > 20);
     for (i = 0; i < DRONE_SLOTS; i++) {         /* more cables than the list has rows */
         m.block[i] = panel_block_new(DRONE_BLOCK_VCF);
         m.block[i].amount[0][1] = 50;
         m.block[i].amount[1][1] = -50;
     }
     view_show(&m);
-    check("more cables than rows: the last row says how many more", pixels_of(VIEW_GREY, 128, 144 + 5 * 12, 104, 7) > 20 && !outside);
+    check("more cables than rows: the last row says how many more", pixels_of(VIEW_LILAC, 128, 144 + 5 * 12, 104, 7) > 20 && !outside);
     save(directory, "18_patch_lfo_many");
 
     /* ---- an LFO's depth and its cables to the other LFOs; the feedback cable ---- */
@@ -765,47 +830,47 @@ int main(int argc, char **argv)
     m.page = 1;
     m.lfo[DRONE_LFO_DEPTH] = 127;
     view_show(&m);
-    i = (uint32_t)pixels_of(VIEW_CYAN, 8, 102, 112, 62);
+    i = (uint32_t)pixels_of(VIEW_TURQUOISE, 8, 102, 112, 62);
     m.lfo[DRONE_LFO_DEPTH] = 20;
     view_show(&m);
-    check("an LFO with less depth: a lower wave", (uint32_t)pixels_of(VIEW_CYAN, 8, 102, 112, 62) < i * 2 / 3);
+    check("an LFO with less depth: a lower wave", (uint32_t)pixels_of(VIEW_TURQUOISE, 8, 102, 112, 62) < i * 2 / 3);
     m.lfo_amount[1][DRONE_LFO_TO_SPEED][0] = 40;
     m.fb_amount[0] = -20;
     view_show(&m);
-    check("its cables to an LFO and to the feedback are in its list", pixels_of(VIEW_CYAN, 128, 144, 104, 7) > 20 && pixels_of(VIEW_CYAN, 128, 156, 104, 7) > 20
-          && pixels_of(VIEW_CYAN, 128, 168, 104, 7) == 0);
+    check("its cables to an LFO and to the feedback are in its list", pixels_of(VIEW_TURQUOISE, 128, 144, 104, 7) > 20 && pixels_of(VIEW_TURQUOISE, 128, 156, 104, 7) > 20
+          && pixels_of(VIEW_TURQUOISE, 128, 168, 104, 7) == 0);
     save(directory, "19_patch_lfo_depth");
     m.lfo_held = 1;
     view_show(&m);
-    check("the LFO key held on an LFO's page: its cables to the two other LFOs, the one with an amount in cyan",
-          pixels_of(VIEW_CYAN, 8, 104, 224, 14) > 60 && pixels_of(VIEW_CYAN, 8, 122, 224, 14) == 0 && pixels_of(VIEW_GREY, 8, 158, 224, 14) > 60);
+    check("the LFO key held on an LFO's page: its cables to the two other LFOs, the one with an amount in turquoise",
+          pixels_of(VIEW_TURQUOISE, 8, 104, 224, 14) > 60 && pixels_of(VIEW_TURQUOISE, 8, 122, 224, 14) == 0 && pixels_of(VIEW_LILAC, 8, 158, 224, 14) > 60);
     save(directory, "20_patch_lfo_to");
     m.lfo_held = 0;
     m.fb_amount[0] = 0;
     m.page = PANEL_FEEDBACK;
     m.touched = PANEL_ENC_VALUES + 2;
     view_show(&m);
-    check("the feedback's page with no level: no cable over the chain", pixels_of(VIEW_GREEN, 0, 22, 240, 26) == 0
-          && pixels_of(VIEW_GREEN, 8, 80, 224, 14) > 60);
+    check("the feedback's page with no level: no cable over the chain", pixels_of(VIEW_VIOLET, 0, 22, 240, 26) == 0
+          && pixels_of(VIEW_VIOLET, 8, 80, 224, 14) > 60);
     m.fb[DRONE_FB_FROM] = 2;
     m.fb[DRONE_FB_TO] = 1;
     m.fb[DRONE_FB_LEVEL] = 64;
     watch();
     view_show(&m);
     check("a level: the cable from after the third block back to before the second, over the chain",
-          pixels_of(VIEW_GREEN, cell_x(2) + 30, 25, 2, 22) == 44 && pixels_of(VIEW_GREEN, cell_x(1) - 4, 25, 2, 22) == 44
-          && pixels_of(VIEW_GREEN, cell_x(1) - 4, 25, cell_x(2) + 36 - cell_x(1), 2) == (cell_x(2) + 36 - cell_x(1)) * 2
-          && pixels_of(VIEW_GREEN, cell_x(0) - 4, 27, 2, 18) == 0);
+          pixels_of(VIEW_VIOLET, cell_x(2) + 30, 25, 2, 22) == 44 && pixels_of(VIEW_VIOLET, cell_x(1) - 4, 25, 2, 22) == 44
+          && pixels_of(VIEW_VIOLET, cell_x(1) - 4, 25, cell_x(2) + 36 - cell_x(1), 2) == (cell_x(2) + 36 - cell_x(1)) * 2
+          && pixels_of(VIEW_VIOLET, cell_x(0) - 4, 27, 2, 18) == 0);
     check("the cable has an arrow head where it goes back in, and none where it leaves",
-          pixels_of(VIEW_GREEN, cell_x(1) - 6, 42, 6, 5) == 22 && pixels_of(VIEW_GREEN, cell_x(2) + 28, 42, 6, 5) == 10);
+          pixels_of(VIEW_VIOLET, cell_x(1) - 6, 42, 6, 5) == 22 && pixels_of(VIEW_VIOLET, cell_x(2) + 28, 42, 6, 5) == 10);
     check("an arrow on its line over the chain points to where it goes back in: here to the left",
-          pixels_of(VIEW_GREEN, cell_x(1), 23, 64, 1) == 2 && pixels_of(VIEW_GREEN, cell_x(1), 28, 64, 1) == 2
-          && pixels_of(VIEW_GREEN, cell_x(1), 24, 64, 1) == 4
-          && last_column_of(VIEW_GREEN, cell_x(1), 24, 64, 1) == last_column_of(VIEW_GREEN, cell_x(1), 23, 64, 1));
+          pixels_of(VIEW_VIOLET, cell_x(1), 23, 64, 1) == 2 && pixels_of(VIEW_VIOLET, cell_x(1), 28, 64, 1) == 2
+          && pixels_of(VIEW_VIOLET, cell_x(1), 24, 64, 1) == 4
+          && last_column_of(VIEW_VIOLET, cell_x(1), 24, 64, 1) == last_column_of(VIEW_VIOLET, cell_x(1), 23, 64, 1));
     check("its two ends have their names: the output of a block, the input of a block",
-          last_column_of(VIEW_GREY, 128, 104, 104, 14) == 128 + 93 && last_column_of(VIEW_GREY, 128, 122, 104, 14) == 128 + 81);
-    check("its values are at the right, the time in milliseconds", pixels_of(VIEW_WHITE, 128, 140, 104, 14) > 40 && pixels_of(VIEW_GREY, 128, 158, 104, 14) > 40);
-    check("no picture yet: the scope has two flat lines", pixels_of(VIEW_GREEN, 8, 102, 112, 62) > 100 && pixels_of(VIEW_GREEN, 8, 102, 112, 20) == 0);
+          last_column_of(VIEW_LILAC, 128, 104, 104, 14) == 128 + 93 && last_column_of(VIEW_LILAC, 128, 122, 104, 14) == 128 + 81);
+    check("its values are at the right, the time in milliseconds", pixels_of(VIEW_WHITE, 128, 140, 104, 14) > 40 && pixels_of(VIEW_LILAC, 128, 158, 104, 14) > 40);
+    check("no picture yet: the scope has two flat lines", pixels_of(VIEW_VIOLET, 8, 102, 112, 62) > 100 && pixels_of(VIEW_VIOLET, 8, 102, 112, 20) == 0);
     for (i = 0; i < DRONE_SCOPE_POINTS; i++) {  /* the sound down the chain goes up, the sound from the cable goes down */
         m.scope[0][i] = (int8_t)(i < 52 ? 25 : -25);
         m.scope[1][i] = (int8_t)(i < 52 ? -12 : 12);
@@ -813,39 +878,39 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     check("a picture: the two sounds in the scope, each in its colour, and nothing else is drawn",
-          pixels_of(VIEW_WHITE, 12, 104, 50, 10) > 40 && pixels_of(VIEW_GREEN, 12, 142, 50, 10) > 40 && pixels_of(VIEW_GREEN, 12, 104, 50, 20) == 0
+          pixels_of(VIEW_WHITE, 12, 104, 50, 10) > 40 && pixels_of(VIEW_VIOLET, 12, 142, 50, 10) > 40 && pixels_of(VIEW_VIOLET, 12, 104, 50, 20) == 0
           && top_drawn >= 102 && bottom_drawn <= 164);
     save(directory, "21_patch_feedback");
     m.fb[DRONE_FB_TIME] = 237;
     view_show(&m);
     m.fb[DRONE_FB_TO] = 0;
     view_show(&m);
-    check("its end moved: the old line is gone", pixels_of(VIEW_GREEN, cell_x(1) - 4, 27, 2, 18) == 0 && pixels_of(VIEW_GREEN, cell_x(0) - 4, 25, 2, 22) == 44);
-    check("its arrow moved with it", pixels_of(VIEW_GREEN, cell_x(1) - 6, 42, 6, 5) == 0 && pixels_of(VIEW_GREEN, cell_x(0) - 6, 42, 6, 5) == 22
-          && pixels_of(VIEW_GREEN, cell_x(0), 23, 98, 1) == 2);
+    check("its end moved: the old line is gone", pixels_of(VIEW_VIOLET, cell_x(1) - 4, 27, 2, 18) == 0 && pixels_of(VIEW_VIOLET, cell_x(0) - 4, 25, 2, 22) == 44);
+    check("its arrow moved with it", pixels_of(VIEW_VIOLET, cell_x(1) - 6, 42, 6, 5) == 0 && pixels_of(VIEW_VIOLET, cell_x(0) - 6, 42, 6, 5) == 22
+          && pixels_of(VIEW_VIOLET, cell_x(0), 23, 98, 1) == 2);
     m.fb[DRONE_FB_FROM] = 0;
     m.fb[DRONE_FB_TO] = 2;
     view_show(&m);
     check("a cable that goes on down the chain: its arrow points to the right",
-          pixels_of(VIEW_GREEN, cell_x(1), 23, 30, 1) == 2 && pixels_of(VIEW_GREEN, cell_x(1), 24, 30, 1) == 4
-          && last_column_of(VIEW_GREEN, cell_x(1), 24, 30, 1) == last_column_of(VIEW_GREEN, cell_x(1), 23, 30, 1) + 2);
+          pixels_of(VIEW_VIOLET, cell_x(1), 23, 30, 1) == 2 && pixels_of(VIEW_VIOLET, cell_x(1), 24, 30, 1) == 4
+          && last_column_of(VIEW_VIOLET, cell_x(1), 24, 30, 1) == last_column_of(VIEW_VIOLET, cell_x(1), 23, 30, 1) + 2);
     m.fb[DRONE_FB_TO] = 1;
     view_show(&m);
     check("a cable from a block to the next one has no line over the chain, so no arrow there",
-          pixels_of(VIEW_GREEN, 0, 25, 240, 2) == 4 && pixels_of(VIEW_GREEN, 0, 23, 240, 2) == 0 && pixels_of(VIEW_GREEN, cell_x(1) - 6, 42, 6, 5) == 22);
+          pixels_of(VIEW_VIOLET, 0, 25, 240, 2) == 4 && pixels_of(VIEW_VIOLET, 0, 23, 240, 2) == 0 && pixels_of(VIEW_VIOLET, cell_x(1) - 6, 42, 6, 5) == 22);
     m.fb[DRONE_FB_FROM] = 2;
     m.fb[DRONE_FB_TO] = 0;
     view_show(&m);
     m.lfo_held = 1;
     m.fb_amount[0] = 40;
     view_show(&m);
-    check("the LFO key held there: the LFO's cable to the level, in cyan", pixels_of(VIEW_CYAN, 8, 140, 224, 14) > 60);
+    check("the LFO key held there: the LFO's cable to the level, in turquoise", pixels_of(VIEW_TURQUOISE, 8, 140, 224, 14) > 60);
     save(directory, "22_patch_feedback_lfo");
     m.lfo_held = 0;
     m.page = PANEL_VOICE;
     m.block[1].type = DRONE_BLOCK_VCA;
     view_show(&m);
-    check("on the chain's page the cable stays over the chain when a block changes", pixels_of(VIEW_GREEN, cell_x(2) + 30, 25, 2, 22) == 44);
+    check("on the chain's page the cable stays over the chain when a block changes", pixels_of(VIEW_VIOLET, cell_x(2) + 30, 25, 2, 22) == 44);
     save(directory, "23_patch_with_feedback");
 
     /* ---- the FX block: it has no sound of its own, the sound goes through it: its tail is always dim ---- */
@@ -864,7 +929,7 @@ int main(int argc, char **argv)
     m.choice = DRONE_BLOCK_FX;
     m.place = 4;
     view_show(&m);
-    check("the blocks to choose from, FX with them, fit the screen", !outside && pixels_of(VIEW_AMBER, 180, 110, 60, 20) > 30);
+    check("the blocks to choose from, FX with them, fit the screen", !outside && pixels_of(VIEW_YELLOW, 180, 110, 60, 20) > 30);
     save(directory, "26_patch_put_fx");
     m.choosing = 0;
 
@@ -936,26 +1001,26 @@ int main(int argc, char **argv)
           && view_dial_at(-500, 127) == 0 && view_dial_at(200 * 256, 127) == VIEW_DIAL_STEPS);
     {
         view_moved_t moved = { -32 * 256, 32 * 256, -16 * 256, 1 };
-        view_dial_t d = view_dial_of(64 * 256, 0, 127, VIEW_AMBER);
+        view_dial_t d = view_dial_of(64 * 256, 0, 127, VIEW_YELLOW);
         check("no LFO on a value: the knob only, no arc, no dot", d.knob == 97 && d.from > d.to && d.dot == VIEW_NO_DOT);
-        d = view_dial_of(64 * 256, &moved, 127, VIEW_AMBER);
+        d = view_dial_of(64 * 256, &moved, 127, VIEW_YELLOW);
         check("an LFO on it: the arc its range down and up, the dot where it has it now", d.knob == 97 && d.from == 48 && d.to == 145 && d.dot == 73
-              && d.ink == VIEW_AMBER);
+              && d.ink == VIEW_YELLOW);
         moved = (view_moved_t){ 0, 32 * 256, 16 * 256, 1 };
-        d = view_dial_of(64 * 256, &moved, 127, VIEW_CYAN);
+        d = view_dial_of(64 * 256, &moved, 127, VIEW_TURQUOISE);
         check("an LFO that goes up only: the arc from the knob's place up, not below it; in the ink asked for", d.from == 97 && d.to == 145
-              && d.dot == 121 && d.ink == VIEW_CYAN);
+              && d.dot == 121 && d.ink == VIEW_TURQUOISE);
         moved = (view_moved_t){ -32 * 256, 0, -32 * 256, 1 };
-        d = view_dial_of(64 * 256, &moved, 127, VIEW_AMBER);
+        d = view_dial_of(64 * 256, &moved, 127, VIEW_YELLOW);
         check("an LFO that goes from -1 to 0: the arc from below the knob's place up to it, not above it", d.from == 48 && d.to == 97 && d.dot == 48);
         moved = (view_moved_t){ 16 * 256, 32 * 256, 16 * 256, 1 };
-        d = view_dial_of(64 * 256, &moved, 127, VIEW_AMBER);
+        d = view_dial_of(64 * 256, &moved, 127, VIEW_YELLOW);
         check("an LFO that never comes to 0: the arc is away from the knob's place", d.knob == 97 && d.from == 121 && d.to == 145);
         moved = (view_moved_t){ -200 * 256, 50 * 256, -200 * 256, 1 };
-        d = view_dial_of(120 * 256, &moved, 127, VIEW_AMBER);
+        d = view_dial_of(120 * 256, &moved, 127, VIEW_YELLOW);
         check("the range and the dot stay on the dial", d.from == 0 && d.to == VIEW_DIAL_STEPS && d.dot == 0);
         moved = (view_moved_t){ -32 * 256, 32 * 256, 0, 0 };
-        d = view_dial_of(64 * 256, &moved, 127, VIEW_AMBER);
+        d = view_dial_of(64 * 256, &moved, 127, VIEW_YELLOW);
         check("LFOs, but none with an amount on it: no arc, no dot", d.from > d.to && d.dot == VIEW_NO_DOT);
     }
     {   /* what the LFOs add: LFO 1 goes -1 .. 1, amount +50; LFO 2 goes 0 .. 1, amount -100; both at their top now */
@@ -985,37 +1050,62 @@ int main(int argc, char **argv)
         static const uint8_t at[] = { 0, 24, 48, 96, 144, 168, 192 };
         int ok = 1;
         for (i = 0; i < sizeof at; i++) {
-            view_dial_t d = { at[i], 1, 0, VIEW_NO_DOT, VIEW_AMBER };
+            view_dial_t d = { at[i], 1, 0, VIEW_NO_DOT, VIEW_YELLOW };
             memset(screen, 0, sizeof screen);
             outside = 0;
-            view_dial(VIEW_DIAL_X(1), &d);
+            view_dial(1, &d);
             ok &= near(knob_line(1), at[i]) && ring_dot(1) == -1 && no_arc(1) && contour_of(1) > 0 && !outside;
         }
         check("the knob's line on the screen where the dial says, round its three quarters; the contour; no arc, no dot", ok);
         for (i = 0, ok = 1; i < sizeof at; i++) {
-            view_dial_t d = { VIEW_NO_DOT, 20, 150, at[i], VIEW_AMBER };
+            view_dial_t d = { VIEW_NO_DOT, 20, 150, at[i], VIEW_YELLOW };
             memset(screen, 0, sizeof screen);
-            view_dial(VIEW_DIAL_X(2), &d);
+            view_dial(2, &d);
             ok &= near(ring_dot(2), at[i]) && knob_line(2) == -1;
         }
         check("the lit dot on the ring where the dial says; a knob without its line", ok);
         {
-            view_dial_t d = { 96, 20, 150, VIEW_NO_DOT, VIEW_AMBER };
+            view_dial_t d = { 96, 20, 150, VIEW_NO_DOT, VIEW_YELLOW };
             memset(screen, 0, sizeof screen);
-            view_dial(VIEW_DIAL_X(0), &d);
-            check("the lit arc in amber from its start to its end", arc_is(0, VIEW_AMBER, 20, 150));
-            check("the dial stays in its block of 33 x 33", pixels_of(VIEW_BLACK, 0, 0, 240, VIEW_DIAL_Y - VIEW_DIAL_HALF) == 240 * (VIEW_DIAL_Y - VIEW_DIAL_HALF)
-                  && pixels_of(VIEW_BLACK, 0, VIEW_DIAL_Y + VIEW_DIAL_HALF + 1, 240, 240 - VIEW_DIAL_Y - VIEW_DIAL_HALF - 1)
-                         == 240 * (240 - VIEW_DIAL_Y - VIEW_DIAL_HALF - 1)
-                  && pixels_of(VIEW_BLACK, VIEW_DIAL_X(0) + VIEW_DIAL_HALF + 1, 0, 240 - VIEW_DIAL_X(0) - VIEW_DIAL_HALF - 1, 240)
-                         == 240 * (240 - VIEW_DIAL_X(0) - VIEW_DIAL_HALF - 1));
+            view_dial(0, &d);
+            check("the lit arc in yellow from its start to its end", arc_is(0, VIEW_YELLOW, 20, 150));
+            fill_screen(SENTINEL);
+            view_dial(0, &d);
+            check("the dial stays in its block of 51 x 51", pixels_of(SENTINEL, 0, 0, 240, 240) == 240 * 240 - VIEW_DIAL_SIZE * VIEW_DIAL_SIZE
+                  && pixels_of(SENTINEL, VIEW_DIAL_X(0) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_SIZE) == 0);
         }
         {   /* the dot at the top, where its glow is nearest the block's edge: it fades out before the edge */
-            view_dial_t d = { 96, 1, 0, 96, VIEW_AMBER };
+            view_dial_t d = { 96, 1, 0, 96, VIEW_YELLOW };
             memset(screen, 0, sizeof screen);
-            view_dial(VIEW_DIAL_X(0), &d);
-            check("the dot's glow ends inside the block: its top row is black", pixels_of(VIEW_BLACK, VIEW_DIAL_X(0) - VIEW_DIAL_HALF,
+            view_dial(0, &d);
+            check("the dot's glow ends inside the block: its top row is the ground", pixels_of(VIEW_NIGHT, VIEW_DIAL_X(0) - VIEW_DIAL_HALF,
                   VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, 1) == VIEW_DIAL_SIZE);
+        }
+        {   /* each of the four knobs has its own colour: its face is that colour at 120 .. 255 / 255 by its light, its contour at 210 / 255, its line is the ground's */
+            view_dial_t d = { 96, 1, 0, VIEW_NO_DOT, VIEW_YELLOW }, bare = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_YELLOW };
+            uint32_t n;
+            int ok = 1, line_ok = 1, contour_ok = 1, in_range = 1;
+            for (n = 0; n < 4u; n++) {
+                int x, y;
+                memset(screen, 0, sizeof screen);
+                view_dial(n, &bare);
+                ok &= screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 205);   /* the centre: light 58, shade 38, much 205 */
+                for (y = -9; y <= 9; y++)           /* a face without a line: every pixel is its colour, lighter or darker, never lilac */
+                    for (x = -9; x <= 9; x++) {
+                        int much, found = 0;
+                        for (much = 120; much <= 255; much++)
+                            found |= screen[VIEW_DIAL_Y + y][VIEW_DIAL_X(n) + x] == knob_scaled(n, much);
+                        in_range &= found || x * x + y * y > 81;
+                    }
+                memset(screen, 0, sizeof screen);
+                view_dial(n, &d);
+                line_ok &= near(knob_line(n), 96) && pixels_of(VIEW_WHITE, VIEW_DIAL_X(n) - 14, VIEW_DIAL_Y - 14, 29, 29) == 0;
+                contour_ok &= contour_of(n) > 40;
+            }
+            check("each knob's face is its own colour: pink, yellow, turquoise, violet, by its position on the row", ok && in_range);
+            check("its line is the dark ground's colour, not white; the contour is the knob's colour", line_ok && contour_ok);
+            check("the four faces differ", knob_scaled(0, 205) != knob_scaled(1, 205) && knob_scaled(1, 205) != knob_scaled(2, 205)
+                  && knob_scaled(2, 205) != knob_scaled(3, 205) && knob_scaled(0, 205) != knob_scaled(3, 205));
         }
     }
 
@@ -1036,21 +1126,21 @@ int main(int argc, char **argv)
     view_reset();
     view_show(&m);
     check("the play page, the frequency on a note of the key (G2 in C major): the note's name in white at the right of the top line, and no hertz",
-          pixels_of(VIEW_WHITE, 196, 4, 36, 18) > 40 && pixels_of(VIEW_GREY, 140, 4, 92, 18) == 0);
+          pixels_of(VIEW_WHITE, 196, 4, 36, 18) > 40 && pixels_of(VIEW_LILAC, 140, 4, 92, 18) == 0);
     m.freq = 42u * 128u;
     view_reset();
     view_show(&m);
-    check("a note that is not in the key (F#2 in C major) has its name in grey, and none of it in white",
-          pixels_of(VIEW_GREY, 180, 4, 52, 18) > 40 && pixels_of(VIEW_WHITE, 140, 4, 92, 18) == 0);
+    check("a note that is not in the key (F#2 in C major) has its name in lilac, and none of it in white",
+          pixels_of(VIEW_LILAC, 180, 4, 52, 18) > 40 && pixels_of(VIEW_WHITE, 140, 4, 92, 18) == 0);
     m.key_root = 7;
     view_reset();
     view_show(&m);
-    check("and in white again when the key has it (F#2 in G major)", pixels_of(VIEW_WHITE, 180, 4, 52, 18) > 40 && pixels_of(VIEW_GREY, 140, 4, 92, 18) == 0);
+    check("and in white again when the key has it (F#2 in G major)", pixels_of(VIEW_WHITE, 180, 4, 52, 18) > 40 && pixels_of(VIEW_LILAC, 140, 4, 92, 18) == 0);
     m.key_root = 0;
     m.key_mode = 4;
     view_reset();
     view_show(&m);
-    check("the MODE counts: C major's mode 4 (C lydian) has F#", pixels_of(VIEW_WHITE, 180, 4, 52, 18) > 40 && pixels_of(VIEW_GREY, 140, 4, 92, 18) == 0);
+    check("the MODE counts: C major's mode 4 (C lydian) has F#", pixels_of(VIEW_WHITE, 180, 4, 52, 18) > 40 && pixels_of(VIEW_LILAC, 140, 4, 92, 18) == 0);
     m.key_mode = 0;
     check("a pitch is in the key by its note alone, in any octave: C major has C, E and B, and no C# or A#",
           view_pitch_in_key(&m, 0) && view_pitch_in_key(&m, 64) && view_pitch_in_key(&m, 71) && !view_pitch_in_key(&m, 61) && !view_pitch_in_key(&m, 70));
@@ -1061,16 +1151,16 @@ int main(int argc, char **argv)
     view_reset();
     view_show(&m);
     check("the play page: the voice in its white box, its style and its frequency in the top line",
-          pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60 && pixels_of(VIEW_GREY, 140, 4, 92, 18) > 60);
+          pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60 && pixels_of(VIEW_LILAC, 140, 4, 92, 18) > 60);
     check("the voice's sound has a picture across the screen, a flat line when there is none",
-          pixels_of(VIEW_AMBER, 8, 30, 224, 62) > 300 && pixels_of(VIEW_AMBER, 8, 30, 224, 20) == 0);
+          pixels_of(VIEW_YELLOW, 8, 30, 224, 62) > 300 && pixels_of(VIEW_YELLOW, 8, 30, 224, 20) == 0);
     check("a knob in its middle: its line straight up; no LFO on it: no arc, no dot", near(knob_line(0), 96) && no_arc(0)
           && ring_dot(0) == -1 && contour_of(0) > 0);
     check("KNOB4 is LINK, closed at the start: its name, its line at the start, and no link drawn between the voices",
           near(knob_line(3), 0) && no_arc(3)
-          && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 20 && pixels_of(VIEW_BLACK, 0, 190, 240, 22) == 240 * 22);
-    check("the knob turned last has its name in white, the others in grey; its name and value are below, large",
-          pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 66, 150, 52, 7) == 0
+          && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 20 && pixels_of(VIEW_NIGHT, 0, 190, 240, 22) == 240 * 22);
+    check("the knob turned last has its name in white, the others in lilac; its name and value are below, large",
+          pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 66, 150, 52, 7) == 0
           && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 100);
     check("the voices' boxes are below, as on the other pages", pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED);
     save(directory, "8_play");
@@ -1095,49 +1185,49 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     check("a sound: its picture goes up and down, and only the picture is drawn again",
-          pixels_of(VIEW_AMBER, 8, 30, 224, 20) > 100 && pixels_of(VIEW_AMBER, 8, 72, 224, 20) > 100 && top_drawn >= 30 && bottom_drawn <= 92);
+          pixels_of(VIEW_YELLOW, 8, 30, 224, 20) > 100 && pixels_of(VIEW_YELLOW, 8, 72, 224, 20) > 100 && top_drawn >= 30 && bottom_drawn <= 92);
     /* the links: each voice listens to the voice before it; an arrow into it, thicker as its LINK is more open */
     m.selected = 1;
     m.link[1] = 20;
     watch();
     view_show(&m);
-    i = (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22);       /* between the middles of box 1 and box 2: six boxes, the kick's the last */
-    check("the selected voice's link: an amber arrow from the voice before it, between their boxes",
-          i > 35 && pixels_of(VIEW_AMBER, BOX_MID(1), 190, 240 - BOX_MID(1), 22) == 0 && pixels_of(VIEW_AMBER, 0, 190, BOX_MID(0) + 1, 22) == 0);
+    i = (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22);       /* between the middles of box 1 and box 2: six boxes, the kick's the last */
+    check("the selected voice's link: a yellow arrow from the voice before it, between their boxes",
+          i > 35 && pixels_of(VIEW_YELLOW, BOX_MID(1), 190, 240 - BOX_MID(1), 22) == 0 && pixels_of(VIEW_YELLOW, 0, 190, BOX_MID(0) + 1, 22) == 0);
     m.link[1] = 127;
     view_show(&m);
-    check("LINK more open: a thicker arrow", (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22) > i + 25);
-    check("the selected voice's kind of link has its name at the right of the knob's value", pixels_of(VIEW_GREY, 136, 172, 96, 14) > 80);
-    i = (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22);
+    check("LINK more open: a thicker arrow", (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22) > i + 25);
+    check("the selected voice's kind of link has its name at the right of the knob's value", pixels_of(VIEW_LILAC, 136, 172, 96, 14) > 80);
+    i = (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22);
     m.link_kind[1] = DRONE_LINK_THROUGH;
     watch();
     view_show(&m);
     check("THROUGH: the arrow's line is whole (14 long from 8 past the middle of the box before), FOLLOW's is in dashes",
-          (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22) > i + 10 && pixels_of(VIEW_AMBER, BOX_MID(0) + 8, 201, 14, 4) == 14 * 4);
+          (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22) > i + 10 && pixels_of(VIEW_YELLOW, BOX_MID(0) + 8, 201, 14, 4) == 14 * 4);
     check("and only the links and the kind's name are drawn again", top_drawn >= 172);
     m.link_kind[1] = DRONE_LINK_FOLLOW;
     m.link[2] = 64;
     view_show(&m);
-    check("another voice's link: a grey arrow", pixels_of(VIEW_GREY, BOX_MID(1) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40
-          && pixels_of(VIEW_AMBER, BOX_MID(1) + 1, 190, VIEW_VOICE_STEP - 1, 22) == 0);
+    check("another voice's link: a lilac arrow", pixels_of(VIEW_LILAC, BOX_MID(1) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40
+          && pixels_of(VIEW_YELLOW, BOX_MID(1) + 1, 190, VIEW_VOICE_STEP - 1, 22) == 0);
     m.link[3] = 64;
     m.link[4] = 100;
     view_show(&m);
-    check("OP4's and OP5's links: grey arrows from the box before each", pixels_of(VIEW_GREY, BOX_MID(2) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40
-          && pixels_of(VIEW_GREY, BOX_MID(3) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40 && pixels_of(VIEW_GREY, BOX_MID(4) + 1, 190, 240 - BOX_MID(4) - 1, 22) == 0);
+    check("OP4's and OP5's links: lilac arrows from the box before each", pixels_of(VIEW_LILAC, BOX_MID(2) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40
+          && pixels_of(VIEW_LILAC, BOX_MID(3) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40 && pixels_of(VIEW_LILAC, BOX_MID(4) + 1, 190, 240 - BOX_MID(4) - 1, 22) == 0);
     m.link[0] = 64;
     view_show(&m);
     check("the first voice listens to the fifth (OP5): the arrow goes up from OP5's box, back over the others, and comes down on its box",
-          pixels_of(VIEW_GREY, 34, 190, 116, 8) > 200 && pixels_of(VIEW_GREY, BOX_MID(0) - 8, 198, 17, 13) > 20 && pixels_of(VIEW_GREY, BOX_MID(4), 196, 3, 10) == 30
-          && pixels_of(VIEW_GREY, BOX_MID(5) - 8, 190, 240 - BOX_MID(5) + 8, 22) == 0 && as_if_drawn_again(&m));
+          pixels_of(VIEW_LILAC, 34, 190, 116, 8) > 200 && pixels_of(VIEW_LILAC, BOX_MID(0) - 8, 198, 17, 13) > 20 && pixels_of(VIEW_LILAC, BOX_MID(4), 196, 3, 10) == 30
+          && pixels_of(VIEW_LILAC, BOX_MID(5) - 8, 190, 240 - BOX_MID(5) + 8, 22) == 0 && as_if_drawn_again(&m));
     save(directory, "9_play_links");
     m.selected = 0;
     view_show(&m);
-    check("that voice selected: its arrow is the amber one, the others' grey", pixels_of(VIEW_AMBER, 34, 190, 116, 8) > 200
-          && pixels_of(VIEW_AMBER, BOX_MID(0) + 5, 198, BOX_MID(4) - BOX_MID(0) - 5, 14) == 0 && pixels_of(VIEW_GREY, BOX_MID(3) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40);
+    check("that voice selected: its arrow is the yellow one, the others' lilac", pixels_of(VIEW_YELLOW, 34, 190, 116, 8) > 200
+          && pixels_of(VIEW_YELLOW, BOX_MID(0) + 5, 198, BOX_MID(4) - BOX_MID(0) - 5, 14) == 0 && pixels_of(VIEW_LILAC, BOX_MID(3) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40);
     memset(m.link, 0, sizeof m.link);
     view_show(&m);
-    check("the links closed again: no arrow left", pixels_of(VIEW_BLACK, 0, 190, 240, 22) == 240 * 22);
+    check("the links closed again: no arrow left", pixels_of(VIEW_NIGHT, 0, 190, 240, 22) == 240 * 22);
     {   /* ALGORITHM is the STYLE in the first layer: it has no dial, so the value line shows the style its knob is on */
         view_model_t styled = m;
         styled.knob[PLAY_STYLE] = STYLE_GROWL;
@@ -1148,7 +1238,7 @@ int main(int argc, char **argv)
         check("ALGORITHM was turned last in the first layer: its style's name below, large, and no dial's name in white", same(text, "GROWL")
               && pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 100 && pixels_of(VIEW_WHITE, 0, 150, 240, 7) == 0 && as_if_drawn_again(&styled));
         check("KNOB2 is the SPEED, all up: its line at the end, its name under its dial", near(knob_line(1), 192) && no_arc(1)
-              && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20);
+              && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 20);
         styled.knob[PLAY_STYLE] = STYLE_TIDE;
         watch();
         view_show(&styled);
@@ -1264,9 +1354,9 @@ int main(int argc, char **argv)
         bow.knob[PLAY_TONE] = 64;
         bow.knob[PLAY_GRIT] = 64;
         view_show(&bow);
-        check("BOW, the first layer: PRESS's name under its dial in white, POINT's, SPEED's and LINK's in grey; the value line, PRESS 50%",
-              pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 20
-              && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60 && as_if_drawn_again(&bow));
+        check("BOW, the first layer: PRESS's name under its dial in white, POINT's, SPEED's and LINK's in lilac; the value line, PRESS 50%",
+              pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 20
+              && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60 && as_if_drawn_again(&bow));
         save(directory, "9b_play_bow_press");
         bow.touched = PANEL_ENC_VALUES + 2;
         view_show(&bow);
@@ -1276,15 +1366,15 @@ int main(int argc, char **argv)
         view_show(&bow);
         check("BOW, the second layer: KNOB2 is RING, a dial with its line, its name in white and its time in the value line; KNOB4 is BOUNCE, a dial too; the others as on any voice",
               knob_line(1) >= 0 && near(knob_line(1), (int)(bow.knob[PLAY_RING] * VIEW_DIAL_STEPS / 127)) && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20
-              && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && knob_line(3) >= 0 && near(knob_line(3), (int)(bow.knob[PLAY_BOUNCE] * VIEW_DIAL_STEPS / 127))
-              && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
+              && pixels_of(VIEW_LILAC, 8, 150, 52, 7) > 20 && knob_line(3) >= 0 && near(knob_line(3), (int)(bow.knob[PLAY_BOUNCE] * VIEW_DIAL_STEPS / 127))
+              && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
         save(directory, "9d_play_bow_ring");
         bow.touched = PANEL_ENC_VALUES + 3;
         bow.knob[PLAY_BOUNCE] = 127;            /* the widest line there is: BOUNCE 100%, 130 px, and THROUGH's name at its right */
         bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_THROUGH;
         view_show(&bow);
         check("BOW, the second layer, KNOB4 turned last: BOUNCE's name in white, and BOUNCE 100% in the value line with THROUGH's name beside it, not over it",
-              pixels_of(VIEW_WHITE, 178, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, 130, 14) > 100 && pixels_of(VIEW_GREY, 138, 172, 94, 14) > 40
+              pixels_of(VIEW_WHITE, 178, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, 130, 14) > 100 && pixels_of(VIEW_LILAC, 138, 172, 94, 14) > 40
               && pixels_of(VIEW_WHITE, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
         save(directory, "9f_play_bow_bounce");
         bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_FOLLOW;
@@ -1295,19 +1385,19 @@ int main(int argc, char **argv)
         view_show(&bow);
         check("BOW, the third layer: KNOB3 is BRIGHT, a dial with its line, its name in white; LOW, POSITION and HIGH as ever, and the wide value line, BRIGHT 3.6K",
               knob_line(2) >= 0 && near(knob_line(2), (int)(bow.knob[PLAY_BRIGHT] * VIEW_DIAL_STEPS / 127)) && pixels_of(VIEW_WHITE, 122, 150, 52, 7) > 20
-              && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
+              && pixels_of(VIEW_LILAC, 8, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
         save(directory, "9e_play_bow_bright");
         bow.bank_amount[PLAY_BANKED_BRIGHT][2] = 100;       /* an LFO on it: the dial has its range arc, as the others' */
         bow.bank_lfo = 2;
         bow.bank_low[2] = -32767;               /* the LFO goes over its whole range */
         bow.bank_high[2] = 32767;
         view_show(&bow);
-        check("an LFO on BRIGHT: its marks under the dial, and its range on the dial", pixels_of(VIEW_GREY, 125 + 2 * 4, 163, 3, 5) > 5 && !no_arc(2) && as_if_drawn_again(&bow));
+        check("an LFO on BRIGHT: its marks under the dial, and its range on the dial", pixels_of(VIEW_LILAC, 125 + 2 * 4, 163, 3, 5) > 5 && !no_arc(2) && as_if_drawn_again(&bow));
         (void)lfo_amount;
         bow.style = STYLE_REED;
         view_show(&bow);
         check("the voice's style changes to another one: KNOB3 of the third layer holds nothing again, no dial, no marks",
-              knob_line(2) == -1 && pixels_of(VIEW_GREY, 125 + 2 * 4, 163, 3, 5) == 0 && as_if_drawn_again(&bow));
+              knob_line(2) == -1 && pixels_of(VIEW_LILAC, 125 + 2 * 4, 163, 3, 5) == 0 && as_if_drawn_again(&bow));
         {   /* a BOW's fourth layer: STRUCTURE on KNOB1, FEEDBACK on KNOB2; five squares, the fourth in hand; KNOB3, KNOB4 and ALGORITHM hold nothing; the wide value line */
             bow.style = STYLE_BOW;
             bow.layer = 3;
@@ -1316,16 +1406,16 @@ int main(int argc, char **argv)
             bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 100;
             bow.bank_lfo = 2;
             view_show(&bow);
-            check("BOW, the fourth layer: five squares, the fourth amber and the others grey frames",
-                  pixels_of(VIEW_AMBER, 4, 141, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 117, 5, 5) == 16 && pixels_of(VIEW_GREY, 4, 125, 5, 5) == 16
-                  && pixels_of(VIEW_GREY, 4, 133, 5, 5) == 16 && pixels_of(VIEW_GREY, 4, 149, 5, 5) == 16 && pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 0);
+            check("BOW, the fourth layer: five squares, the fourth yellow and the others lilac frames",
+                  pixels_of(VIEW_YELLOW, 4, 141, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 117, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 125, 5, 5) == 16
+                  && pixels_of(VIEW_LILAC, 4, 133, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 149, 5, 5) == 16 && pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 0);
             bow.knob[PLAY_FEEDBACK] = 64;
             bow.knob[PLAY_SYMPA] = 127;         /* saved by a voice of before: no dial shows it */
             view_show(&bow);
-            check("and KNOB1 is STRUCTURE: its line at the top of the dial, its name in white under it, its LFO's mark and range; KNOB2 is FEEDBACK, a dial in its middle, its name in grey; KNOB3 and KNOB4 hold nothing",
-                  near(knob_line(0), 192) && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && !no_arc(0) && pixels_of(VIEW_GREY, 13 + 2 * 4, 163, 3, 5) > 5
-                  && near(knob_line(1), 97) && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 20
-                  && knob_line(2) == -1 && pixels_of(VIEW_GREY, 122, 150, 52, 7) == 0 && knob_line(3) == -1 && pixels_of(VIEW_GREY, 178, 150, 52, 7) == 0
+            check("and KNOB1 is STRUCTURE: its line at the top of the dial, its name in white under it, its LFO's mark and range; KNOB2 is FEEDBACK, a dial in its middle, its name in lilac; KNOB3 and KNOB4 hold nothing",
+                  near(knob_line(0), 192) && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && !no_arc(0) && pixels_of(VIEW_LILAC, 13 + 2 * 4, 163, 3, 5) > 5
+                  && near(knob_line(1), 97) && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 20
+                  && knob_line(2) == -1 && pixels_of(VIEW_LILAC, 122, 150, 52, 7) == 0 && knob_line(3) == -1 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0
                   && as_if_drawn_again(&bow));
             save(directory, "9g_play_bow_structure");
             bow.touched = PANEL_ENC_VALUES + 1;
@@ -1333,14 +1423,14 @@ int main(int argc, char **argv)
             view_show(&bow);
             view_play_value_text(text, &bow, PLAY_FEEDBACK);
             check("FEEDBACK turned last: its name in white, FEEDBACK 100% on the wide value line, and no link's name at its right (the band's layer has none either)",
-                  same(text, "FEEDBACK 100%") && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20
+                  same(text, "FEEDBACK 100%") && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 8, 150, 52, 7) > 20
                   && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 100 && last_column_of(VIEW_WHITE, 8, 172, 224, 14) > 138
-                  && pixels_of(VIEW_GREY, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
+                  && pixels_of(VIEW_LILAC, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
             save(directory, "9h_play_bow_feedback");
             bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_FOLLOW;
             bow.layer = 1;
             view_show(&bow);
-            check("from the fourth layer to the second: the link's name back at the right of the value line", pixels_of(VIEW_GREY, 138, 172, 94, 14) > 40 && as_if_drawn_again(&bow));
+            check("from the fourth layer to the second: the link's name back at the right of the value line", pixels_of(VIEW_LILAC, 138, 172, 94, 14) > 40 && as_if_drawn_again(&bow));
             bow.layer = 3;
             bow.touched = PANEL_ENC_VALUES;
             view_show(&bow);
@@ -1353,20 +1443,20 @@ int main(int argc, char **argv)
             bow.lfo_held = 0;
             bow.layer = 0;
             view_show(&bow);
-            check("a BOW in the first layer: five squares, the fourth and fifth grey frames", pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 141, 5, 5) == 16
-                  && pixels_of(VIEW_GREY, 4, 149, 5, 5) == 16 && as_if_drawn_again(&bow));
+            check("a BOW in the first layer: five squares, the fourth and fifth lilac frames", pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 141, 5, 5) == 16
+                  && pixels_of(VIEW_LILAC, 4, 149, 5, 5) == 16 && as_if_drawn_again(&bow));
             bow.style = STYLE_REED;             /* it stops being a BOW: three squares, and the places of the fourth and fifth are cleared */
             view_show(&bow);
             check("the style changes to another one: three squares, the places of the fourth and fifth cleared (nothing there, as if drawn from the start)",
-                  pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_BLACK, 0, 139, 10, 16) == 160 && as_if_drawn_again(&bow));
+                  pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_NIGHT, 0, 139, 10, 16) == 160 && as_if_drawn_again(&bow));
             bow.style = STYLE_BOW;
             bow.layer = 3;
             view_show(&bow);
             bow.style = STYLE_REED;             /* from the fourth layer: main.c has the first in hand when the style changes, the page shows it at once */
             bow.layer = 0;
             view_show(&bow);
-            check("a voice on the fourth layer that stops being a BOW: the first layer, three squares, no STRUCT dial", pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25
-                  && pixels_of(VIEW_BLACK, 0, 139, 10, 16) == 160 && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
+            check("a voice on the fourth layer that stops being a BOW: the first layer, three squares, no STRUCT dial", pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25
+                  && pixels_of(VIEW_NIGHT, 0, 139, 10, 16) == 160 && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
             bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 0;
             bow.knob[PLAY_SYMPA] = 0;
         }
@@ -1385,20 +1475,20 @@ int main(int argc, char **argv)
                 bow.scope[0][k] = (int8_t)(k % 20u);
             view_show(&bow);
             view_play_value_text(text, &bow, PLAY_COMB_FREQ);
-            check("BOW, the fifth layer: five squares, the fifth amber; four dials, C.FREQ's name in white; the value line COMB FREQ 260 HZ",
-                  pixels_of(VIEW_AMBER, 4, 149, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 141, 5, 5) == 16 && same(text, "COMB FREQ 260 HZ")
+            check("BOW, the fifth layer: five squares, the fifth yellow; four dials, C.FREQ's name in white; the value line COMB FREQ 260 HZ",
+                  pixels_of(VIEW_YELLOW, 4, 149, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 141, 5, 5) == 16 && same(text, "COMB FREQ 260 HZ")
                   && near(knob_line(0), 102 * 192 / 127) && near(knob_line(1), 59 * 192 / 127) && near(knob_line(2), 60 * 192 / 127) && near(knob_line(3), 31 * 192 / 127)
-                  && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 10 && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 10
-                  && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 10 && pixels_of(VIEW_GREY, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
+                  && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 8, 150, 52, 7) > 10 && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 10
+                  && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 10 && pixels_of(VIEW_LILAC, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
             check("its dials' names: COMB, C.FREQ, CUTOFF, RESO; the fourth layer's FEEDBACK", same(view_play_name(PLAY_COMB, PANEL_PLAY_BOW, STYLE_BOW), "COMB")
                   && same(view_play_name(PLAY_COMB_FREQ, PANEL_PLAY_BOW, STYLE_BOW), "C.FREQ") && same(view_play_name(PLAY_CUTOFF, PANEL_PLAY_BOW, STYLE_BOW), "CUTOFF")
                   && same(view_play_name(PLAY_RESONANCE, PANEL_PLAY_BOW, STYLE_BOW), "RESO") && same(view_play_name(PLAY_FEEDBACK, PANEL_PLAY_BOW, STYLE_BOW), "FEEDBACK"));
-            check("the picture in the sound's place: the loop's curve in amber, and no sound's line (its scope is not drawn)",
-                  pixels_of(VIEW_AMBER, 9, 31, 222, 60) > 222 && pixels_of(VIEW_DIM, 9, 31, 222, 60) > 20);
+            check("the picture in the sound's place: the loop's curve in yellow, and no sound's line (its scope is not drawn)",
+                  pixels_of(VIEW_YELLOW, 9, 31, 222, 60) > 222 && pixels_of(VIEW_DIM, 9, 31, 222, 60) > 20);
             check("the comb's teeth stand above the 0 dB line (at 26 in the picture) below the cut, and the low-pass takes the top down to the bottom",
-                  first_column_of(VIEW_AMBER, 9, 31, 222, 16) >= 0 && first_column_of(VIEW_AMBER, 9, 31, 222, 16) < 120
-                  && pixels_of(VIEW_AMBER, 200, 30 + 56, 30, 3) > 20 && pixels_of(VIEW_AMBER, 200, 31, 30, 50) == 0);
-            check("dotted marks at the voice's FREQ and its multiples: grey dots, a few in a column", pixels_of(VIEW_GREY, 9, 31, 222, 60) > 30);
+                  first_column_of(VIEW_YELLOW, 9, 31, 222, 16) >= 0 && first_column_of(VIEW_YELLOW, 9, 31, 222, 16) < 120
+                  && pixels_of(VIEW_YELLOW, 200, 30 + 56, 30, 3) > 20 && pixels_of(VIEW_YELLOW, 200, 31, 30, 50) == 0);
+            check("dotted marks at the voice's FREQ and its multiples: lilac dots, a few in a column", pixels_of(VIEW_LILAC, 9, 31, 222, 60) > 30);
             save(directory, "9i_play_bow_loop");
             for (k = 0; k < 62u; k++)
                 memcpy(picture[k], &screen[30 + k][8], sizeof picture[k]);
@@ -1441,24 +1531,24 @@ int main(int argc, char **argv)
             bow.touched = PANEL_ENC_VALUES + 2;
             view_show(&bow);
             view_play_value_text(text, &bow, PLAY_CUTOFF);
-            check("CUTOFF at its top: CUTOFF OFF, and the curve stays up to 20 kHz", same(text, "CUTOFF OFF") && pixels_of(VIEW_AMBER, 200, 31, 30, 40) > 20
+            check("CUTOFF at its top: CUTOFF OFF, and the curve stays up to 20 kHz", same(text, "CUTOFF OFF") && pixels_of(VIEW_YELLOW, 200, 31, 30, 40) > 20
                   && as_if_drawn_again(&bow));
             save(directory, "9l_play_bow_loop_off");
-            bow.bank_amount[PLAY_BANKED_CUTOFF][2] = -100;      /* an LFO on CUTOFF, now at its top: the loop as it moves it, in grey under the knob's */
+            bow.bank_amount[PLAY_BANKED_CUTOFF][2] = -100;      /* an LFO on CUTOFF, now at its top: the loop as it moves it, in lilac under the knob's */
             bow.bank_low[2] = -32767;
             bow.bank_high[2] = 32767;
             bow.bank_out[2] = 32767;
-            k = (uint32_t)pixels_of(VIEW_GREY, 9, 31, 222, 60);
+            k = (uint32_t)pixels_of(VIEW_LILAC, 9, 31, 222, 60);
             view_show(&bow);
-            check("an LFO moves CUTOFF down: the curve it makes now in grey, the knob's in amber over it; its dial has the range arc",
-                  pixels_of(VIEW_GREY, 9, 31, 222, 60) > (int)k + 40 && !no_arc(2) && as_if_drawn_again(&bow));
+            check("an LFO moves CUTOFF down: the curve it makes now in lilac, the knob's in yellow over it; its dial has the range arc",
+                  pixels_of(VIEW_LILAC, 9, 31, 222, 60) > (int)k + 40 && !no_arc(2) && as_if_drawn_again(&bow));
             bow.bank_out[2] = 0;
             view_show(&bow);
-            check("the LFO at 0: the grey curve is under the amber one again", pixels_of(VIEW_GREY, 9, 31, 222, 60) < (int)k + 40 && as_if_drawn_again(&bow));
+            check("the LFO at 0: the lilac curve is under the yellow one again", pixels_of(VIEW_LILAC, 9, 31, 222, 60) < (int)k + 40 && as_if_drawn_again(&bow));
             bow.bank_amount[PLAY_BANKED_CUTOFF][2] = 0;
             bow.layer = 3;
             view_show(&bow);
-            check("from the fifth layer to the fourth: the sound's picture again, as if drawn from the start", pixels_of(VIEW_AMBER, 9, 31, 222, 60) > 0 && as_if_drawn_again(&bow));
+            check("from the fifth layer to the fourth: the sound's picture again, as if drawn from the start", pixels_of(VIEW_YELLOW, 9, 31, 222, 60) > 0 && as_if_drawn_again(&bow));
             bow.layer = 4;
             bow.style = STYLE_REED;             /* main.c has the first layer in hand then; the page must not keep the picture */
             bow.layer = 0;
@@ -1571,8 +1661,8 @@ int main(int argc, char **argv)
                 src.layer = 0;
                 src.touched = PANEL_ENC_VALUES;
                 view_show(&src);
-                check("RUNGLER, METAL, FORMULA in the first layer: four squares, the first amber, the fourth a grey frame, the fifth place clear",
-                      pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 141, 5, 5) == 16 && pixels_of(VIEW_BLACK, 0, 147, 10, 8) == 80
+                check("RUNGLER, METAL, FORMULA in the first layer: four squares, the first yellow, the fourth a lilac frame, the fifth place clear",
+                      pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 141, 5, 5) == 16 && pixels_of(VIEW_NIGHT, 0, 147, 10, 8) == 80
                       && as_if_drawn_again(&src));
                 save(directory, layer1[st]);
                 src.layer = 3;
@@ -1583,21 +1673,21 @@ int main(int argc, char **argv)
                 src.bank_low[2] = -32767;
                 src.bank_high[2] = 32767;
                 view_show(&src);
-                check("the fourth layer: the fourth square amber; four dials with their lines; the one in hand's name white, the others' grey; its LFO's marks and range; no link's name",
-                      pixels_of(VIEW_AMBER, 4, 141, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 117, 5, 5) == 16 && knob_line(0) >= 0 && knob_line(1) >= 0
+                check("the fourth layer: the fourth square yellow; four dials with their lines; the one in hand's name white, the others' lilac; its LFO's marks and range; no link's name",
+                      pixels_of(VIEW_YELLOW, 4, 141, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 117, 5, 5) == 16 && knob_line(0) >= 0 && knob_line(1) >= 0
                       && knob_line(2) >= 0 && knob_line(3) >= 0 && near(knob_line(in_hand[st]), 100 * 192 / 127)
-                      && pixels_of(VIEW_WHITE, 8 + 56 * (int)in_hand[st], 150, 52, 7) > 3 && pixels_of(VIEW_GREY, 8 + 56 * (int)((in_hand[st] + 1u) % 4u), 150, 52, 7) > 3
-                      && !no_arc(in_hand[st]) && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 30 && pixels_of(VIEW_AMBER, 9, 31, 222, 60) > 0 && as_if_drawn_again(&src));
+                      && pixels_of(VIEW_WHITE, 8 + 56 * (int)in_hand[st], 150, 52, 7) > 3 && pixels_of(VIEW_LILAC, 8 + 56 * (int)((in_hand[st] + 1u) % 4u), 150, 52, 7) > 3
+                      && !no_arc(in_hand[st]) && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 30 && pixels_of(VIEW_YELLOW, 9, 31, 222, 60) > 0 && as_if_drawn_again(&src));
                 save(directory, layer4[st]);
                 src.lfo_held = 1;
                 src.amount_touched = src.touched;
                 view_show(&src);
-                check("the LFO key held in the fourth layer: the amount line, in cyan the range", pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 30 && as_if_drawn_again(&src));
+                check("the LFO key held in the fourth layer: the amount line, in turquoise the range", pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 30 && as_if_drawn_again(&src));
                 src.lfo_held = 0;
                 src.style = STYLE_REED;
                 src.layer = 0;
                 view_show(&src);
-                check("from the fourth layer to a style of three: three squares, the fourth place cleared", pixels_of(VIEW_BLACK, 0, 139, 10, 16) == 160 && as_if_drawn_again(&src));
+                check("from the fourth layer to a style of three: three squares, the fourth place cleared", pixels_of(VIEW_NIGHT, 0, 139, 10, 16) == 160 && as_if_drawn_again(&src));
             }
             src.layer = 3;                      /* from one of the three to another in the fourth layer: the same kind, other names and another value line */
             src.touched = PANEL_ENC_VALUES + 1;
@@ -1619,7 +1709,7 @@ int main(int argc, char **argv)
                     src.style = styles[st];
                     src.freq = freqs[f];
                     view_show(&src);
-                    apart &= last_column_of(VIEW_WHITE, 56, 4, 120, 18) + 12 < first_column_of(VIEW_GREY, 100, 4, 140, 18)    /* F#2 is not in C major: grey too */
+                    apart &= last_column_of(VIEW_WHITE, 56, 4, 120, 18) + 12 < first_column_of(VIEW_LILAC, 100, 4, 140, 18)    /* F#2 is not in C major: lilac too */
                           && last_column_of(VIEW_WHITE, 56, 4, 120, 18) >= 56 + 40 && as_if_drawn_again(&src);
                     if (st == 1u && f == 0u)
                         save(directory, "30d_play_metal_top");
@@ -1636,25 +1726,25 @@ int main(int argc, char **argv)
               && same(view_wave_name[DRONE_METAL], "METAL") && same(view_wave_name[DRONE_FORMULA], "FORMULA"));
         view_show(&m);
     }
-    check("the layers' squares at the left of the dials: three on the play page, at the first three of the four places; the first layer in hand: amber, the others grey frames",
-          pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 125, 5, 5) == 16 && pixels_of(VIEW_GREY, 4, 133, 5, 5) == 16
-          && pixels_of(VIEW_BLACK, 0, 139, 10, 12) == 120 && pixels_of(VIEW_BLACK, 0, 107, 4, 51) == 4 * 51);
+    check("the layers' squares at the left of the dials: three on the play page, at the first three of the four places; the first layer in hand: yellow, the others lilac frames",
+          pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 125, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 133, 5, 5) == 16
+          && pixels_of(VIEW_NIGHT, 0, 139, 10, 12) == 120 && pixels_of(VIEW_NIGHT, 0, 107, 4, 51) == 4 * 51);
     m.layer = 1;
     m.knob[PLAY_SPEED] = 127;
     watch();
     view_show(&m);
-    check("the second layer in hand: the second square is the amber one, the first a grey frame", pixels_of(VIEW_AMBER, 4, 125, 5, 5) == 25
-          && pixels_of(VIEW_GREY, 4, 117, 5, 5) == 16 && pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 0 && as_if_drawn_again(&m));
+    check("the second layer in hand: the second square is the yellow one, the first a lilac frame", pixels_of(VIEW_YELLOW, 4, 125, 5, 5) == 25
+          && pixels_of(VIEW_LILAC, 4, 117, 5, 5) == 16 && pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 0 && as_if_drawn_again(&m));
     check("the second layer: KNOB1 is the FREQ, its line where the frequency is of its ten octaves; KNOB2 and KNOB4 have no knob: no line, no name",
           near(knob_line(0), (int)(m.freq * VIEW_DIAL_STEPS / PLAY_FREQ_TOP)) && no_arc(0) && ring_dot(0) == -1
-          && knob_line(1) == -1 && pixels_of(VIEW_GREY, 66, 150, 52, 7) == 0
-          && knob_line(3) == -1 && pixels_of(VIEW_GREY, 178, 150, 52, 7) == 0);
+          && knob_line(1) == -1 && pixels_of(VIEW_LILAC, 66, 150, 52, 7) == 0
+          && knob_line(3) == -1 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0);
     m.mixer[0][MIXER_LEVEL] = 96;
     m.mixer[1][MIXER_LEVEL] = 20;
     view_show(&m);
     check("KNOB3 is the GAIN: the selected voice's level in the mixer, 96 of 127, its name under the dial; no LFO on it: no arc, twelve low marks",
-          near(knob_line(2), 145) && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 15 && no_arc(2) && ring_dot(2) == -1
-          && pixels_of(VIEW_GREY, 125, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 125, 166, 48, 2) == 12 * 6 && as_if_drawn_again(&m));
+          near(knob_line(2), 145) && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 15 && no_arc(2) && ring_dot(2) == -1
+          && pixels_of(VIEW_LILAC, 125, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 125, 166, 48, 2) == 12 * 6 && as_if_drawn_again(&m));
     check("KNOB2 and KNOB4 hold nothing there: no marks under them", pixels_of(VIEW_FAINT, 69, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 181, 163, 48, 5) == 0);
     {   /* an LFO's amount onto the GAIN, and onto a THROUGH voice's OWN */
         view_model_t gained = m;
@@ -1663,8 +1753,8 @@ int main(int argc, char **argv)
         gained.amount_touched = PANEL_ENC_VALUES + 2;
         view_show(&gained);
         view_amount_line_text(text, &gained);
-        check("LFO 4 on the GAIN, 20: its mark taller and grey under the GAIN's dial; the amount line, GAIN +20",
-              pixels_of(VIEW_GREY, 125 + 3 * 4, 163, 3, 5) == 15 && same(text, "GAIN +20") && as_if_drawn_again(&gained));
+        check("LFO 4 on the GAIN, 20: its mark taller and lilac under the GAIN's dial; the amount line, GAIN +20",
+              pixels_of(VIEW_LILAC, 125 + 3 * 4, 163, 3, 5) == 15 && same(text, "GAIN +20") && as_if_drawn_again(&gained));
         gained.amount_touched = PANEL_ENC_VALUES + 3;
         view_amount_line_text(text, &gained);
         check("KNOB4 on a voice that is not THROUGH holds nothing: no amount line", same(text, ""));
@@ -1673,7 +1763,7 @@ int main(int argc, char **argv)
         view_show(&gained);
         view_amount_line_text(text, &gained);
         check("on a THROUGH voice: OWN -35, and the marks under OWN's dial", same(text, "OWN -35")
-              && pixels_of(VIEW_GREY, 181 + 3 * 4, 163, 3, 5) == 15 && pixels_of(VIEW_FAINT, 181, 166, 48, 2) == 11 * 6 && as_if_drawn_again(&gained));
+              && pixels_of(VIEW_LILAC, 181 + 3 * 4, 163, 3, 5) == 15 && pixels_of(VIEW_FAINT, 181, 166, 48, 2) == 11 * 6 && as_if_drawn_again(&gained));
         view_show(&m);
     }
     m.touched = PANEL_ENC_VALUES + 2;
@@ -1713,7 +1803,7 @@ int main(int argc, char **argv)
     m.link_kind[0] = DRONE_LINK_THROUGH;
     view_show(&m);
     check("the shift key down on a THROUGH voice: KNOB4 is OWN, all of it at the start", near(knob_line(3), 192)
-          && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 10);
+          && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 10);
     m.knob[PLAY_OWN] = 0;
     m.touched = PANEL_ENC_VALUES + 3;
     view_show(&m);
@@ -1722,7 +1812,7 @@ int main(int argc, char **argv)
     save(directory, "9_play_own");
     m.link_kind[0] = DRONE_LINK_FM;
     view_show(&m);
-    check("another kind of link: KNOB4 has no knob with shift", pixels_of(VIEW_GREY, 178, 150, 52, 7) == 0 && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0
+    check("another kind of link: KNOB4 has no knob with shift", pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0 && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0
           && pixels_of(VIEW_WHITE, 8, 172, 120, 14) == 0);
     {   /* the third layer: the band at the end of the voice (V0.40) */
         view_model_t band = m;
@@ -1732,17 +1822,17 @@ int main(int argc, char **argv)
         band.knob[PLAY_HIGH] = 127;
         band.touched = PANEL_ENC_VALUES + 1;
         view_show(&band);
-        check("the third layer in hand: the third square is the amber one", pixels_of(VIEW_AMBER, 4, 133, 5, 5) == 25
-              && pixels_of(VIEW_AMBER, 4, 117, 5, 13) == 0 && pixels_of(VIEW_GREY, 4, 117, 5, 13) == 2 * 16);
+        check("the third layer in hand: the third square is the yellow one", pixels_of(VIEW_YELLOW, 4, 133, 5, 5) == 25
+              && pixels_of(VIEW_YELLOW, 4, 117, 5, 13) == 0 && pixels_of(VIEW_LILAC, 4, 117, 5, 13) == 2 * 16);
         check("the band open: LOW at the start, POSITION in the middle, HIGH at the end; KNOB3 has no knob", near(knob_line(0), 0)
               && near(knob_line(1), 96) && knob_line(2) == -1 && near(knob_line(3), 192) && as_if_drawn_again(&band));
         check("their names under the dials, POSITION in white and in its own dial's room; twelve marks under each, none under KNOB3",
-              pixels_of(VIEW_GREY, 10, 150, 52, 7) > 5 && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 122, 150, 52, 7) == 0
-              && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 5 && pixels_of(VIEW_WHITE, 62, 150, 4, 7) == 0 && pixels_of(VIEW_WHITE, 118, 150, 4, 7) == 0
+              pixels_of(VIEW_LILAC, 10, 150, 52, 7) > 5 && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 122, 150, 52, 7) == 0
+              && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 5 && pixels_of(VIEW_WHITE, 62, 150, 4, 7) == 0 && pixels_of(VIEW_WHITE, 118, 150, 4, 7) == 0
               && pixels_of(VIEW_FAINT, 0, 166, 240, 2) == 3 * 12 * 6);
         view_play_value_text(text, &band, PLAY_POS);
         check("the value line: what the knob sets, not its place. The band open: POSITION OFF-OFF, large; the link's kind is not at its right: the line has its whole width",
-              same(text, "POSITION OFF-OFF") && pixels_of(VIEW_WHITE, 8, 172, 140, 14) > 150 && pixels_of(VIEW_GREY, 136, 172, 96, 14) == 0);
+              same(text, "POSITION OFF-OFF") && pixels_of(VIEW_WHITE, 8, 172, 140, 14) > 150 && pixels_of(VIEW_LILAC, 136, 172, 96, 14) == 0);
         view_play_value_text(text, &band, PLAY_LOW);
         check("LOW with no cut: OFF", same(text, "LOW OFF"));
         view_play_value_text(text, &band, PLAY_HIGH);
@@ -1772,15 +1862,15 @@ int main(int argc, char **argv)
             for (i = 0; i < DRONE_SCOPE_POINTS; i++)
                 graph.scope[0][i] = 20;         /* the sound: a flat line high in the scope, at y 30 + 31 - 20 */
             view_show(&graph);
-            check("the sound before: its line", pixels_of(VIEW_AMBER, 16, 41, 40, 2) == 80);
+            check("the sound before: its line", pixels_of(VIEW_YELLOW, 16, 41, 40, 2) == 80);
             graph.band_graph = 1;
             graph.knob[PLAY_HIGH] = 64;         /* the high cut near 650 Hz */
             graph.touched = PANEL_ENC_VALUES + 3;
             view_show(&graph);
-            cut = first_column_of(VIEW_AMBER, 9, 60, 222, 2);  /* where the curve is 24 dB down: four poles, an octave past the cut */
+            cut = first_column_of(VIEW_YELLOW, 9, 60, 222, 2);  /* where the curve is 24 dB down: four poles, an octave past the cut */
             check("HIGH turned: the band's graph where the sound was: flat at the top at the left, down past the cut at the right",
-                  pixels_of(VIEW_AMBER, 16, 41, 40, 2) == 0 && pixels_of(VIEW_AMBER, 9, 36, 32, 2) == 64
-                  && pixels_of(VIEW_AMBER, 220, 36, 10, 30) == 0 && cut > 138 && cut < 150 && as_if_drawn_again(&graph));
+                  pixels_of(VIEW_YELLOW, 16, 41, 40, 2) == 0 && pixels_of(VIEW_YELLOW, 9, 36, 32, 2) == 64
+                  && pixels_of(VIEW_YELLOW, 220, 36, 10, 30) == 0 && cut > 138 && cut < 150 && as_if_drawn_again(&graph));
             graph.scope[0][3] = -20;
             watch();
             view_show(&graph);
@@ -1788,44 +1878,44 @@ int main(int argc, char **argv)
             graph.scope[0][3] = 20;
             graph.knob[PLAY_HIGH] = 96;         /* 32 steps up: 2.5 octaves, 56 pixels */
             view_show(&graph);
-            check("HIGH up: the cut goes right with it", first_column_of(VIEW_AMBER, 9, 60, 222, 2) - cut > 50
-                  && first_column_of(VIEW_AMBER, 9, 60, 222, 2) - cut < 62 && as_if_drawn_again(&graph));
+            check("HIGH up: the cut goes right with it", first_column_of(VIEW_YELLOW, 9, 60, 222, 2) - cut > 50
+                  && first_column_of(VIEW_YELLOW, 9, 60, 222, 2) - cut < 62 && as_if_drawn_again(&graph));
             graph.knob[PLAY_HIGH] = 127;
             graph.knob[PLAY_POS] = 96;          /* LOW at 0, moved 32 steps: a low cut near 100 Hz; HIGH moved past the top: none */
             view_show(&graph);
-            check("POSITION up with LOW at 0: the low cut is there, the high cut is not", pixels_of(VIEW_AMBER, 9, 36, 20, 2) == 0
-                  && pixels_of(VIEW_AMBER, 9, 60, 20, 30) > 0 && pixels_of(VIEW_AMBER, 200, 36, 30, 2) == 60 && as_if_drawn_again(&graph));
+            check("POSITION up with LOW at 0: the low cut is there, the high cut is not", pixels_of(VIEW_YELLOW, 9, 36, 20, 2) == 0
+                  && pixels_of(VIEW_YELLOW, 9, 60, 20, 30) > 0 && pixels_of(VIEW_YELLOW, 200, 36, 30, 2) == 60 && as_if_drawn_again(&graph));
             graph.knob[PLAY_LOW] = 40;
             graph.knob[PLAY_POS] = PLAY_KNOB_MIDDLE;
             graph.knob[PLAY_HIGH] = 90;         /* a band: about 170 Hz to 3 kHz */
             view_show(&graph);
-            check("a band: down at both sides, at the top in the middle", pixels_of(VIEW_AMBER, 9, 60, 20, 30) > 0
-                  && pixels_of(VIEW_AMBER, 210, 60, 20, 30) > 0 && pixels_of(VIEW_AMBER, 110, 36, 20, 2) == 40 && as_if_drawn_again(&graph));
+            check("a band: down at both sides, at the top in the middle", pixels_of(VIEW_YELLOW, 9, 60, 20, 30) > 0
+                  && pixels_of(VIEW_YELLOW, 210, 60, 20, 30) > 0 && pixels_of(VIEW_YELLOW, 110, 36, 20, 2) == 40 && as_if_drawn_again(&graph));
             save(directory, "9_play_band_graph");
             graph.knob[PLAY_LOW] = 0;
             graph.knob[PLAY_HIGH] = 96;
             view_show(&graph);
-            cut = first_column_of(VIEW_AMBER, 9, 60, 222, 2);
+            cut = first_column_of(VIEW_YELLOW, 9, 60, 222, 2);
             graph.bank_amount[PLAY_BANKED_HIGH][2] = -50;
             graph.bank_out[2] = 16384;          /* half its way up: HIGH 32 steps down, where 64 has it */
             view_show(&graph);
-            check("an LFO on HIGH: the curve in amber where the knob has the cut, in grey where the LFO has it now",
-                  first_column_of(VIEW_GREY, 9, 60, 222, 2) < cut - 50 && first_column_of(VIEW_AMBER, 9, 60, 222, 2) == cut
+            check("an LFO on HIGH: the curve in yellow where the knob has the cut, in lilac where the LFO has it now",
+                  first_column_of(VIEW_LILAC, 9, 60, 222, 2) < cut - 50 && first_column_of(VIEW_YELLOW, 9, 60, 222, 2) == cut
                   && as_if_drawn_again(&graph));
             save(directory, "9_play_band_graph_lfo");
             graph.bank_out[2] = 0;
             view_show(&graph);
-            check("the LFO at its middle: the grey curve is under the knob's, not seen", first_column_of(VIEW_AMBER, 9, 60, 222, 2) == cut
-                  && pixels_of(VIEW_GREY, 9, 36, 222, 60) == 0 && as_if_drawn_again(&graph));
+            check("the LFO at its middle: the lilac curve is under the knob's, not seen", first_column_of(VIEW_YELLOW, 9, 60, 222, 2) == cut
+                  && pixels_of(VIEW_LILAC, 9, 36, 222, 60) == 0 && as_if_drawn_again(&graph));
             graph.bank_amount[PLAY_BANKED_HIGH][2] = 0;
             graph.band_graph = 0;
             view_show(&graph);
-            check("the second after the last turn gone: the sound is back", pixels_of(VIEW_AMBER, 16, 41, 40, 2) == 80
-                  && pixels_of(VIEW_AMBER, 9, 60, 20, 30) == 0 && as_if_drawn_again(&graph));
+            check("the second after the last turn gone: the sound is back", pixels_of(VIEW_YELLOW, 16, 41, 40, 2) == 80
+                  && pixels_of(VIEW_YELLOW, 9, 60, 20, 30) == 0 && as_if_drawn_again(&graph));
             graph.band_graph = 1;
             graph.layer = 1;
             view_show(&graph);
-            check("on another layer: no band's graph", pixels_of(VIEW_AMBER, 9, 60, 20, 30) == 0 && as_if_drawn_again(&graph));
+            check("on another layer: no band's graph", pixels_of(VIEW_YELLOW, 9, 60, 20, 30) == 0 && as_if_drawn_again(&graph));
             view_show(&band);
         }
         band.bank_amount[PLAY_BANKED_HIGH][2] = -30;
@@ -1833,10 +1923,10 @@ int main(int argc, char **argv)
         band.amount_touched = PANEL_ENC_VALUES + 3;
         view_show(&band);
         view_amount_line_text(text, &band);
-        check("an LFO onto HIGH: HIGH -30, its mark under HIGH's dial", same(text, "HIGH -30") && pixels_of(VIEW_GREY, 181 + 2 * 4, 163, 3, 5) == 15
+        check("an LFO onto HIGH: HIGH -30, its mark under HIGH's dial", same(text, "HIGH -30") && pixels_of(VIEW_LILAC, 181 + 2 * 4, 163, 3, 5) == 15
               && as_if_drawn_again(&band));
         view_show(&m);
-        check("back to the second layer: the link's kind at the right again", pixels_of(VIEW_GREY, 136, 172, 96, 14) > 20 && as_if_drawn_again(&m));
+        check("back to the second layer: the link's kind at the right again", pixels_of(VIEW_LILAC, 136, 172, 96, 14) > 20 && as_if_drawn_again(&m));
     }
     m.layer = 0;
     m.touched = PANEL_ENC_VALUES;
@@ -1846,12 +1936,12 @@ int main(int argc, char **argv)
     m.link[0] = 64;
     m.link_kind[1] = DRONE_LINK_FOLLOW;
     view_show(&m);
-    i = (uint32_t)pixels_of(VIEW_AMBER, BOX_MID(0) + 8, 201, 14, 4);        /* the line: 14 pixels between two boxes of six */
+    i = (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 8, 201, 14, 4);        /* the line: 14 pixels between two boxes of six */
     m.link_kind[1] = DRONE_LINK_FM;
     view_show(&m);
-    check("FM: the arrow's line is in dots (4 of 2), shorter than FOLLOW's dashes (2 of 6)", pixels_of(VIEW_AMBER, BOX_MID(0) + 8, 201, 14, 4) == 8 * 4
+    check("FM: the arrow's line is in dots (4 of 2), shorter than FOLLOW's dashes (2 of 6)", pixels_of(VIEW_YELLOW, BOX_MID(0) + 8, 201, 14, 4) == 8 * 4
           && i == 11u * 4u);
-    check("and its name is at the right of the knob's value", pixels_of(VIEW_GREY, 136, 172, 96, 14) > 30);
+    check("and its name is at the right of the knob's value", pixels_of(VIEW_LILAC, 136, 172, 96, 14) > 30);
     save(directory, "9_play_fm");
     m.selected = 0;
     m.link[0] = m.link[1] = 0;
@@ -1859,8 +1949,8 @@ int main(int argc, char **argv)
     view_show(&m);
     m.page = PANEL_DELAY;
     view_show(&m);
-    check("the GLO key: the end of the chain in the play page's place, no dial left", pixels_of(VIEW_AMBER, 20, 112, 32, 32) == 0
-          && pixels_of(view_grey(92), 0, DIALS_TOP, 240, DIALS_H) == 0);
+    check("the GLO key: the end of the chain in the play page's place, no dial left", pixels_of(VIEW_YELLOW, 20, 112, 32, 32) == 0
+          && !contour_of(0) && !contour_of(1) && !contour_of(2) && !contour_of(3));
     m.page = PANEL_PLAY;
     view_show(&m);
     check("and back: the play page again", contour_of(3) > 0 && near(knob_line(3), 0) && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60);
@@ -1871,9 +1961,9 @@ int main(int argc, char **argv)
     view_reset();
     view_show(&m);
     check("the duck's page: the cursor on its cell, between MIX's and the delay's; seven cells in the row, all on the screen; its name in the title line and at the right",
-          pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DUCK), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 35, 28, 26) == 0
-          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 26) == 0 && VIEW_EOC_DUCK == VIEW_EOC_MIX + 1 && VIEW_EOC_DELAY == VIEW_EOC_DUCK + 1
-          && eoc_x(VIEW_EOC_OUT) + 28 <= 240 && pixels_of(VIEW_AMBER, 8, 80, 60, 16) > 40 && pixels_of(VIEW_GREY, 150, 4, 82, 18) > 40
+          pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DUCK), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 35, 28, 26) == 0
+          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 26) == 0 && VIEW_EOC_DUCK == VIEW_EOC_MIX + 1 && VIEW_EOC_DELAY == VIEW_EOC_DUCK + 1
+          && eoc_x(VIEW_EOC_OUT) + 28 <= 240 && pixels_of(VIEW_YELLOW, 8, 80, 60, 16) > 40 && pixels_of(VIEW_LILAC, 150, 4, 82, 18) > 40
           && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300);
     {
         char lines[4][16];
@@ -1904,9 +1994,9 @@ int main(int argc, char **argv)
     }
     view_reset();
     view_show(&m);
-    check("the four lines: the one turned last (ATK) in white, the others grey", pixels_of(VIEW_WHITE, 122, 104, 110, 14) > 20 && pixels_of(VIEW_WHITE, 122, 122, 110, 50) == 0
-          && pixels_of(VIEW_GREY, 122, 122, 110, 14) > 20 && pixels_of(VIEW_GREY, 122, 140, 110, 14) > 20 && pixels_of(VIEW_GREY, 122, 158, 110, 14) > 20);
-    check("its picture: a mark at the hit in amber, the line of the level in white", pixels_of(VIEW_AMBER, 10, 104, 108, 58) > 10 && picture_ink() > 60);
+    check("the four lines: the one turned last (ATK) in white, the others lilac", pixels_of(VIEW_WHITE, 122, 104, 110, 14) > 20 && pixels_of(VIEW_WHITE, 122, 122, 110, 50) == 0
+          && pixels_of(VIEW_LILAC, 122, 122, 110, 14) > 20 && pixels_of(VIEW_LILAC, 122, 140, 110, 14) > 20 && pixels_of(VIEW_LILAC, 122, 158, 110, 14) > 20);
+    check("its picture: a mark at the hit in yellow, the line of the level in white", pixels_of(VIEW_YELLOW, 10, 104, 108, 58) > 10 && picture_ink() > 60);
     save(directory, "31_eoc_duck");
     m.duck[DRONE_DUCK_DEPTH] = 0;
     view_show(&m);
@@ -1933,11 +2023,11 @@ int main(int argc, char **argv)
     m.touched = PANEL_ENC_VALUES + 2;
     watch();
     view_show(&m);
-    check("another encoder turned last: REL in white, ATK grey", pixels_of(VIEW_WHITE, 122, 140, 110, 14) > 20 && pixels_of(VIEW_WHITE, 122, 104, 110, 14) == 0 && as_if_drawn_again(&m));
+    check("another encoder turned last: REL in white, ATK lilac", pixels_of(VIEW_WHITE, 122, 140, 110, 14) > 20 && pixels_of(VIEW_WHITE, 122, 104, 110, 14) == 0 && as_if_drawn_again(&m));
     m.page = PANEL_DELAY;
     view_show(&m);
-    check("on to the delay: the cursor on its cell, the third; nothing of the duck's cell left lit", pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
-          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DUCK), 35, 28, 26) == 0 && as_if_drawn_again(&m));
+    check("on to the delay: the cursor on its cell, the third; nothing of the duck's cell left lit", pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
+          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DUCK), 35, 28, 26) == 0 && as_if_drawn_again(&m));
     {                                           /* any values on the duck's page: nothing outside the screen */
         uint32_t p;
         outside = 0;
@@ -1977,24 +2067,24 @@ int main(int argc, char **argv)
     m.voices_heard |= 1u << MIXER_KICK;
     view_reset();
     view_show(&m);
-    check("the mixer: the end of the chain, EOC in the voice's place and MIX at the right; its cell, the first of the chain, in the amber frame",
-          pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_GREY, 190, 4, 42, 18) > 30 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 35, 28, 2) == 28 * 2
-          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 0 && eoc_x(VIEW_EOC_OUT) + 28 <= 234);
-    check("below the chain six strips: the five voices' and the kick's (OP6) in a dim frame, OP4's and OP5's live (muted: red marks); nothing amber",
+    check("the mixer: the end of the chain, EOC in the voice's place and MIX at the right; its cell, the first of the chain, in the yellow frame",
+          pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_LILAC, 190, 4, 42, 18) > 30 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 35, 28, 2) == 28 * 2
+          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 0 && eoc_x(VIEW_EOC_OUT) + 28 <= 234);
+    check("below the chain six strips: the five voices' and the kick's (OP6) in a dim frame, OP4's and OP5's live (muted: pink marks); nothing yellow",
           pixels_of(VIEW_DIM, 8, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 84, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 122, 76, 34, 1) == 34
-          && pixels_of(VIEW_DIM, 160, 76, 34, 1) == 34 && pixels_of(VIEW_RED, 122, 76, 34, 86) > 60 && pixels_of(VIEW_RED, 160, 76, 34, 86) > 60
+          && pixels_of(VIEW_DIM, 160, 76, 34, 1) == 34 && pixels_of(VIEW_PINK, 122, 76, 34, 86) > 60 && pixels_of(VIEW_PINK, 160, 76, 34, 86) > 60
           && pixels_of(VIEW_DIM, 198, 76, 34, 1) == 34 && pixels_of(VIEW_WHITE, 122, 76, 72, 86) == 0 && pixels_of(VIEW_WHITE, 198, 76, 34, 86) > 60
-          && pixels_of(VIEW_AMBER, 0, 74, 240, 166) == 0);
-    check("at the bottom, as the keys: the OP boxes 1, 3 and 6 white, OP2's, OP4's and OP5's red (muted); no mute boxes under them",
+          && pixels_of(VIEW_YELLOW, 0, 74, 240, 166) == 0);
+    check("at the bottom, as the keys: the OP boxes 1, 3 and 6 white, OP2's, OP4's and OP5's pink (muted); no mute boxes under them",
           pixels_of(VIEW_WHITE, 8, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 84, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 122, 195, 72, 16) == 0
-          && pixels_of(VIEW_RED, 122, 195, 34, 16) > 300 && pixels_of(VIEW_RED, 160, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 198, 195, 34, 16) > 300
-          && pixels_of(VIEW_RED, 46, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 46, 195, 34, 16) == 0 && pixels_of(VIEW_RED, 8, 195, 34, 16) == 0
-          && pixels_of(VIEW_BLACK, 0, 212, 240, 18) == 240 * 18);
-    check("a muted voice's strip has its marks in red; the others' in white", pixels_of(VIEW_RED, 46, 76, 34, 86) > 60
-          && pixels_of(VIEW_RED, 8, 76, 34, 86) == 0 && pixels_of(VIEW_WHITE, 8, 76, 34, 86) > 60);
-    check("no voices' boxes of the other pages under them", pixels_of(VIEW_BLACK, 0, 230, 240, 8) == 240 * 8);
+          && pixels_of(VIEW_PINK, 122, 195, 34, 16) > 300 && pixels_of(VIEW_PINK, 160, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 198, 195, 34, 16) > 300
+          && pixels_of(VIEW_PINK, 46, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 46, 195, 34, 16) == 0 && pixels_of(VIEW_PINK, 8, 195, 34, 16) == 0
+          && pixels_of(VIEW_NIGHT, 0, 212, 240, 18) == 240 * 18);
+    check("a muted voice's strip has its marks in pink; the others' in white", pixels_of(VIEW_PINK, 46, 76, 34, 86) > 60
+          && pixels_of(VIEW_PINK, 8, 76, 34, 86) == 0 && pixels_of(VIEW_WHITE, 8, 76, 34, 86) > 60);
+    check("no voices' boxes of the other pages under them", pixels_of(VIEW_NIGHT, 0, 230, 240, 8) == 240 * 8);
     check("no channel selected: the levels of OP1 to OP4 in the row below the strips, OP4 over the last", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
-          && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30 && pixels_of(VIEW_GREY, 182, 166, 56, 7) == (int)glyph_pixels("OP4"));
+          && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30 && pixels_of(VIEW_LILAC, 182, 166, 56, 7) == (int)glyph_pixels("OP4"));
     save(directory, "10_mixer");
     watch();
     view_show(&m);
@@ -2017,36 +2107,36 @@ int main(int argc, char **argv)
     m.post[1] = 1;
     m.mixer[1][MIXER_SEND_DELAY] = 127;
     view_show(&m);
-    check("a channel selected: its strip and its OP box have the amber frame, the others not; it is muted: its number is red in the box",
-          pixels_of(VIEW_AMBER, 46, 76, 34, 2) == 34 * 2 && pixels_of(VIEW_AMBER, 8, 76, 34, 86) == 0 && pixels_of(VIEW_AMBER, 84, 76, 34, 86) == 0
-          && pixels_of(VIEW_AMBER, 46, 195, 34, 1) == 34 && pixels_of(VIEW_AMBER, 46, 195, 2, 16) == 2 * 16 && pixels_of(VIEW_RED, 50, 196, 26, 14) > 20
-          && pixels_of(VIEW_AMBER, 8, 195, 34, 16) == 0 && as_if_drawn_again(&m));
+    check("a channel selected: its strip and its OP box have the yellow frame, the others not; it is muted: its number is pink in the box",
+          pixels_of(VIEW_YELLOW, 46, 76, 34, 2) == 34 * 2 && pixels_of(VIEW_YELLOW, 8, 76, 34, 86) == 0 && pixels_of(VIEW_YELLOW, 84, 76, 34, 86) == 0
+          && pixels_of(VIEW_YELLOW, 46, 195, 34, 1) == 34 && pixels_of(VIEW_YELLOW, 46, 195, 2, 16) == 2 * 16 && pixels_of(VIEW_PINK, 50, 196, 26, 14) > 20
+          && pixels_of(VIEW_YELLOW, 8, 195, 34, 16) == 0 && as_if_drawn_again(&m));
     check("its four values in the row below: LEVEL, PAN, SEND 1, SEND 2", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
           && pixels_of(VIEW_WHITE, 66, 177, 56, 14) > 20 && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30);
     check("the names above them, in the knobs' order: LEVEL, SEND 1, SEND 2, PAN",
-          pixels_of(VIEW_GREY, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(VIEW_GREY, 66, 166, 56, 7) == (int)glyph_pixels("SEND 1")
-          && pixels_of(VIEW_GREY, 124, 166, 56, 7) == (int)glyph_pixels("SEND 2") && pixels_of(VIEW_GREY, 182, 166, 56, 7) == (int)glyph_pixels("PAN"));
+          pixels_of(VIEW_LILAC, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(VIEW_LILAC, 66, 166, 56, 7) == (int)glyph_pixels("SEND 1")
+          && pixels_of(VIEW_LILAC, 124, 166, 56, 7) == (int)glyph_pixels("SEND 2") && pixels_of(VIEW_LILAC, 182, 166, 56, 7) == (int)glyph_pixels("PAN"));
     check("and the values under them: SEND 1 (the delay's, at the top: 0) in the second place, the pan (in the centre: 0) in the last",
           pixels_of(VIEW_WHITE, 66, 177, 56, 14) > 0 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 0
           && last_column_of(VIEW_WHITE, 182, 177, 56, 14) - 182 + 1 == (int)font_text_width("0", 2));
-    check("the top line says MIX, which channel, and that its sends are taken after the level", pixels_of(VIEW_GREY, 88, 4, 144, 18) > 120);
+    check("the top line says MIX, which channel, and that its sends are taken after the level", pixels_of(VIEW_LILAC, 88, 4, 144, 18) > 120);
     save(directory, "11_mixer_channel");
     m.voices_heard |= 1u << 1;
     watch();
     view_show(&m);
-    check("OP2 heard again: its box and its strip lose their red; the strips and the keys' boxes only are drawn",
-          pixels_of(VIEW_RED, 46, 76, 34, 154) == 0 && top_drawn >= 76 && as_if_drawn_again(&m));
+    check("OP2 heard again: its box and its strip lose their pink; the strips and the keys' boxes only are drawn",
+          pixels_of(VIEW_PINK, 46, 76, 34, 154) == 0 && top_drawn >= 76 && as_if_drawn_again(&m));
     m.voices_heard &= (uint8_t)~(1u << 1);
     view_show(&m);
     m.page = PANEL_DELAY;
     view_show(&m);
-    check("SELECT on to the delay: no strip and no mixer's keys left, the voices' boxes again, the amber frame on its cell",
-          pixels_of(VIEW_AMBER, 46, 100, 34, 56) == 0 && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED
-          && pixels_of(VIEW_BLACK, 8, 4, 40, 18) > 60 && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
-          && pixels_of(VIEW_AMBER, eoc_x(VIEW_EOC_MIX), 35, 28, 2) == 0 && as_if_drawn_again(&m));
+    check("SELECT on to the delay: no strip and no mixer's keys left, the voices' boxes again, the yellow frame on its cell",
+          pixels_of(VIEW_YELLOW, 46, 100, 34, 56) == 0 && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED
+          && pixels_of(VIEW_NIGHT, 8, 4, 40, 18) > 60 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
+          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 35, 28, 2) == 0 && as_if_drawn_again(&m));
     m.page = PANEL_MIXER;
     view_show(&m);
-    check("and the mixer again", pixels_of(VIEW_AMBER, 46, 76, 34, 2) == 34 * 2 && as_if_drawn_again(&m));
+    check("and the mixer again", pixels_of(VIEW_YELLOW, 46, 76, 34, 2) == 34 * 2 && as_if_drawn_again(&m));
     {                                           /* out of the mixer to each page a key opens from it: no OP box or mute box left */
         static const uint32_t to[] = { PANEL_PLAY, PANEL_BANK, PANEL_NOISE, PANEL_COMP };
         uint32_t t;
@@ -2056,7 +2146,7 @@ int main(int argc, char **argv)
             m.page = (uint8_t)to[t];
             view_show(&m);
             check("from the mixer to another page: drawn as if all at once, the voices' boxes back", as_if_drawn_again(&m)
-                  && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED && pixels_of(VIEW_RED, 0, 195, 240, 35) == 0);
+                  && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED && pixels_of(VIEW_PINK, 0, 195, 240, 35) == 0);
         }
         m.page = PANEL_MIXER;
     }
@@ -2085,32 +2175,32 @@ int main(int argc, char **argv)
     m.voices_heard = 0x3Fu;
     view_reset();
     view_show(&m);
-    check("every amount 0 (OFF): no cyan on any strip, the row of values as it was", pixels_of(VIEW_CYAN, 0, 74, 240, 166) == 0);
+    check("every amount 0 (OFF): no turquoise on any strip, the row of values as it was", pixels_of(VIEW_TURQUOISE, 0, 74, 240, 166) == 0);
     m.duck_amount[1] = 31;
     m.duck_amount[2] = 127;
     watch();
     view_show(&m);
     i = (uint32_t)(top_drawn >= 76 && bottom_drawn <= 191);
     {
-        int a = pixels_of(VIEW_CYAN, VIEW_STRIP_X(1), 76, 34, 86), b = pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 86);
+        int a = pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 76, 34, 86), b = pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 86);
         /* the fader's handle at level 96 has its foot at 110; the line's end is at 148 (VIEW_STRIP_Y + 16 + 56) */
         check("a bar on a strip from the fader's handle down: 31 reaches 13 pixels, 127 is cut at the fader's bottom; none above the handle, none below the line",
-              a > 3 * 13 - 1 && a < 3 * 13 + 14 && b > 3 * 37 && b < 3 * 38 + 14 && pixels_of(VIEW_CYAN, VIEW_STRIP_X(1), 76, 34, 34) == 0
-              && pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 34) == 0 && pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 148, 34, 14) == 0
-              && pixels_of(VIEW_CYAN, VIEW_STRIP_X(1), 110, 34, 13) > 20 && pixels_of(VIEW_CYAN, VIEW_STRIP_X(0), 76, 34, 86) == 0
-              && pixels_of(VIEW_CYAN, VIEW_STRIP_X(3), 76, 34, 86) == 0 && as_if_drawn_again(&m));
+              a > 3 * 13 - 1 && a < 3 * 13 + 14 && b > 3 * 37 && b < 3 * 38 + 14 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 76, 34, 34) == 0
+              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 34) == 0 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 148, 34, 14) == 0
+              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 110, 34, 13) > 20 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(0), 76, 34, 86) == 0
+              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(3), 76, 34, 86) == 0 && as_if_drawn_again(&m));
     }
     check("only the strips and the row of values are drawn again", i);
     m.mixer[2][MIXER_LEVEL] = 0;
     view_show(&m);
-    check("the fader at its bottom: the handle is at the line's end, no room below it: no bar", pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 86) == 0 && as_if_drawn_again(&m));
+    check("the fader at its bottom: the handle is at the line's end, no room below it: no bar", pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 86) == 0 && as_if_drawn_again(&m));
     m.mixer[2][MIXER_LEVEL] = 96;
     m.duck_amount[2] = 1;
     view_show(&m);
-    check("an amount of 1 is a bar a pixel long, still", pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 86) > 2 && pixels_of(VIEW_CYAN, VIEW_STRIP_X(2), 76, 34, 86) < 12);
+    check("an amount of 1 is a bar a pixel long, still", pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 86) > 2 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 86) < 12);
     m.duck_amount[MIXER_KICK] = 127;
     view_show(&m);
-    check("the kick's strip (OP6) never has one", pixels_of(VIEW_CYAN, VIEW_STRIP_X(MIXER_KICK), 76, 34, 86) == 0 && as_if_drawn_again(&m));
+    check("the kick's strip (OP6) never has one", pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(MIXER_KICK), 76, 34, 86) == 0 && as_if_drawn_again(&m));
     m.duck_amount[MIXER_KICK] = 0;
     m.duck_amount[2] = 0;
     m.duck_amount[0] = 0;
@@ -2119,9 +2209,9 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     i = (uint32_t)(top_drawn >= 166 && bottom_drawn <= 191);
-    check("OCT- held, no channel: the four levels are the DUCKs of OP1 to OP4: their names in cyan, OP2's -12 with DB, OP1's OFF with none",
-          pixels_of(VIEW_CYAN, 8, 166, 56, 7) == (int)glyph_pixels("OP1") && pixels_of(VIEW_CYAN, 66, 166, 56, 7) == (int)glyph_pixels("OP2")
-          && pixels_of(VIEW_CYAN, 124, 166, 56, 7) == (int)glyph_pixels("OP3") && pixels_of(VIEW_CYAN, 182, 166, 56, 7) == (int)glyph_pixels("OP4")
+    check("OCT- held, no channel: the four levels are the DUCKs of OP1 to OP4: their names in turquoise, OP2's -12 with DB, OP1's OFF with none",
+          pixels_of(VIEW_TURQUOISE, 8, 166, 56, 7) == (int)glyph_pixels("OP1") && pixels_of(VIEW_TURQUOISE, 66, 166, 56, 7) == (int)glyph_pixels("OP2")
+          && pixels_of(VIEW_TURQUOISE, 124, 166, 56, 7) == (int)glyph_pixels("OP3") && pixels_of(VIEW_TURQUOISE, 182, 166, 56, 7) == (int)glyph_pixels("OP4")
           && pixels_of(VIEW_WHITE, 66 + 38, 184, 12, 7) == (int)glyph_pixels("DB") && pixels_of(VIEW_WHITE, 66, 177, 34, 14) > 30
           && pixels_of(VIEW_WHITE, 8 + 38, 184, 12, 7) == 0 && pixels_of(VIEW_WHITE, 8, 177, 34, 14) > 30 && as_if_drawn_again(&m));
     check("only the row of values is drawn", i);
@@ -2134,20 +2224,20 @@ int main(int argc, char **argv)
     m.selected = 1;
     m.channel = 2;
     view_show(&m);
-    check("OCT- held, OP2 selected: KNOB1 is DUCK in cyan, -12 DB; KNOB2 to KNOB4 are SEND 1, SEND 2, PAN as ever",
-          pixels_of(VIEW_CYAN, 8, 166, 56, 7) == (int)glyph_pixels("DUCK") && pixels_of(VIEW_WHITE, 8 + 38, 184, 12, 7) == (int)glyph_pixels("DB")
-          && pixels_of(VIEW_GREY, 66, 166, 56, 7) == (int)glyph_pixels("SEND 1") && pixels_of(VIEW_GREY, 124, 166, 56, 7) == (int)glyph_pixels("SEND 2")
-          && pixels_of(VIEW_GREY, 182, 166, 56, 7) == (int)glyph_pixels("PAN") && pixels_of(VIEW_CYAN, 66, 166, 172, 7) == 0 && as_if_drawn_again(&m));
+    check("OCT- held, OP2 selected: KNOB1 is DUCK in turquoise, -12 DB; KNOB2 to KNOB4 are SEND 1, SEND 2, PAN as ever",
+          pixels_of(VIEW_TURQUOISE, 8, 166, 56, 7) == (int)glyph_pixels("DUCK") && pixels_of(VIEW_WHITE, 8 + 38, 184, 12, 7) == (int)glyph_pixels("DB")
+          && pixels_of(VIEW_LILAC, 66, 166, 56, 7) == (int)glyph_pixels("SEND 1") && pixels_of(VIEW_LILAC, 124, 166, 56, 7) == (int)glyph_pixels("SEND 2")
+          && pixels_of(VIEW_LILAC, 182, 166, 56, 7) == (int)glyph_pixels("PAN") && pixels_of(VIEW_TURQUOISE, 66, 166, 172, 7) == 0 && as_if_drawn_again(&m));
     m.duck_held = 0;
     view_show(&m);
-    check("OCT- let go: LEVEL again in grey, no DB, no cyan in the row", pixels_of(VIEW_GREY, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(VIEW_CYAN, 0, 166, 240, 25) == 0
+    check("OCT- let go: LEVEL again in lilac, no DB, no turquoise in the row", pixels_of(VIEW_LILAC, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(VIEW_TURQUOISE, 0, 166, 240, 25) == 0
           && as_if_drawn_again(&m));
     m.channel = MIXER_KICK + 1u;
     m.selected = 0;
     m.duck_held = 1;
     view_show(&m);
-    check("OCT- held, the kick's channel: it has no DUCK, KNOB1 is its LEVEL in grey, no cyan in the row", pixels_of(VIEW_GREY, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL")
-          && pixels_of(VIEW_CYAN, 0, 166, 240, 25) == 0 && as_if_drawn_again(&m));
+    check("OCT- held, the kick's channel: it has no DUCK, KNOB1 is its LEVEL in lilac, no turquoise in the row", pixels_of(VIEW_LILAC, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL")
+          && pixels_of(VIEW_TURQUOISE, 0, 166, 240, 25) == 0 && as_if_drawn_again(&m));
     outside = 0;
     r = 41;
     for (i = 0; i < 3000; i++) {                /* any values, any channel, OCT- held or not: nothing outside the screen */
@@ -2204,31 +2294,31 @@ int main(int argc, char **argv)
         m.dis[i / DRONE_DIS_NPARAM][i % DRONE_DIS_NPARAM] = drone_dis_spec[i / DRONE_DIS_NPARAM][i % DRONE_DIS_NPARAM].start;
     view_reset();
     view_show(&m);
-    check("the noise's page: DS1 in the voice's place, NOISE, and OFF in grey while no voice takes any",
-          pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60 && pixels_of(VIEW_GREY, 190, 4, 42, 18) > 40
-          && pixels_of(VIEW_GREEN, 0, 0, 240, 24) == 0);
-    check("the noise has a picture, grey while it is off", pixels_of(VIEW_GREY, 8, 30, 224, 62) > 300 && pixels_of(VIEW_AMBER, 8, 30, 224, 62) == 0);
+    check("the noise's page: DS1 in the voice's place, NOISE, and OFF in lilac while no voice takes any",
+          pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60 && pixels_of(VIEW_LILAC, 190, 4, 42, 18) > 40
+          && pixels_of(VIEW_VIOLET, 0, 0, 240, 24) == 0);
+    check("the noise has a picture, lilac while it is off", pixels_of(VIEW_LILAC, 8, 30, 224, 62) > 300 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 0);
     check("RATE and BITS at the top: their lines at the end; DUST and the amount at 0: at the start; no LFO: no arc",
           near(knob_line(0), 192) && near(knob_line(1), 192) && near(knob_line(2), 0) && near(knob_line(3), 0)
           && no_arc(0) && no_arc(1) && no_arc(2) && no_arc(3));
     check("no amount: a faint line over each voice's box, no bar and no arrow", pixels_of(VIEW_FAINT, 8, 190, 224, 22) == (int)DRONE_VOICES * (BOX_W - 16) * 5
-          && pixels_of(VIEW_AMBER, 0, 190, 240, 22) == 0 && pixels_of(VIEW_GREY, 0, 190, 240, 22) == 0);
+          && pixels_of(VIEW_YELLOW, 0, 190, 240, 22) == 0 && pixels_of(VIEW_LILAC, 0, 190, 240, 22) == 0);
     check("the amount's name and value below, large, and where the voice takes it at the right",
-          pixels_of(VIEW_WHITE, 8, 172, 136, 14) > 100 && pixels_of(VIEW_GREY, 148, 172, 84, 14) > 60);
+          pixels_of(VIEW_WHITE, 8, 172, 136, 14) > 100 && pixels_of(VIEW_LILAC, 148, 172, 84, 14) > 60);
     save(directory, "12_noise_off");
     watch();
     view_show(&m);
     check("the noise's page, nothing changed: nothing is drawn", draws == 0);
     m.dis_send[DRONE_DIS_NOISE][1] = 46;
     view_show(&m);
-    check("an amount into a voice that is off: still OFF, but its bar and its arrow are there, in amber: it is the selected one",
-          pixels_of(VIEW_GREEN, 0, 0, 240, 24) == 0 && pixels_of(VIEW_AMBER, BOX_X(1), 190, BOX_W, 22) > 80 && near(knob_line(3), 70));
+    check("an amount into a voice that is off: still OFF, but its bar and its arrow are there, in yellow: it is the selected one",
+          pixels_of(VIEW_VIOLET, 0, 0, 240, 24) == 0 && pixels_of(VIEW_YELLOW, BOX_X(1), 190, BOX_W, 22) > 80 && near(knob_line(3), 70));
     m.voices_heard |= 1u << 1;
     view_show(&m);
-    check("that voice on: ON in green, and the picture in amber", pixels_of(VIEW_GREEN, 190, 4, 42, 18) > 30
-          && pixels_of(VIEW_AMBER, 8, 30, 224, 62) > 300 && pixels_of(VIEW_GREY, 8, 31, 224, 60) == 0);
+    check("that voice on: ON in violet, and the picture in yellow", pixels_of(VIEW_VIOLET, 190, 4, 42, 18) > 30
+          && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) > 300 && pixels_of(VIEW_LILAC, 8, 31, 224, 60) == 0);
     save(directory, "12_noise_soft");
-    low_edge = pixels_of(VIEW_AMBER, 8, 30, 224, 62);
+    low_edge = pixels_of(VIEW_YELLOW, 8, 30, 224, 62);
     m.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 70;
     m.dis[DRONE_DIS_NOISE][DRONE_NOISE_BITS] = 1;
     m.dis[DRONE_DIS_NOISE][DRONE_NOISE_DUST] = 70;
@@ -2238,17 +2328,17 @@ int main(int argc, char **argv)
     m.touched = PANEL_ENC_VALUES + 1u;
     watch();
     view_show(&m);
-    check("a slow RATE: the picture has long steps, so less ink", pixels_of(VIEW_AMBER, 8, 30, 224, 62) < low_edge / 2);
-    check("the other voices' amounts: bars and arrows in grey, longer for more", pixels_of(VIEW_GREY, BOX_X(2), 196, BOX_W - 16, 5) > 2 * pixels_of(VIEW_GREY, BOX_X(0), 196, BOX_W - 16, 5)
-          && pixels_of(VIEW_GREY, BOX_X(0), 196, BOX_W - 16, 5) > 0);
+    check("a slow RATE: the picture has long steps, so less ink", pixels_of(VIEW_YELLOW, 8, 30, 224, 62) < low_edge / 2);
+    check("the other voices' amounts: bars and arrows in lilac, longer for more", pixels_of(VIEW_LILAC, BOX_X(2), 196, BOX_W - 16, 5) > 2 * pixels_of(VIEW_LILAC, BOX_X(0), 196, BOX_W - 16, 5)
+          && pixels_of(VIEW_LILAC, BOX_X(0), 196, BOX_W - 16, 5) > 0);
     check("the voices' boxes and the top line are not drawn again", top_drawn >= 30 && bottom_drawn <= 212);
     save(directory, "12_noise_gritty");
     m.page = PANEL_PLAY;
     view_show(&m);
-    check("the FX key again: the play page, no bar left over the voices", pixels_of(VIEW_FAINT, 8, 196, 56, 5) == 0 && pixels_of(VIEW_GREEN, 0, 0, 240, 24) == 0);
+    check("the FX key again: the play page, no bar left over the voices", pixels_of(VIEW_FAINT, 8, 196, 56, 5) == 0 && pixels_of(VIEW_VIOLET, 0, 0, 240, 24) == 0);
     m.page = PANEL_NOISE;
     view_show(&m);
-    check("and the noise again", pixels_of(VIEW_GREEN, 190, 4, 42, 18) > 30 && pixels_of(VIEW_FAINT, 8, 196, 56, 5) > 0);
+    check("and the noise again", pixels_of(VIEW_VIOLET, 190, 4, 42, 18) > 30 && pixels_of(VIEW_FAINT, 8, 196, 56, 5) > 0);
     /* ---- the second and the third disruptor: the pulse and the sine ---- */
     view_dis_text(text, DRONE_DIS_CHOP, DRONE_CHOP_RATE, 0);
     check("the pulse's RATE at the bottom: one in four seconds", same(text, "0.3 HZ"));
@@ -2429,9 +2519,9 @@ int main(int argc, char **argv)
     view_reset();
     view_show(&m);
     check("the pulse's page: DS2, CHOP, ON; only its own amounts over the voices' boxes", pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300
-          && pixels_of(VIEW_GREEN, 190, 4, 42, 18) > 30 && pixels_of(VIEW_AMBER, BOX_X(1), 190, BOX_W, 22) > 80 && pixels_of(VIEW_GREY, 0, 190, 240, 22) == 0);
+          && pixels_of(VIEW_VIOLET, 190, 4, 42, 18) > 30 && pixels_of(VIEW_YELLOW, BOX_X(1), 190, BOX_W, 22) > 80 && pixels_of(VIEW_LILAC, 0, 190, 240, 22) == 0);
     check("its picture: pulses, open half of the time: the top line and the bottom line have as much ink",
-          pixels_of(VIEW_AMBER, 16, 38, 208, 2) > 60 && abs(pixels_of(VIEW_AMBER, 16, 38, 208, 2) - pixels_of(VIEW_AMBER, 16, 82, 208, 2)) < 40
+          pixels_of(VIEW_YELLOW, 16, 38, 208, 2) > 60 && abs(pixels_of(VIEW_YELLOW, 16, 38, 208, 2) - pixels_of(VIEW_YELLOW, 16, 82, 208, 2)) < 40
           && pixels_of(VIEW_DIM, 16, 45, 208, 10) == 0);
     save(directory, "13_chop");
     m.dis[DRONE_DIS_CHOP][DRONE_CHOP_RATE] = 112;
@@ -2440,20 +2530,20 @@ int main(int argc, char **argv)
     m.dis_to[DRONE_DIS_CHOP][1] = DRONE_TO_CUTOFF;
     m.touched = PANEL_ENC_VALUES + 2u;
     view_show(&m);
-    check("SKIP: the pulses left out are dim outlines", pixels_of(VIEW_DIM, 16, 45, 208, 10) > 20 && pixels_of(VIEW_AMBER, 16, 45, 208, 10) > 20);
+    check("SKIP: the pulses left out are dim outlines", pixels_of(VIEW_DIM, 16, 45, 208, 10) > 20 && pixels_of(VIEW_YELLOW, 16, 45, 208, 10) > 20);
     save(directory, "13_chop_skips");
     m.page = PANEL_RING;
     m.touched = PANEL_ENC_VALUES;
     watch();
     view_show(&m);
-    check("the FX key: the sine's page, all of it drawn again but the voices' boxes; no voice takes any: OFF, the picture grey",
-          top_drawn <= 6 && bottom_drawn <= 212 && pixels_of(VIEW_GREEN, 0, 0, 240, 24) == 0 && pixels_of(VIEW_GREY, 8, 31, 224, 60) > 300
-          && pixels_of(VIEW_AMBER, 8, 30, 224, 62) == 0 && pixels_of(VIEW_AMBER, 0, 190, 240, 22) == 0);
+    check("the FX key: the sine's page, all of it drawn again but the voices' boxes; no voice takes any: OFF, the picture lilac",
+          top_drawn <= 6 && bottom_drawn <= 212 && pixels_of(VIEW_VIOLET, 0, 0, 240, 24) == 0 && pixels_of(VIEW_LILAC, 8, 31, 224, 60) > 300
+          && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 0 && pixels_of(VIEW_YELLOW, 0, 190, 240, 22) == 0);
     m.dis_send[DRONE_DIS_RING][2] = 100;
     m.selected = 2;
     view_show(&m);
-    low_edge = pixels_of(VIEW_AMBER, 8, 31, 224, 60);
-    check("an amount: ON, the sine in amber", pixels_of(VIEW_GREEN, 190, 4, 42, 18) > 30 && low_edge > 300);
+    low_edge = pixels_of(VIEW_YELLOW, 8, 31, 224, 60);
+    check("an amount: ON, the sine in yellow", pixels_of(VIEW_VIOLET, 190, 4, 42, 18) > 30 && low_edge > 300);
     save(directory, "14_ring");
     m.dis[DRONE_DIS_RING][DRONE_RING_FREQ] = 70;
     m.dis[DRONE_DIS_RING][DRONE_RING_FOLD] = 96;
@@ -2461,7 +2551,7 @@ int main(int argc, char **argv)
     m.dis_to[DRONE_DIS_RING][2] = DRONE_TO_PITCH;
     m.touched = PANEL_ENC_VALUES + 1u;
     view_show(&m);
-    check("FOLD: the sine goes up and down more, so more ink", pixels_of(VIEW_AMBER, 8, 31, 224, 60) > low_edge * 3 / 2);
+    check("FOLD: the sine goes up and down more, so more ink", pixels_of(VIEW_YELLOW, 8, 31, 224, 60) > low_edge * 3 / 2);
     save(directory, "14_ring_folded");
     outside = 0;
     r = 11;
@@ -2558,9 +2648,9 @@ int main(int argc, char **argv)
     m.bank_used = 1u << 3;
     view_reset();
     view_show(&m);
-    check("the bank's page: LFO 1 in amber in the top line, no voice's box; FREE and the tempo, small, at the right",
-          pixels_of(VIEW_AMBER, 8, 4, 80, 18) > 60 && pixels_of(VIEW_WHITE, 8, 4, 40, 18) == 0 && pixels_of(VIEW_GREY, 196, 4, 36, 8) > 10
-          && pixels_of(VIEW_GREY, 180, 14, 52, 8) > 20);
+    check("the bank's page: LFO 1 in yellow in the top line, no voice's box; FREE and the tempo, small, at the right",
+          pixels_of(VIEW_YELLOW, 8, 4, 80, 18) > 60 && pixels_of(VIEW_WHITE, 8, 4, 40, 18) == 0 && pixels_of(VIEW_LILAC, 196, 4, 36, 8) > 10
+          && pixels_of(VIEW_LILAC, 180, 14, 52, 8) > 20);
     check("the clock at the start of its beat: the small square is lit", pixels_of(VIEW_WHITE, 150, 14, 50, 8) == 25);
     check("the shape: SINE, from the bottom up to the top at the middle of each step and down again; the step before, this one and "
           "the next two", pixels_of(VIEW_WHITE, bank_col(&m, 0, 0) - 4, VIEW_BANK_Y + 52, 8, 12) > 0
@@ -2570,28 +2660,28 @@ int main(int argc, char **argv)
           && pixels_of(VIEW_WHITE, bank_col(&m, 2, 0) - 4, VIEW_BANK_Y + 52, 8, 12) > 0 && pixels_of(VIEW_WHITE, bank_col(&m, 2, 0x80000000u) - 6, VIEW_BANK_Y, 12, 8) > 0);
     check("a dim line between the cycles", pixels_of(VIEW_DIM, bank_col(&m, 1, 0), VIEW_BANK_Y, 1, 64) > 30
           && pixels_of(VIEW_DIM, bank_col(&m, 2, 0), VIEW_BANK_Y, 1, 64) > 30);
-    check("the amber mark a step in from the left, and its square at the output", pixels_of(VIEW_AMBER, 8 + VIEW_BANK_NOW, VIEW_BANK_Y, 1, 64) >= 60
-          && pixels_of(VIEW_AMBER, 8 + VIEW_BANK_NOW - 2, VIEW_BANK_Y + 3, 5, 5) == 25 && pixels_of(VIEW_AMBER, 8 + VIEW_BANK_NOW + 3, VIEW_BANK_Y, 224 - VIEW_BANK_NOW - 3, 64) == 0
-          && pixels_of(VIEW_AMBER, 8, VIEW_BANK_Y, VIEW_BANK_NOW - 2, 64) == 0);
-    check("the RATE, large, below it, and the wave's name in grey at the right", pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 150, 14) > 100
-          && pixels_of(VIEW_GREY, 170, VIEW_BANK_VALUE_Y, 62, 14) > 40);
+    check("the yellow mark a step in from the left, and its square at the output", pixels_of(VIEW_YELLOW, 8 + VIEW_BANK_NOW, VIEW_BANK_Y, 1, 64) >= 60
+          && pixels_of(VIEW_YELLOW, 8 + VIEW_BANK_NOW - 2, VIEW_BANK_Y + 3, 5, 5) == 25 && pixels_of(VIEW_YELLOW, 8 + VIEW_BANK_NOW + 3, VIEW_BANK_Y, 224 - VIEW_BANK_NOW - 3, 64) == 0
+          && pixels_of(VIEW_YELLOW, 8, VIEW_BANK_Y, VIEW_BANK_NOW - 2, 64) == 0);
+    check("the RATE, large, below it, and the wave's name in lilac at the right", pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 150, 14) > 100
+          && pixels_of(VIEW_LILAC, 170, VIEW_BANK_VALUE_Y, 62, 14) > 40);
     check("four dials, the WAVE set: the RATE at 40 of 127, the WIDTH at half, the LEVEL all up, the OFFSET at its middle",
           near(knob_line(0), 60) && near(knob_line(1), 96) && near(knob_line(2), 192) && near(knob_line(3), 96));
-    check("their names: RATE in white, it was turned last; the others in grey", pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 15
-          && pixels_of(VIEW_GREY, 66, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 15 && pixels_of(VIEW_WHITE, 66, 150, 166, 7) == 0);
+    check("their names: RATE in white, it was turned last; the others in lilac", pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 15
+          && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 15 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 15 && pixels_of(VIEW_WHITE, 66, 150, 166, 7) == 0);
     check("no LFO has an amount on them: no arc, no dot, twelve low marks under each", no_arc(0) && no_arc(1) && no_arc(2) && no_arc(3)
           && ring_dot(0) == -1 && ring_dot(1) == -1 && ring_dot(2) == -1 && ring_dot(3) == -1
-          && pixels_of(VIEW_FAINT, 13, 166, 48, 2) == 12 * 6 && pixels_of(VIEW_GREY, 0, 163, 240, 5) == 0);
-    check("the top line has no layer's name: nothing between the LFO's number and the tempo", pixels_of(VIEW_BLACK, 84, 4, 92, 18) == 92 * 18);
-    check("the layers' squares at the left of the dials: four, the first at the top; the first layer in hand: amber, the three others grey frames",
-          pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 25 && pixels_of(VIEW_GREY, 4, 125, 5, 21) == 3 * 16 && pixels_of(VIEW_BLACK, 4, 125, 5, 21) == 105 - 3 * 16
-          && pixels_of(VIEW_AMBER, 0, 125, 10, 30) == 0);
-    check("the row of the twelve LFOs: the shown one in the amber frame", pixels_of(VIEW_AMBER, 7, VIEW_BANK_ROW_Y, 19, 1) == 19
-          && pixels_of(VIEW_AMBER, 26, VIEW_BANK_ROW_Y, 214, 22) == 0);
-    check("its bar at the top: the output all up, clear of the number", pixels_of(VIEW_GREY, 13, VIEW_BANK_ROW_Y + 10, 7, 4) == 28
-          && pixels_of(VIEW_GREY, 13, VIEW_BANK_ROW_Y + 9, 7, 1) == 0);
+          && pixels_of(VIEW_FAINT, 13, 166, 48, 2) == 12 * 6 && pixels_of(VIEW_LILAC, 0, 163, 240, 5) == 0);
+    check("the top line has no layer's name: nothing between the LFO's number and the tempo", pixels_of(VIEW_NIGHT, 84, 4, 92, 18) == 92 * 18);
+    check("the layers' squares at the left of the dials: four, the first at the top; the first layer in hand: yellow, the three others lilac frames",
+          pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 125, 5, 21) == 3 * 16 && pixels_of(VIEW_NIGHT, 4, 125, 5, 21) == 105 - 3 * 16
+          && pixels_of(VIEW_YELLOW, 0, 125, 10, 30) == 0);
+    check("the row of the twelve LFOs: the shown one in the yellow frame", pixels_of(VIEW_YELLOW, 7, VIEW_BANK_ROW_Y, 19, 1) == 19
+          && pixels_of(VIEW_YELLOW, 26, VIEW_BANK_ROW_Y, 214, 22) == 0);
+    check("its bar at the top: the output all up, clear of the number", pixels_of(VIEW_LILAC, 13, VIEW_BANK_ROW_Y + 10, 7, 4) == 28
+          && pixels_of(VIEW_LILAC, 13, VIEW_BANK_ROW_Y + 9, 7, 1) == 0);
     check("an LFO a voice has an amount of: its number brighter", pixels_of(VIEW_WHITE, 8 + 3 * 19, VIEW_BANK_ROW_Y + 2, 18, 7) > 10
-          && pixels_of(VIEW_WHITE, 8 + 4 * 19, VIEW_BANK_ROW_Y + 2, 18, 7) == 0 && pixels_of(VIEW_GREY, 8 + 4 * 19, VIEW_BANK_ROW_Y + 2, 18, 7) > 10);
+          && pixels_of(VIEW_WHITE, 8 + 4 * 19, VIEW_BANK_ROW_Y + 2, 18, 7) == 0 && pixels_of(VIEW_LILAC, 8 + 4 * 19, VIEW_BANK_ROW_Y + 2, 18, 7) > 10);
     check("a free LFO: no line under it", pixels_of(VIEW_WHITE, 8, VIEW_BANK_ROW_Y + 18, 224, 2) == 0);
     check("the voices' boxes below, as on every page", pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED && !outside);
     save(directory, "10_bank");
@@ -2604,7 +2694,7 @@ int main(int argc, char **argv)
     view_show(&m);
     check("the LFO moved on: the wave goes left under the mark, the mark stays; only the picture is drawn",
           draws > 0 && top_drawn >= (int)VIEW_BANK_Y && bottom_drawn <= (int)VIEW_BANK_Y + 64 && picture_moved(7)
-          && pixels_of(VIEW_AMBER, 8 + VIEW_BANK_NOW, VIEW_BANK_Y, 1, 64) >= 60);
+          && pixels_of(VIEW_YELLOW, 8 + VIEW_BANK_NOW, VIEW_BANK_Y, 1, 64) >= 60);
     {
         view_model_t ending = m, next = m;      /* from the end of a step to the start of the next one: a column on, no jump */
         ending.bank_phase = 0xFF000000u;
@@ -2633,7 +2723,7 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     check("the outputs moved: the square and the row's bars, no more", draws > 0 && top_drawn >= (int)VIEW_BANK_Y && bottom_drawn <= (int)VIEW_BANK_ROW_Y + 22
-          && pixels_of(VIEW_GREY, 8 + 5 * 19 + 5, VIEW_BANK_ROW_Y + 12, 7, 2) == 14 && pixels_of(VIEW_GREY, 13, VIEW_BANK_ROW_Y + 9, 7, 4) == 0);
+          && pixels_of(VIEW_LILAC, 8 + 5 * 19 + 5, VIEW_BANK_ROW_Y + 12, 7, 2) == 14 && pixels_of(VIEW_LILAC, 13, VIEW_BANK_ROW_Y + 9, 7, 4) == 0);
     m.clock_phase = 0x80000000u;
     watch();
     view_show(&m);
@@ -2641,7 +2731,7 @@ int main(int argc, char **argv)
           pixels_of(VIEW_WHITE, 150, 14, 50, 8) == 0 && draws > 0 && bottom_drawn <= 23);
     m.tempo = 120;
     view_show(&m);
-    check("the tempo changed (on the SEL page): it is at the right of the top line, and the value line is as it was", pixels_of(VIEW_GREY, 174, 14, 58, 8) > 30
+    check("the tempo changed (on the SEL page): it is at the right of the top line, and the value line is as it was", pixels_of(VIEW_LILAC, 174, 14, 58, 8) > 30
           && pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 224, 14) > 100 && as_if_drawn_again(&m));
     m.touched = DRONE_BANK_SLEW;
     watch();
@@ -2649,23 +2739,23 @@ int main(int argc, char **argv)
     check("another value turned last: its line and the dials' names, no more", draws > 0 && top_drawn >= (int)VIEW_BANK_VALUE_Y - 2 && bottom_drawn <= 158);
     m.touched = DRONE_BANK_SHAPE;
     view_show(&m);
-    check("the SHAPE turned last: its name is not twice on the line", pixels_of(VIEW_GREY, 170, VIEW_BANK_VALUE_Y, 62, 14) == 0);
+    check("the SHAPE turned last: its name is not twice on the line", pixels_of(VIEW_LILAC, 170, VIEW_BANK_VALUE_Y, 62, 14) == 0);
     m.touched = DRONE_BANK_PHASE;
     m.bank_set = PANEL_BANK_MORE;
     bank_value(&m, DRONE_BANK_PHASE, 32);
     view_show(&m);
-    check("the fourth layer: the first dial is the PHASE, in white; the fourth square is the amber one; the row of the twelve LFOs stays",
-          near(knob_line(0), 48) && pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 15 && pixels_of(VIEW_AMBER, 4, 141, 5, 5) == 25
-          && pixels_of(VIEW_AMBER, 4, 117, 5, 24) == 0 && pixels_of(VIEW_GREY, 4, 117, 5, 24) == 3 * 16
-          && pixels_of(VIEW_AMBER, 7, VIEW_BANK_ROW_Y, 19, 1) == 19 && as_if_drawn_again(&m));
+    check("the fourth layer: the first dial is the PHASE, in white; the fourth square is the yellow one; the row of the twelve LFOs stays",
+          near(knob_line(0), 48) && pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 15 && pixels_of(VIEW_YELLOW, 4, 141, 5, 5) == 25
+          && pixels_of(VIEW_YELLOW, 4, 117, 5, 24) == 0 && pixels_of(VIEW_LILAC, 4, 117, 5, 24) == 3 * 16
+          && pixels_of(VIEW_YELLOW, 7, VIEW_BANK_ROW_Y, 19, 1) == 19 && as_if_drawn_again(&m));
     check("its values take an LFO as the others: twelve low marks under each of its four dials, none with an amount yet",
-          pixels_of(VIEW_FAINT, 0, 166, 240, 2) == 4 * 12 * 6 && pixels_of(VIEW_GREY, 0, 163, 240, 5) == 0);
+          pixels_of(VIEW_FAINT, 0, 166, 240, 2) == 4 * 12 * 6 && pixels_of(VIEW_LILAC, 0, 163, 240, 5) == 0);
     save(directory, "10_bank_more");
     m.bank_set = PANEL_BANK_WAVE;
     m.bank_lfo = 11;
     view_show(&m);
-    check("the twelfth LFO: its number in the top line, the amber frame on the last cell, and no more", pixels_of(VIEW_AMBER, 8, 4, 80, 18) > 80
-          && pixels_of(VIEW_AMBER, 7 + 11 * 19, VIEW_BANK_ROW_Y, 19, 1) == 19 && pixels_of(VIEW_AMBER, 7, VIEW_BANK_ROW_Y, 19, 1) == 0 && !outside);
+    check("the twelfth LFO: its number in the top line, the yellow frame on the last cell, and no more", pixels_of(VIEW_YELLOW, 8, 4, 80, 18) > 80
+          && pixels_of(VIEW_YELLOW, 7 + 11 * 19, VIEW_BANK_ROW_Y, 19, 1) == 19 && pixels_of(VIEW_YELLOW, 7, VIEW_BANK_ROW_Y, 19, 1) == 0 && !outside);
 
     m = bank_model();                           /* a synced GATE with a slew: soft edges */
     bank_value(&m, DRONE_BANK_SYNC, 1);
@@ -2679,14 +2769,14 @@ int main(int argc, char **argv)
     m.touched = DRONE_BANK_RATIO;
     view_show(&m);
     check("a synced LFO: SYNC in white at the right of the top line", pixels_of(VIEW_WHITE, 196, 4, 36, 8) > 10);
-    check("slower than a beat: a small tick for each beat, four a cycle", pixels_of(VIEW_GREY, 8, VIEW_BANK_Y + 61, 224, 3) >= 15 * 3
-          && pixels_of(VIEW_GREY, 8, VIEW_BANK_Y + 61, 224, 3) <= 17 * 3);
+    check("slower than a beat: a small tick for each beat, four a cycle", pixels_of(VIEW_LILAC, 8, VIEW_BANK_Y + 61, 224, 3) >= 15 * 3
+          && pixels_of(VIEW_LILAC, 8, VIEW_BANK_Y + 61, 224, 3) <= 17 * 3);
     check("the slew: the gate's rise at the next cycle is soft, not at once", pixels_of(VIEW_WHITE, bank_col(&m, 1, 0) + 2, VIEW_BANK_Y + 48, 1, 8) > 0
           && pixels_of(VIEW_WHITE, bank_col(&m, 1, 0) + 2, VIEW_BANK_Y + 2, 1, 6) == 0);
     check("a short line under each synced LFO in the row", pixels_of(VIEW_WHITE, 14, VIEW_BANK_ROW_Y + 18, 5, 2) == 10
           && pixels_of(VIEW_WHITE, 14 + 2 * 19, VIEW_BANK_ROW_Y + 18, 5, 2) == 10 && pixels_of(VIEW_WHITE, 14 + 19, VIEW_BANK_ROW_Y + 18, 5, 2) == 0);
-    check("an output all down: its bar below the middle", pixels_of(VIEW_GREY, 13 + 2 * 19, VIEW_BANK_ROW_Y + 13, 7, 4) == 28
-          && pixels_of(VIEW_GREY, 13 + 2 * 19, VIEW_BANK_ROW_Y + 17, 7, 1) == 0);
+    check("an output all down: its bar below the middle", pixels_of(VIEW_LILAC, 13 + 2 * 19, VIEW_BANK_ROW_Y + 13, 7, 4) == 28
+          && pixels_of(VIEW_LILAC, 13 + 2 * 19, VIEW_BANK_ROW_Y + 17, 7, 1) == 0);
     check("its RATE dial: the ratio, 7 of 25", near(knob_line(0), 52));
     save(directory, "10_bank_sync_gate");
     {   /* a faster LFO: narrower steps, more of them, so the wave does not go by too fast to see */
@@ -2708,7 +2798,7 @@ int main(int argc, char **argv)
         for (lines = 0, i = 0; i < 224u; i++)       /* a gate's edge: a white column over the picture's middle */
             lines += pixels_of(VIEW_WHITE, 8 + (int)i, VIEW_BANK_Y + 20, 1, 24) == 24;
         check("at its fastest: 32 gates in the picture, two edges each; the mark where it was, with the wave drawn at its left too",
-              lines >= 60 && lines <= 66 && pixels_of(VIEW_AMBER, 8 + VIEW_BANK_NOW, VIEW_BANK_Y, 1, 64) >= 60
+              lines >= 60 && lines <= 66 && pixels_of(VIEW_YELLOW, 8 + VIEW_BANK_NOW, VIEW_BANK_Y, 1, 64) >= 60
               && pixels_of(VIEW_WHITE, 8, VIEW_BANK_Y + 1, 40, 8) > 20 && pixels_of(VIEW_WHITE, 8, VIEW_BANK_Y + 54, 40, 8) > 20);
         save(directory, "10_bank_fast");
         memcpy(screen_was, screen, sizeof screen);
@@ -2736,8 +2826,8 @@ int main(int argc, char **argv)
     view_reset();
     view_show(&m);
     view_bank_value_text(text, &m);
-    check("2 in 3 beats: a tick for each beat, six in the picture's four steps", pixels_of(VIEW_GREY, 8, VIEW_BANK_Y + 61, 224, 3) >= 5 * 3
-          && pixels_of(VIEW_GREY, 8, VIEW_BANK_Y + 61, 224, 3) <= 7 * 3);
+    check("2 in 3 beats: a tick for each beat, six in the picture's four steps", pixels_of(VIEW_LILAC, 8, VIEW_BANK_Y + 61, 224, 3) >= 5 * 3
+          && pixels_of(VIEW_LILAC, 8, VIEW_BANK_Y + 61, 224, 3) <= 7 * 3);
     check("its value line fits", same(text, "RATE 2 IN 3 BEATS") && font_text_width(text, 2) <= 224u);
     {
         view_bank_col_t even[VIEW_BANK_COLS], odd[VIEW_BANK_COLS];
@@ -2778,8 +2868,8 @@ int main(int argc, char **argv)
     save(directory, "10_bank_gate_up");
     m.page = PANEL_PLAY;
     view_show(&m);
-    check("back on the play page: no LFO's name or row left, the voice's box again", pixels_of(VIEW_AMBER, 0, 4, 240, 18) == 0
-          && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_GREY, 0, 186, 240, 12) == 0 && pixels_of(VIEW_DIM, 120, VIEW_BANK_Y, 1, 64) < 20);
+    check("back on the play page: no LFO's name or row left, the voice's box again", pixels_of(VIEW_YELLOW, 0, 4, 240, 18) == 0
+          && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_LILAC, 0, 186, 240, 12) == 0 && pixels_of(VIEW_DIM, 120, VIEW_BANK_Y, 1, 64) < 20);
 
     /* ---- the values' texts (V0.33) ---- */
     {
@@ -2891,7 +2981,7 @@ int main(int argc, char **argv)
     m.bank_used = 1u << 0;
     view_reset();
     view_show(&m);
-    check("its RATE: one beat a step, the shape's name at the right", pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 150, 14) > 100 && pixels_of(VIEW_GREY, 150, VIEW_BANK_VALUE_Y, 82, 14) > 60);
+    check("its RATE: one beat a step, the shape's name at the right", pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 150, 14) > 100 && pixels_of(VIEW_LILAC, 150, VIEW_BANK_VALUE_Y, 82, 14) > 60);
     check("the loop goes round: the next step's height is step 0's", pixels_of(VIEW_WHITE, bank_col(&m, 1, 0) + 30, VIEW_BANK_Y + view_bank_y(2 * drone_bank_shape(DRONE_BANK_RANDOM, 0, 60,
           drone_bank_random(0, 0, DRONE_BANK_USE_HEIGHT), 0) - 32767), 26, 1) == 26);
     save(directory, "10_bank_wave");
@@ -2928,20 +3018,20 @@ int main(int argc, char **argv)
             if (cell == DRONE_BANK_TRIG)
                 ok &= pixels_of(VIEW_WHITE, x + 1, 180, 10, 16) == 160;
             else if (cell == DRONE_BANK_RANDOM_TRIG)
-                ok &= pixels_of(VIEW_GREY, x + 1, 180, 10, 16) == 160;
+                ok &= pixels_of(VIEW_LILAC, x + 1, 180, 10, 16) == 160;
             else if (i == 8u)
-                ok &= pixels_of(VIEW_GREY, x + 5, 187, 2, 2) == 4 && pixels_of(VIEW_GREY, x + 1, 180, 10, 16) == 4;
+                ok &= pixels_of(VIEW_LILAC, x + 5, 187, 2, 2) == 4 && pixels_of(VIEW_LILAC, x + 1, 180, 10, 16) == 4;
             else
                 ok &= pixels_of(VIEW_DIM, x + 1, 180, 10, 16) == 48 && pixels_of(VIEW_WHITE, x + 1, 180, 10, 16) == 0;
-            ok &= i == 2u ? pixels_of(VIEW_AMBER, x - 1, 178, 14, 1) == 14 : pixels_of(VIEW_AMBER, x, 178, 11, 20) == 0;
+            ok &= i == 2u ? pixels_of(VIEW_YELLOW, x - 1, 178, 14, 1) == 14 : pixels_of(VIEW_YELLOW, x, 178, 11, 20) == 0;
         }
-        check("the pattern row: white trigs, a grey random trig, a dot for the pad, dim frames for the empty cells; the amber frame on the "
+        check("the pattern row: white trigs, a lilac random trig, a dot for the pad, dim frames for the empty cells; the yellow frame on the "
               "cell it is on", ok && kinds == 0xFu);
     }
     check("the STEPS set's dials: PROB all up, STEPS 8 of 16, TRIGS 3 of 16, SHIFT 0; TRIGS in white", near(knob_line(0), 192)
           && near(knob_line(1), 96) && near(knob_line(2), 36) && near(knob_line(3), 0) && pixels_of(VIEW_WHITE, 122, 150, 52, 7) > 15 && pixels_of(VIEW_WHITE, 10, 150, 108, 7) == 0);
-    check("the second layer in hand: the second square is the amber one", pixels_of(VIEW_AMBER, 4, 125, 5, 5) == 25
-          && pixels_of(VIEW_AMBER, 4, 117, 5, 5) == 0 && pixels_of(VIEW_GREY, 4, 117, 5, 5) == 16);
+    check("the second layer in hand: the second square is the yellow one", pixels_of(VIEW_YELLOW, 4, 125, 5, 5) == 25
+          && pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 0 && pixels_of(VIEW_LILAC, 4, 117, 5, 5) == 16);
     check("the picture: the gate up for half of the random trig's step, and of the trig's after it",
           pixels_of(VIEW_WHITE, 8 + VIEW_BANK_NOW + 3, VIEW_BANK_Y + view_bank_y(32767), 12, 1) == 12
           && pixels_of(VIEW_WHITE, bank_col(&m, 0, 0) + 30, VIEW_BANK_Y + view_bank_y(-32767), 24, 1) == 24
@@ -2958,11 +3048,11 @@ int main(int argc, char **argv)
     m.bank_step = 12;
     watch();
     view_show(&m);
-    check("the next step: only the picture and the row are drawn", draws > 0 && top_drawn >= (int)VIEW_BANK_Y && pixels_of(VIEW_AMBER, 8 + 3 * 13 - 1, 178, 14, 1) == 14
-          && pixels_of(VIEW_AMBER, 8 + 2 * 13 - 1, 178, 13, 1) == 0 && as_if_drawn_again(&m));
+    check("the next step: only the picture and the row are drawn", draws > 0 && top_drawn >= (int)VIEW_BANK_Y && pixels_of(VIEW_YELLOW, 8 + 3 * 13 - 1, 178, 14, 1) == 14
+          && pixels_of(VIEW_YELLOW, 8 + 2 * 13 - 1, 178, 13, 1) == 0 && as_if_drawn_again(&m));
     bank_value(&m, DRONE_BANK_STEPS, 0);
     view_show(&m);
-    check("STEPS off: every step plays, the row says so", pixels_of(VIEW_GREY, 8, VIEW_BANK_ROW_Y + 8, 162, 7) > 100
+    check("STEPS off: every step plays, the row says so", pixels_of(VIEW_LILAC, 8, VIEW_BANK_ROW_Y + 8, 162, 7) > 100
           && pixels_of(VIEW_WHITE, 0, 176, 240, 30) == 0 && as_if_drawn_again(&m));
 
     /* ---- the LOOP set: a loop of 4 beats that plays 2 loops and rests 1 (V0.33) ---- */
@@ -2979,12 +3069,12 @@ int main(int argc, char **argv)
     m.touched = DRONE_BANK_WAKE;
     view_reset();
     view_show(&m);
-    check("the loop row: the bar with a grey mark for each beat, the amber place two and a half beats in",
-          pixels_of(VIEW_DIM, 8, 178, 224, 1) == 224 - 3 - 2 && pixels_of(VIEW_GREY, 64, 178, 1, 10) == 10 && pixels_of(VIEW_GREY, 120, 178, 1, 10) == 10
-          && pixels_of(VIEW_GREY, 176, 178, 1, 10) == 10 && pixels_of(VIEW_AMBER, 8 + 138, 176, 4, 14) == 28 && pixels_of(VIEW_AMBER, 8, 176, 130, 14) == 0);
-    check("under it, the two loops it plays in white, the one it rests framed, the amber frame on the second loop",
-          pixels_of(VIEW_WHITE, 9, 194, 21, 8) == 168 && pixels_of(VIEW_WHITE, 33, 194, 21, 8) == 168 && pixels_of(VIEW_GREY, 57, 194, 21, 8) == 54
-          && pixels_of(VIEW_AMBER, 31, 192, 25, 1) == 25 && pixels_of(VIEW_AMBER, 7, 192, 24, 12) == 0);
+    check("the loop row: the bar with a lilac mark for each beat, the yellow place two and a half beats in",
+          pixels_of(VIEW_DIM, 8, 178, 224, 1) == 224 - 3 - 2 && pixels_of(VIEW_LILAC, 64, 178, 1, 10) == 10 && pixels_of(VIEW_LILAC, 120, 178, 1, 10) == 10
+          && pixels_of(VIEW_LILAC, 176, 178, 1, 10) == 10 && pixels_of(VIEW_YELLOW, 8 + 138, 176, 4, 14) == 28 && pixels_of(VIEW_YELLOW, 8, 176, 130, 14) == 0);
+    check("under it, the two loops it plays in white, the one it rests framed, the yellow frame on the second loop",
+          pixels_of(VIEW_WHITE, 9, 194, 21, 8) == 168 && pixels_of(VIEW_WHITE, 33, 194, 21, 8) == 168 && pixels_of(VIEW_LILAC, 57, 194, 21, 8) == 54
+          && pixels_of(VIEW_YELLOW, 31, 192, 25, 1) == 25 && pixels_of(VIEW_YELLOW, 7, 192, 24, 12) == 0);
     check("the LOOP set's dials: LOOP 4 of 32, NAP 1 of 8, WAKE 2 of 8, L SHIFT 0; WAKE in white", near(knob_line(0), 24)
           && near(knob_line(1), 24) && near(knob_line(2), 48) && near(knob_line(3), 0)
           && pixels_of(VIEW_WHITE, 122, 150, 52, 7) > 15);
@@ -2994,23 +3084,23 @@ int main(int argc, char **argv)
     check("the engine gets to the third loop, the one it rests", engine_run_to(0, 1, 2, 0x80000000u));
     engine_take(&m, 0, 0, PANEL_BANK_LOOP);
     view_show(&m);
-    check("there: the amber frame on the third loop, the wave flat to its end, then it plays again", pixels_of(VIEW_AMBER, 55, 192, 25, 1) == 25
+    check("there: the yellow frame on the third loop, the wave flat to its end, then it plays again", pixels_of(VIEW_YELLOW, 55, 192, 25, 1) == 25
           && pixels_of(VIEW_WHITE, 8, VIEW_BANK_Y, bank_col(&m, 3, 0) - 8, 30) == 0 && pixels_of(VIEW_WHITE, bank_col(&m, 3, 0), VIEW_BANK_Y, 8 + 224 - bank_col(&m, 3, 0), 30) > 0
           && as_if_drawn_again(&m));
     m.bank_set = PANEL_BANK_WAVE;
     view_show(&m);
-    check("the WAVE set: the row of the twelve LFOs, nothing of the loop's row left", pixels_of(VIEW_AMBER, 7, VIEW_BANK_ROW_Y, 19, 1) == 19
+    check("the WAVE set: the row of the twelve LFOs, nothing of the loop's row left", pixels_of(VIEW_YELLOW, 7, VIEW_BANK_ROW_Y, 19, 1) == 19
           && as_if_drawn_again(&m));
     m.bank_set = PANEL_BANK_LOOP;
     view_show(&m);
-    check("and the LOOP set again", pixels_of(VIEW_AMBER, 55, 192, 25, 1) == 25 && as_if_drawn_again(&m));
+    check("and the LOOP set again", pixels_of(VIEW_YELLOW, 55, 192, 25, 1) == 25 && as_if_drawn_again(&m));
     bank_value(&m, DRONE_BANK_NAP, 0);
     view_show(&m);
-    check("NAP off: the row says so; the wave's past stays as it was", pixels_of(VIEW_GREY, 8, VIEW_BANK_ROW_Y + 19, 41, 7) > 20 && pixels_of(VIEW_WHITE, 0, 192, 240, 14) == 0
+    check("NAP off: the row says so; the wave's past stays as it was", pixels_of(VIEW_LILAC, 8, VIEW_BANK_ROW_Y + 19, 41, 7) > 20 && pixels_of(VIEW_WHITE, 0, 192, 240, 14) == 0
           && as_if_drawn_again_but_the_past(&m));
     bank_value(&m, DRONE_BANK_LOOP, 0);
     view_show(&m);
-    check("LOOP off: it never starts again", pixels_of(VIEW_GREY, 8, VIEW_BANK_ROW_Y + 8, 185, 7) > 100 && pixels_of(VIEW_DIM, 0, 176, 240, 30) == 0
+    check("LOOP off: it never starts again", pixels_of(VIEW_LILAC, 8, VIEW_BANK_ROW_Y + 8, 185, 7) > 100 && pixels_of(VIEW_DIM, 0, 176, 240, 30) == 0
           && as_if_drawn_again(&m));
     view_bank_value_text(text, &m);
     check("WAKE as it was", same(text, "WAKE 2 LOOPS"));
@@ -3026,8 +3116,8 @@ int main(int argc, char **argv)
     m.touched = DRONE_BANK_WIDTH;
     view_reset();
     view_show(&m);
-    check("FREE at the right; the soft random from one height to the next, no step flat", pixels_of(VIEW_GREY, 196, 4, 36, 8) > 10
-          && pixels_of(VIEW_WHITE, 8, VIEW_BANK_Y, 224, 64) > 224 && pixels_of(VIEW_AMBER, 7 + 5 * 19, VIEW_BANK_ROW_Y, 19, 1) == 19);
+    check("FREE at the right; the soft random from one height to the next, no step flat", pixels_of(VIEW_LILAC, 196, 4, 36, 8) > 10
+          && pixels_of(VIEW_WHITE, 8, VIEW_BANK_Y, 224, 64) > 224 && pixels_of(VIEW_YELLOW, 7 + 5 * 19, VIEW_BANK_ROW_Y, 19, 1) == 19);
     save(directory, "10_bank_soft_random");
     engine_start();
     engine_controls.bank[7][DRONE_BANK_SYNC] = 1;
@@ -3083,60 +3173,60 @@ int main(int argc, char **argv)
     m.bank_cabled[2][9] = -20;                  /* LFO 10 at 0: LEVEL as it is */
     view_reset();
     view_show(&m);
-    check("a cable moves WIDTH: its line at half, the arc its range 10 % .. 90 %, the dot at 90 %; a tall grey mark for LFO 4",
-          near(knob_line(1), 96) && arc_is(1, VIEW_AMBER, 19, 173) && near(ring_dot(1), 173)
-          && pixels_of(VIEW_GREY, 92 - 23 + 3 * 4, 163, 3, 5) == 15 && pixels_of(VIEW_GREY, 148 - 23 + 9 * 4, 163, 3, 5) == 15);
+    check("a cable moves WIDTH: its line at half, the arc its range 10 % .. 90 %, the dot at 90 %; a tall lilac mark for LFO 4",
+          near(knob_line(1), 96) && arc_is(1, VIEW_YELLOW, 19, 173) && near(ring_dot(1), 173)
+          && pixels_of(VIEW_LILAC, 92 - 23 + 3 * 4, 163, 3, 5) == 15 && pixels_of(VIEW_LILAC, 148 - 23 + 9 * 4, 163, 3, 5) == 15);
     check("and LEVEL, all up, from LFO 10 at 0 now: its arc 20 % down from the top, the dot at the top",
-          arc_is(2, VIEW_AMBER, 154, 192) && near(ring_dot(2), 192) && no_arc(0) && ring_dot(0) == -1);
+          arc_is(2, VIEW_YELLOW, 154, 192) && near(ring_dot(2), 192) && no_arc(0) && ring_dot(0) == -1);
     m.bank_set = PANEL_BANK_MORE;
     view_show(&m);
     check("the MORE layer with the same amounts on its second and third knobs: the SLEW, at 0, has LFO 4's arc and its dot 40 % up; two tall marks; none on the PHASE",
-          no_arc(0) && !no_arc(1) && near(ring_dot(1), 77) && no_arc(3) && pixels_of(VIEW_GREY, 0, 163, 240, 5) == 30 && as_if_drawn_again(&m));
+          no_arc(0) && !no_arc(1) && near(ring_dot(1), 77) && no_arc(3) && pixels_of(VIEW_LILAC, 0, 163, 240, 5) == 30 && as_if_drawn_again(&m));
     m.bank_set = PANEL_BANK_WAVE;
     view_show(&m);
-    check("and back to WAVE: the marks again", pixels_of(VIEW_GREY, 92 - 23 + 3 * 4, 163, 3, 5) == 15 && arc_is(1, VIEW_AMBER, 19, 173) && as_if_drawn_again(&m));
+    check("and back to WAVE: the marks again", pixels_of(VIEW_LILAC, 92 - 23 + 3 * 4, 163, 3, 5) == 15 && arc_is(1, VIEW_YELLOW, 19, 173) && as_if_drawn_again(&m));
     m.lfo_held = 1;
     m.bank_source = 3;
     m.amount_touched = PANEL_ENC_VALUES + 1;
     view_show(&m);
-    check("the LFO key held: the path, LFO 4 in cyan, then LFO 1 in amber; no sets, no FREE, no tempo, no beat",
-          pixels_of(VIEW_CYAN, 8, 4, 70, 18) > 60 && pixels_of(VIEW_GREY, 80, 4, 20, 18) > 10 && pixels_of(VIEW_AMBER, 104, 4, 80, 18) > 60
-          && pixels_of(VIEW_WHITE, 0, 4, 240, 18) == 0 && pixels_of(VIEW_GREY, 190, 4, 42, 18) == 0);
-    check("the dials: the range the source alone moves each value over, in cyan, the knobs' lines on their values, its marks cyan; no amber",
-          arc_is(1, VIEW_CYAN, 19, 173) && near(knob_line(1), 96) && near(ring_dot(1), 173) && no_arc(0) && near(knob_line(0), 60)
-          && no_arc(2) && ring_dot(2) == -1 && pixels_of(VIEW_AMBER, 11, DIALS_TOP, 229, DIALS_H) == 0 /* the dials; the layers' squares are at their left */
-          && pixels_of(VIEW_CYAN, 92 - 23 + 3 * 4, 163, 3, 5) == 15 && pixels_of(VIEW_CYAN, 36 - 23 + 3 * 4, 166, 3, 2) == 6);
-    check("the names the knobs' amounts are on: WIDTH, turned last, in white", pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 10, 150, 52, 7) > 15);
-    check("the value line: WIDTH +40, no shape's name", pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 120, 14) > 60 && pixels_of(VIEW_GREY, 120, VIEW_BANK_VALUE_Y, 112, 14) == 0);
-    check("the row of the twelve LFOs: the source in the cyan frame, the shown one in the amber one", pixels_of(VIEW_CYAN, 7 + 3 * 19, VIEW_BANK_ROW_Y, 19, 1) == 19
-          && pixels_of(VIEW_AMBER, 7, VIEW_BANK_ROW_Y, 19, 1) == 19 && as_if_drawn_again(&m));
+    check("the LFO key held: the path, LFO 4 in turquoise, then LFO 1 in yellow; no sets, no FREE, no tempo, no beat",
+          pixels_of(VIEW_TURQUOISE, 8, 4, 70, 18) > 60 && pixels_of(VIEW_LILAC, 80, 4, 20, 18) > 10 && pixels_of(VIEW_YELLOW, 104, 4, 80, 18) > 60
+          && pixels_of(VIEW_WHITE, 0, 4, 240, 18) == 0 && pixels_of(VIEW_LILAC, 190, 4, 42, 18) == 0);
+    check("the dials: the range the source alone moves each value over, in turquoise, the knobs' lines on their values, its marks turquoise; no yellow",
+          arc_is(1, VIEW_TURQUOISE, 19, 173) && near(knob_line(1), 96) && near(ring_dot(1), 173) && no_arc(0) && near(knob_line(0), 60)
+          && no_arc(2) && ring_dot(2) == -1 && pixels_of(VIEW_YELLOW, 11, DIALS_TOP, 229, DIALS_H) == 0 /* the dials; the layers' squares are at their left */
+          && pixels_of(VIEW_TURQUOISE, 92 - 23 + 3 * 4, 163, 3, 5) == 15 && pixels_of(VIEW_TURQUOISE, 36 - 23 + 3 * 4, 166, 3, 2) == 6);
+    check("the names the knobs' amounts are on: WIDTH, turned last, in white", pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 15 && pixels_of(VIEW_LILAC, 10, 150, 52, 7) > 15);
+    check("the value line: WIDTH +40, no shape's name", pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 120, 14) > 60 && pixels_of(VIEW_LILAC, 120, VIEW_BANK_VALUE_Y, 112, 14) == 0);
+    check("the row of the twelve LFOs: the source in the turquoise frame, the shown one in the yellow one", pixels_of(VIEW_TURQUOISE, 7 + 3 * 19, VIEW_BANK_ROW_Y, 19, 1) == 19
+          && pixels_of(VIEW_YELLOW, 7, VIEW_BANK_ROW_Y, 19, 1) == 19 && as_if_drawn_again(&m));
     save(directory, "10_bank_layer");
     swing(&m, 3, 1, 100, 0);
     view_show(&m);
-    check("the source goes up only: WIDTH's range is from its value up, 50 % .. 90 %", arc_is(1, VIEW_CYAN, 96, 173) && as_if_drawn_again(&m));
+    check("the source goes up only: WIDTH's range is from its value up, 50 % .. 90 %", arc_is(1, VIEW_TURQUOISE, 96, 173) && as_if_drawn_again(&m));
     m.lfo_held = 0;
     view_show(&m);
-    check("the key let go: the same range in amber", arc_is(1, VIEW_AMBER, 96, 173) && near(ring_dot(1), 173) && as_if_drawn_again(&m));
+    check("the key let go: the same range in yellow", arc_is(1, VIEW_YELLOW, 96, 173) && near(ring_dot(1), 173) && as_if_drawn_again(&m));
     swing(&m, 3, 0, 100, 0);
     m.lfo_held = 1;
     m.bank_source = 0;
     view_show(&m);
-    check("the shown LFO as its own source: the cyan frame on it", pixels_of(VIEW_CYAN, 7, VIEW_BANK_ROW_Y, 19, 1) == 19
-          && pixels_of(VIEW_AMBER, 0, VIEW_BANK_ROW_Y, 240, 22) == 0 && pixels_of(VIEW_CYAN, 0, DIALS_TOP, 240, DIALS_H) == 0 && as_if_drawn_again(&m));
+    check("the shown LFO as its own source: the turquoise frame on it", pixels_of(VIEW_TURQUOISE, 7, VIEW_BANK_ROW_Y, 19, 1) == 19
+          && pixels_of(VIEW_YELLOW, 0, VIEW_BANK_ROW_Y, 240, 22) == 0 && pixels_off_the_faces(VIEW_TURQUOISE, 0, DIALS_TOP, 240, DIALS_H) == 0 && as_if_drawn_again(&m));
     m.bank_set = PANEL_BANK_LOOP;
     m.amount_touched = PANEL_ENC_MOVE;
     view_show(&m);
-    check("held in the LOOP set: still the row of the twelve LFOs; the dials' names the LOOP set's", pixels_of(VIEW_CYAN, 7, VIEW_BANK_ROW_Y, 19, 1) == 19
+    check("held in the LOOP set: still the row of the twelve LFOs; the dials' names the LOOP set's", pixels_of(VIEW_TURQUOISE, 7, VIEW_BANK_ROW_Y, 19, 1) == 19
           && pixels_of(VIEW_WHITE, 66, 150, 166, 7) == 0 && as_if_drawn_again(&m));
     view_bank_value_text(text, &m);
     check("PRESETS turned last: nothing (it holds no amount here)", same(text, ""));
     m.lfo_held = 0;
     view_show(&m);
-    check("the key let go: the LOOP row, the third layer's square in amber, no cyan", pixels_of(VIEW_CYAN, 0, 0, 240, 240) == 0
-          && pixels_of(VIEW_AMBER, 4, 133, 5, 5) == 25 && as_if_drawn_again(&m));
+    check("the key let go: the LOOP row, the third layer's square in yellow, no turquoise", pixels_off_the_faces(VIEW_TURQUOISE, 0, 0, 240, 240) == 0
+          && pixels_of(VIEW_YELLOW, 4, 133, 5, 5) == 25 && as_if_drawn_again(&m));
     m.bank_set = PANEL_BANK_WAVE;
     view_show(&m);
-    check("and the WAVE set again: the row of the twelve LFOs", pixels_of(VIEW_AMBER, 7, VIEW_BANK_ROW_Y, 19, 1) == 19 && as_if_drawn_again(&m));
+    check("and the WAVE set again: the row of the twelve LFOs", pixels_of(VIEW_YELLOW, 7, VIEW_BANK_ROW_Y, 19, 1) == 19 && as_if_drawn_again(&m));
 
     /* ---- the bank on the play page: the marks, the white dot, and the amounts while the LFO key is held ---- */
     m = bank_model();
@@ -3151,12 +3241,12 @@ int main(int argc, char **argv)
     m.bank_amount[PLAY_BANKED_FREQ][2] = -12;
     view_reset();
     view_show(&m);
-    check("under each dial, twelve marks: taller and grey, an LFO with an amount on that knob; low and faint, none",
-          pixels_of(VIEW_GREY, 21, 163, 3, 5) == 15 && pixels_of(VIEW_FAINT, 13, 166, 3, 2) == 6 && pixels_of(VIEW_FAINT, 13, 163, 3, 3) == 0
-          && pixels_of(VIEW_GREY, 69, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 69, 166, 48, 2) == 12 * 6
-          && pixels_of(VIEW_GREY, 148 - 23 + 2 * 4, 163, 3, 5) == 15 && pixels_of(VIEW_GREY, 148 - 23 + 7 * 4, 163, 3, 5) == 15);
-    check("LFOs on TONE and GRIT: their ranges in amber; all at 0 now: the dots on the knobs' places; SPEED and LINK: none",
-          arc_is(0, VIEW_AMBER, 20, 174) && near(ring_dot(0), 97) && arc_is(2, VIEW_AMBER, 0, 192) && near(ring_dot(2), 97)
+    check("under each dial, twelve marks: taller and lilac, an LFO with an amount on that knob; low and faint, none",
+          pixels_of(VIEW_LILAC, 21, 163, 3, 5) == 15 && pixels_of(VIEW_FAINT, 13, 166, 3, 2) == 6 && pixels_of(VIEW_FAINT, 13, 163, 3, 3) == 0
+          && pixels_of(VIEW_LILAC, 69, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 69, 166, 48, 2) == 12 * 6
+          && pixels_of(VIEW_LILAC, 148 - 23 + 2 * 4, 163, 3, 5) == 15 && pixels_of(VIEW_LILAC, 148 - 23 + 7 * 4, 163, 3, 5) == 15);
+    check("LFOs on TONE and GRIT: their ranges in yellow; all at 0 now: the dots on the knobs' places; SPEED and LINK: none",
+          arc_is(0, VIEW_YELLOW, 20, 174) && near(ring_dot(0), 97) && arc_is(2, VIEW_YELLOW, 0, 192) && near(ring_dot(2), 97)
           && no_arc(1) && ring_dot(1) == -1 && no_arc(3) && ring_dot(3) == -1);
     m.bank_out[2] = 32767;
     watch();
@@ -3174,18 +3264,18 @@ int main(int argc, char **argv)
     m.bank_out[2] = 32767;
     m.lfo_held = 1;
     view_show(&m);
-    check("the LFO key held: LFO 3 in cyan in the place of the style, its wave's name in grey in the place of the frequency",
-          pixels_of(VIEW_CYAN, 56, 4, 80, 18) > 60 && pixels_of(VIEW_WHITE, 56, 4, 176, 18) == 0 && pixels_of(VIEW_GREY, 160, 4, 72, 18) > 40
+    check("the LFO key held: LFO 3 in turquoise in the place of the style, its wave's name in lilac in the place of the frequency",
+          pixels_of(VIEW_TURQUOISE, 56, 4, 80, 18) > 60 && pixels_of(VIEW_WHITE, 56, 4, 176, 18) == 0 && pixels_of(VIEW_LILAC, 160, 4, 72, 18) > 40
           && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300);
-    check("the dials: the range this LFO alone moves each knob over, in cyan, with its dot; the knobs' lines stay; no amber",
-          arc_is(0, VIEW_CYAN, 20, 174) && near(knob_line(0), 97) && near(ring_dot(0), 174) && arc_is(2, VIEW_CYAN, 0, 192) && near(knob_line(2), 97)
+    check("the dials: the range this LFO alone moves each knob over, in turquoise, with its dot; the knobs' lines stay; no yellow",
+          arc_is(0, VIEW_TURQUOISE, 20, 174) && near(knob_line(0), 97) && near(ring_dot(0), 174) && arc_is(2, VIEW_TURQUOISE, 0, 192) && near(knob_line(2), 97)
           && near(ring_dot(2), 0) && no_arc(1) && near(knob_line(1), 97) /* the SPEED, at its middle */ && ring_dot(1) == -1 && no_arc(3) && near(knob_line(3), 0)
-          && pixels_of(VIEW_AMBER, 11, DIALS_TOP, 229, DIALS_H) == 0 /* the dials; the layers' squares are at their left */);
-    check("its marks are cyan under each dial", pixels_of(VIEW_CYAN, 21, 163, 3, 5) == 15 && pixels_of(VIEW_CYAN, 77, 166, 3, 2) == 6
-          && pixels_of(VIEW_CYAN, 69, 163, 48, 3) == 0);
+          && pixels_of(VIEW_YELLOW, 11, DIALS_TOP, 229, DIALS_H) == 0 /* the dials; the layers' squares are at their left */);
+    check("its marks are turquoise under each dial", pixels_of(VIEW_TURQUOISE, 21, 163, 3, 5) == 15 && pixels_of(VIEW_TURQUOISE, 77, 166, 3, 2) == 6
+          && pixels_of(VIEW_TURQUOISE, 69, 163, 48, 3) == 0);
     check("the value line: the knob's name and the signed amount", pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60);
-    check("the row of the twelve LFOs in the links' band, the cyan frame on the current one", pixels_of(VIEW_CYAN, 7 + 2 * 19, 190, 19, 1) == 19
-          && pixels_of(VIEW_CYAN, 7 + 2 * 19, 210, 19, 1) == 19 && pixels_of(VIEW_CYAN, 0, 211, 240, 1) == 0 && pixels_of(VIEW_GREY, 8, 192, 224, 7) > 60
+    check("the row of the twelve LFOs in the links' band, the turquoise frame on the current one", pixels_of(VIEW_TURQUOISE, 7 + 2 * 19, 190, 19, 1) == 19
+          && pixels_of(VIEW_TURQUOISE, 7 + 2 * 19, 210, 19, 1) == 19 && pixels_of(VIEW_TURQUOISE, 0, 211, 240, 1) == 0 && pixels_of(VIEW_LILAC, 8, 192, 224, 7) > 60
           && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED);
     save(directory, "11_play_amounts");
     view_amount_line_text(text, &m);
@@ -3206,8 +3296,8 @@ int main(int argc, char **argv)
         sped.bank_out[7] = 32767;
         view_show(&sped);
         check("an LFO on the SPEED, 25: its range a quarter of the dial each way of the knob's line, the dot where it has it now, its mark",
-              arc_is(1, VIEW_AMBER, 49, 145) && near(ring_dot(1), 145) && near(knob_line(1), 97)
-              && pixels_of(VIEW_GREY, 69 + 7 * 4, 163, 3, 5) == 15 && as_if_drawn_again(&sped));
+              arc_is(1, VIEW_YELLOW, 49, 145) && near(ring_dot(1), 145) && near(knob_line(1), 97)
+              && pixels_of(VIEW_LILAC, 69 + 7 * 4, 163, 3, 5) == 15 && as_if_drawn_again(&sped));
         view_show(&m);
     }
     {   /* ALGORITHM is the amount onto the STYLE: no dial has it, the value line shows it */
@@ -3223,28 +3313,28 @@ int main(int argc, char **argv)
     }
     m.bank_lfo = 7;
     view_show(&m);
-    check("another LFO: its range on GRIT only, 20 each way; its marks", pixels_of(VIEW_CYAN, 148 - 23 + 7 * 4, 163, 3, 5) == 15 && no_arc(0)
-          && arc_is(2, VIEW_CYAN, 58, 135) && near(ring_dot(2), 97) && pixels_of(VIEW_CYAN, 7 + 7 * 19, 190, 19, 1) == 19);
+    check("another LFO: its range on GRIT only, 20 each way; its marks", pixels_of(VIEW_TURQUOISE, 148 - 23 + 7 * 4, 163, 3, 5) == 15 && no_arc(0)
+          && arc_is(2, VIEW_TURQUOISE, 58, 135) && near(ring_dot(2), 97) && pixels_of(VIEW_TURQUOISE, 7 + 7 * 19, 190, 19, 1) == 19);
     m.lfo_held = 0;
     view_show(&m);
-    check("the key let go: the page as before, no cyan left", pixels_of(VIEW_CYAN, 0, 0, 240, 240) == 0 && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60
-          && pixels_of(VIEW_BLACK, 0, 190, 240, 22) == 240 * 22 && near(ring_dot(0), 174) && arc_is(0, VIEW_AMBER, 20, 174));
+    check("the key let go: the page as before, no turquoise left", pixels_off_the_faces(VIEW_TURQUOISE, 0, 0, 240, 240) == 0 && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60
+          && pixels_of(VIEW_NIGHT, 0, 190, 240, 22) == 240 * 22 && near(ring_dot(0), 174) && arc_is(0, VIEW_YELLOW, 20, 174));
     swing(&m, 2, 1, 100, 0);
     watch();
     view_show(&m);
     check("LFO 3 goes up only (0 .. 1): TONE's range is from the knob's place up, not below it; GRIT's, upside down, from it down, "
           "with LFO 8's 20 each way; only the dials are drawn again",
-          arc_is(0, VIEW_AMBER, 97, 174) && near(ring_dot(0), 174) && arc_is(2, VIEW_AMBER, 0, 135)
+          arc_is(0, VIEW_YELLOW, 97, 174) && near(ring_dot(0), 174) && arc_is(2, VIEW_YELLOW, 0, 135)
           && draws > 0 && top_drawn >= DIALS_TOP && bottom_drawn <= DIALS_TOP + DIALS_H && as_if_drawn_again(&m));
     swing(&m, 2, 0, 50, -50);
     m.bank_out[2] = -32767;
     view_show(&m);
     check("LFO 3 goes from -1 to 0 (LEVEL 50 %, OFFSET -50 %): TONE's range is from below the knob's place up to it, not above it",
-          arc_is(0, VIEW_AMBER, 20, 97) && near(ring_dot(0), 20) && near(knob_line(0), 97) && as_if_drawn_again(&m));
+          arc_is(0, VIEW_YELLOW, 20, 97) && near(ring_dot(0), 20) && near(knob_line(0), 97) && as_if_drawn_again(&m));
     m.lfo_held = 1;
     m.bank_lfo = 2;
     view_show(&m);
-    check("the LFO key held: the same range in cyan", arc_is(0, VIEW_CYAN, 20, 97) && near(ring_dot(0), 20) && as_if_drawn_again(&m));
+    check("the LFO key held: the same range in turquoise", arc_is(0, VIEW_TURQUOISE, 20, 97) && near(ring_dot(0), 20) && as_if_drawn_again(&m));
     save(directory, "11_play_range");
     m.lfo_held = 0;
     m.layer = 1;
@@ -3254,14 +3344,14 @@ int main(int argc, char **argv)
     view_show(&m);
     check("the second layer: the FREQ's dial has the range the LFO moves the frequency over, an octave down from the knob's place, and the dot at "
           "its bottom; SPEED takes no LFO: no arc, no marks under it",
-          near(knob_line(0), 91) && arc_is(0, VIEW_AMBER, 73, 91) && near(ring_dot(0), 73) && no_arc(1) && ring_dot(1) == -1
-          && pixels_of(VIEW_GREY, 69, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 69, 163, 48, 5) == 0
-          && pixels_of(VIEW_GREY, 21, 163, 3, 5) == 15 && as_if_drawn_again(&m));
+          near(knob_line(0), 91) && arc_is(0, VIEW_YELLOW, 73, 91) && near(ring_dot(0), 73) && no_arc(1) && ring_dot(1) == -1
+          && pixels_of(VIEW_LILAC, 69, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 69, 163, 48, 5) == 0
+          && pixels_of(VIEW_LILAC, 21, 163, 3, 5) == 15 && as_if_drawn_again(&m));
     m.lfo_held = 1;
     m.amount_touched = PANEL_ENC_VALUES;
     view_show(&m);
     view_amount_line_text(text, &m);
-    check("the LFO key held there: KNOB1 is the amount onto the FREQ, its range in cyan", same(text, "FREQ +100") && arc_is(0, VIEW_CYAN, 73, 91)
+    check("the LFO key held there: KNOB1 is the amount onto the FREQ, its range in turquoise", same(text, "FREQ +100") && arc_is(0, VIEW_TURQUOISE, 73, 91)
           && pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 15 && as_if_drawn_again(&m));
     m.amount_touched = PANEL_ENC_VALUES + 1;
     view_amount_line_text(text, &m);
@@ -3273,7 +3363,7 @@ int main(int argc, char **argv)
     m.lfo_held = 0;
     view_show(&m);
 
-    /* ---- EDIT's menu: a box over the play page, four actions, the chosen one in amber with a marker ---- */
+    /* ---- EDIT's menu: a box over the play page, four actions, the chosen one in yellow with a marker ---- */
     {
         view_model_t e = bank_model();
         static uint16_t page_before[240][240];
@@ -3290,11 +3380,11 @@ int main(int argc, char **argv)
         e.edit_voice = 1;
         e.edit_choice = PANEL_EDIT_RANDOM_VOICE;
         view_show(&e);
-        check("the menu: a black box in the middle with a thin grey frame",
-              pixels_of(VIEW_GREY, VIEW_EDIT_X, VIEW_EDIT_Y, VIEW_EDIT_W, 1) == VIEW_EDIT_W
-              && pixels_of(VIEW_GREY, VIEW_EDIT_X, VIEW_EDIT_Y + VIEW_EDIT_H - 1u, VIEW_EDIT_W, 1) == VIEW_EDIT_W
-              && pixels_of(VIEW_GREY, VIEW_EDIT_X, VIEW_EDIT_Y, 1, VIEW_EDIT_H) == VIEW_EDIT_H
-              && pixels_of(VIEW_GREY, VIEW_EDIT_X + VIEW_EDIT_W - 1u, VIEW_EDIT_Y, 1, VIEW_EDIT_H) == VIEW_EDIT_H
+        check("the menu: a dark violet box in the middle with a thin lilac frame",
+              pixels_of(VIEW_LILAC, VIEW_EDIT_X, VIEW_EDIT_Y, VIEW_EDIT_W, 1) == VIEW_EDIT_W
+              && pixels_of(VIEW_LILAC, VIEW_EDIT_X, VIEW_EDIT_Y + VIEW_EDIT_H - 1u, VIEW_EDIT_W, 1) == VIEW_EDIT_W
+              && pixels_of(VIEW_LILAC, VIEW_EDIT_X, VIEW_EDIT_Y, 1, VIEW_EDIT_H) == VIEW_EDIT_H
+              && pixels_of(VIEW_LILAC, VIEW_EDIT_X + VIEW_EDIT_W - 1u, VIEW_EDIT_Y, 1, VIEW_EDIT_H) == VIEW_EDIT_H
               && VIEW_EDIT_X + VIEW_EDIT_W / 2u == 120u && VIEW_EDIT_Y + VIEW_EDIT_H / 2u == 120u);
         check("the title in white: EDIT OP2, the selected voice's", pixels_of(VIEW_WHITE, VIEW_EDIT_X + 2, VIEW_EDIT_Y + 2, VIEW_EDIT_W - 4, 26) > 60
               && pixels_of(VIEW_WHITE, VIEW_EDIT_X + 2, VIEW_EDIT_Y + 30, VIEW_EDIT_W - 4, VIEW_EDIT_H - 32) == 0);
@@ -3314,25 +3404,25 @@ int main(int argc, char **argv)
         }
         for (row = 0; row < PANEL_EDIT_NACTION; row++) {
             uint32_t y = VIEW_EDIT_ROWS_Y + row * VIEW_EDIT_ROW_STEP;
-            check("the chosen action: a filled amber marker at its left and its name in amber; the others: no marker, grey names",
-                  (row == PANEL_EDIT_RANDOM_VOICE) == (pixels_of(VIEW_AMBER, VIEW_EDIT_X + 8, y + 3, 8, 8) == 64)
-                  && (row == PANEL_EDIT_RANDOM_VOICE) == (pixels_of(VIEW_AMBER, VIEW_EDIT_X + 24, y, 140, 14) > 30)
-                  && (row != PANEL_EDIT_RANDOM_VOICE) == (pixels_of(VIEW_GREY, VIEW_EDIT_X + 24, y, 140, 14) > 30)
-                  && pixels_of(VIEW_GREY, VIEW_EDIT_X + 24, y, 140, 14) * (row == PANEL_EDIT_RANDOM_VOICE) == 0);
+            check("the chosen action: a filled yellow marker at its left and its name in yellow; the others: no marker, lilac names",
+                  (row == PANEL_EDIT_RANDOM_VOICE) == (pixels_of(VIEW_YELLOW, VIEW_EDIT_X + 8, y + 3, 8, 8) == 64)
+                  && (row == PANEL_EDIT_RANDOM_VOICE) == (pixels_of(VIEW_YELLOW, VIEW_EDIT_X + 24, y, 140, 14) > 30)
+                  && (row != PANEL_EDIT_RANDOM_VOICE) == (pixels_of(VIEW_LILAC, VIEW_EDIT_X + 24, y, 140, 14) > 30)
+                  && pixels_of(VIEW_LILAC, VIEW_EDIT_X + 24, y, 140, 14) * (row == PANEL_EDIT_RANDOM_VOICE) == 0);
         }
-        check("the last line: small and grey", pixels_of(VIEW_GREY, VIEW_EDIT_X + 8, VIEW_EDIT_HINT_Y, VIEW_EDIT_W - 16, 7) > 40
+        check("the last line: small and lilac", pixels_of(VIEW_LILAC, VIEW_EDIT_X + 8, VIEW_EDIT_HINT_Y, VIEW_EDIT_W - 16, 7) > 40
               && font_text_width(PANEL_EDIT_HINT, 1) <= VIEW_EDIT_W - 16u);
         save(directory, "12_edit_menu");
         e.edit_choice = PANEL_EDIT_RESET_LFO;
         view_show(&e);
-        check("the choice moves: the marker and the amber name are on the third line, none on the first",
-              pixels_of(VIEW_AMBER, VIEW_EDIT_X + 8, VIEW_EDIT_ROWS_Y + 2u * VIEW_EDIT_ROW_STEP + 3u, 8, 8) == 64
-              && pixels_of(VIEW_AMBER, VIEW_EDIT_X + 6, VIEW_EDIT_ROWS_Y, VIEW_EDIT_W - 12, 14) == 0
-              && pixels_of(VIEW_AMBER, VIEW_EDIT_X + 24, VIEW_EDIT_ROWS_Y + 2u * VIEW_EDIT_ROW_STEP, 140, 14) > 30);
+        check("the choice moves: the marker and the yellow name are on the third line, none on the first",
+              pixels_of(VIEW_YELLOW, VIEW_EDIT_X + 8, VIEW_EDIT_ROWS_Y + 2u * VIEW_EDIT_ROW_STEP + 3u, 8, 8) == 64
+              && pixels_of(VIEW_YELLOW, VIEW_EDIT_X + 6, VIEW_EDIT_ROWS_Y, VIEW_EDIT_W - 12, 14) == 0
+              && pixels_of(VIEW_YELLOW, VIEW_EDIT_X + 24, VIEW_EDIT_ROWS_Y + 2u * VIEW_EDIT_ROW_STEP, 140, 14) > 30);
         e.edit_choice = PANEL_EDIT_SET_VOICE;
         view_show(&e);
-        check("the last action is chosen on the last line", pixels_of(VIEW_AMBER, VIEW_EDIT_X + 8, VIEW_EDIT_ROWS_Y + 3u * VIEW_EDIT_ROW_STEP + 3u, 8, 8) == 64
-              && pixels_of(VIEW_AMBER, VIEW_EDIT_X + 2, VIEW_EDIT_ROWS_Y + 2u * VIEW_EDIT_ROW_STEP, VIEW_EDIT_W - 4, 14) == 0);
+        check("the last action is chosen on the last line", pixels_of(VIEW_YELLOW, VIEW_EDIT_X + 8, VIEW_EDIT_ROWS_Y + 3u * VIEW_EDIT_ROW_STEP + 3u, 8, 8) == 64
+              && pixels_of(VIEW_YELLOW, VIEW_EDIT_X + 2, VIEW_EDIT_ROWS_Y + 2u * VIEW_EDIT_ROW_STEP, VIEW_EDIT_W - 4, 14) == 0);
         watch();
         view_show(&e);
         check("nothing changed: nothing is drawn", draws == 0);
@@ -3428,15 +3518,15 @@ int main(int argc, char **argv)
         sel.bank_source = 3;
         view_reset();
         view_show(&sel);
-        check("the SEL page's top: SEL in amber at the left, the version and the load in white; no voice's box", pixels_of(VIEW_AMBER, 8, 4, 44, 18) > 40
+        check("the SEL page's top: SEL in yellow at the left, the version and the load in white; no voice's box", pixels_of(VIEW_YELLOW, 8, 4, 44, 18) > 40
               && pixels_of(VIEW_WHITE, 56, 4, 176, 18) > 100 && pixels_of(VIEW_WHITE, 8, 4, 44, 18) == 0);
-        check("KNOB1 is the TEMPO, a dial: its line 110 of 290 up, no arc, its BPM under it in grey; the marks of the LFOs that have an amount on it", near(knob_line(0), 73) && no_arc(0)
-              && pixels_of(VIEW_GREY, 8, 150, 52, 7) > 20 && pixels_of(VIEW_GREY, 13 + 4 * 5, 163, 3, 5) == 15 && pixels_of(VIEW_GREY, 13 + 4 * 4, 163, 3, 5) == 0);
+        check("KNOB1 is the TEMPO, a dial: its line 110 of 290 up, no arc, its BPM under it in lilac; the marks of the LFOs that have an amount on it", near(knob_line(0), 73) && no_arc(0)
+              && pixels_of(VIEW_LILAC, 8, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 13 + 4 * 5, 163, 3, 5) == 15 && pixels_of(VIEW_LILAC, 13 + 4 * 4, 163, 3, 5) == 0);
         check("KNOB2, KNOB3 and KNOB4 are dials too, each at its list's place (G: 7 of 11; HARM MIN: 1 of 2; mode 3: 2 of 6), the name of the one turned last in white (ROOT)",
               contour_of(0) && contour_of(1) && contour_of(2) && contour_of(3) && near(knob_line(1), 192 * 7 / 11) && near(knob_line(2), 96) && near(knob_line(3), 192 * 2 / 6)
-              && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 122, 150, 52, 7) > 15 && pixels_of(VIEW_GREY, 178, 150, 52, 7) > 15);
-        check("above the dials, the tempo and the key in large: 120 BPM in white, G HARM MIN and MODE 3 in grey",
-              pixels_of(VIEW_WHITE, 8, 30, 224, 21) > 150 && pixels_of(VIEW_GREY, 8, 58, 224, 14) > 100 && pixels_of(VIEW_GREY, 8, 80, 224, 14) > 60);
+              && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 15 && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 15 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 15);
+        check("above the dials, the tempo and the key in large: 120 BPM in white, G HARM MIN and MODE 3 in lilac",
+              pixels_of(VIEW_WHITE, 8, 30, 224, 21) > 150 && pixels_of(VIEW_LILAC, 8, 58, 224, 14) > 100 && pixels_of(VIEW_LILAC, 8, 80, 224, 14) > 60);
         watch();
         view_show(&sel);
         check("the SEL page shown again with nothing new: nothing is drawn (no flicker)", draws == 0);
@@ -3470,14 +3560,14 @@ int main(int argc, char **argv)
         view_show(&sel);
         view_sel_value_text(text, &sel);
         check("the LFO key held: the value line is TEMPO +40 (the source's amount)", same(text, "TEMPO +40"));
-        check("the top line is the path, LFO 4 in cyan to the tempo in grey; the row of the twelve LFOs, the source in the cyan frame; the mark of the source cyan",
-              pixels_of(VIEW_CYAN, 8, 4, 70, 18) > 60 && pixels_of(VIEW_GREY, 80, 4, 150, 18) > 30 && pixels_of(VIEW_WHITE, 0, 4, 240, 18) == 0
-              && pixels_of(VIEW_CYAN, 7 + 3 * 19, VIEW_LINKS_Y, 19, 1) == 19 && pixels_of(VIEW_CYAN, 13 + 4 * 3, 163, 3, 5) == 15
-              && pixels_of(VIEW_AMBER, 0, VIEW_LINKS_Y, 240, 22) == 0 && as_if_drawn_again(&sel));
+        check("the top line is the path, LFO 4 in turquoise to the tempo in lilac; the row of the twelve LFOs, the source in the turquoise frame; the mark of the source turquoise",
+              pixels_of(VIEW_TURQUOISE, 8, 4, 70, 18) > 60 && pixels_of(VIEW_LILAC, 80, 4, 150, 18) > 30 && pixels_of(VIEW_WHITE, 0, 4, 240, 18) == 0
+              && pixels_of(VIEW_TURQUOISE, 7 + 3 * 19, VIEW_LINKS_Y, 19, 1) == 19 && pixels_of(VIEW_TURQUOISE, 13 + 4 * 3, 163, 3, 5) == 15
+              && pixels_of(VIEW_YELLOW, 0, VIEW_LINKS_Y, 240, 22) == 0 && as_if_drawn_again(&sel));
         save(directory, "9k_sel_lfo_held");
         sel.lfo_held = 0;
         view_show(&sel);
-        check("the key let go: the page as before, the row of the LFOs gone", pixels_of(VIEW_AMBER, 8, 4, 44, 18) > 40 && pixels_of(VIEW_CYAN, 0, VIEW_LINKS_Y, 240, 22) == 0
+        check("the key let go: the page as before, the row of the LFOs gone", pixels_of(VIEW_YELLOW, 8, 4, 44, 18) > 40 && pixels_of(VIEW_TURQUOISE, 0, VIEW_LINKS_Y, 240, 22) == 0
               && as_if_drawn_again(&sel));
         sel.page = PANEL_PLAY;
         view_show(&sel);
@@ -3504,9 +3594,9 @@ int main(int argc, char **argv)
         view_reset();
         view_show(&k);
         view_kick_value_text(text, &k);
-        check("the kick's page: OP6 in the white box, BODY 50% on the value line, its box (the sixth) with the amber mark",
-              same(text, "BODY 50%") && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_AMBER, BOX_X(5), 232, BOX_W, 4) == BOX_W * 4
-              && pixels_of(VIEW_AMBER, 0, 232, BOX_X(5), 4) == 0);
+        check("the kick's page: OP6 in the white box, BODY 50% on the value line, its box (the sixth) with the yellow mark",
+              same(text, "BODY 50%") && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_YELLOW, BOX_X(5), 232, BOX_W, 4) == BOX_W * 4
+              && pixels_of(VIEW_YELLOW, 0, 232, BOX_X(5), 4) == 0);
         save(directory, "9m_kick");
         watch();
         view_show(&k);
