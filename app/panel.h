@@ -513,7 +513,7 @@ static uint32_t panel_zone_turned(uint32_t value, int32_t clicks, uint32_t zones
 
 /* the function buttons that have a use: OCT- and OCT+ as felucca-bsp numbers them; SEL and LFO read from an FM-1
  * with tools/fm1_keys.py; EDIT and SAVE proved in use on an FM-1 (V0.38); FX and GLO not read yet: the top row
- * counts 2 to 7, FX its first and GLO its last; PLAY/STOP is the bottom row's number 12, assumed: not read yet */
+ * counts 2 to 7, FX its first and GLO its last; PLAY/STOP is the bottom row's number 12, proved in use on an FM-1 */
 enum { PANEL_BTN_OCT_DOWN = 0, PANEL_BTN_OCT_UP = 1, PANEL_BTN_FX = 2, PANEL_BTN_SEL = 3, PANEL_BTN_LFO = 5, PANEL_BTN_EDIT = 6, PANEL_BTN_GLO = 7,
        PANEL_BTN_HOME = 8, PANEL_BTN_SAVE = 9, PANEL_BTN_PLAY = 12 };
 
