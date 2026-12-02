@@ -1360,6 +1360,273 @@ static void mute_rest_tests(void)
     check("a disruptor that only a resting voice takes does not run", voice_rests(0) && engine.noise.seed == n);
 }
 
+/* ---- the delay and the reverb at the end of the chain rest (drone_delay, drone_reverb): nothing goes in, and all they hold is 0. Their twin is
+ * the same engine kept awake: its counts of the frames written as 0 set back before each call, which changes no sound ---- */
+static drone_controls_t ends_start(void)        /* muted_ring's five saws, none on and none muted; the kick, the two, the DJ filter and the compressor at their start */
+{
+    drone_controls_t c = muted_ring();
+    uint8_t dj[DRONE_DJ_NKNOB];
+    uint32_t v, k;
+    for (v = 0; v < DRONE_VOICES; v++)
+        c.voice[v].on = c.voice[v].muted = 0;
+    for (k = 0; k < DRONE_KICK_NKNOB; k++)
+        c.kick.knob[k] = drone_kick_spec[k].start;
+    c.kick.level = 96;
+    for (k = 0; k < DRONE_REVERB_NPARAM; k++)
+        c.reverb[k] = drone_reverb_spec[k].start;
+    for (k = 0; k < DRONE_DELAY_NPARAM; k++)
+        c.delay[k] = drone_delay_spec[k].start;
+    for (k = 0; k < DRONE_COMP_NPARAM; k++)
+        c.comp[k] = drone_comp_spec[k].start;
+    for (k = 0; k < DRONE_DJ_NKNOB; k++)
+        dj[k] = drone_dj_knob_spec[k].start;
+    drone_dj_of_knobs(dj, c.dj_cut, c.dj_res);
+    c.tempo = DRONE_TEMPO_START;
+    return c;
+}
+static uint32_t delay_rested, reverb_rested;    /* the calls the engine's delay and reverb rested in */
+static int ends_same;                           /* the engine's sound, echoes and reverb were the twin's, to the bit, and the two were at the same places */
+static int32_t ends_echo, ends_wet;             /* the most of the twin's echoes, and of its reverb, in the last ends_calls */
+static void ends_calls(const drone_controls_t *c, uint32_t calls, uint32_t frames)
+{
+    uint32_t n, i;
+    ends_echo = ends_wet = 0;
+    for (n = 0; n < calls; n++) {
+        drone_render(&engine, c, out, frames);
+        twin.delay.quiet = twin.reverb.quiet = 0;
+        drone_render(&twin, c, twin_out, frames);
+        ends_same &= !memcmp(out, twin_out, 2u * frames * sizeof *out) && !memcmp(engine.echo, twin.echo, frames * sizeof *engine.echo)
+                     && !memcmp(engine.wet, twin.wet, 2u * frames * sizeof *engine.wet) && !twin.delay.resting && !twin.reverb.resting
+                     && engine.delay.at == twin.delay.at && engine.delay.length == twin.delay.length && engine.delay.dark == twin.delay.dark
+                     && engine.delay.level.now == twin.delay.level.now && engine.delay.level.step == twin.delay.level.step
+                     && !memcmp(engine.reverb.at, twin.reverb.at, sizeof engine.reverb.at) && !memcmp(engine.reverb.dark, twin.reverb.dark, sizeof engine.reverb.dark)
+                     && engine.reverb.back.now == twin.reverb.back.now;
+        delay_rested += engine.delay.resting;
+        reverb_rested += engine.reverb.resting;
+        for (i = 0; i < frames; i++) {
+            ends_echo = abs(twin.echo[i]) > ends_echo ? abs(twin.echo[i]) : ends_echo;
+            ends_wet = abs(twin.wet[2u * i]) > ends_wet ? abs(twin.wet[2u * i]) : ends_wet;
+            ends_wet = abs(twin.wet[2u * i + 1u]) > ends_wet ? abs(twin.wet[2u * i + 1u]) : ends_wet;
+        }
+    }
+}
+static void ends_twins(void)
+{
+    drone_init(&engine);
+    drone_init(&twin);
+    delay_rested = reverb_rested = 0;
+    ends_same = 1;
+}
+/* full calls until the reverb (or the delay) rests, `most` at most: the calls it took, and in `tail` the last of them in which the twin's reverb
+ * (or echoes) were not all 0 (0: none) */
+static uint32_t ends_calls_to_rest(const drone_controls_t *c, int reverb, uint32_t most, uint32_t *tail)
+{
+    uint32_t call;
+    *tail = 0;
+    for (call = 1; call <= most; call++) {
+        ends_calls(c, 1, DRONE_BLOCK_FRAMES);
+        if (reverb ? ends_wet : ends_echo)
+            *tail = call;
+        if (reverb ? engine.reverb.resting : engine.delay.resting)
+            return call;
+    }
+    return most + 1u;
+}
+/* the time from a full sample to a thousandth, t = 0.3 s * 100^(DECAY / 127) (drone_reverb_spec); a tail's last thousandth, rounded toward 0 at
+ * each step, goes in less than half of that again (measured: 1.4 t at most, at TONE 127), and a rest waits for the longest line written as 0 */
+static uint32_t reverb_ends_within(uint32_t decay)
+{
+    return CALLS(1.5 * 0.3 * pow(100.0, decay / 127.0) + 0.5);
+}
+/* the echoes go round once a TIME (drone_delay_length); each time round at most REPEATS' part of them comes back (its 130 of 128 at the top: so
+ * many laps from a full sample to 1 at that gain, and a few more for the last small values, which round toward 0 slowly), then the line's second
+ * written as 0 */
+static uint32_t delay_ends_within(uint32_t repeats, uint32_t time)
+{
+    double gain = (repeats + (repeats >> 5)) / 128.0, laps = gain > 0.0 ? log(32767.0) / -log(gain) + 8.0 : 1.0;
+    return CALLS(laps * drone_delay_length(time) / SECOND + 1.1);
+}
+/* one call of a long script: the five voices on and off, their sends through 0, the kick hit, every knob of the two moved, calls of odd sizes;
+ * a scene each 2048 calls (12 s), half of them silent, long enough for the two to rest. Its hash was taken at 123689c, before the two rested */
+static uint32_t ends_script(drone_controls_t *c, uint32_t *seed, uint32_t call)
+{
+    uint32_t r, v, scene = call / 2048u, quiet = scene % 4u == 0u || scene % 4u == 3u;
+    *seed = *seed * 1664525u + 1013904223u;
+    r = *seed >> 8;
+    if (call % 2048u == 0u) {
+        for (v = 0; v < DRONE_VOICES; v++) {
+            c->voice[v].on = scene % 4u == 1u && (r >> v & 1u);
+            c->voice[v].send = (uint8_t)(r >> (v + 5u) & 1u ? (r >> (2u * v)) & 127u : 0u);
+            c->voice[v].send_reverb = (uint8_t)(r >> (v + 10u) & 1u ? (r >> (3u * v)) & 127u : 0u);
+        }
+        c->kick.send = c->kick.send_reverb = scene % 4u == 2u ? (uint8_t)(r & 127u) : 0u;
+        if (quiet) {                            /* a silence: a tail that ends */
+            c->delay[DRONE_DELAY_REPEATS] = (uint8_t)(r % 64u);
+            c->reverb[DRONE_REVERB_DECAY] = (uint8_t)(r % 80u);
+        }
+    }
+    switch (r % 64u) {
+    case 0: c->delay[DRONE_DELAY_TIME] = (uint8_t)(r >> 6); break;
+    case 1: c->delay[DRONE_DELAY_REPEATS] = (uint8_t)(quiet ? (r >> 6) % 64u : (r >> 6) & 127u); break;
+    case 2: c->delay[DRONE_DELAY_TONE] = (uint8_t)((r >> 6) & 127u); break;
+    case 3: c->delay[DRONE_DELAY_LEVEL] = (uint8_t)((r >> 6) & 127u); break;
+    case 4: c->reverb[DRONE_REVERB_DECAY] = (uint8_t)(quiet ? (r >> 6) % 80u : (r >> 6) & 127u); break;
+    case 5: c->reverb[DRONE_REVERB_TONE] = (uint8_t)((r >> 6) & 127u); break;
+    case 6: c->reverb[DRONE_REVERB_RETURN] = (uint8_t)((r >> 6) & 127u); break;
+    case 7: v = (r >> 6) % DRONE_VOICES; c->voice[v].send = (uint8_t)(r >> 9 & 1u ? (r >> 10) & 127u : 0u); break;
+    case 8: v = (r >> 6) % DRONE_VOICES; c->voice[v].send_reverb = (uint8_t)(r >> 9 & 1u ? (r >> 10) & 127u : 0u); break;
+    case 9: case 10: c->kick.hits = (uint8_t)(c->kick.hits + (scene % 4u == 2u)); break;
+    case 11: c->kick.send = c->kick.send_reverb = (uint8_t)(r >> 6 & 1u ? (r >> 7) & 127u : 0u); break;
+    default: break;
+    }
+    return r % 8u == 0u ? 1u + (r >> 3) % DRONE_BLOCK_FRAMES : DRONE_BLOCK_FRAMES;
+}
+#define ENDS_SCRIPT_CALLS 24000u
+#define ENDS_SCRIPT_HASH 0x2365DCAFu
+static void ends_rest_tests(void)
+{
+    static const uint8_t decays[] = { 0, 64, 100, 127 }, repeats[] = { 16, 64, 124 };
+    drone_controls_t c;
+    uint32_t i, n, b, calls, tail, seed, hash, frames;
+
+    /* 1. from drone_init, nothing sent: both rest from the first call */
+    c = ends_start();
+    c.voice[0].on = c.voice[1].on = 1;          /* voices heard, their sends at 0 */
+    c.delay[DRONE_DELAY_LEVEL] = 127;
+    ends_twins();
+    ends_calls(&c, CALLS(1), DRONE_BLOCK_FRAMES);
+    check("from rest, nothing sent: the delay and the reverb rest from the first call, the sound the twin's", delay_rested == CALLS(1)
+          && reverb_rested == CALLS(1) && drone_ends_resting(&engine) == 3u && ends_same && peak_in(out, 0, DRONE_BLOCK_FRAMES) > 0);
+
+    /* 2. the reverb's tail, after its send is closed: as the twin's to its end, then it rests */
+    for (n = 0; n < sizeof decays + 1u; n++) {
+        c = ends_start();
+        c.voice[0].on = 1;
+        c.voice[0].send_reverb = 127;
+        c.reverb[DRONE_REVERB_DECAY] = decays[n < sizeof decays ? n : sizeof decays - 1u];
+        c.reverb[DRONE_REVERB_TONE] = n < sizeof decays ? 64 : 127;     /* last: the longest tail, DECAY and TONE at their top */
+        ends_twins();
+        ends_calls(&c, CALLS(1), DRONE_BLOCK_FRAMES);
+        i = reverb_rested;
+        c.voice[0].send_reverb = 0;
+        calls = ends_calls_to_rest(&c, 1, reverb_ends_within(c.reverb[DRONE_REVERB_DECAY]), &tail);
+        printf("the reverb at DECAY %u, TONE %u: its tail %.2f s after the send closed, at rest after %.2f s\n", c.reverb[DRONE_REVERB_DECAY],
+               c.reverb[DRONE_REVERB_TONE], tail / CALLS_A_SECOND, calls / CALLS_A_SECOND);
+        ends_calls(&c, CALLS(0.5), DRONE_BLOCK_FRAMES);
+        check("the reverb's tail plays to its end as the twin's, then it rests within 1.5 times its DECAY's time, and stays at rest", ends_same && !i && tail > 0
+              && calls <= reverb_ends_within(c.reverb[DRONE_REVERB_DECAY]) && calls > tail && engine.reverb.resting && engine.delay.resting);
+    }
+
+    /* 3. the delay's echoes, after its send is closed, REPEATS low to high, TIME moved while they go round and while it rests */
+    for (n = 0; n < sizeof repeats; n++) {
+        c = ends_start();
+        c.voice[0].on = 1;
+        c.voice[0].send = 127;
+        c.delay[DRONE_DELAY_LEVEL] = 127;
+        c.delay[DRONE_DELAY_REPEATS] = repeats[n];
+        c.delay[DRONE_DELAY_TONE] = 127;
+        ends_twins();
+        ends_calls(&c, CALLS(1), DRONE_BLOCK_FRAMES);
+        i = delay_rested;
+        c.voice[0].send = 0;
+        ends_calls(&c, CALLS(0.5), DRONE_BLOCK_FRAMES);
+        c.delay[DRONE_DELAY_TIME] = 200;        /* the echoes bend while their place moves */
+        calls = ends_calls_to_rest(&c, 0, delay_ends_within(repeats[n], 200), &tail) + CALLS(0.5);
+        printf("the delay at REPEATS %u: its echoes %.2f s after the send closed, at rest after %.2f s\n", repeats[n],
+               (tail + CALLS(0.5)) / CALLS_A_SECOND, calls / CALLS_A_SECOND);
+        c.delay[DRONE_DELAY_TIME] = 20;         /* at rest: the place moves on, in calls of odd sizes, as in the twin */
+        ends_calls(&c, 3, 77);
+        ends_calls(&c, 5, 1);
+        ends_calls(&c, 2, 255);
+        ends_calls(&c, CALLS(1.5), DRONE_BLOCK_FRAMES);   /* its place goes a frame every two: 0.6 s to 7 ms takes 1.2 s */
+        check("the delay's echoes go round as the twin's to their end, then it rests within their laps, and its place moves on at rest", ends_same && !i
+              && tail > 0 && calls <= delay_ends_within(repeats[n], 200) + CALLS(0.5) && engine.delay.resting
+              && engine.delay.length == drone_delay_length(20));
+    }
+    c = ends_start();                           /* REPEATS at its top: more comes back than went in, and it goes on */
+    c.voice[0].on = 1;
+    c.voice[0].send = 127;
+    c.delay[DRONE_DELAY_LEVEL] = 127;
+    c.delay[DRONE_DELAY_REPEATS] = 127;
+    ends_twins();
+    ends_calls(&c, CALLS(1), DRONE_BLOCK_FRAMES);
+    c.voice[0].send = 0;
+    ends_calls(&c, CALLS(20), DRONE_BLOCK_FRAMES);
+    check("REPEATS at its top: the echoes go on, as the twin's, and the delay does not rest", ends_same && !delay_rested && ends_echo > 10000);
+    c.delay[DRONE_DELAY_REPEATS] = 64;
+    calls = ends_calls_to_rest(&c, 0, delay_ends_within(64, c.delay[DRONE_DELAY_TIME]), &tail);
+    check("REPEATS down: they end, then it rests", ends_same && engine.delay.resting && calls <= delay_ends_within(64, c.delay[DRONE_DELAY_TIME]));
+
+    /* 4. a sound again after a rest, with every knob of the two moved while they rested: the twin's from its first sample */
+    for (n = 0; n < 2u; n++) {
+        c = ends_start();
+        c.delay[DRONE_DELAY_LEVEL] = 127;
+        c.voice[0].on = 1;
+        c.voice[0].send = c.voice[0].send_reverb = 127;
+        ends_twins();
+        ends_calls(&c, CALLS(1), DRONE_BLOCK_FRAMES);
+        c.voice[0].send = c.voice[0].send_reverb = 0;
+        ends_calls(&c, CALLS(15), DRONE_BLOCK_FRAMES);
+        i = engine.delay.resting && engine.reverb.resting;
+        c.delay[DRONE_DELAY_TIME] = 250;
+        c.delay[DRONE_DELAY_REPEATS] = 100;
+        c.delay[DRONE_DELAY_TONE] = 10;
+        c.delay[DRONE_DELAY_LEVEL] = 40;
+        c.reverb[DRONE_REVERB_DECAY] = 120;
+        c.reverb[DRONE_REVERB_TONE] = 5;
+        c.reverb[DRONE_REVERB_RETURN] = 70;
+        ends_calls(&c, 7, 77);                  /* TIME's place still on its way at the wake: the first time; the second, long arrived */
+        ends_calls(&c, n ? CALLS(4) : 3u, DRONE_BLOCK_FRAMES);
+        i &= engine.delay.resting && engine.reverb.resting && (n ? engine.delay.length == drone_delay_length(250) : engine.delay.length != drone_delay_length(250));
+        c.voice[0].send = c.voice[0].send_reverb = 127;
+        ends_calls(&c, 1, 99);
+        i &= !engine.delay.resting && !engine.reverb.resting;
+        ends_calls(&c, CALLS(3), DRONE_BLOCK_FRAMES);
+        check(n ? "a sound after a rest, the knobs moved while they rested: the delay and the reverb the twin's from the first sample"
+                : "a sound after a rest, TIME's place still moving: the delay and the reverb the twin's from the first sample", i && ends_same && ends_echo > 1000 && ends_wet > 1000);
+    }
+
+    /* 5. the delay's echoes go into the reverb: they wake it */
+    c = ends_start();
+    c.voice[0].on = 1;
+    c.voice[0].send = 127;
+    c.delay[DRONE_DELAY_REPEATS] = 0;
+    ends_twins();
+    ends_calls(&c, CALLS(1), DRONE_BLOCK_FRAMES);
+    check("echoes at no LEVEL: nothing of the delay into the reverb, which rests", ends_same && reverb_rested == CALLS(1) && !delay_rested);
+    c.delay[DRONE_DELAY_LEVEL] = 127;
+    ends_calls(&c, 1, DRONE_BLOCK_FRAMES);
+    ends_calls(&c, CALLS(1), DRONE_BLOCK_FRAMES);
+    check("echoes at a LEVEL: they wake the reverb, which plays them as the twin's", ends_same && !engine.reverb.resting && ends_wet > 1000);
+
+    /* 6. the kick's sends wake them as a voice's */
+    c = ends_start();
+    c.kick.send = c.kick.send_reverb = 127;
+    c.delay[DRONE_DELAY_LEVEL] = 127;
+    ends_twins();
+    ends_calls(&c, CALLS(1), DRONE_BLOCK_FRAMES);
+    i = engine.delay.resting && engine.reverb.resting;
+    c.kick.hits++;
+    ends_calls(&c, 1, DRONE_BLOCK_FRAMES);
+    i &= !engine.delay.resting && !engine.reverb.resting;
+    ends_calls(&c, CALLS(2), DRONE_BLOCK_FRAMES);
+    check("a kick's hit with its sends up wakes the delay and the reverb, from their rest; the sound is the twin's", i && ends_same && ends_echo > 1000 && ends_wet > 1000);
+
+    /* 7. a long script: every sample the twin's; both rest in it; and its sound is the one before the rests, pinned */
+    c = ends_start();
+    ends_twins();
+    for (n = 0, seed = 1u, hash = 2166136261u; n < ENDS_SCRIPT_CALLS; n++) {
+        frames = ends_script(&c, &seed, n);
+        ends_calls(&c, 1, frames);
+        for (i = 0; i < 2u * frames; i++)
+            for (b = 0; b < 32u; b += 8u)
+                hash = (hash ^ ((uint32_t)out[i] >> b & 255u)) * 16777619u;
+    }
+    printf("the script: the delay rested in %u calls, the reverb in %u, of %u; its hash 0x%08X\n", delay_rested, reverb_rested, ENDS_SCRIPT_CALLS, hash);
+    check("a long script: every sample the twin's, and the delay and the reverb rested in it", ends_same && delay_rested > 1000u && reverb_rested > 1000u);
+    check("the script's sound is the one before the rests (123689c), to the bit", hash == ENDS_SCRIPT_HASH);
+}
+
 int main(void)
 {
     drone_controls_t c;
@@ -5590,6 +5857,7 @@ int main(void)
 
     mute_rest_tests();
     kick_tests();
+    ends_rest_tests();
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");
     return failed;
 }

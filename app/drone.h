@@ -588,6 +588,8 @@ typedef struct {
     int32_t work[(DRONE_REVERB_LINES + 1u) * DRONE_BLOCK_FRAMES];      /* a block of each line, then of what goes in */
     drone_glide_t back;                 /* RETURN, 256 a step */
     uint8_t moving;                     /* it has run: RETURN glides from where it is */
+    uint8_t resting;                    /* it rested in the last call: nothing went in, and all it holds is 0 */
+    uint32_t quiet;                     /* the frames its lines have been written 0 in a row, up to the longest line's length */
 } drone_reverb_t;
 
 typedef struct {
@@ -597,6 +599,8 @@ typedef struct {
     int32_t dark;                       /* the tone filter, 16 times a sample */
     drone_glide_t level;                /* 256 a step */
     uint8_t moving;                     /* it has run: the length and the level go from where they are */
+    uint8_t resting;                    /* it rested in the last call: nothing went in, and all it holds is 0 */
+    uint32_t quiet;                     /* the frames its line has been written 0 in a row, up to its length */
 } drone_delay_t;
 
 typedef struct {
@@ -1435,17 +1439,31 @@ static inline int32_t drone_toward_zero(int32_t value, uint32_t bits)
 
 /* in: the sends' sum; wet: left, right, each -65534..65534. It does a whole block of one line at a time, in
  * small loops, to cost less than frame by frame; the result is the same, as a block is shorter than the shortest
- * line, so nothing a block writes is read in that block */
+ * line, so nothing a block writes is read in that block.
+ * It rests, and its wet is 0, when nothing goes in and all it holds is 0: its lines written 0 for the longest line's length, and each tone
+ * filter where a 0 leaves it (a few 1/16 of a sample at most, which puts out 0, and stays: the rounding toward 0 stops there). A call would
+ * then only move the places it reads, so they move by the block, and the sound after a rest is the same to the sample */
 _Static_assert(DRONE_BLOCK_FRAMES < 1423, "a block is shorter than the shortest line");
 static void drone_reverb(drone_reverb_t *r, const uint8_t *param, const int32_t *in, int32_t *wet, uint32_t frames)
 {
     int32_t back = drone_reverb_back_q13[param[DRONE_REVERB_DECAY] & 127u];
     int32_t tone = 32 + (param[DRONE_REVERB_TONE] & 127) * 224 / 127;   /* of 256: the filter open at the top */
-    int32_t *feed = r->work + DRONE_REVERB_LINES * DRONE_BLOCK_FRAMES;
-    uint32_t i, k;
+    int32_t *feed = r->work + DRONE_REVERB_LINES * DRONE_BLOCK_FRAMES, sent = 0, written = 0;
+    uint32_t i, k, longest = drone_reverb_length[DRONE_REVERB_LINES - 1u];
     for (i = 0; i < frames; i++) {
         feed[i] = drone_soft(in[i]) >> 2;       /* a quarter: a long decay piles the sound up */
+        sent |= feed[i];
         wet[2u * i] = wet[2u * i + 1u] = 0;
+    }
+    r->resting = !sent && r->quiet >= longest;
+    for (k = 0; r->resting && k < DRONE_REVERB_LINES; k++)
+        r->resting = !drone_toward_zero(-r->dark[k] * tone, 8);
+    if (r->resting) {
+        for (k = 0; k < DRONE_REVERB_LINES; k++) {
+            uint32_t at = r->at[k] + frames;
+            r->at[k] = (uint16_t)(at >= drone_reverb_length[k] ? at - drone_reverb_length[k] : at);
+        }
+        return;
     }
     for (k = 0; k < DRONE_REVERB_LINES; k++) {  /* out of each line: to the left or the right, and through its tone filter */
         const int16_t *begin = r->line + drone_reverb_start[k], *end = begin + drone_reverb_length[k], *from = begin + r->at[k];
@@ -1487,12 +1505,15 @@ static void drone_reverb(drone_reverb_t *r, const uint8_t *param, const int32_t 
         int16_t *begin = r->line + drone_reverb_start[k], *end = begin + drone_reverb_length[k], *to = begin + r->at[k];
         const int32_t *x = r->work + k * DRONE_BLOCK_FRAMES;
         for (i = 0; i < frames; i++) {          /* 8 samples' sum times 2896: below 2^31 */
-            *to = (int16_t)drone_limited(feed[i] + drone_toward_zero(x[i] * back, 13), 32767);
+            int32_t sample = drone_limited(feed[i] + drone_toward_zero(x[i] * back, 13), 32767);
+            *to = (int16_t)sample;
+            written |= sample;
             if (++to == end)
                 to = begin;
         }
         r->at[k] = (uint16_t)(to - begin);
     }
+    r->quiet = written ? 0u : r->quiet < longest ? r->quiet + frames : longest;
 }
 
 /* ---- the delay: one line, a second long. What comes out of it goes through the tone filter, is heard at the delay's
@@ -1505,25 +1526,42 @@ static uint32_t drone_delay_length(uint32_t time)       /* in frames: 44 .. 4377
 }
 _Static_assert(44u + ((255u * 255u * 44073u) >> 16) < DRONE_DELAY_FRAMES, "the longest time is in the line");
 
-/* in: the sends' sum; echo: what is heard of the delay, -32767..32767 */
+/* in: the sends' sum; echo: what is heard of the delay, -32767..32767. It rests, and its echo is 0, when nothing goes in and all it holds is
+ * 0: its line written 0 for its whole length, and its tone filter where a 0 leaves it (as the reverb's). A call would then only move its
+ * places, so they move by the block, as frame by frame, with its level's glide */
 static void drone_delay(drone_delay_t *d, const uint8_t *param, const int32_t *in, int32_t *echo, uint32_t frames)
 {
     uint32_t to = drone_delay_length(param[DRONE_DELAY_TIME]), at = d->at, length = d->moving ? d->length : to, i;
-    int32_t repeats = param[DRONE_DELAY_REPEATS] & 127, dark = d->dark;
+    int32_t repeats = param[DRONE_DELAY_REPEATS] & 127, dark = d->dark, sent = 0, written = 0;
     int32_t tone = 32 + (param[DRONE_DELAY_TONE] & 127) * 224 / 127;    /* of 256: the filter open at the top */
     repeats += repeats >> 5;                    /* of 128: 130 at the top */
     drone_glide_to(&d->level, (int32_t)(param[DRONE_DELAY_LEVEL] & 127u) * 256, frames, !d->moving);
-    for (i = 0; i < frames; i++) {
-        int32_t heard;
-        if (length != to && (i & 1u))
-            length += length < to ? 1u : 0u - 1u;
-        dark += drone_toward_zero((d->line[at >= length ? at - length : at + DRONE_DELAY_FRAMES - length] * 16 - dark) * tone, 8);
-        heard = drone_toward_zero(dark, 4);
-        d->line[at] = (int16_t)drone_soft(drone_soft(in[i]) + drone_toward_zero(heard * repeats, 7));
-        if (++at == DRONE_DELAY_FRAMES)
-            at = 0;
-        echo[i] = drone_toward_zero(heard * DRONE_GLIDE(d->level), 15);
-    }
+    for (i = 0; i < frames; i++)
+        sent |= in[i];
+    d->resting = !sent && d->quiet >= DRONE_DELAY_FRAMES && !drone_toward_zero(-dark * tone, 8);
+    if (d->resting) {
+        uint32_t move = frames >> 1;            /* the length takes a step at each odd frame */
+        length = length < to ? (to - length > move ? length + move : to) : (length - to > move ? length - move : to);
+        at += frames;
+        at = at >= DRONE_DELAY_FRAMES ? at - DRONE_DELAY_FRAMES : at;
+        d->level.now += d->level.step * (int32_t)frames;
+        for (i = 0; i < frames; i++)
+            echo[i] = 0;
+    } else
+        for (i = 0; i < frames; i++) {
+            int32_t heard, sample;
+            if (length != to && (i & 1u))
+                length += length < to ? 1u : 0u - 1u;
+            dark += drone_toward_zero((d->line[at >= length ? at - length : at + DRONE_DELAY_FRAMES - length] * 16 - dark) * tone, 8);
+            heard = drone_toward_zero(dark, 4);
+            sample = drone_soft(drone_soft(in[i]) + drone_toward_zero(heard * repeats, 7));
+            d->line[at] = (int16_t)sample;
+            written |= sample;
+            if (++at == DRONE_DELAY_FRAMES)
+                at = 0;
+            echo[i] = drone_toward_zero(heard * DRONE_GLIDE(d->level), 15);
+        }
+    d->quiet = written ? 0u : d->quiet < DRONE_DELAY_FRAMES ? d->quiet + frames : DRONE_DELAY_FRAMES;
     d->at = at;
     d->length = length;
     d->dark = dark;
@@ -1785,6 +1823,8 @@ static void drone_reverb_clear(drone_reverb_t *r)    /* no tail left in it */
         r->line[n] = 0;
     for (n = 0; n < DRONE_REVERB_LINES; n++)
         r->at[n] = 0, r->dark[n] = 0;
+    r->quiet = drone_reverb_length[DRONE_REVERB_LINES - 1u];
+    r->resting = 0;
 }
 
 static void drone_init(drone_t *d)
@@ -1811,6 +1851,8 @@ static void drone_init(drone_t *d)
     d->delay.at = 0;
     d->delay.dark = 0;
     d->delay.moving = 0;
+    d->delay.resting = 0;
+    d->delay.quiet = DRONE_DELAY_FRAMES;         /* its line all 0: nothing in it can sound */
     d->comp.loud_q16 = 0;
     d->comp.moving = 0;
     d->dj = (drone_dj_t){ .moving = 0 };
@@ -3030,6 +3072,12 @@ static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t 
 static int drone_kick_resting(const drone_t *d)
 {
     return d->kick.resting != 0;
+}
+
+/* the end of the chain's delay and reverb rested in the last render (drone_delay, drone_reverb): bit 0 the delay, bit 1 the reverb */
+static uint32_t drone_ends_resting(const drone_t *d)
+{
+    return (uint32_t)d->delay.resting | (uint32_t)d->reverb.resting << 1;
 }
 
 static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, uint32_t frames)
