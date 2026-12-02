@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 Kevin Sint */
+/* The serial port's commands: S<voice><style>, M<hex><hex>, H. A whole command comes out at its last character; a wrong
+ * character cancels it and is dropped (it is never 'u' or 'r'); with no command waiting a character is plain. */
+#include <stdio.h>
+#include "serial_cmd.h"
+
+static int failed;
+static void check(const char *what, int ok)
+{
+    if (!ok) {
+        printf("FAIL: %s\n", what);
+        failed = 1;
+    }
+}
+
+/* feed a text; the kind of the last character's answer, the numbers in a and b */
+static serial_cmd_t port;
+static serial_kind_t feed(const char *text, uint32_t *a, uint32_t *b)
+{
+    serial_kind_t kind = SERIAL_PLAIN;
+    for (; *text; text++)
+        kind = serial_cmd_feed(&port, *text, a, b);
+    return kind;
+}
+
+int main(void)
+{
+    uint32_t a = 99, b = 99;
+    serial_cmd_init(&port);
+    check("S: voice and style, whole", feed("S39", &a, &b) == SERIAL_STYLE && a == 2 && b == 9);
+    check("S: the first voice and the first style", feed("S10", &a, &b) == SERIAL_STYLE && a == 0 && b == 0);
+    check("S: the fifth voice", feed("S53", &a, &b) == SERIAL_STYLE && a == 4 && b == 3);
+    check("S: waiting after its letter and after its voice", feed("S", &a, &b) == SERIAL_WAIT && feed("3", &a, &b) == SERIAL_WAIT);
+    check("S: ... and whole at the style", feed("4", &a, &b) == SERIAL_STYLE && a == 2 && b == 4);
+    check("S: voice 0 cancels", feed("S0", &a, &b) == SERIAL_CANCEL);
+    check("S: voice 6 cancels", feed("S6", &a, &b) == SERIAL_CANCEL);
+    check("S: a letter for the voice cancels", feed("Sx", &a, &b) == SERIAL_CANCEL);
+    check("S: a bad style cancels", feed("S1a", &a, &b) == SERIAL_CANCEL && feed("S1:", &a, &b) == SERIAL_CANCEL);
+    check("M: two digits, whole", feed("M3F", &a, &b) == SERIAL_MUTES && a == 0x3F);
+    check("M: lower case", feed("M1c", &a, &b) == SERIAL_MUTES && a == 0x1C && feed("Maf", &a, &b) == SERIAL_MUTES && a == 0xAF);
+    check("M: no mutes", feed("M00", &a, &b) == SERIAL_MUTES && a == 0);
+    check("M: waiting after its letter and its first digit", feed("M", &a, &b) == SERIAL_WAIT && feed("2", &a, &b) == SERIAL_WAIT);
+    check("M: ... whole at the second", feed("1", &a, &b) == SERIAL_MUTES && a == 0x21);
+    check("M: a bad first digit cancels", feed("Mg", &a, &b) == SERIAL_CANCEL);
+    check("M: a bad second digit cancels", feed("M1G", &a, &b) == SERIAL_CANCEL);
+    check("H: whole at once", feed("H", &a, &b) == SERIAL_HIT);
+    check("a cancelled command, then a good one", feed("S6", &a, &b) == SERIAL_CANCEL && feed("S23", &a, &b) == SERIAL_STYLE && a == 1 && b == 3);
+    check("'u' and 'r' inside a waiting command are dropped", feed("Su", &a, &b) == SERIAL_CANCEL && feed("Mr", &a, &b) == SERIAL_CANCEL
+          && feed("S1r", &a, &b) == SERIAL_CANCEL && feed("M1u", &a, &b) == SERIAL_CANCEL);
+    check("after a cancel, 'u' and 'r' are plain again", feed("u", &a, &b) == SERIAL_PLAIN && feed("r", &a, &b) == SERIAL_PLAIN);
+    check("a command letter inside a waiting command cancels it, no new command", feed("SH", &a, &b) == SERIAL_CANCEL && feed("S", &a, &b) == SERIAL_WAIT
+          && feed("1", &a, &b) == SERIAL_WAIT && feed("M", &a, &b) == SERIAL_CANCEL && feed("H", &a, &b) == SERIAL_HIT);
+    check("characters between commands are plain", feed("?", &a, &b) == SERIAL_PLAIN && feed("\r", &a, &b) == SERIAL_PLAIN && feed("s", &a, &b) == SERIAL_PLAIN
+          && feed("h", &a, &b) == SERIAL_PLAIN && feed("S11", &a, &b) == SERIAL_STYLE && feed("\n", &a, &b) == SERIAL_PLAIN);
+    if (failed)
+        return 1;
+    printf("serial_test: ok\n");
+    return 0;
+}

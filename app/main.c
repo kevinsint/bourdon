@@ -3,7 +3,9 @@
 /* SINT_BOURDON (was SINT_FM1_DR1): the empty firmware. It has only what keeps the FM-1 replaceable:
  *   - the boot guard: two starts in a row that do not stay up 2 s end in the chip's update mode
  *   - the update entry: the installer (bsp/tools/fm1_install.py) replaces this firmware over USB-MIDI
- *   - update mode on request: the USB-MIDI command, or 'u' on the serial port
+ *   - update mode on request: the USB-MIDI command, or 'u' on the serial port; 'r' restarts, any other character prints the status line
+ *   - three test commands on the serial port, each answered with the status line (serial_cmd.h): S<voice 1-5><style 0-9> sets a voice's style as
+ *     the play page's STYLE knob does, M<hex><hex> sets the mutes (bit 0 to 4 OP1 to OP5, bit 5 the kick), H hits the kick once
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
  *   - a press of the voice's key selects it, on every page (in the mixer its channel too); the voices always run
@@ -72,6 +74,7 @@
 #include "drone.h"
 #include "panel.h"
 #include "store.h"
+#include "serial_cmd.h"
 #define VIEW_BLIT(x, y, w, h, pixels) fm1_lcd_blit(x, y, w, h, pixels, (w) * (h))
 #include "view.h"
 
@@ -352,6 +355,22 @@ static void kick_apply(void)
 {
     mixer_apply_kick(&kick_channel, (int)(mixer_muted >> MIXER_KICK & 1u), &drone_controls.kick);
 }
+
+/* the mutes of the voices and of the kick set to `muted` (bit n: voice n, MIXER_KICK the kick), each change into the engine */
+static void mutes_set(uint32_t muted)
+{
+    uint32_t v;
+    for (v = 0; v < DRONE_VOICES; v++)
+        if ((muted ^ mixer_muted) >> v & 1u) {
+            mixer_muted ^= 1u << v;
+            play_apply(v);
+        }
+    if ((muted ^ mixer_muted) & MIXER_KICK_MUTED) {
+        mixer_muted ^= MIXER_KICK_MUTED;
+        kick_apply();
+    }
+}
+
 /* a strip of the mixer (panel_mixer_value): a voice's channel, or the kick's; and the same into the engine */
 static mixer_channel_t *strip_channel(uint32_t strip)
 {
@@ -783,15 +802,7 @@ static void controls_show(uint32_t now_ms)
         if (panel.page == PANEL_MIXER)
             mixer_selected = selected_voice + 1u;
     }
-    for (v = 0; v < DRONE_VOICES; v++)
-        if ((muted ^ mixer_muted) >> v & 1u) {
-            mixer_muted ^= 1u << v;
-            play_apply(v);
-        }
-    if ((muted ^ mixer_muted) & MIXER_KICK_MUTED) {
-        mixer_muted ^= MIXER_KICK_MUTED;
-        kick_apply();
-    }
+    mutes_set(muted);
     keys_on |= panel_op_lights(mixer_muted, now_ms);            /* always on; a muted voice's blinks slowly, the kick's too */
     model.voices_heard = (uint8_t)(~mixer_muted & (MIXER_ALL_MUTED | MIXER_KICK_MUTED));
     /* the LFO key let go with nothing turned while it was down: the bank's page, or back; with OCT- held, a press of it starts assign mode (and a press in it ends it) */
@@ -1100,57 +1111,84 @@ static void enter_update_mode(void)
     fm1_enter_uboot();
 }
 
-static void serial_command(char c, uint32_t flash_id)
+static void serial_status(uint32_t flash_id)
 {
     uint32_t i, v;
-    switch (c) {
-    case 'u':
-        enter_update_mode();
+    serial_text(APP_NAME " " APP_VERSION " " APP_PACKAGE_ID " flash=");
+    serial_hex(flash_id, 6);
+    serial_text(update_allowed ? " update=yes" : " update=NO");
+    serial_text(fm1_crash.magic == FM1_CRASH_MAGIC ? " crashed-before" : "");
+    serial_text(audio_start_error ? " audio=FAILED" : " audio=ok");
+    serial_text(store_error ? " save=FAILED:0x" : " save=ok:0x");   /* the error (0x01 is -1), or the newest record's slot (0xFF: none) */
+    serial_hex((uint32_t)(store_error ? -store_error : store_slot), 2);
+    serial_text(" erase_us=0x");
+    serial_hex(store_erase_us, 6);
+    serial_text(" load%=0x");
+    serial_hex(load_percent, 2);
+    serial_text(" voices=0x");
+    serial_hex(voices_sounding, 2);
+    serial_text(" master=0x");
+    serial_hex(drone_controls.master, 3);
+    serial_text(" buttons=");
+    serial_hex(fm1_in.buttons, 4);
+    serial_text(" keys=");
+    serial_hex(fm1_in.notes, 7);
+    serial_text(" page=");
+    serial_hex(panel.page, 1);
+    for (v = 0; v < DRONE_VOICES; v++) {
+        serial_text(v == selected_voice ? " *voice" : " voice");
+        serial_text(mixer_muted >> v & 1u ? "=muted:" : "=heard:");
+        for (i = 0; i < DRONE_NPARAM; i++)          /* its level and its fade */
+            serial_hex(drone_controls.voice[v].param[i], 2);
+        serial_text(" style=");                     /* as the play page shows it: STYLE_FLOOR .. */
+        serial_hex(style_now(&play_voice[v]), 1);
+        serial_text(voices_resting >> v & 1u ? " rested" : "");
+    }
+    serial_text(mixer_muted >> MIXER_KICK & 1u ? " kick=muted" : " kick=heard");
+    serial_text(kick_resting ? " rested" : "");
+    serial_text(ends_resting & 2u ? " rev=rests" : " rev=runs");
+    serial_text(ends_resting & 1u ? " dly=rests" : " dly=runs");
+    serial_text("  (u: update mode, r: restart)\r\n");
+}
+
+/* the status line is the answer to every command, and to any other character. A style is set as the play page's STYLE knob sets it
+ * (the knob's value, then play_apply): nothing else of the voice moves, and the bank's push on it stays */
+static void serial_command(char c, uint32_t flash_id)
+{
+    static serial_cmd_t port;
+    uint32_t a = 0, b = 0;
+    switch (serial_cmd_feed(&port, c, &a, &b)) {
+    case SERIAL_STYLE:
+        if (b < STYLE_NSTYLE) {
+            play_voice[a].knob[PLAY_STYLE] = (uint8_t)b;
+            play_apply(a);
+        }
         break;
-    case 'r':
-        boot_guard_pass();
-        serial_text("restart\r\n");
-        leave_usb();
-        fm1_reboot();
+    case SERIAL_MUTES:
+        mutes_set(a & (MIXER_ALL_MUTED | MIXER_KICK_MUTED));
+        break;
+    case SERIAL_HIT:
+        drone_controls.kick.hits++;
+        break;
+    case SERIAL_WAIT:
+        return;
+    case SERIAL_PLAIN:
+        if (c == 'u') {
+            enter_update_mode();
+            return;
+        }
+        if (c == 'r') {
+            boot_guard_pass();
+            serial_text("restart\r\n");
+            leave_usb();
+            fm1_reboot();
+            return;
+        }
         break;
     default:
-        serial_text(APP_NAME " " APP_VERSION " " APP_PACKAGE_ID " flash=");
-        serial_hex(flash_id, 6);
-        serial_text(update_allowed ? " update=yes" : " update=NO");
-        serial_text(fm1_crash.magic == FM1_CRASH_MAGIC ? " crashed-before" : "");
-        serial_text(audio_start_error ? " audio=FAILED" : " audio=ok");
-        serial_text(store_error ? " save=FAILED:0x" : " save=ok:0x");   /* the error (0x01 is -1), or the newest record's slot (0xFF: none) */
-        serial_hex((uint32_t)(store_error ? -store_error : store_slot), 2);
-        serial_text(" erase_us=0x");
-        serial_hex(store_erase_us, 6);
-        serial_text(" load%=0x");
-        serial_hex(load_percent, 2);
-        serial_text(" voices=0x");
-        serial_hex(voices_sounding, 2);
-        serial_text(" master=0x");
-        serial_hex(drone_controls.master, 3);
-        serial_text(" buttons=");
-        serial_hex(fm1_in.buttons, 4);
-        serial_text(" keys=");
-        serial_hex(fm1_in.notes, 7);
-        serial_text(" page=");
-        serial_hex(panel.page, 1);
-        for (v = 0; v < DRONE_VOICES; v++) {
-            serial_text(v == selected_voice ? " *voice" : " voice");
-            serial_text(mixer_muted >> v & 1u ? "=muted:" : "=heard:");
-            for (i = 0; i < DRONE_NPARAM; i++)          /* its level and its fade */
-                serial_hex(drone_controls.voice[v].param[i], 2);
-            serial_text(" style=");                     /* as the play page shows it: STYLE_FLOOR .. */
-            serial_hex(style_now(&play_voice[v]), 1);
-            serial_text(voices_resting >> v & 1u ? " rested" : "");
-        }
-        serial_text(mixer_muted >> MIXER_KICK & 1u ? " kick=muted" : " kick=heard");
-        serial_text(kick_resting ? " rested" : "");
-        serial_text(ends_resting & 2u ? " rev=rests" : " rev=runs");
-        serial_text(ends_resting & 1u ? " dly=rests" : " dly=runs");
-        serial_text("  (u: update mode, r: restart)\r\n");
         break;
     }
+    serial_status(flash_id);
 }
 
 static void app_main(void)
