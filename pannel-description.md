@@ -458,7 +458,7 @@ a link hears of the voice does not change, and the kick is never pulled. A muted
 choice): the pump with no kick heard. With every DUCK OFF, or DEP at 0, the sound is the same to the sample as with no
 duck, and it takes none of the processor. The page's picture is the level around one hit, from the four values, with a
 mark at the hit. Code: `drone_kick_hit`, `drone_duck_run`, `drone_duck_places_q8` and `drone_ducked` in `app/drone.h`
-(one value of the envelope a call; the channel's glides make the way), `drone_duck_spec`; `view_eoc` in `app/view.h`. The serial port's `D<n><hh>` (a test command) sets a voice's DUCK (n 1 to 5) or the DEPTH (n 0) to hh, 00 to 7F, as the knobs do; the status line's `duck=<DEPTH>:<OP1>..<OP5>` says them (two hex digits each).
+(one value of the envelope a call; the channel's glides make the way), `drone_duck_spec`; `view_eoc` in `app/view.h`. The serial port's `D<n><hh>` (a test command) sets a voice's DUCK (n 1 to 5) or the DEPTH (n 0) to hh, 00 to 7F, as the knobs do; the status line's `duck=<DEPTH>:<OP1>..<OP5>` says them (two hex digits each). The serial port's `P` (a test command, whole at once) is one press of PLAY/STOP; the status line's `stop=1` (STOP) or `stop=0` (PLAY), just before its last text, says which.
 
 The delay and the reverb rest when nothing goes into them (the reverb takes the echoes too) and their lines have held only 0 for their
 whole length (a second, and 98 ms): only the places they read move on, so a send wakes them with the sound the same, to the sample, as
@@ -518,16 +518,16 @@ Bottom row:
 | SAVE | button 9: `PANEL_BTN_SAVE` in `app/panel.h` | measured (in use) | saves all the values the player sets (V0.38; a BOW's RING and BRIGHT and their LFO amounts from layout 5, its BOUNCE and its amounts from layout 6 and its STRUCTURE and its amounts from layout 7, its SYMPA and CHORD and their amounts from layout 8 (the CHORD was never released: a record of layout 8 is loaded with TUNE 64 and no amount on it), from layout 9 its TUNE (in the CHORD's place) and the global scale: ROOT, SCALE, MODE, and from layout 10 its loop, FEEDBACK, COMB, COMB FREQ, CUTOFF and RESONANCE, and their amounts (V0.40), and from layout 11 the four knobs of RUNG, METAL and FORM and their amounts (SYMPA and TUNE have no knob: a record of layout 8 or 9 is loaded with SYMPA 0 and TUNE 64 and no amount on them, and with the loop at its power-on values; a record of layout 10 or older is loaded with the four knobs at their power-on values and no amount on them); a record of layouts 1 to 7 is still loaded with what it did not have at its power-on values, a saved PRESS of layout 5 as it is: that layout was never released): `app/store.h`, two slots in the flash at `0xE5000` and `0xE6000`. A start reads the newest one back, with the mutes (layout 4; a record of an older layout has all the voices muted); if all the voices are muted, voice 1 is heard. Its light flickers for a second after a good save and stays dark after one that failed; the serial port's line has `save=` and the erase's time |
 | ARP | button 10 | assumed | mutes all the voices and the kick |
 | SEQ | button 11 | assumed | mutes all the voices and the kick |
-| PLAY/STOP | button 12 | assumed | mutes all the voices and the kick |
+| PLAY/STOP | button 12: `PANEL_BTN_PLAY` in `app/panel.h` | assumed | a switch between PLAY and STOP (`transport_press` in `app/main.c`, `drone_controls.stopped`). STOP cuts the sound at once, with the echoes and the reverb's tail, and stops the LFOs, the clock and the kick. PLAY starts all again from the first beat, each LFO from its start with its PHASE, with the mutes as they were. It mutes nothing and changes no page. A start always plays; SAVE does not keep it. The serial port's `P` is one press of it. Its light is lit in PLAY and blinks in STOP |
 | REC | button 13 | assumed | mutes all the voices and the kick |
 
 SEL at 3 and LFO at 5 agree with a top row that counts 2 to 7 from the left; the other ten numbers come from that
 pattern only.
 
 Each button has a light: `fm1_led_key(n, on)`, n = the button's number. From V0.38 the buttons that have a use
-(OCT-, OCT+, FX, SEL, LFO, EDIT, GLO, SAVE; HOME from V0.40) are lit on every page, and the one of the open page blinks with the layers' keys: FX on a
+(OCT-, OCT+, FX, SEL, LFO, EDIT, GLO, SAVE; HOME from V0.40; PLAY/STOP) are lit on every page, and the one of the open page blinks with the layers' keys: FX on a
 disruptor's page, LFO on the bank's page, SEL on the SEL page, GLO in the end of the chain, EDIT while its menu is open (`panel_button_lights` in
-`app/panel.h`). SAVE's light also says how the last save went (`panel_save_light`). The five others are dark; a button held is lit. Until V0.37 a button was lit only while held, and
+`app/panel.h`). PLAY/STOP is lit while the instrument plays and blinks, with the same phase, while it is stopped. SAVE's light also says how the last save went (`panel_save_light`). The four others are dark; a button held is lit. Until V0.37 a button was lit only while held, and
 FX, LFO and GLO stayed on while their page was open.
 
 ## Bottom: the keyboard

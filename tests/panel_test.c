@@ -477,28 +477,39 @@ int main(void)
     /* ---- the function buttons' lights ---- */
     {
         uint32_t used = 1u << PANEL_BTN_OCT_DOWN | 1u << PANEL_BTN_OCT_UP | 1u << PANEL_BTN_FX | 1u << PANEL_BTN_SEL | 1u << PANEL_BTN_LFO
-                      | 1u << PANEL_BTN_GLO | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE;
-        check("the buttons' numbers: OCT- 0 and OCT+ 1 as felucca-bsp has them, FX 2, SEL 3, LFO 5, EDIT 6, GLO 7, HOME 8, SAVE 9",
+                      | 1u << PANEL_BTN_GLO | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE | 1u << PANEL_BTN_PLAY;
+        check("the buttons' numbers: OCT- 0 and OCT+ 1 as felucca-bsp has them, FX 2, SEL 3, LFO 5, EDIT 6, GLO 7, HOME 8, SAVE 9, PLAY/STOP 12",
               PANEL_BTN_OCT_DOWN == 0 && PANEL_BTN_OCT_UP == 1 && PANEL_BTN_FX == 2 && PANEL_BTN_SEL == 3 && PANEL_BTN_LFO == 5 && PANEL_BTN_GLO == 7
-              && PANEL_BTN_EDIT == 6 && PANEL_BTN_HOME == 8 && PANEL_BTN_SAVE == 9);
+              && PANEL_BTN_EDIT == 6 && PANEL_BTN_HOME == 8 && PANEL_BTN_SAVE == 9 && PANEL_BTN_PLAY == 12);
         check("SAVE's light: lit; dark after a save that failed; it flickers after a good one", panel_save_light(0, 0, 0) && panel_save_light(0, 0, 64)
               && !panel_save_light(1, 0, 0) && !panel_save_light(1, 1, 64) && panel_save_light(0, 1, 0) != panel_save_light(0, 1, 64));
-        check("on the play page: the nine buttons that have a use are lit, none blinks; the five others are dark",
-              panel_button_lights(PANEL_PLAY, 0, 0) == used && panel_button_lights(PANEL_PLAY, 256, 0) == used);
-        check("on a disruptor's page FX blinks, as a layer's key: off in every other quarter of a second", panel_button_lights(PANEL_NOISE, 0, 0) == used
-              && panel_button_lights(PANEL_CHOP, 256, 0) == (used & ~(1u << PANEL_BTN_FX)) && panel_button_lights(PANEL_RING, 512, 0) == used);
-        check("on the bank's page LFO blinks", panel_button_lights(PANEL_BANK, 256, 0) == (used & ~(1u << PANEL_BTN_LFO))
-              && panel_button_lights(PANEL_BANK, 0, 0) == used);
-        check("in the mixer and the end of the chain GLO blinks", panel_button_lights(PANEL_MIXER, 256, 0) == (used & ~(1u << PANEL_BTN_GLO))
-              && panel_button_lights(PANEL_DELAY, 256 + 1024, 0) == (used & ~(1u << PANEL_BTN_GLO)) && panel_button_lights(PANEL_COMP, 256, 0) == (used & ~(1u << PANEL_BTN_GLO)));
-        check("on the SEL page SEL blinks, and the other buttons that have a use stay lit", panel_button_lights(PANEL_SEL, 256, 0) == (used & ~(1u << PANEL_BTN_SEL))
-              && panel_button_lights(PANEL_SEL, 0, 0) == used && panel_button_lights(PANEL_SEL, 256 + 512, 0) == (used & ~(1u << PANEL_BTN_SEL))
-              && panel_button_lights(PANEL_SEL, 256, 1) == (used & ~(1u << PANEL_BTN_EDIT)));
-        check("they blink together with the layers' keys", (panel_button_lights(PANEL_BANK, 300, 0) >> PANEL_BTN_LFO & 1u)
+        check("on the play page: the ten buttons that have a use are lit, none blinks; the four others are dark",
+              panel_button_lights(PANEL_PLAY, 0, 0, 0) == used && panel_button_lights(PANEL_PLAY, 256, 0, 0) == used);
+        check("on a disruptor's page FX blinks, as a layer's key: off in every other quarter of a second", panel_button_lights(PANEL_NOISE, 0, 0, 0) == used
+              && panel_button_lights(PANEL_CHOP, 256, 0, 0) == (used & ~(1u << PANEL_BTN_FX)) && panel_button_lights(PANEL_RING, 512, 0, 0) == used);
+        check("on the bank's page LFO blinks", panel_button_lights(PANEL_BANK, 256, 0, 0) == (used & ~(1u << PANEL_BTN_LFO))
+              && panel_button_lights(PANEL_BANK, 0, 0, 0) == used);
+        check("in the mixer and the end of the chain GLO blinks", panel_button_lights(PANEL_MIXER, 256, 0, 0) == (used & ~(1u << PANEL_BTN_GLO))
+              && panel_button_lights(PANEL_DELAY, 256 + 1024, 0, 0) == (used & ~(1u << PANEL_BTN_GLO)) && panel_button_lights(PANEL_COMP, 256, 0, 0) == (used & ~(1u << PANEL_BTN_GLO)));
+        check("on the SEL page SEL blinks, and the other buttons that have a use stay lit", panel_button_lights(PANEL_SEL, 256, 0, 0) == (used & ~(1u << PANEL_BTN_SEL))
+              && panel_button_lights(PANEL_SEL, 0, 0, 0) == used && panel_button_lights(PANEL_SEL, 256 + 512, 0, 0) == (used & ~(1u << PANEL_BTN_SEL))
+              && panel_button_lights(PANEL_SEL, 256, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
+        check("they blink together with the layers' keys", (panel_button_lights(PANEL_BANK, 300, 0, 0) >> PANEL_BTN_LFO & 1u)
               == (panel_layer_lights(PANEL_BANK_NSET, 0, 300) & 1u));
         check("EDIT blinks while its menu is open, on any page, and the page's own button too then is lit",
-              panel_button_lights(PANEL_PLAY, 256, 1) == (used & ~(1u << PANEL_BTN_EDIT)) && panel_button_lights(PANEL_PLAY, 0, 1) == used
-              && panel_button_lights(PANEL_MIXER, 256, 1) == (used & ~(1u << PANEL_BTN_EDIT)));
+              panel_button_lights(PANEL_PLAY, 256, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)) && panel_button_lights(PANEL_PLAY, 0, 1, 0) == used
+              && panel_button_lights(PANEL_MIXER, 256, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
+        check("PLAY/STOP: lit while it plays, on every page, and while it is stopped it blinks as the open page's button: lit at 0, dark at 256, lit at 512",
+              panel_button_lights(PANEL_PLAY, 0, 0, 0) >> PANEL_BTN_PLAY & 1u && panel_button_lights(PANEL_PLAY, 256, 0, 0) >> PANEL_BTN_PLAY & 1u
+              && panel_button_lights(PANEL_MIXER, 256, 0, 0) >> PANEL_BTN_PLAY & 1u && panel_button_lights(PANEL_BANK, 256, 0, 0) >> PANEL_BTN_PLAY & 1u
+              && panel_button_lights(PANEL_PLAY, 0, 0, 1) >> PANEL_BTN_PLAY & 1u && !(panel_button_lights(PANEL_PLAY, 256, 0, 1) >> PANEL_BTN_PLAY & 1u)
+              && panel_button_lights(PANEL_PLAY, 512, 0, 1) >> PANEL_BTN_PLAY & 1u && !(panel_button_lights(PANEL_BANK, 256, 0, 1) >> PANEL_BTN_PLAY & 1u));
+        check("the other lights are the same stopped or not, and the four buttons with no use stay dark",
+              (panel_button_lights(PANEL_BANK, 256, 0, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_BANK, 256, 0, 1) & ~(1u << PANEL_BTN_PLAY))
+              && (panel_button_lights(PANEL_MIXER, 256, 0, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_MIXER, 256, 0, 1) & ~(1u << PANEL_BTN_PLAY))
+              && (panel_button_lights(PANEL_PLAY, 256, 1, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_PLAY, 256, 1, 1) & ~(1u << PANEL_BTN_PLAY))
+              && !(panel_button_lights(PANEL_PLAY, 0, 0, 0) & (1u << 4 | 1u << 10 | 1u << 11 | 1u << 13))
+              && !(panel_button_lights(PANEL_PLAY, 0, 0, 1) & (1u << 4 | 1u << 10 | 1u << 11 | 1u << 13)));
     }
     /* ---- the EDIT menu: four actions on the selected voice ---- */
     {

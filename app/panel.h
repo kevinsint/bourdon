@@ -513,9 +513,9 @@ static uint32_t panel_zone_turned(uint32_t value, int32_t clicks, uint32_t zones
 
 /* the function buttons that have a use: OCT- and OCT+ as felucca-bsp numbers them; SEL and LFO read from an FM-1
  * with tools/fm1_keys.py; EDIT and SAVE proved in use on an FM-1 (V0.38); FX and GLO not read yet: the top row
- * counts 2 to 7, FX its first and GLO its last */
+ * counts 2 to 7, FX its first and GLO its last; PLAY/STOP is the bottom row's number 12, assumed: not read yet */
 enum { PANEL_BTN_OCT_DOWN = 0, PANEL_BTN_OCT_UP = 1, PANEL_BTN_FX = 2, PANEL_BTN_SEL = 3, PANEL_BTN_LFO = 5, PANEL_BTN_EDIT = 6, PANEL_BTN_GLO = 7,
-       PANEL_BTN_HOME = 8, PANEL_BTN_SAVE = 9 };
+       PANEL_BTN_HOME = 8, PANEL_BTN_SAVE = 9, PANEL_BTN_PLAY = 12 };
 
 /* their lights: the layers' keys are lit, and the one in hand's blinks, off every other 256 ms of `now_ms` */
 static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t now_ms)
@@ -528,14 +528,17 @@ static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t n
 }
 /* the function buttons' lights: each button that has a use is lit, and the one of the open page blinks with the
  * layers' keys: FX on a disruptor's page, LFO on the bank's, SEL on the SEL page, GLO in the mixer and the end of the chain. EDIT blinks
- * while its menu is open (`edit_open`), on any page: then the page's own stays lit. The others
+ * while its menu is open (`edit_open`), on any page: then the page's own stays lit. PLAY/STOP is lit while the
+ * instrument plays, and blinks, with the same phase, while it is stopped (`stopped`). The four others
  * stay dark (they only mute all the voices). HOME goes back to the play page */
-static uint32_t panel_button_lights(uint32_t page, uint32_t now_ms, int edit_open)
+static uint32_t panel_button_lights(uint32_t page, uint32_t now_ms, int edit_open, int stopped)
 {
     uint32_t lit = 1u << PANEL_BTN_OCT_DOWN | 1u << PANEL_BTN_OCT_UP | 1u << PANEL_BTN_FX | 1u << PANEL_BTN_SEL | 1u << PANEL_BTN_LFO
-                 | 1u << PANEL_BTN_GLO | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE;
+                 | 1u << PANEL_BTN_GLO | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE | 1u << PANEL_BTN_PLAY;
     int32_t open = edit_open ? PANEL_BTN_EDIT : panel_page_dis(page) >= 0 ? PANEL_BTN_FX : page == PANEL_BANK ? PANEL_BTN_LFO
                  : page == PANEL_SEL ? PANEL_BTN_SEL : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
+    if (stopped && now_ms >> 8 & 1u)
+        lit &= ~(1u << PANEL_BTN_PLAY);
     return open >= 0 && now_ms >> 8 & 1u ? lit & ~(1u << open) : lit;
 }
 

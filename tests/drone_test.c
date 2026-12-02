@@ -1868,6 +1868,231 @@ static void duck_tests(void)
           && drone_ends_resting(&engine) == 3u);
 }
 
+/* ---- PLAY/STOP: STOP fades the sound out over DRONE_STOP_FRAMES, then every call is all 0 and runs nothing; PLAY is a new start, the same as drone_init's ---- */
+static drone_t stop_new;                        /* a new engine: memset to 0, then drone_init, as at power-on */
+static int32_t stop_new_out[2u * DRONE_BLOCK_FRAMES], stop_out[2u * DRONE_BLOCK_FRAMES];
+static int32_t stop_loud, stop_kick_hits;       /* the new engine's peak, and its kick's hits, in the last stop_same */
+static drone_controls_t stop_start(void)        /* five voices of five styles, the kick on a TRIG LFO, delay, reverb, a duck, a disruptor */
+{
+    static const uint8_t style[DRONE_VOICES] = { DRONE_SAW, DRONE_STRING, DRONE_RUNGLER, DRONE_METAL, DRONE_FORMULA };
+    drone_controls_t c = duck_start(DRONE_VOICES, 40);
+    uint32_t v, k;
+    for (v = 0; v < DRONE_VOICES; v++) {
+        WAVE(c, v) = style[v];
+        PITCH(c, v) = (uint8_t)(42 + 7 * v);
+        string_start(&c.voice[v]);
+        for (k = 0; k < DRONE_SOURCE_NCTL; k++)
+            c.voice[v].source[k] = 64;
+    }
+    for (k = 0; k < DRONE_BANK_LFOS; k++) {
+        uint32_t p;
+        for (p = 0; p < DRONE_BANK_NPARAM; p++)
+            c.bank[k][p] = drone_bank_spec[p].start;
+    }
+    c.bank[2][DRONE_BANK_SHAPE] = DRONE_BANK_TRIANGLE;
+    c.bank[2][DRONE_BANK_RANGE] = 0;
+    c.bank[2][DRONE_BANK_RATE] = 100;
+    c.kick.trig = 3;
+    c.kick.muted = 0;
+    c.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
+    c.voice[0].dis[DRONE_DIS_NOISE] = 64;
+    return c;
+}
+static drone_controls_t stop_kick_only(void)    /* no voice: only the kick, hit by hand, no TRIG */
+{
+    drone_controls_t c = ends_start();
+    c.kick.muted = 0;
+    c.kick.trig = DRONE_KICK_TRIG_OFF;
+    return c;
+}
+static void stop_dirty(const drone_controls_t *c, uint32_t calls)      /* the engine under test plays: from a new start, not yet stopped */
+{
+    drone_controls_t play = *c;
+    uint32_t n;
+    memset(&engine, 0, sizeof engine);
+    drone_init(&engine);
+    play.stopped = 0;
+    for (n = 0; n < calls; n++)
+        drone_render(&engine, &play, out, DRONE_BLOCK_FRAMES);
+}
+static void stop_calls(const drone_controls_t *c, uint32_t calls, uint32_t frames)    /* with c->stopped as it is; the last call's sound in stop_out */
+{
+    uint32_t n;
+    for (n = 0; n < calls; n++)
+        drone_render(&engine, c, stop_out, frames);
+}
+static int32_t stop_peak_of(const int32_t *sound, uint32_t frames)
+{
+    int32_t most = 0;
+    uint32_t i;
+    for (i = 0; i < 2u * frames; i++)
+        most = abs(sound[i]) > most ? abs(sound[i]) : most;
+    return most;
+}
+/* `calls` of `frames` from the engine under test and from a new engine, the same controls: 1 when every sample is the same, and the bank is too */
+static int stop_same(const drone_controls_t *c, uint32_t calls, uint32_t frames)
+{
+    int same = 1;
+    int32_t was = 0;
+    uint32_t n, l;
+    memset(&stop_new, 0, sizeof stop_new);
+    drone_init(&stop_new);
+    stop_loud = stop_kick_hits = 0;
+    for (n = 0; n < calls; n++) {
+        drone_render(&engine, c, stop_out, frames);
+        drone_render(&stop_new, c, stop_new_out, frames);
+        same &= !memcmp(stop_out, stop_new_out, 2u * frames * sizeof stop_out[0]);
+        stop_loud = stop_peak_of(stop_new_out, frames) > stop_loud ? stop_peak_of(stop_new_out, frames) : stop_loud;
+        if (c->kick.trig != DRONE_KICK_TRIG_OFF)
+            stop_kick_hits += drone_kick_trig_at(was, stop_new.bank.lfo[c->kick.trig - 1u].out, frames) != KICK_NO_HIT;
+        was = c->kick.trig != DRONE_KICK_TRIG_OFF ? stop_new.bank.lfo[c->kick.trig - 1u].out : 0;
+    }
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        same &= engine.bank.lfo[l].phase == stop_new.bank.lfo[l].phase && engine.bank.lfo[l].out == stop_new.bank.lfo[l].out;
+    same &= engine.bank.clock_phase == stop_new.bank.clock_phase && engine.bank.beats == stop_new.bank.beats;
+    return same;
+}
+static void stop_tests(void)
+{
+    drone_controls_t c = stop_start(), on, stopped;
+    drone_t before;
+    int32_t twin_sound[2u * DRONE_BLOCK_FRAMES], twin_loud = 0;
+    uint32_t n, i, k, frames;
+    int zero_all, same;
+
+    on = c;
+    stopped = c;
+    stopped.stopped = 1;
+    /* a. after the fade, every call is all 0, for seconds; the same engine not stopped still sounds (the tails are real) */
+    stop_dirty(&c, 400);
+    before = engine;
+    calls_of(&engine, &stopped, DRONE_STOP_FRAMES / DRONE_BLOCK_FRAMES);
+    stop_calls(&stopped, DRONE_STOP_QUIET_CALLS, DRONE_BLOCK_FRAMES);
+    zero_all = engine.voice[1].level_q16 != 0;      /* the reset waits for 2 whole calls of 0 (both halves of the device's buffer), and is done in the next */
+    stop_calls(&stopped, 1, DRONE_BLOCK_FRAMES);
+    check("STOP: the engine is put back to its start in the call after 2 whole calls of 0, not before", zero_all && engine.voice[1].level_q16 == 0);
+    for (n = 0, zero_all = 1; n < 6u * 172u; n++) {
+        stop_calls(&stopped, 1, DRONE_BLOCK_FRAMES);
+        zero_all &= stop_peak_of(stop_out, DRONE_BLOCK_FRAMES) == 0;
+    }
+    check("STOP: after the fade every call is all 0 (voices, kick, delay and reverb tails), for 6 seconds", zero_all);
+    for (n = 0; n < 8u; n++) {
+        drone_render(&before, &on, twin_sound, DRONE_BLOCK_FRAMES);
+        twin_loud = stop_peak_of(twin_sound, DRONE_BLOCK_FRAMES) > twin_loud ? stop_peak_of(twin_sound, DRONE_BLOCK_FRAMES) : twin_loud;
+    }
+    check("the same engine not stopped sounds in those calls: the 0 is the stop's", twin_loud > 100000);
+
+    /* b. the fade: its first frame is the twin's, no frame is louder, the levels go down, the last frame is 0 */
+    stop_dirty(&c, 400);
+    before = engine;
+    {
+        int32_t faded[2u * DRONE_STOP_FRAMES], free_run[2u * DRONE_STOP_FRAMES], window_peak[2], window_free[2];
+        int louder = 0;
+        for (n = 0; n < DRONE_STOP_FRAMES / DRONE_BLOCK_FRAMES; n++) {
+            drone_render(&engine, &stopped, stop_out, DRONE_BLOCK_FRAMES);
+            drone_render(&before, &on, twin_sound, DRONE_BLOCK_FRAMES);
+            memcpy(faded + 2u * n * DRONE_BLOCK_FRAMES, stop_out, sizeof stop_out);
+            memcpy(free_run + 2u * n * DRONE_BLOCK_FRAMES, twin_sound, sizeof twin_sound);
+        }
+        for (i = 0; i < 2u * DRONE_STOP_FRAMES; i++)
+            louder |= abs(faded[i]) > abs(free_run[i]);
+        check("the fade: its first frame is the twin's, to the sample, and no frame is louder than the twin's",
+              faded[0] == free_run[0] && faded[1] == free_run[1] && !louder);
+        window_peak[0] = window_free[0] = window_peak[1] = window_free[1] = 0;
+        for (i = 0; i < 2u * 64u; i++) {            /* the first 64 frames, and the last 64 */
+            int32_t last = (int32_t)(2u * (DRONE_STOP_FRAMES - 64u) + i);
+            window_peak[0] = abs(faded[i]) > window_peak[0] ? abs(faded[i]) : window_peak[0];
+            window_free[0] = abs(free_run[i]) > window_free[0] ? abs(free_run[i]) : window_free[0];
+            window_peak[1] = abs(faded[last]) > window_peak[1] ? abs(faded[last]) : window_peak[1];
+            window_free[1] = abs(free_run[last]) > window_free[1] ? abs(free_run[last]) : window_free[1];
+        }
+        check("the fade: it is nearly full at the start and nearly 0 at the end, and the last frame is 0",
+              window_free[0] > 100000 && window_free[1] > 100000 && (int64_t)window_peak[0] * 10 > (int64_t)window_free[0] * 8
+              && (int64_t)window_peak[1] * 5 < window_free[1] && faded[2u * DRONE_STOP_FRAMES - 2u] == 0 && faded[2u * DRONE_STOP_FRAMES - 1u] == 0);
+    }
+
+    /* c. PLAY after STOP is a new start: the sound of a new engine to the sample over 3 seconds, its bank the same, and its kick hit on the first beat */
+    stop_dirty(&c, 400);
+    stop_calls(&stopped, 40, DRONE_BLOCK_FRAMES);
+    same = stop_same(&c, 3u * 172u, DRONE_BLOCK_FRAMES);
+    check("PLAY after STOP: every sample and the bank are a new engine's over 3 seconds, five styles, kick on a TRIG LFO, delay, reverb, duck", same);
+    check("... and the new engine sounds, and its kick is hit (so the restart's is)", stop_loud > 100000 && stop_kick_hits >= 1);
+
+    /* d. a hit by hand during STOP does not sound at PLAY */
+    {
+        drone_controls_t hand = stop_kick_only(), hand_stopped;
+        int32_t hand_loud;
+        stop_dirty(&hand, 10);
+        hand.kick.hits++;
+        for (n = 0, hand_loud = 0; n < 4u; n++) {
+            drone_render(&engine, &hand, stop_out, DRONE_BLOCK_FRAMES);
+            hand_loud = stop_peak_of(stop_out, DRONE_BLOCK_FRAMES) > hand_loud ? stop_peak_of(stop_out, DRONE_BLOCK_FRAMES) : hand_loud;
+        }
+        check("a hit by hand sounds when the engine plays", hand_loud > 100000);
+        stop_dirty(&hand, 10);
+        hand_stopped = hand;
+        hand_stopped.stopped = 1;
+        stop_calls(&hand_stopped, 3, DRONE_BLOCK_FRAMES);        /* the fade has not ended, the reset is not done: the hit comes at once */
+        stop_calls(&hand_stopped, 40, DRONE_BLOCK_FRAMES);
+        hand.kick.hits += 2;
+        hand_stopped.kick.hits = hand.kick.hits;
+        stop_calls(&hand_stopped, 1, DRONE_BLOCK_FRAMES);
+        hand_stopped.kick.hits = hand.kick.hits = (uint8_t)(hand.kick.hits + 1);
+        stop_calls(&hand_stopped, 1, DRONE_BLOCK_FRAMES);
+        for (n = 0, hand_loud = 0; n < 40u; n++) {
+            drone_render(&engine, &hand, stop_out, DRONE_BLOCK_FRAMES);
+            hand_loud = stop_peak_of(stop_out, DRONE_BLOCK_FRAMES) > hand_loud ? stop_peak_of(stop_out, DRONE_BLOCK_FRAMES) : hand_loud;
+        }
+        check("a hit by hand during STOP does not sound at PLAY", hand_loud == 0);
+    }
+
+    /* e. PLAY during the fade, or before the reset: the engine starts from the start */
+    {
+        static const uint32_t stops[] = { 1, 2, 3, 4, 5, 6, 8 };
+        for (k = 0, same = 1; k < sizeof stops / sizeof stops[0]; k++) {
+            stop_dirty(&c, 300);
+            stop_calls(&stopped, stops[k], DRONE_BLOCK_FRAMES);
+            same &= stop_same(&c, 60, DRONE_BLOCK_FRAMES);
+        }
+        check("PLAY after 1 .. 8 calls of STOP (in the fade, before the reset, after it): a new engine's sound to the sample", same);
+    }
+
+    /* f. any size of call: all 0 after the fade, the same restart */
+    for (k = 0, frames = 256; k < 3u; k++, frames = k == 1u ? 64u : 100u) {
+        int32_t flat = 0;
+        stop_dirty(&c, 300);
+        for (n = 0, zero_all = 1; n < 3u * SECOND / frames; n++) {
+            uint32_t j;
+            stop_calls(&stopped, 1, frames);
+            for (j = 0; j < frames; j++)
+                if (n * frames + j >= DRONE_STOP_FRAMES)
+                    zero_all &= stop_out[2u * j] == 0 && stop_out[2u * j + 1u] == 0;
+                else
+                    flat |= stop_out[2u * j] | stop_out[2u * j + 1u];
+        }
+        check("calls of 256, 64 and 100 frames: every frame after the fade is 0, and the fade has a sound", zero_all && flat != 0);
+        check("... and PLAY is a new engine's sound to the sample with the same call size", stop_same(&c, 2u * SECOND / frames, frames));
+    }
+
+    /* g. while it is stopped the bank's picture is the bank at its start with the knobs as they are now (the LFO page draws its wave from it), the kick's
+     * is flat, and PLAY is still a new start */
+    stop_dirty(&c, 300);
+    stop_calls(&stopped, 8, DRONE_BLOCK_FRAMES);
+    stopped.bank[2][DRONE_BANK_RATE] = 37;      /* a knob turned in STOP */
+    for (n = 0, zero_all = 1; n < 10u; n++) {
+        engine.bank.view.wanted = engine.kick.view.wanted = 1;
+        stop_calls(&stopped, 1, DRONE_BLOCK_FRAMES);
+        zero_all &= !engine.bank.view.wanted && !engine.kick.view.wanted;
+    }
+    check("STOP: the bank's and the kick's pictures are answered, not left waiting", zero_all);
+    check("STOP: the bank's picture has each LFO's values as the knobs are now, not 0", engine.bank.view.value[2][DRONE_BANK_RATE] == 37
+          && engine.bank.view.value[2][DRONE_BANK_SHAPE] == DRONE_BANK_TRIANGLE && engine.bank.view.value[0][DRONE_BANK_RATE] == c.bank[0][DRONE_BANK_RATE]);
+    check("... and the kick's is flat", engine.kick.view.low[0] == 0 && engine.kick.view.high[DRONE_KICK_POINTS - 1u] == 0);
+    on = stopped;
+    on.stopped = 0;
+    check("... and PLAY after these pictures is a new engine's sound to the sample, its bank the same", stop_same(&on, 172, DRONE_BLOCK_FRAMES));
+}
+
 int main(void)
 {
     drone_controls_t c;
@@ -6100,6 +6325,7 @@ int main(void)
     kick_tests();
     ends_rest_tests();
     duck_tests();
+    stop_tests();
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");
     return failed;
 }

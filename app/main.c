@@ -12,7 +12,7 @@
  *   - a press of the voice's key selects it, on every page (in the mixer its channel too); the voices always run
  *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks slowly while its voice is muted
- *   - any button but OCT-, OCT+, SEL, the LFO key, FX, GLO, EDIT, HOME and SAVE mutes all the voices and the kick; the MASTER knob is the level
+ *   - any button but OCT-, OCT+, SEL, the LFO key, FX, GLO, EDIT, HOME, SAVE and PLAY/STOP mutes all the voices and the kick; the MASTER knob is the level
  *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP5 on the play page, selects it and opens its page; its white keys hit it, or a bank
  *     LFO (TRIG); OCT- and OP6 mute it; its channel is the mixer's sixth strip
  *   - SAVE writes all the values the player sets into the flash, and a start reads them back (store.h); EDIT opens a menu
@@ -180,8 +180,16 @@ static uint8_t mixer_duck[DRONE_VOICES];        /* and its DUCK, 0 OFF at a star
 static uint32_t mixer_selected;                 /* the channel selected on the mixer's page: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
 static uint32_t mixer_muted = MIXER_ALL_MUTED;  /* bit n: voice n's channel is muted, bit MIXER_KICK the kick's. SAVE keeps it; a start has voice 1 heard at least (mixer_muted_at_start) */
 static mixer_channel_t kick_channel;            /* the kick's channel in the mixer, its sixth strip (MIXER_KICK); its knobs, TRIG and amounts are drone_controls.kick's */
+static uint8_t transport_stopped;               /* PLAY/STOP: not 0 is STOP. A start always plays, and SAVE does not keep it. The mutes are not its: they stay as they were */
 static uint32_t enc_turned_ms[FM1_NENC];        /* when each encoder gave its last click: a fast turn moves a value further */
 static uint32_t loop_ms;                        /* the time of this turn of the main loop */
+/* a press of PLAY/STOP, of the button or of the serial port's P: it turns the switch over, and the engine does the rest from drone_controls.stopped
+ * (STOP cuts the sound and stops all; PLAY starts all again from the first beat) */
+static void transport_press(void)
+{
+    transport_stopped = (uint8_t)!transport_stopped;
+    drone_controls.stopped = transport_stopped;
+}
 
 /* a knob's clicks as the steps its value moves, the value's smallest ones (panel_knob_steps): 1 a click notch by
  * notch, further when it is turned fast; `per_click`: the value's own click */
@@ -247,7 +255,7 @@ static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [
                                         [PANEL_BANK] = DRONE_BANK_RATE, [PANEL_SEL] = PANEL_ENC_VALUES, [PANEL_KICK] = PANEL_ENC_VALUES };      /* the encoder turned last on each page; the bank's: its value */
 static uint32_t load_percent;                   /* the processor's time on the sound; 100: it breaks up */
 enum { BTN_SEL = PANEL_BTN_SEL, BTN_LFO = PANEL_BTN_LFO, BTN_FX = PANEL_BTN_FX, BTN_GLO = PANEL_BTN_GLO, BTN_EDIT = PANEL_BTN_EDIT,
-       BTN_HOME = PANEL_BTN_HOME, BTN_SAVE = PANEL_BTN_SAVE };   /* panel.h has where they come from */
+       BTN_HOME = PANEL_BTN_HOME, BTN_SAVE = PANEL_BTN_SAVE, BTN_PLAY = PANEL_BTN_PLAY };   /* panel.h has where they come from */
 _Static_assert(FM1_BTN_OCT_DOWN == PANEL_BTN_OCT_DOWN && FM1_BTN_OCT_UP == PANEL_BTN_OCT_UP, "the octave buttons as felucca-bsp numbers them");
 #define ENC_SELECT 0u                           /* the SELECT encoder */
 _Static_assert(DRONE_VOICES <= 9, "OP and one digit");
@@ -800,10 +808,10 @@ static void controls_show(uint32_t now_ms)
     volatile drone_voice_controls_t *voice;
     view_model_t model = { 0 };
     int turned = 0;                                             /* an encoder has clicks */
-    /* on every page an OP key with OCT- held changes its voice's mute (OP6 the kick's); any button with no use mutes all the voices and the kick */
+    /* on every page an OP key with OCT- held changes its voice's mute (OP6 the kick's); any button with no use mutes all the voices and the kick (PLAY/STOP has one: it does not mute) */
     uint32_t muted = mixer_muted ^ panel_op_mutes(notes_pressed, (int)snap);
     if (pressed & ~(1u << FM1_BTN_OCT_DOWN | 1u << FM1_BTN_OCT_UP | 1u << BTN_SEL | 1u << BTN_LFO | 1u << BTN_GLO | 1u << BTN_FX
-                    | 1u << BTN_EDIT | 1u << BTN_HOME | 1u << BTN_SAVE))
+                    | 1u << BTN_EDIT | 1u << BTN_HOME | 1u << BTN_SAVE | 1u << BTN_PLAY))
         muted = MIXER_ALL_MUTED | MIXER_KICK_MUTED;
     loop_ms = now_ms;
     for (i = 0; i < FM1_NENC; i++)
@@ -820,6 +828,8 @@ static void controls_show(uint32_t now_ms)
     panel_lfo_button(&panel, (int)(pressed >> BTN_LFO & 1u), (int)(released >> BTN_LFO & 1u), lfo_down && turned, (int)snap);
     if (pressed >> BTN_GLO & 1u)               /* the end of the chain (the mixer its first module), and back to play */
         panel_glo_key(&panel);
+    if (pressed >> BTN_PLAY & 1u)              /* PLAY/STOP: a switch; the mutes and the pages stay as they are */
+        transport_press();
     if (pressed >> BTN_HOME & 1u)              /* back to the selected OP: the play page */
         panel_home_key(&panel);
     if (pressed >> BTN_SEL & 1u)               /* the SEL page: the tempo and the global key, and back to the page before */
@@ -1032,7 +1042,7 @@ static void controls_show(uint32_t now_ms)
     model.faults = (uint8_t)((fm1_crash.magic == FM1_CRASH_MAGIC ? VIEW_CRASHED : 0) | (audio_start_error ? VIEW_NO_AUDIO : 0));
     view_show(&model);
 
-    buttons |= panel_button_lights(panel.page, now_ms, panel.edit_open);         /* a button held is lit; the ones with a use too, the open page's blinking */
+    buttons |= panel_button_lights(panel.page, now_ms, panel.edit_open, transport_stopped);         /* a button held is lit; the ones with a use too, the open page's blinking */
     if (!panel_save_light(store_error, saved_at && now_ms - saved_at < SAVED_LIGHT_MS, now_ms))
         buttons &= ~(1u << BTN_SAVE);           /* SAVE's says how the last save went */
     if (!panel_latch_light(panel.lfo_latched, now_ms))
@@ -1169,6 +1179,7 @@ static void serial_status(uint32_t flash_id)
     serial_text(":");
     for (v = 0; v < DRONE_VOICES; v++)
         serial_hex(mixer_duck[v], 2);
+    serial_text(transport_stopped ? " stop=1" : " stop=0");
     serial_text("  (u: update mode, r: restart)\r\n");
 }
 
@@ -1190,6 +1201,9 @@ static void serial_command(char c, uint32_t flash_id)
         break;
     case SERIAL_HIT:
         drone_controls.kick.hits++;
+        break;
+    case SERIAL_PLAY:                           /* one press of PLAY/STOP */
+        transport_press();
         break;
     case SERIAL_DUCK:                           /* a voice's DUCK as OCT- and the level's knob sets it; 0: the DEPTH, as KNOB4 of the DUCK page */
         if (a) {

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
-/* The serial port's commands, from the characters that come in one by one: S<voice 1-5><style 0-9>, M<hex><hex>, D<0-5><hex><hex> and H.
+/* The serial port's commands, from the characters that come in one by one: S<voice 1-5><style 0-9>, M<hex><hex>, D<0-5><hex><hex>, H and P.
  * No I/O here. A wrong character inside a command cancels it and is dropped, so that it is never taken for 'u' or 'r'. */
 #pragma once
 #include <stdint.h>
@@ -12,7 +12,8 @@ typedef enum {
     SERIAL_STYLE,       /* whole: *a is the voice, 0 to 4, *b the style, 0 to 9 */
     SERIAL_MUTES,       /* whole: *a is the mask, 0 to 255 */
     SERIAL_HIT,         /* whole: one hit of the kick */
-    SERIAL_DUCK         /* whole: *a is 0 for the duck's DEPTH or a voice 1 to 5, *b the value, 0 to 127 */
+    SERIAL_DUCK,        /* whole: *a is 0 for the duck's DEPTH or a voice 1 to 5, *b the value, 0 to 127 */
+    SERIAL_PLAY         /* whole: one press of PLAY/STOP */
 } serial_kind_t;
 
 typedef struct {
@@ -40,10 +41,12 @@ static serial_kind_t serial_cmd_feed(serial_cmd_t *cmd, char c, uint32_t *a, uin
 {
     int32_t digit;
     if (!cmd->letter) {
-        if (c != 'S' && c != 'M' && c != 'H' && c != 'D')
+        if (c != 'S' && c != 'M' && c != 'H' && c != 'D' && c != 'P')
             return SERIAL_PLAIN;
         if (c == 'H')
             return SERIAL_HIT;
+        if (c == 'P')
+            return SERIAL_PLAY;
         cmd->letter = c;
         cmd->digits = 0;
         return SERIAL_WAIT;

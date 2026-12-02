@@ -89,7 +89,9 @@
  *   Wasp      two poles, a soft distortion that is not the same up and down
  *
  * Whole numbers only, and no product above 32 bits: felucca-bsp's docs/CPU.md reports wrong results from 64-bit
- * multiplies on this processor. It has no hardware code in it, so tests/drone_test.c runs it on a computer.
+ * multiplies on this processor. STOP (drone_controls_t.stopped) fades the sound out over DRONE_STOP_FRAMES, then every call gives 0 and runs nothing; the
+ * engine is put back to its start (drone_init) a few calls later, so PLAY is a new start, the same as a new engine's, from the first beat (drone_stopping).
+ * It has no hardware code in it, so tests/drone_test.c runs it on a computer.
  *
  *   drone_init(&engine);
  *   drone_render(&engine, &controls, out, frames);    each audio block; out: left, right, 24-bit in int32_t
@@ -105,6 +107,7 @@
 #define DRONE_VOICES 5u
 #define DRONE_LFOS 3u
 #define DRONE_BLOCK_FRAMES 256u         /* the most frames a call renders */
+#define DRONE_STOP_FRAMES 512u          /* STOP: the sound goes down to 0 over this many frames (11.6 ms) before it is cut */
 #define DRONE_MASTER_MAX 256u
 enum { DRONE_LEVEL, DRONE_FADE, DRONE_NPARAM };     /* a voice's own, after its chain */
 enum { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE, DRONE_STRING, DRONE_RUNGLER, DRONE_METAL, DRONE_FORMULA, DRONE_NWAVE };
@@ -517,6 +520,7 @@ typedef struct {
     uint16_t tempo;                     /* BPM: DRONE_TEMPO_LOW .. DRONE_TEMPO_HIGH */
     drone_key_t key;                    /* the global scale: the FREQ's note names are white in it (view.h); the engine does not take it */
     uint16_t master;                    /* 0..DRONE_MASTER_MAX */
+    uint8_t stopped;                    /* PLAY/STOP: not 0 is STOP, the main loop sets it (drone_render: the sound is cut and all starts again at PLAY) */
 } drone_controls_t;
 
 typedef struct {                        /* a value on its way to a new one, in 1/32768: values 0..65535 */
@@ -716,6 +720,14 @@ typedef struct {                        /* the duck's envelope (drone_duck_run):
     uint8_t stage;                      /* DRONE_DUCK_IDLE, _ATTACK, _HOLD or _RELEASE */
 } drone_duck_t;
 
+typedef struct {                        /* STOP (drone_stopping): where the engine is between the stop and the next PLAY */
+    uint16_t fade_left;                 /* the frames of the fade left, DRONE_STOP_FRAMES at the start of a stop */
+    uint8_t state;                      /* DRONE_STOP_NONE .. DRONE_STOP_CLEAN */
+    uint8_t quiet_calls;                /* the whole calls of 0 given since the fade ended, up to DRONE_STOP_QUIET_CALLS */
+} drone_stop_t;
+enum { DRONE_STOP_NONE, DRONE_STOP_FADING, DRONE_STOP_CUT, DRONE_STOP_CLEAN };     /* playing, fading out, giving 0 but not yet put back to its start, at its start */
+#define DRONE_STOP_QUIET_CALLS 2u       /* the whole calls of 0 before the reset: both halves of the device's buffer then hold 0 */
+
 typedef struct {
     drone_voice_t voice[DRONE_VOICES];
     drone_kick_t kick;
@@ -741,6 +753,7 @@ typedef struct {
     int32_t send[DRONE_BLOCK_FRAMES];           /* the voices' sends to the delay together */
     int32_t send_reverb[DRONE_BLOCK_FRAMES];    /* and to the reverb; the delay's echoes join them */
     int32_t wet[2u * DRONE_BLOCK_FRAMES];       /* out of the reverb: left, right */
+    drone_stop_t stop;
 } drone_t;
 
 #define DRONE_LEVEL_TOP 0x7FFF0000u
@@ -1909,6 +1922,7 @@ static void drone_init(drone_t *d)
     d->kick.resting = 0;
     d->kick.quiet = KICK_QUIET_FRAMES;          /* no hit since kick_rest: nothing in it can sound */
     d->kick.view.wanted = 0;
+    d->stop = (drone_stop_t){ .state = DRONE_STOP_NONE };
 }
 
 static uint32_t drone_voices_sounding(const drone_t *d)    /* the voices that ran in the last render: on, or still fading out; a voice at rest has its fade at 0 */
@@ -3218,7 +3232,7 @@ static int32_t drone_duck_places_q8(const drone_t *d, const drone_controls_t *c,
     return (int32_t)(((((amount & 127u) * (c->duck[DRONE_DUCK_DEPTH] & 127u)) * (d->duck.e >> 6)) >> 8) / 127u);
 }
 
-static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, uint32_t frames)
+static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint32_t frames)
 {
     uint32_t i, n, l;
     int32_t master = c->master > DRONE_MASTER_MAX ? (int32_t)DRONE_MASTER_MAX : (int32_t)c->master;
@@ -3406,4 +3420,79 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
     drone_dj(&d->dj, c->dj_cut, c->dj_res, out, d->one_voice, frames);
     if (drone_compress(&d->comp, c->comp, out, frames, master))
         d->out_cut = 1;
+}
+
+/* the bank's picture while the engine is stopped and at its start (drone_stopping) */
+static void drone_stop_bank_picture(drone_bank_t *bank, const drone_controls_t *c)
+{
+    uint32_t n;
+    drone_bank_run(bank, c, 1);                 /* one frame from its start fills the picture: the knobs as they are now, each LFO where PHASE puts it */
+    for (n = 0; n < DRONE_BANK_LFOS; n++)       /* and back to its start: PLAY finds what drone_init left */
+        bank->lfo[n] = (drone_bank_lfo_t){ 0 };
+    bank->clock_phase = bank->beats = 0;
+}
+
+/* STOP and PLAY. STOP (`c->stopped`) goes on rendering as before for DRONE_STOP_FRAMES frames, the sound times a straight line from full down to 0 (the
+ * last frame of it is 0, the first is not changed; the line is a shift of the frame count, no divide). After it every call gives 0 and runs nothing: no
+ * voice, kick, bank or effect, so the load is near 0. Once it is at its start, the pictures the main loop asks for are given: the kick's, flat, and the
+ * bank's (drone_stop_bank_picture: the LFO page draws its wave from it, and a knob turned in STOP must show).
+ * The engine is put back to its start with drone_init once, in the call after DRONE_STOP_QUIET_CALLS whole calls of 0, and that call gives its 0 first:
+ * drone_init clears about 250 KB and can take longer than a call, and an audio half that is late plays the old half again, so both halves must hold 0
+ * by then. PLAY is then a new start, the same as a new engine to the sample, and the kick's hand hits counted while stopped are no hit. A PLAY before
+ * the reset is done does it at once in its call, and plays from the start: two quick presses are a restart from the first beat */
+static void drone_stopping(drone_t *d, const drone_controls_t *c, int32_t *out, uint32_t frames)
+{
+    drone_stop_t *s = &d->stop;
+    uint32_t i;
+    if (!c->stopped) {
+        if (s->state != DRONE_STOP_CLEAN)
+            drone_init(d);
+        s->state = DRONE_STOP_NONE;
+        drone_play(d, c, out, frames);
+        return;
+    }
+    if (s->state == DRONE_STOP_NONE) {
+        s->state = DRONE_STOP_FADING;
+        s->fade_left = DRONE_STOP_FRAMES;
+    }
+    if (s->state == DRONE_STOP_FADING) {
+        uint32_t fading = frames < s->fade_left ? frames : s->fade_left;
+        drone_play(d, c, out, frames);
+        for (i = 0; i < fading; i++) {          /* a gain of 256 .. 0 (q8): a 16-bit sample times 256 times 256 is below 2^31 */
+            int32_t gain = (int32_t)(((s->fade_left - i - 1u) * 257u) >> 9);
+            out[2u * i] = (out[2u * i] * gain) >> 8;
+            out[2u * i + 1u] = (out[2u * i + 1u] * gain) >> 8;
+        }
+        for (i = fading; i < frames; i++)
+            out[2u * i] = out[2u * i + 1u] = 0;
+        s->fade_left = (uint16_t)(s->fade_left - fading);
+        if (!s->fade_left) {
+            s->state = DRONE_STOP_CUT;
+            s->quiet_calls = 0;
+        }
+        return;
+    }
+    for (i = 0; i < 2u * frames; i++)
+        out[i] = 0;
+    if (s->state == DRONE_STOP_CUT) {
+        if (s->quiet_calls < DRONE_STOP_QUIET_CALLS) {
+            s->quiet_calls++;
+        } else {
+            drone_init(d);
+            s->state = DRONE_STOP_CLEAN;
+        }
+    } else {                                    /* at its start: the pictures the main loop asks for (the scope's is not given: a voice that is silent) */
+        if (d->bank.view.wanted)
+            drone_stop_bank_picture(&d->bank, c);
+        d->kick.view.wanted = 0;                /* flat: no hit yet */
+    }
+}
+
+/* the audio interrupt's call: `frames` (1 .. DRONE_BLOCK_FRAMES) frames of the instrument into `out`. Playing costs one test more than drone_play */
+static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, uint32_t frames)
+{
+    if (!c->stopped && d->stop.state == DRONE_STOP_NONE)
+        drone_play(d, c, out, frames);
+    else
+        drone_stopping(d, c, out, frames);
 }
