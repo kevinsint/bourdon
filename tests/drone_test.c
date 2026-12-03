@@ -2533,6 +2533,66 @@ static void string_voice_tests(void)
     check("the engine has one string, not one in each voice: under 210,000 bytes", sizeof(drone_t) < 210000u);
 }
 
+/* what a bank LFO keeps from a call to the next (its pattern's cells, a free one's move a frame): after a change of each value it comes from,
+ * by its knob or by a cable, the next call has it as worked out anew; drone_init clears it */
+static void bank_kept_call(drone_controls_t *c, const char *what, uint32_t lfo)
+{
+    int32_t was[DRONE_BANK_LFOS], rate_q8;
+    uint8_t value[DRONE_BANK_NPARAM];
+    uint32_t n, cells, cell, pattern = 0, pattern_of = engine.bank.lfo[lfo].pattern_of, rate_of = engine.bank.lfo[lfo].rate_of;
+    char name[160];
+    for (n = 0; n < DRONE_BANK_LFOS; n++)
+        was[n] = engine.bank.lfo[n].out;
+    rate_q8 = drone_bank_values(value, c->bank[lfo], c->bank_amount[lfo], was);
+    drone_bank_ask(&engine.bank.view);
+    drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+    cells = drone_bank_cells(value);
+    for (cell = 0; cell < cells; cell++)
+        pattern |= (uint32_t)(drone_bank_cell(lfo, value, cell) != DRONE_BANK_EMPTY) << cell;
+    snprintf(name, sizeof name, "%s: the LFO's values are the ones the engine took", what);
+    check(name, !memcmp(value, engine.bank.view.value[lfo], sizeof value));
+    snprintf(name, sizeof name, "%s: what it keeps changed, and it is its pattern's cells and its move as worked out anew", what);
+    check(name, (engine.bank.lfo[lfo].pattern_of != pattern_of || engine.bank.lfo[lfo].rate_of != rate_of)
+          && engine.bank.lfo[lfo].pattern_of == drone_bank_pattern_key(value) && engine.bank.lfo[lfo].pattern == pattern
+          && engine.bank.lfo[lfo].rate_of == (uint32_t)rate_q8 + 1u && engine.bank.lfo[lfo].rate_move == drone_step_q8(rate_q8) >> 9);
+}
+static void bank_kept_tests(void)
+{
+    static const struct { uint8_t param, cable; const char *name; } kept_from[] = {
+        { DRONE_BANK_STEPS, DRONE_BANK_TO_STEPS, "STEPS" }, { DRONE_BANK_TRIGS, DRONE_BANK_TO_TRIGS, "TRIGS" }, { DRONE_BANK_PAD, DRONE_BANK_TO_PAD, "PAD" },
+        { DRONE_BANK_RAND, DRONE_BANK_TO_RAND, "RAND" }, { DRONE_BANK_SHIFT, DRONE_BANK_TO_SHIFT, "SHIFT" }, { DRONE_BANK_RATE, DRONE_BANK_TO_RATE, "RATE" },
+    };
+    drone_controls_t c = banked();
+    uint32_t k, n, lfo = 0, all_clear = 1;
+    char name[80];
+    bank_steady(&c);                            /* BANK_UP: a cable from it at full output, steady */
+    c.bank[lfo][DRONE_BANK_STEPS] = 8;
+    c.bank[lfo][DRONE_BANK_TRIGS] = 3;
+    c.bank[lfo][DRONE_BANK_PAD] = 2;
+    c.bank[lfo][DRONE_BANK_RAND] = 1;
+    c.bank[lfo][DRONE_BANK_SHIFT] = 1;
+    c.bank[lfo][DRONE_BANK_RATE] = 100;
+    drone_init(&engine);
+    bank_calls(&c, 4);
+    for (k = 0; k < sizeof kept_from / sizeof kept_from[0]; k++) {
+        c.bank[lfo][kept_from[k].param]++;     /* the knob a step up */
+        snprintf(name, sizeof name, "its knob %s", kept_from[k].name);
+        bank_kept_call(&c, name, lfo);
+        bank_calls(&c, 3);
+    }
+    for (k = 0; k < sizeof kept_from / sizeof kept_from[0]; k++) {
+        c.bank_amount[lfo][kept_from[k].cable][BANK_UP] = 25;     /* a cable onto it: 2 steps or more up */
+        snprintf(name, sizeof name, "a cable onto %s", kept_from[k].name);
+        bank_kept_call(&c, name, lfo);
+        bank_calls(&c, 3);
+    }
+    check("what an LFO keeps is there before drone_init (the test of its clearing is not empty)", engine.bank.lfo[lfo].pattern_of && engine.bank.lfo[lfo].rate_of);
+    drone_init(&engine);
+    for (n = 0; n < DRONE_BANK_LFOS; n++)
+        all_clear &= !engine.bank.lfo[n].pattern_of && !engine.bank.lfo[n].pattern && !engine.bank.lfo[n].rate_of && !engine.bank.lfo[n].rate_move;
+    check("drone_init clears what each LFO keeps", all_clear);
+}
+
 #ifndef STAGE_NO_CLOCK
 /* one call of the engine with the stage clock on: the ticks of each stage; `jump_at` is the read that carries the 1000 (0xFFFFFFFF: none) */
 static void stage_call(drone_t *d, const drone_controls_t *c, uint32_t jump_at)
@@ -6589,6 +6649,7 @@ int main(void)
     duck_tests();
     kickseq_tests();
     stop_tests();
+    bank_kept_tests();
 #ifndef STAGE_NO_CLOCK
     stage_tests();
 #endif

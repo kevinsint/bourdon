@@ -714,6 +714,11 @@ typedef struct {
     int16_t held;                       /* the height at the end of the last step that played, as RANGE had it: a step that does not play holds it */
     uint8_t shape_was;                  /* its SHAPE in the call before, and 1; 0: it has not run yet */
     uint16_t soft;                      /* the frames left of a new SHAPE's soft start (DRONE_BANK_SOFT_FRAMES) */
+    /* what it worked out in a call before, kept as long as what it comes from is the same (0: none yet) */
+    uint32_t pattern_of;                /* its pattern's values (drone_bank_pattern_key) ... */
+    uint32_t pattern;                   /* ... and its cells that are trigs, a bit each (drone_bank_pattern) */
+    uint32_t rate_of;                   /* free: its RATE with the cables, in 1/256 of a step, and 1 ... */
+    uint32_t rate_move;                 /* ... and its move a frame */
 } drone_bank_lfo_t;
 
 typedef struct {                        /* the main loop sets `wanted`; the render fills it and clears `wanted` */
@@ -2071,6 +2076,13 @@ static int32_t drone_bank_cabled_q8(const int32_t *bank_now, const int8_t *amoun
     return moved;
 }
 
+/* no cable from the bank onto it: all its amounts 0, so drone_bank_cabled_q8 gives 0. One test of the twelve, not a loop with a branch each */
+_Static_assert(DRONE_BANK_LFOS == 12u, "drone_bank_uncabled reads twelve amounts");
+static inline int drone_bank_uncabled(const int8_t *amount)
+{
+    return !(amount[0] | amount[1] | amount[2] | amount[3] | amount[4] | amount[5] | amount[6] | amount[7] | amount[8] | amount[9] | amount[10] | amount[11]);
+}
+
 /* what the bank adds to one thing of a voice (DRONE_BANKED_...), in 1/256 of a step: all its cables onto it, kept
  * between the voice's limits for it when it has them, so that the bank goes no further than the knob could */
 static int32_t drone_banked_q8(const drone_voice_controls_t *controls, const int32_t *bank_now, uint32_t what, int32_t reach)
@@ -2515,15 +2527,60 @@ static void drone_bank_step_after(const uint8_t *value, uint32_t *step, uint32_t
     }
 }
 
+/* step `step` of loop `loop`, whose pattern's cell is a trig (or that has no pattern), plays: its chance is below PROB, and its loop is awake.
+ * PROB 100 and more never fails (65535 * 100 is below 100 << 16): no random number for it */
+static int drone_bank_plays_cell(uint32_t lfo, const uint8_t *value, uint32_t step, uint32_t loop)
+{
+    uint32_t nap = value[DRONE_BANK_NAP], wake = value[DRONE_BANK_WAKE] ? value[DRONE_BANK_WAKE] : 1u;
+    if (value[DRONE_BANK_PROB] < 100u && drone_bank_random(lfo, step, DRONE_BANK_USE_CHANCE) * 100u >= (uint32_t)value[DRONE_BANK_PROB] << 16)
+        return 0;
+    return !value[DRONE_BANK_LOOP] || !nap || (loop + value[DRONE_BANK_LSHIFT]) % (wake + nap) < wake;
+}
+
 /* step `step` of loop `loop` plays: its pattern's cell is a trig, its chance is below PROB, and its loop is awake */
 static int drone_bank_plays(uint32_t lfo, const uint8_t *value, uint32_t step, uint32_t loop)
 {
-    uint32_t cells = drone_bank_cells(value), nap = value[DRONE_BANK_NAP], wake = value[DRONE_BANK_WAKE] ? value[DRONE_BANK_WAKE] : 1u;
+    uint32_t cells = drone_bank_cells(value);
     if (cells && drone_bank_cell(lfo, value, step % cells) == DRONE_BANK_EMPTY)
         return 0;
-    if (drone_bank_random(lfo, step, DRONE_BANK_USE_CHANCE) * 100u >= (uint32_t)value[DRONE_BANK_PROB] << 16)
+    return drone_bank_plays_cell(lfo, value, step, loop);
+}
+
+/* the engine's pattern, worked out when its values change (drone_bank_lfo_t's `pattern`): bit i is 1 when cell i is not DRONE_BANK_EMPTY, as
+ * drone_bank_cell has it. Each cell's random number once, not once for each other cell: an empty cell is a trig when fewer than RAND other
+ * empty cells come before it in the order, the number then the cell (`order`: the two in one, the number above the cell's five bits) */
+#define DRONE_BANK_CELLS 32u            /* the most cells it holds: STEPS and PAD at their tops are 24 */
+static uint32_t drone_bank_pattern(uint32_t lfo, const uint8_t *value)
+{
+    uint32_t cells = drone_bank_cells(value), order[DRONE_BANK_CELLS], euclid = 0, random_trigs = 0, i, j, before;
+    for (i = 0; i < cells; i++) {
+        if (drone_bank_euclid(value, i))
+            euclid |= 1u << i;
+        else
+            order[i] = drone_bank_random(lfo, i, DRONE_BANK_USE_ORDER) << 5 | i;
+    }
+    for (i = 0; i < cells; i++) {
+        if (euclid >> i & 1u)
+            continue;
+        for (j = 0, before = 0; j < cells; j++)
+            before += !(euclid >> j & 1u) && order[j] < order[i];
+        random_trigs |= (uint32_t)(before < value[DRONE_BANK_RAND]) << i;
+    }
+    return euclid | random_trigs;
+}
+/* what the pattern comes from: STEPS, TRIGS, PAD, RAND and SHIFT, six bits each (the engine's values are each 16 at most); not 0, STEPS is 1 or more */
+static uint32_t drone_bank_pattern_key(const uint8_t *value)
+{
+    return (uint32_t)value[DRONE_BANK_STEPS] | (uint32_t)value[DRONE_BANK_TRIGS] << 6 | (uint32_t)value[DRONE_BANK_PAD] << 12
+           | (uint32_t)value[DRONE_BANK_RAND] << 18 | (uint32_t)value[DRONE_BANK_SHIFT] << 24;
+}
+/* drone_bank_plays in the engine: the cell from the pattern it keeps (drone_bank_lfo), the same answer */
+static int drone_bank_plays_kept(const drone_bank_lfo_t *kept, uint32_t lfo, const uint8_t *value, uint32_t step, uint32_t loop)
+{
+    uint32_t cells = drone_bank_cells(value);
+    if (cells && !(kept->pattern >> (step % cells) & 1u))
         return 0;
-    return !value[DRONE_BANK_LOOP] || !nap || (loop + value[DRONE_BANK_LSHIFT]) % (wake + nap) < wake;
+    return drone_bank_plays_cell(lfo, value, step, loop);
 }
 
 /* ---- the shapes ---- */
@@ -2551,7 +2608,7 @@ static int32_t drone_bank_shape(uint32_t shape, uint32_t phase, uint32_t width, 
 {
     uint32_t at = phase >> 16, wide, edge, lean, slots, height;
     width = width > 100u ? 100u : width;
-    wide = width * 65536u / 100u;               /* the WIDTH as a place in the step, 0 .. 65536 */
+    wide = (width * 671089u) >> 10;             /* the WIDTH as a place in the step, 0 .. 65536: width * 65536 / 100, to the unit for 0 .. 100, no divide */
     switch (shape) {
     case DRONE_BANK_GATE:
         return at < wide ? 32767 : 0;
@@ -2602,29 +2659,38 @@ static int32_t drone_bank_shape(uint32_t shape, uint32_t phase, uint32_t width, 
 /* a step's height `phase` along it, before the slew: -32767 .. 32767 both ways, 0 .. 32767 up only (RANGE). A step
  * that does not play (its pattern, its chance, its nap), for every shape: the height `held`, the one the last step
  * that played had at its end (drone_bank_held_after), so the output does not jump when a step is left out */
+static int32_t drone_bank_played(uint32_t lfo, const uint8_t *value, uint32_t step, uint32_t loop, uint32_t phase)     /* a step that plays */
+{
+    uint32_t shape = value[DRONE_BANK_SHAPE], next = step, next_loop = loop, random_now = 0, random_next = 0;
+    int32_t height;
+    if (shape >= DRONE_BANK_RANDOM) {           /* the random numbers only for the shapes that take them: RANDOM this step's, the others (drone_bank_shape's default) the next one's too */
+        random_now = drone_bank_random(lfo, step, DRONE_BANK_USE_HEIGHT);
+        if (shape != DRONE_BANK_RANDOM) {
+            drone_bank_step_after(value, &next, &next_loop);
+            random_next = drone_bank_random(lfo, next, DRONE_BANK_USE_HEIGHT);
+        }
+    }
+    height = drone_bank_shape(shape, phase, value[DRONE_BANK_WIDTH], random_now, random_next);
+    return value[DRONE_BANK_RANGE] ? height : 2 * height - 32767;
+}
 static int32_t drone_bank_height(uint32_t lfo, const uint8_t *value, uint32_t step, uint32_t loop, uint32_t phase, int32_t held)
 {
-    uint32_t next = step, next_loop = loop;
-    int32_t height;
-    if (!drone_bank_plays(lfo, value, step, loop))
-        return held;
-    drone_bank_step_after(value, &next, &next_loop);
-    height = drone_bank_shape(value[DRONE_BANK_SHAPE], phase, value[DRONE_BANK_WIDTH], drone_bank_random(lfo, step, DRONE_BANK_USE_HEIGHT),
-                              drone_bank_random(lfo, next, DRONE_BANK_USE_HEIGHT));
-    return value[DRONE_BANK_RANGE] ? height : 2 * height - 32767;
+    return drone_bank_plays(lfo, value, step, loop) ? drone_bank_played(lfo, value, step, loop, phase) : held;
 }
 
 /* the height that a step that does not play holds, for the step after this one: this one's at its end if it plays,
  * or the one it held */
 static int32_t drone_bank_held_after(uint32_t lfo, const uint8_t *value, uint32_t step, uint32_t loop, int32_t held)
 {
-    return drone_bank_plays(lfo, value, step, loop) ? drone_bank_height(lfo, value, step, loop, 0xFFFFFFFFu, held) : held;
+    return drone_bank_plays(lfo, value, step, loop) ? drone_bank_played(lfo, value, step, loop, 0xFFFFFFFFu) : held;
 }
 
 /* the output: the height times LEVEL %, and OFFSET - 100 % of a full output, kept in a full output */
 static int32_t drone_bank_out(int32_t height, const uint8_t *value)
 {
-    return drone_limited(height * value[DRONE_BANK_LEVEL] / 100 + ((int32_t)value[DRONE_BANK_OFFSET] - (int32_t)DRONE_BANK_OFFSET_ZERO) * 32767 / 100, 32767);
+    int32_t level = value[DRONE_BANK_LEVEL], offset = value[DRONE_BANK_OFFSET];     /* LEVEL 100 and OFFSET 100 (none) need no divide */
+    return drone_limited((level == 100 ? height : height * level / 100)
+                         + (offset == (int32_t)DRONE_BANK_OFFSET_ZERO ? 0 : (offset - (int32_t)DRONE_BANK_OFFSET_ZERO) * 32767 / 100), 32767);
 }
 
 /* SLEW: the most the height can move in a call that goes `step` along its cycle, so that a full swing (65536) takes
@@ -2643,9 +2709,15 @@ static int32_t drone_bank_slew_limit(uint32_t step, uint32_t slew)
  * but for a few units of 2^32), and the cycles go round `times` times in it */
 static uint32_t drone_bank_locked(uint32_t beats, uint32_t clock_phase, uint32_t ratio, uint32_t *cycle)
 {
-    uint32_t per = drone_bank_beats[ratio], times = drone_bank_times[ratio];
-    uint32_t round = beats % per * (0xFFFFFFFFu / per) + clock_phase / per;
-    *cycle = beats / per * times + (((round >> 16) * times + (((round & 0xFFFFu) * times) >> 16)) >> 16);
+    uint32_t per = drone_bank_beats[ratio], times = drone_bank_times[ratio], round, whole;
+    if (per == 1u) {                            /* in one beat: the clock's own, with no divide */
+        round = clock_phase;
+        whole = beats;
+    } else {
+        round = beats % per * (0xFFFFFFFFu / per) + clock_phase / per;
+        whole = beats / per;
+    }
+    *cycle = whole * times + (((round >> 16) * times + (((round & 0xFFFFu) * times) >> 16)) >> 16);
     return round * times;
 }
 
@@ -2655,7 +2727,10 @@ static uint32_t drone_clock_step(const drone_controls_t *c, const int32_t *bank_
 {
     uint32_t tempo = c->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : c->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : c->tempo;
     uint32_t beat_step = tempo * 1622u + ((tempo * 133u) >> 8);
-    int32_t moved = drone_limited(drone_bank_cabled_q8(bank_was, c->tempo_amount, 128), 32767);
+    int32_t moved;
+    if (drone_bank_uncabled(c->tempo_amount))   /* the exponent at 256 to the bit: the tempo as it is */
+        return beat_step * frames;
+    moved = drone_limited(drone_bank_cabled_q8(bank_was, c->tempo_amount, 128), 32767);
     return ((beat_step * (uint32_t)drone_exp_q12((8 << 12) + (moved >> 3))) >> 8) * frames;      /* 128 .. 511 */
 }
 
@@ -2663,14 +2738,18 @@ static uint32_t drone_clock_step(const drone_controls_t *c, const int32_t *bank_
  * nearest whole value. Returns its RATE with the cables in 1/256 of a step, for its speed */
 static int32_t drone_bank_values(uint8_t *value, const uint8_t *knob, const int8_t (*amount)[DRONE_BANK_LFOS], const int32_t *was)
 {
-    int32_t rate_q8 = 0;
+    int32_t rate_q8;
     uint32_t p, k;
     for (p = 0; p < DRONE_BANK_NPARAM; p++)
         value[p] = (uint8_t)(knob[p] > drone_bank_spec[p].top ? drone_bank_spec[p].top : knob[p]);
     value[DRONE_BANK_PHASE] = (uint8_t)(knob[DRONE_BANK_PHASE] & 127u);    /* it goes round */
+    rate_q8 = value[DRONE_BANK_RATE] * 256;
     for (k = 0; k < DRONE_BANK_NCABLED; k++) {
         uint32_t param = drone_bank_cabled_param[k];
-        int32_t moved_q8 = drone_moved_q8(&drone_bank_spec[param], value[param], drone_bank_cabled_q8(was, amount[k], drone_bank_cable_reach[k]));
+        int32_t moved_q8;
+        if (drone_bank_uncabled(amount[k]))     /* no cable onto it: the value as it is (in its range, so the bound and the rounding keep it) */
+            continue;
+        moved_q8 = drone_moved_q8(&drone_bank_spec[param], value[param], drone_bank_cabled_q8(was, amount[k], drone_bank_cable_reach[k]));
         rate_q8 = param == DRONE_BANK_RATE ? moved_q8 : rate_q8;
         value[param] = (uint8_t)drone_bank_whole(moved_q8);
     }
@@ -2696,11 +2775,15 @@ static void drone_bank_lfo(drone_bank_t *bank, uint32_t n, const drone_controls_
         uint32_t beat = loop_length ? bank->beats % loop_length : bank->beats;
         loop = loop_length ? bank->beats / loop_length : 0u;
         phase = drone_bank_locked(beat, bank->clock_phase, ratio, &step);
-        move = clock_step / per * drone_bank_times[ratio];
+        move = (per == 1u ? clock_step : clock_step / per) * drone_bank_times[ratio];
         lfo->turn = phase;                      /* free again, it goes on from here */
         lfo->loop_at = loop_length ? (beat << 16) + (bank->clock_phase >> 16) : 0u;
     } else {                                    /* free: its own rate */
-        move = (drone_step_q8(rate_q8) >> 9) * frames;
+        if (lfo->rate_of != (uint32_t)rate_q8 + 1u) {     /* its move a frame, worked out again only when its rate changes */
+            lfo->rate_of = (uint32_t)rate_q8 + 1u;
+            lfo->rate_move = drone_step_q8(rate_q8) >> 9;
+        }
+        move = lfo->rate_move * frames;
         lfo->turns += lfo->turn + move < lfo->turn;
         lfo->turn += move;
         phase = lfo->turn;
@@ -2715,8 +2798,12 @@ static void drone_bank_lfo(drone_bank_t *bank, uint32_t n, const drone_controls_
         step -= steps;
         loop++;
     }
-    if (step != lfo->step || loop != lfo->loop)     /* a new step: what a random shape holds from the one before */
-        lfo->held = (int16_t)drone_bank_held_after(n, value, lfo->step, lfo->loop, lfo->held);
+    if (value[DRONE_BANK_STEPS] && lfo->pattern_of != drone_bank_pattern_key(value)) {     /* a pattern, and its values changed: its cells again */
+        lfo->pattern_of = drone_bank_pattern_key(value);
+        lfo->pattern = drone_bank_pattern(n, value);
+    }
+    if (step != lfo->step || loop != lfo->loop)     /* a new step: what a random shape holds from the one before (drone_bank_held_after) */
+        lfo->held = (int16_t)(drone_bank_plays_kept(lfo, n, value, lfo->step, lfo->loop) ? drone_bank_played(n, value, lfo->step, lfo->loop, 0xFFFFFFFFu) : lfo->held);
     lfo->phase = phase;
     lfo->step = step;
     lfo->loop = loop;
@@ -2729,7 +2816,7 @@ static void drone_bank_lfo(drone_bank_t *bank, uint32_t n, const drone_controls_
         most = soft < most ? soft : most;
         lfo->soft = (uint16_t)(lfo->soft > frames ? lfo->soft - frames : 0u);
     }
-    lfo->height += drone_limited(drone_bank_height(n, value, step, loop, phase, lfo->held) - lfo->height, most);
+    lfo->height += drone_limited((drone_bank_plays_kept(lfo, n, value, step, loop) ? drone_bank_played(n, value, step, loop, phase) : lfo->held) - lfo->height, most);
     lfo->out = drone_bank_out(lfo->height, value);
     if (bank->view.wanted) {
         for (p = 0; p < DRONE_BANK_NPARAM; p++)
