@@ -10,7 +10,7 @@
  *     (0 HITS .. E the DICE, kept in its range), P is a press of PLAY/STOP
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
- *   - a press of the voice's key selects it, on every page (in the mixer its channel too); the voices always run
+ *   - a press of the voice's key selects it, on every page (in the mixer its channel too); a muted voice rests, except while a BOW that is heard takes it as its SOURCE
  *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks slowly while its voice is muted
  *   - ENV, ARP and REC mute all the voices and the kick (panel_mutes_all); the other buttons have a use; the MASTER knob is the level
@@ -25,7 +25,7 @@
  *   - OCT- was the shift key until V0.35 (SELECT chose a block, PRESETS moved it, the encoders had their second
  *     values). It is the snap key now: held, a knob's click takes its value to the next of its places (its bottom,
  *     middle, value at power-on, top). The second sets are layers, on the leftmost white keys: the play page's three
- *     (white keys 1 to 3; a BOW voice has a fourth and a fifth, keys 4 and 5; a RUNGLER, METAL or FORMULA voice a fourth), the bank's page's four (white keys 1 to 4). No key opens a patch's page, so its second set has none
+ *     (white keys 1 to 3; a BOW voice has a fourth and a fifth, keys 4 and 5, and on its fourth ALGORITHM is its SOURCE, what its loop takes: its string's own sound (SELF) or another voice's, OP1 to OP5; a RUNGLER, METAL or FORMULA voice a fourth), the bank's page's four (white keys 1 to 4). No key opens a patch's page, so its second set has none
  *   - OCT+ moves the pitch of the oscillator under the cursor an octave up; with OCT- held, an octave down
  *   - the LFO key, pressed and let go, opens the bank's page (V0.32): the twelve LFOs for the whole instrument and
  *     the clock's tempo, white keys 1 to 4 the layer, the set of an LFO's values the right encoders hold; again, it
@@ -114,7 +114,7 @@ static drone_t drone_engine;
 static volatile drone_controls_t drone_controls;        /* the main loop writes, the audio interrupt reads */
 static volatile uint32_t render_ticks_peak;             /* the longest render since the main loop took it */
 static volatile uint32_t voices_sounding;               /* the voices that ran in the last render */
-static volatile uint32_t voices_resting;                /* a bit for each voice on that rested in it: muted, and no link hears it */
+static volatile uint32_t voices_resting;                /* a bit for each voice on that rested in it: muted, and no BOW takes it as its SOURCE */
 static volatile uint32_t kick_resting;                  /* the kick rested in it: muted, or silent (drone_kick_run) */
 static volatile uint32_t ends_resting;                  /* the delay (bit 0) and the reverb (bit 1) rested in it: nothing in, all they hold 0 */
 static int audio_start_error;                           /* not 0: the audio did not start (FM1_AUDIO_ERR_*) */
@@ -354,9 +354,8 @@ static void patch_controls(volatile drone_voice_controls_t *voice, uint8_t *plac
     model->choice = panel.choice;
 }
 
-/* a voice's style, frequency and knobs, and its channel of the mixer with its mute, into the engine's controls; the
- * voice always runs (its mute is its silence), so that its links always hear it. The audio
- * interrupt reads the patch while this writes it: as for patch_controls, one block of sound at most is wrong */
+/* a voice's style, frequency and knobs, and its channel of the mixer with its mute, into the engine's controls; the voice is on (the engine rests a
+ * muted one that no BOW hears as its SOURCE). The audio interrupt reads the patch while this writes it: as for patch_controls, one block of sound at most is wrong */
 static void play_apply(uint32_t v)
 {
     drone_voice_controls_t patch;
@@ -409,23 +408,21 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
                              oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE);
 }
 
-/* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT, LINK; ALGORITHM is its STYLE, a
+/* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing); ALGORITHM is its STYLE, a
  * style a click. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
- * KNOB3 its GAIN (its level, the mixer's), KNOB4 a THROUGH voice's OWN (a BOW's BOUNCE), and ALGORITHM the kind of its link; KNOB2
- * holds a BOW's RING and nothing on another style. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
- * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (its own loop's level); and a fifth,
+ * KNOB3 its GAIN (its level, the mixer's); KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style; ALGORITHM holds nothing. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
+ * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE goes back into the bow's speed), and ALGORITHM
+ * its SOURCE: SELF or another voice, a click a stop (panel_bow_source_turned), turned by plain clicks, with no snap; and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click. OCT- held (`snap`): a knob snaps.
  * SELECT has been taken before this (controls_show: it chooses the voice here), and ALGORITHM where it has no value: its clicks are dropped. A turn of LOW or HIGH that opens the band puts POSITION at its start */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
     play_voice_t *play = &play_voice[v];
     uint32_t i, freq = play->freq, zones;
-    int32_t kind_clicks = layer == 1 ? fm1_enc_take(PANEL_ENC_KIND) : 0;        /* ALGORITHM in the second layer: the kind of the link */
-    uint32_t link_kind = (uint32_t)param_turned(&drone_link_kind_spec, play->link_kind < DRONE_NLINK ? play->link_kind : 0, kind_clicks);
     int changed = 0;
     uint32_t band_low = play->knob[PLAY_LOW], band_high = play->knob[PLAY_HIGH];
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* ALGORITHM in the first layer: a knob as the others. PRESETS too: it has no knob, its clicks are dropped */
-        int32_t knob = panel_play_knob(i, layer, panel_play_kind(link_kind, style_now(play))), clicks;
+        int32_t knob = panel_play_knob(i, layer, panel_play_kind(style_now(play))), clicks;
         if (knob == PANEL_PLAY_FREQ) {
             uint32_t to = freq_turned(freq, i, snap, oct_up);
             if (to != freq)
@@ -436,6 +433,12 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
         clicks = fm1_enc_take(i);
         if (!clicks || knob < 0)
             continue;
+        if (knob == PANEL_PLAY_BOW_SOURCE) {    /* a choice of a voice: one stop a click, and OCT- does not snap it */
+            play->bow_source = (uint8_t)panel_bow_source_turned(v, play->bow_source, clicks);
+            touched[PANEL_PLAY] = (uint8_t)i;
+            changed = 1;
+            continue;
+        }
         if (knob == PANEL_PLAY_GAIN) {          /* the voice's level: its channel's in the mixer, the same value */
             uint8_t *level = &mixer_channels[v].value[MIXER_LEVEL];
             *level = (uint8_t)mixer_turned(MIXER_LEVEL, *level, snap ? clicks : enc_steps(i, clicks, mixer_spec[MIXER_LEVEL].per_click), snap);
@@ -453,9 +456,8 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
     }
     /* a turn of LOW or HIGH that opens the band puts POSITION back at its start: it does nothing to a band that is open */
     play->knob[PLAY_POS] = (uint8_t)panel_band_position(play->knob[PLAY_POS], band_low, band_high, play->knob[PLAY_LOW], play->knob[PLAY_HIGH]);
-    changed |= freq != play->freq || link_kind != play->link_kind;
+    changed |= freq != play->freq;
     play->freq = (uint16_t)freq;
-    play->link_kind = (uint8_t)link_kind;
     if (changed)
         play_apply(v);
 }
@@ -470,9 +472,9 @@ static int32_t lfo_select_take(void)
 }
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
- * hold in the layer in hand (TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; in the second layer the FREQ, the
- * GAIN and a THROUGH voice's OWN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
- * 100. An encoder with no amount (ALGORITHM in the second layer): its clicks are dropped, or they would come after
+ * hold in the layer in hand (TONE, SPEED, GRIT, and the STYLE on ALGORITHM; in the second layer the FREQ, the
+ * GAIN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
+ * 100. An encoder with no amount (ALGORITHM in the second layer, a BOW's SOURCE): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)
 {
@@ -481,7 +483,7 @@ static void amount_controls(uint32_t v, int layer, int snap)
     int changed = 0;
     bank_lfo = panel_bank_select(bank_lfo, lfo_select_take());
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
-        int32_t clicks = fm1_enc_take(i), banked = panel_banked(i, layer, panel_play_kind(play->link_kind, style_now(play)));
+        int32_t clicks = fm1_enc_take(i), banked = panel_banked(i, layer, panel_play_kind(style_now(play)));
         int8_t *amount;
         if (!clicks || banked < 0)
             continue;
@@ -910,7 +912,7 @@ static void controls_show(uint32_t now_ms)
         store_save(now_ms);
     if (panel_page_lfo(panel.page) >= 0)
         patch_lfo = (uint8_t)panel_page_lfo(panel.page);
-    play_kind = panel_play_kind(play_voice[selected_voice].link_kind, style_now(&play_voice[selected_voice]));
+    play_kind = panel_play_kind(style_now(&play_voice[selected_voice]));
     key_layer = panel_layer_of_keys(notes_pressed, panel_play_layers(play_kind));
     if (panel.page == PANEL_PLAY && key_layer >= 0)
         panel.play_layer = (uint8_t)key_layer;
@@ -1058,10 +1060,7 @@ static void controls_show(uint32_t now_ms)
         model.knob[i] = play_voice[selected_voice].knob[i];
     model.layer = panel.play_layer;
     model.band_graph = (uint8_t)(panel.page == PANEL_PLAY && panel.play_layer == 2u && panel_band_graph(band_turned_at, now_ms));
-    for (v = 0; v < DRONE_VOICES; v++)
-        model.link[v] = play_voice[v].knob[PLAY_LINK];
-    for (v = 0; v < DRONE_VOICES; v++)
-        model.link_kind[v] = play_voice[v].link_kind;
+    model.bow_source = play_voice[selected_voice].bow_source;
     for (i = 0; i < DRONE_DISRUPTORS; i++) {
         for (v = 0; v < DRONE_VOICES; v++) {
             model.dis_send[i][v] = play_voice[v].dis[i];

@@ -168,7 +168,7 @@ static double false_tone(uint32_t wave, uint32_t pitch, double false_hz)
     memset(mono, 0, sizeof mono);               /* the oscillator adds to what is there */
     voice.phase_step = drone_pitch_step(pitch, 64);
     for (at = 0; at < SECOND; at += DRONE_BLOCK_FRAMES)
-        drone_oscillator(&voice, wave, drone_pitch_step(pitch, 64), mono + at, DRONE_BLOCK_FRAMES, 0, 0, 128);
+        drone_oscillator(&voice, wave, drone_pitch_step(pitch, 64), mono + at, DRONE_BLOCK_FRAMES, 0, 0);
     return part_at(SECOND, false_hz) / part_at(SECOND, 440.0 * pow(2.0, ((double)pitch - 69.0) / 12.0));
 }
 
@@ -1117,8 +1117,8 @@ static void kick_tests(void)
     }
 }
 
-/* ---- a muted voice that no link hears rests: it is not rendered until it is heard again. A voice is heard when it is not muted (or its
- * mute's fade is still going down), or when the voice after it is heard and takes some of it by its link ---- */
+/* ---- a muted voice that no BOW takes rests: it is not rendered until it is heard again. A voice is heard when it is not muted (or its
+ * mute's fade is still going down), or when a heard voice with a string takes it as its loop's SOURCE, with FEEDBACK that can let some in ---- */
 static drone_t twin;                            /* the same set-up with one change, side by side */
 static int32_t twin_out[2u * DRONE_BLOCK_FRAMES];
 static drone_controls_t muted_ring(void)        /* five saws at their own notes, on, as plain()'s first voice; OP1 muted */
@@ -1135,28 +1135,41 @@ static drone_controls_t muted_ring(void)        /* five saws at their own notes,
     c.voice[0].muted = 1;
     return c;
 }
+/* a BOW: a string at pitch 30 in its first place, its loop taking voice `from` (0 is OP1) by `feedback`, through no comb and no cut */
+static void bow_takes(drone_voice_controls_t *voice, uint32_t from, uint32_t feedback)
+{
+    voice->block[OSC] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { 30, 64 } };
+    string_start(voice);
+    voice->loop[DRONE_LOOP_FEEDBACK] = (uint8_t)feedback;
+    voice->loop[DRONE_LOOP_CUTOFF] = 127;
+    voice->loop_source = (uint8_t)(from + 1u);
+}
 static void calls_of(drone_t *e, const drone_controls_t *c, uint32_t calls)
 {
     uint32_t n;
     for (n = 0; n < calls; n++)
         drone_render(e, c, out, DRONE_BLOCK_FRAMES);
 }
-static int voice_rests(uint32_t v)              /* not run in the last call: nothing of it for a link, its fade at 0 */
+static int32_t sent_peak(const drone_t *e, uint32_t v)     /* the most of a voice's sound in the last call, as a BOW that takes it hears it */
 {
     uint32_t i;
-    int rests = !engine.voice[v].moving && engine.voice[v].loud == 0 && engine.voice[v].level_q16 == 0;
+    int32_t p = 0;
     for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
-        rests &= engine.voice[v].sent[i] == 0;
-    return rests;
+        p = abs(e->voice[v].sent[i]) > p ? abs(e->voice[v].sent[i]) : p;
+    return p;
+}
+static int voice_rests(uint32_t v)              /* not run in the last call: nothing of it for a BOW, its fade at 0 */
+{
+    return !engine.voice[v].moving && sent_peak(&engine, v) == 0 && engine.voice[v].level_q16 == 0;
 }
 #define CALLS(seconds) ((uint32_t)((seconds) * CALLS_A_SECOND))
 static void mute_rest_tests(void)
 {
     drone_controls_t c, t;
-    uint32_t i, n, kind, same, call;
+    uint32_t i, n, same, call;
     int32_t top, x;
 
-    /* 1. muted, the next voice takes none of it (link 0): after its fade it rests, and the mix is as with it off */
+    /* 1. muted, no voice takes it: after its fade it rests, and the mix is as with it off */
     c = muted_ring();
     c.voice[1].on = 1;
     for (i = 2; i < DRONE_VOICES; i++)
@@ -1167,7 +1180,7 @@ static void mute_rest_tests(void)
     drone_init(&twin);
     calls_of(&engine, &c, CALLS(1));
     calls_of(&twin, &t, CALLS(1));
-    check("muted, no link hears it: after its fade it rests, nothing of it for a link", voice_rests(0) && engine.voice[1].moving);
+    check("muted, no BOW takes it: after its fade it rests, nothing of it for a BOW", voice_rests(0) && engine.voice[1].moving);
     for (call = 0, same = 1; call < CALLS(1); call++) {
         drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
         drone_render(&twin, &t, twin_out, DRONE_BLOCK_FRAMES);
@@ -1176,68 +1189,84 @@ static void mute_rest_tests(void)
     check("at rest: the sound is the same, sample for sample, as with the voice off", same && voice_rests(0));
     check("the voices that ran in the last call: one; the one on that rested: OP1", drone_voices_sounding(&engine) == 1 && drone_voices_resting(&engine, &c) == 1u);
 
-    /* 2. muted, the next voice heard and its link open, for each kind: it runs, and the next one hears it as when it is not muted */
-    for (kind = DRONE_LINK_FOLLOW; kind <= DRONE_LINK_FM; kind++) {
-        c = muted_ring();
-        for (i = 2; i < DRONE_VOICES; i++)
-            c.voice[i].on = 0;
-        c.voice[1].link = 64;
-        c.voice[1].link_kind = (uint8_t)kind;
-        t = c;
-        t.voice[0].muted = 0;
-        drone_init(&engine);
-        drone_init(&twin);
-        for (call = 0, same = 1; call < CALLS(1.5); call++) {
-            drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
-            drone_render(&twin, &t, twin_out, DRONE_BLOCK_FRAMES);
-            same &= !memcmp(engine.voice[1].sent, twin.voice[1].sent, sizeof engine.voice[1].sent) && engine.voice[0].moving;
-        }
-        check(kind == DRONE_LINK_FOLLOW ? "muted, heard by a FOLLOW link: it runs, the next voice's sound is as with it not muted"
-              : kind == DRONE_LINK_THROUGH ? "muted, heard by a THROUGH link: it runs, the next voice's sound is as with it not muted"
-                                           : "muted, heard by an FM link: it runs, the next voice's sound is as with it not muted",
-              same && engine.voice[0].loud > 1000 && engine.voice[0].out.heard_q16 == 0);
+    /* 2. muted, a heard BOW takes it with FEEDBACK above 0: it runs, and the BOW hears it as when it is not muted */
+    c = muted_ring();
+    for (i = 2; i < DRONE_VOICES; i++)
+        c.voice[i].on = 0;
+    bow_takes(&c.voice[1], 0, 64);
+    t = c;
+    t.voice[0].muted = 0;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (call = 0, same = 1; call < CALLS(1.5); call++) {
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &t, twin_out, DRONE_BLOCK_FRAMES);
+        same &= !memcmp(engine.voice[1].sent, twin.voice[1].sent, sizeof engine.voice[1].sent) && engine.voice[0].moving;
     }
+    check("muted, taken by a heard BOW with FEEDBACK above 0: it runs, the BOW's sound is as with it not muted",
+          same && sent_peak(&engine, 0) > 1000 && sent_peak(&engine, 1) > 1000 && engine.voice[0].out.heard_q16 == 0);
 
-    /* 3. a chain: OP1 muted, OP2 muted and its link open, OP3 heard and its link open: OP1 and OP2 run. OP3's link closed: both rest */
+    /* 3. a chain: OP1 muted, OP2 a muted BOW that takes it, OP3 a heard BOW that takes OP2: OP1 and OP2 run. OP3's FEEDBACK at 0: both rest */
     c = muted_ring();
     c.voice[1].muted = 1;
-    c.voice[1].link = c.voice[2].link = 64;
-    c.voice[1].link_kind = c.voice[2].link_kind = DRONE_LINK_THROUGH;
+    bow_takes(&c.voice[1], 0, 64);
+    bow_takes(&c.voice[2], 1, 64);
     c.voice[3].on = c.voice[4].on = 0;
     drone_init(&engine);
     calls_of(&engine, &c, CALLS(1));
-    check("a chain of muted voices that ends in a heard one: all of it runs", engine.voice[0].moving && engine.voice[1].moving
-          && engine.voice[0].loud > 1000 && engine.voice[1].loud > 1000 && drone_voices_sounding(&engine) == 3 && drone_voices_resting(&engine, &c) == 0);
-    c.voice[2].link = 0;
+    check("a chain of muted voices that ends in a heard BOW: all of it runs", engine.voice[0].moving && engine.voice[1].moving
+          && sent_peak(&engine, 0) > 1000 && sent_peak(&engine, 1) > 1000 && drone_voices_sounding(&engine) == 3 && drone_voices_resting(&engine, &c) == 0);
+    c.voice[2].loop[DRONE_LOOP_FEEDBACK] = 0;
     calls_of(&engine, &c, CALLS(1));
-    check("its last link closed: the muted ones rest", voice_rests(0) && voice_rests(1) && engine.voice[2].moving && drone_voices_sounding(&engine) == 1
+    check("its last BOW's FEEDBACK at 0: the muted ones rest", voice_rests(0) && voice_rests(1) && engine.voice[2].moving && drone_voices_sounding(&engine) == 1
           && drone_voices_resting(&engine, &c) == 3u);
 
-    /* 4. all five muted, every link open: no voice is heard, so none runs */
+    /* 4. all five muted, each a BOW that takes the one before, FEEDBACK at its top: no voice is heard, so none runs */
     c = muted_ring();
-    for (i = 0; i < DRONE_VOICES; i++)
-        c.voice[i].muted = 1, c.voice[i].link = 127, c.voice[i].link_kind = DRONE_LINK_FM;
+    for (i = 0; i < DRONE_VOICES; i++) {
+        c.voice[i].muted = 1;
+        bow_takes(&c.voice[i], (i + DRONE_VOICES - 1u) % DRONE_VOICES, 127);
+    }
     drone_init(&engine);
     calls_of(&engine, &c, CALLS(1));
     for (i = 0, same = 1; i < DRONE_VOICES; i++)
         same &= voice_rests(i);
     render(&c, SECOND / 4);
-    check("all five muted, their links open: all five rest, silence", same && silent(SECOND / 4) && drone_voices_sounding(&engine) == 0
+    check("all five muted, each taken by a BOW: all five rest, silence", same && silent(SECOND / 4) && drone_voices_sounding(&engine) == 0
           && drone_voices_resting(&engine, &c) == (1u << DRONE_VOICES) - 1u);
 
-    /* 5. unmuted after a rest: it fades in from nothing, as an unmute of a voice that ran muted (a link heard it, at no level) */
+    /* every other muted voice rests: taken by a heard voice with no string (whatever its SOURCE and FEEDBACK), or by a BOW on SELF or on another voice */
+    for (n = 0; n < 3u; n++) {
+        c = muted_ring();
+        for (i = 3; i < DRONE_VOICES; i++)
+            c.voice[i].on = 0;
+        if (n == 0u) {                          /* OP2 a saw, its SOURCE OP1 and FEEDBACK at its top */
+            c.voice[1].loop_source = 1;
+            c.voice[1].loop[DRONE_LOOP_FEEDBACK] = 127;
+        } else {                                /* OP2 a BOW on SELF, or that takes OP3 */
+            bow_takes(&c.voice[1], n == 1u ? 1u : 2u, 127);
+        }
+        drone_init(&engine);
+        calls_of(&engine, &c, CALLS(1));
+        check(n == 0u ? "muted, the SOURCE of a voice with no string: it rests (a voice with no string takes no voice)"
+              : n == 1u ? "muted, and the BOW after it is on SELF: it rests" : "muted, and the BOW after it takes another voice: it rests",
+              voice_rests(0) && engine.voice[1].moving && engine.voice[2].moving);
+    }
+
+    /* 5. unmuted after a rest: it fades in from nothing, as an unmute of a voice that ran muted (a BOW took it, at no level) */
     c = muted_ring();
     for (i = 1; i < DRONE_VOICES; i++)
         c.voice[i].on = 0;
     t = c;
-    t.voice[1].on = 1;                          /* the twin: OP2 hears OP1, so OP1 runs muted; OP2 at no level is not in the mix */
+    t.voice[1].on = 1;                          /* the twin: OP2 a BOW that takes OP1, so OP1 runs muted; OP2 at no level is not in the mix */
     t.voice[1].param[DRONE_LEVEL] = 0;
-    t.voice[1].link = 64;
+    bow_takes(&t.voice[1], 0, 64);
     drone_init(&engine);
     drone_init(&twin);
     calls_of(&engine, &c, CALLS(1));
     calls_of(&twin, &t, CALLS(1));
-    check("on and muted from the start, no link: it rests; the twin's runs", voice_rests(0) && twin.voice[0].moving);
+    check("on and muted from the start, no BOW takes it: it rests; the twin's runs", voice_rests(0) && twin.voice[0].moving);
+
     c.voice[0].muted = t.voice[0].muted = 0;
     drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
     x = abs(out[0]) > abs(out[2]) ? abs(out[0]) : abs(out[2]);
@@ -1275,28 +1304,28 @@ static void mute_rest_tests(void)
     }
     check("the mute's fade ends, then it rests: no step in the sound where the rest starts", n && same);
 
-    /* 7. a bank LFO that opens the next voice's LINK from 0 wakes the muted voice: it is heard through the link */
+    /* 7. a bank LFO onto a BOW's FEEDBACK, which is at 0, wakes the muted voice it takes: it is heard through the BOW */
     c = muted_ring();
     for (i = 2; i < DRONE_VOICES; i++)
         c.voice[i].on = 0;
     for (n = 0; n < DRONE_BANK_LFOS; n++)
         bank_start(c.bank[n]);
     bank_steady(&c);
-    c.voice[1].link_kind = DRONE_LINK_THROUGH;
+    bow_takes(&c.voice[1], 0, 0);
     drone_init(&engine);
     calls_of(&engine, &c, CALLS(1));
-    check("the next voice's link closed, no bank amount on it: the muted voice rests", voice_rests(0));
-    c.voice[1].bank_amount[DRONE_BANKED_LINK][BANK_UP] = 100;
+    check("the BOW's FEEDBACK at 0, no bank amount on it: the muted voice rests", voice_rests(0));
+    c.voice[1].bank_amount[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK][BANK_UP] = 100;
     drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
     n = engine.voice[0].moving;
     calls_of(&engine, &c, CALLS(0.5));
-    check("a bank LFO opens that link: in that call it runs again, heard by the link only", n && engine.voice[0].moving && engine.voice[0].loud > 1000
+    check("a bank LFO opens that FEEDBACK: in that call it runs again, heard by the BOW only", n && engine.voice[0].moving && sent_peak(&engine, 0) > 1000
           && engine.voice[0].out.heard_q16 == 0);
-    c.voice[1].link = 64;                       /* the knob open, the same LFO takes all of it away: the link is at 0 in each call */
-    c.voice[1].bank_amount[DRONE_BANKED_LINK][BANK_UP] = -100;
+    c.voice[1].loop[DRONE_LOOP_FEEDBACK] = 64;  /* the knob open, the same LFO takes all of it away: FEEDBACK is at 0 in each call */
+    c.voice[1].bank_amount[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK][BANK_UP] = -100;
     calls_of(&engine, &c, CALLS(1));
-    check("a bank LFO holds that link at 0: the muted voice runs on, so the LFO does not start its sound again each time it opens",
-          engine.voice[0].moving && engine.voice[0].loud > 1000 && engine.voice[0].out.heard_q16 == 0 && engine.voice[1].loud > 1000);
+    check("a bank LFO holds that FEEDBACK at 0: the muted voice runs on, so the LFO does not start its sound again each time it opens",
+          engine.voice[0].moving && sent_peak(&engine, 0) > 1000 && engine.voice[0].out.heard_q16 == 0);
 
     /* 8. turned off while it rests, then unmuted: nothing; no fade out of a sound that was not there */
     c = muted_ring();
@@ -1628,7 +1657,7 @@ static drone_controls_t duck_off(drone_controls_t c)    /* the twin's controls: 
     return c;
 }
 static double duck_db_mix, duck_db_send, duck_db_reverb;       /* the last call's mix and sends against the twin's, in dB */
-static int duck_same_sent;                      /* every voice's `sent` and `loud` were the twin's */
+static int duck_same_sent;                      /* every voice's `sent` was the twin's */
 static double duck_db_of(double was, double now)
 {
     return now > 0.0 ? 10.0 * log10(was / now) : was > 0.0 ? -99.0 : 0.0;
@@ -1649,7 +1678,7 @@ static void duck_step(const drone_controls_t *c)       /* one call of the engine
         reverb[1] += (double)twin.send_reverb[i] * twin.send_reverb[i];
     }
     for (v = 0; v < DRONE_VOICES; v++)
-        duck_same_sent &= !memcmp(engine.voice[v].sent, twin.voice[v].sent, sizeof engine.voice[v].sent) && engine.voice[v].loud == twin.voice[v].loud;
+        duck_same_sent &= !memcmp(engine.voice[v].sent, twin.voice[v].sent, sizeof engine.voice[v].sent);
     duck_db_mix = duck_db_of(mix[0], mix[1]);
     duck_db_send = duck_db_of(send[0], send[1]);
     duck_db_reverb = duck_db_of(reverb[0], reverb[1]);
@@ -1808,7 +1837,7 @@ static void duck_tests(void)
         duck_step(&c);
     check("DEPTH 64: half the dB of DEPTH 127 (within 0.5 dB)", fabs(duck_db_mix + 12.0) < 0.5);
 
-    /* h. what the links hear, and each voice's loudness, is the same with and without the ducks, on all five voices, through a hit and its release */
+    /* h. what a BOW that takes a voice hears is the same with and without the ducks, on all five voices, through a hit and its release */
     c = duck_start(DRONE_VOICES, 0);
     for (v = 0; v < DRONE_VOICES; v++)
         c.voice[v].duck = (uint8_t)(20 + 25 * v);
@@ -1816,7 +1845,7 @@ static void duck_tests(void)
     c.kick.hits++;
     for (n = 0; n < total + 10u; n++)
         duck_step(&c);
-    check("each voice's `sent` and `loud` are the same with and without a duck", duck_same_sent && duck_db_mix < 0.01);
+    check("each voice's `sent` is the same with and without a duck", duck_same_sent && duck_db_mix < 0.01);
 
     /* a duck never wakes a voice that rests, the kick, the delay or the reverb: muted voices and a muted kick, nothing sent, hits and a duck on */
     c = duck_start(DRONE_VOICES, 61);
@@ -2227,6 +2256,170 @@ static void stop_tests(void)
     check("... and PLAY after these pictures is a new engine's sound to the sample, its bank the same", stop_same(&on, 172, DRONE_BLOCK_FRAMES));
 }
 
+/* ---- a BOW's SOURCE (drone_voice_controls_t's `loop_source`): its own loop (SELF), or the sound of a voice it selects, which pushes its string by FEEDBACK
+ * through the loop's comb and low-pass ---- */
+/* voice `from`: a saw at pitch 18 (an octave under the string: its even harmonics are the string's modes), at level 0, heard only through the string; voice `to`: a string
+ * at pitch 30, its bow at SPEED `speed`, its loop taking `from` by FEEDBACK `feedback` through COMB 0 and CUTOFF 127 (the filters do no work); `noise` of the NOISE into
+ * its SOUND */
+static drone_controls_t resonator(uint32_t from, uint32_t to, uint32_t feedback, uint32_t speed, uint32_t noise)
+{
+    drone_controls_t c;
+    uint32_t k;
+    memset(&c, 0, sizeof c);
+    c.voice[from].on = 1;
+    c.voice[from].block[0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_SAW, .param = { 18, 64 } };
+    c.voice[from].block[1] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCF, .kind = DRONE_LADDER, .param = { 127, 0 } };
+    c.voice[from].block[2] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCA, .param = { 127, 0 } };
+    c.voice[to].on = 1;
+    c.voice[to].param[DRONE_LEVEL] = 127;
+    c.voice[to].block[0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { 30, 64 } };
+    c.voice[to].block[1] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCA, .param = { 127, 0 } };
+    for (k = 0; k < DRONE_STRING_NCTL; k++)
+        c.voice[to].string[k] = drone_string_spec[k].start;
+    c.voice[to].string[DRONE_STRING_SPEED] = (uint8_t)speed;
+    c.voice[to].loop[DRONE_LOOP_FEEDBACK] = (uint8_t)feedback;
+    c.voice[to].loop[DRONE_LOOP_COMB_FREQ] = drone_loop_spec[DRONE_LOOP_COMB_FREQ].start;
+    c.voice[to].loop[DRONE_LOOP_CUTOFF] = 127;
+    c.voice[to].loop_source = (uint8_t)(from + 1u);
+    if (noise) {
+        c.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
+        c.dis[DRONE_DIS_NOISE][DRONE_NOISE_BITS] = 11;
+        c.voice[to].dis[DRONE_DIS_NOISE] = (uint8_t)noise;
+        c.voice[to].dis_to[DRONE_DIS_NOISE] = DRONE_TO_SOUND;
+    }
+    c.master = DRONE_MASTER_MAX;
+    return c;
+}
+static uint32_t resonator_heard(const drone_controls_t *c)     /* from a new engine: a call of 100 frames, then 200 whole ones */
+{
+    drone_init(&engine);
+    return heard(c, 200, DRONE_BLOCK_FRAMES, heard(c, 1, 100, 2166136261u));
+}
+/* the resonator as it was before SOURCE: the link THROUGH from the voice before (OP5 for OP1, a call late), at a LINK of FEEDBACK's value, its sound pinned from the
+ * engine at afa3f4b. With COMB 0 and CUTOFF 127 a BOW that takes that voice must give the same samples */
+static const struct { uint32_t from, to, feedback, speed, noise, hash; const char *what; } resonator_pinned[] = {
+    { 0, 1, 127, 0, 0, 0xAB1EED5Du, "OP2 takes OP1 at FEEDBACK 127, a still bow: the old resonator's samples" },
+    { 0, 1, 64, 0, 0, 0x014237E9u, "OP2 takes OP1 at FEEDBACK 64, a still bow: the old resonator's samples" },
+    { 0, 1, 20, 0, 0, 0xC4C348CDu, "OP2 takes OP1 at FEEDBACK 20, a still bow: the old resonator's samples" },
+    { 0, 1, 127, 64, 0, 0x33EA843Du, "OP2 takes OP1 at FEEDBACK 127, the bow at SPEED 64: the old resonator's samples" },
+    { 0, 1, 64, 0, 30, 0xFEA523D9u, "OP2 takes OP1 at FEEDBACK 64, with the NOISE into its SOUND: the old resonator's samples" },
+    { 4, 0, 127, 0, 0, 0x13A014B1u, "OP1 takes OP5 (a call late) at FEEDBACK 127: the old resonator's samples" },
+};
+static void loop_cleared(drone_loop_t *loop)    /* what a change of SOURCE must leave: the ring, the comb's line and the low-pass clear, the comb off */
+{
+    memset(loop->ring, 0, sizeof loop->ring);
+    memset(loop->comb, 0, sizeof loop->comb);
+    memset(loop->cut, 0, sizeof loop->cut);
+    loop->comb_gain = loop->comb_gain_to = 0;
+    loop->comb_left = 0;
+    loop->cut_on = 0;
+    loop->on = 0;
+}
+static void source_tests(void)
+{
+    drone_controls_t c;
+    uint32_t k, self, taken, call, same;
+    int32_t loud;
+
+    /* a. COMB 0 and CUTOFF 127: the old resonator, to the bit */
+    for (k = 0; k < sizeof resonator_pinned / sizeof resonator_pinned[0]; k++) {
+        uint32_t got;
+        c = resonator(resonator_pinned[k].from, resonator_pinned[k].to, resonator_pinned[k].feedback, resonator_pinned[k].speed, resonator_pinned[k].noise);
+        got = resonator_heard(&c);
+        if (got != resonator_pinned[k].hash)
+            printf("  %s: 0x%08X\n", resonator_pinned[k].what, got);
+        check(resonator_pinned[k].what, got == resonator_pinned[k].hash);
+    }
+
+    /* c. a voice that is not the one before: OP5 takes OP2, OP1 takes OP3. The voice before it plays the same saw and is not taken */
+    for (k = 0; k < 2u; k++) {
+        uint32_t from = k ? 2u : 1u, to = k ? 0u : 4u, before = to ? to - 1u : DRONE_VOICES - 1u;
+        c = resonator(from, to, 127, 0, 0);
+        c.voice[before] = c.voice[from];
+        c.voice[from].on = 0;
+        drone_init(&engine);
+        render(&c, SECOND / 2);
+        check(k ? "OP1 takes OP3, a still bow: silent while OP3 is, though OP5 before it plays" : "OP5 takes OP2, a still bow: silent while OP2 is, though OP4 before it plays",
+              silent(SECOND / 2));
+        c.voice[from].on = 1;
+        render(&c, SECOND);
+        check(k ? "OP3 plays: OP1's string rings" : "OP2 plays: OP5's string rings", peak(SECOND) > 100000);
+    }
+
+    /* d. SOURCE at the voice's own number, or past the last voice: its own loop, SELF */
+    c = resonator(0, 1, 64, 64, 0);
+    c.voice[1].loop[DRONE_LOOP_COMB] = 64;
+    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 80;
+    c.voice[1].loop[DRONE_LOOP_RESONANCE] = 64;
+    taken = resonator_heard(&c);                /* it takes OP1 */
+    c.voice[1].loop_source = DRONE_LOOP_SELF;
+    self = resonator_heard(&c);
+    c.voice[1].loop_source = 2;
+    check("SOURCE at the BOW's own number: its own loop, SELF's samples", resonator_heard(&c) == self && self != taken);
+    c.voice[1].loop_source = DRONE_VOICES + 1u;
+    check("SOURCE past the last voice: SELF's samples", resonator_heard(&c) == self);
+
+    /* e. a voice as SOURCE: FEEDBACK 0 lets nothing in; the comb and the low-pass shape it; all of it at the top stays within a full sample */
+    c = resonator(0, 1, 0, 0, 0);
+    drone_init(&engine);
+    render(&c, SECOND / 2);
+    check("a voice as SOURCE, FEEDBACK 0, a still bow: nothing comes in, silence", silent(SECOND / 2));
+    c = resonator(0, 1, 96, 0, 0);
+    taken = resonator_heard(&c);
+    c.voice[1].loop[DRONE_LOOP_COMB] = 64;      /* at 20 Hz: a line of 2200 frames, longer than a call, so the comb must keep it from one call to the next */
+    c.voice[1].loop[DRONE_LOOP_COMB_FREQ] = 0;
+    check("a voice as SOURCE through COMB 64 at 20 Hz: another sound", resonator_heard(&c) != taken);
+    c.voice[1].loop[DRONE_LOOP_COMB] = 0;
+    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 60;
+    check("a voice as SOURCE through CUTOFF 60: another sound", resonator_heard(&c) != taken);
+    c = resonator(0, 1, 127, 64, 0);
+    c.voice[0].param[DRONE_LEVEL] = 127;
+    c.voice[1].loop[DRONE_LOOP_COMB] = 127;
+    c.voice[1].loop[DRONE_LOOP_COMB_FREQ] = 64;
+    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 40;
+    c.voice[1].loop[DRONE_LOOP_RESONANCE] = 127;
+    drone_init(&engine);
+    range_ok = 1;
+    render_string(&c, 0, 2 * SECOND);
+    loud = string_peak(0, 2 * SECOND);
+    check("a voice as SOURCE, FEEDBACK, COMB and RESONANCE at the top: every sample within a full sample", range_ok && loud <= 32767 && loud > 1000);
+
+    /* f. a voice with no string: SOURCE does nothing, SELF's samples */
+    c = plain();
+    c.voice[0].on = 1;
+    c.voice[1] = c.voice[0];
+    PITCH(c, 1) = 42;
+    c.voice[1].loop[DRONE_LOOP_FEEDBACK] = 127;
+    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 127;
+    drone_init(&engine);
+    self = heard(&c, 120, DRONE_BLOCK_FRAMES, 2166136261u);
+    c.voice[1].loop_source = 1;
+    drone_init(&engine);
+    check("a voice with no string and a SOURCE: SELF's samples, it takes nothing", heard(&c, 120, DRONE_BLOCK_FRAMES, 2166136261u) == self);
+
+    /* h. a change of SOURCE starts the loop clear: SELF, OP1, OP3, then SELF again, side by side with a twin whose loop is cleared by hand at each change */
+    c = resonator(0, 1, 96, 64, 0);
+    c.voice[2] = c.voice[0];
+    PITCH(c, 2) = 25;
+    c.voice[1].loop[DRONE_LOOP_COMB] = 100;
+    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 60;
+    c.voice[1].loop[DRONE_LOOP_RESONANCE] = 64;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (call = 0, same = 1; call < 4u * 60u; call++) {
+        if (!(call % 60u)) {
+            static const uint8_t sources[4] = { DRONE_LOOP_SELF, 1, 3, DRONE_LOOP_SELF };
+            c.voice[1].loop_source = sources[call / 60u];
+            if (call)
+                loop_cleared(&twin.voice[1].string.loop);
+        }
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &c, twin_out, DRONE_BLOCK_FRAMES);
+        same &= !memcmp(out, twin_out, sizeof out);
+    }
+    check("a change of SOURCE (SELF to a voice, a voice to another, a voice to SELF) starts the loop's ring, comb and low-pass clear", same);
+}
+
 int main(void)
 {
     drone_controls_t c;
@@ -2605,7 +2798,7 @@ int main(void)
     check("a voice's send is its own: another voice with none stays dry", stereo_same && peak(SECOND) > 4000000);
 
     /* the mute: the channel and its sends fade to silence at the voice's FADE, as an on and off; the voice still
-     * runs for its links */
+     * runs for a BOW that takes it */
     drone_init(&engine);
     c = plain();
     c.voice[0].on = 1;
@@ -2616,10 +2809,10 @@ int main(void)
     c.reverb[DRONE_REVERB_DECAY] = 0;
     c.reverb[DRONE_REVERB_RETURN] = 127;
     c.delay[DRONE_DELAY_LEVEL] = 0;
-    c.voice[1] = c.voice[0];                    /* OP2 hears it by its link, at no level and no send: OP1 runs muted */
+    c.voice[1] = c.voice[0];                    /* OP2 a BOW that takes it, at no level and no send: OP1 runs muted */
     c.voice[1].param[DRONE_LEVEL] = 0;
     c.voice[1].send = c.voice[1].send_reverb = 0;
-    c.voice[1].link = 64;
+    bow_takes(&c.voice[1], 0, 64);
     render(&c, SECOND);
     x = peak(SECOND);
     c.voice[0].muted = 1;
@@ -2628,7 +2821,7 @@ int main(void)
     for (i = 0; i < 25; i++)
         render(&c, SECOND);
     check("muted: the mix and the sends are silent", silent(SECOND));
-    check("muted: the voice still runs, so its links still hear it", engine.voice[0].loud > 1000);
+    check("muted: the voice still runs, so the BOW that takes it still hears it", sent_peak(&engine, 0) > 1000);
     c.voice[0].muted = 0;
     render(&c, SECOND / 20);
     check("not muted again: in its first 50 ms it is still low: it fades in", peak(SECOND / 20) < x / 2);
@@ -2637,7 +2830,7 @@ int main(void)
     drone_init(&engine);                        /* as at power-on: on and muted from rest */
     c.voice[0].muted = 1;
     render(&c, SECOND);
-    check("muted from rest: silent from its first frame, no blip while it starts", silent(SECOND) && engine.voice[0].loud > 1000);
+    check("muted from rest: silent from its first frame, no blip while it starts", silent(SECOND) && sent_peak(&engine, 0) > 1000);
 
     for (p = 0; p < 2; p++) {                   /* a short decay and a long one: what is left a second after the voice */
         drone_init(&engine);
@@ -3407,240 +3600,7 @@ int main(void)
         engine.scope.wanted = 0;
     }
 
-    /* ---- the link: a voice's filters open with the loudness of the voice before it, in a ring ---- */
-    {
-        drone_controls_t ring = plain();
-        double dark, bright, heard_alone;
-        ring.voice[0].on = 1;
-        ring.voice[0].param[DRONE_LEVEL] = 0;   /* loud in itself, and not in the mix: only the second voice is heard */
-        ring.voice[1] = ring.voice[0];
-        ring.voice[1].param[DRONE_LEVEL] = 127;
-        PITCH(ring, 1) = 42;                    /* 92.5 Hz, its filter nearly closed: little of its tenth part, at 925 Hz */
-        CUTOFF(ring, 1) = 40;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        dark = part_at(SECOND / 2, 925.0);
-        ring.voice[1].link = 127;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        bright = part_at(SECOND / 2, 925.0);
-        check("the link all open: the first voice's loudness opens the second voice's filter", dark > 0 && bright > 3.0 * dark);
-        ring.voice[1].link = 40;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        heard_alone = part_at(SECOND / 2, 925.0);
-        check("a link less open: it opens less", heard_alone > dark && heard_alone < bright);
-        ring.voice[1].link = 127;
-        ring.voice[0].on = 0;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        heard_alone = part_at(SECOND / 2, 925.0);
-        check("the voice before it is silent: the link does nothing", fabs(heard_alone - dark) < dark / 50.0);
-        ring.voice[0].on = 1;                   /* the first voice sounds, then stops: the second one closes again */
-        render(&ring, SECOND / 2);
-        ring.voice[0].on = 0;
-        render(&ring, SECOND / 2);
-        render(&ring, SECOND / 2);
-        heard_alone = part_at(SECOND / 2, 925.0);
-        check("the voice before it stops: the filter closes again", fabs(heard_alone - dark) < dark / 50.0);
-        ring.voice[2] = ring.voice[1];          /* the third voice listens to the second one, not to the first */
-        ring.voice[1].on = 0;
-        ring.voice[0].on = 1;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        heard_alone = part_at(SECOND / 2, 925.0);
-        check("a voice does not hear the voice two before it", fabs(heard_alone - dark) < dark / 50.0);
-        ring.voice[0] = ring.voice[2];          /* the ring closes: the first voice listens to the last one (OP5), which takes the third one's part */
-        ring.voice[DRONE_VOICES - 1u] = ring.voice[2];
-        ring.voice[2].on = 0;
-        ring.voice[DRONE_VOICES - 1u].param[DRONE_LEVEL] = 0;
-        ring.voice[DRONE_VOICES - 1u].link = 0;
-        CUTOFF(ring, DRONE_VOICES - 1u) = 127;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        check("the first voice hears the last one, OP5", part_at(SECOND / 2, 925.0) > 3.0 * dark);
-        check("the link keeps every sample in its range", range_ok);
-    }
-
-    /* ---- the link's other kind, THROUGH: the sound of the voice before goes down this voice's chain ---- */
-    {
-        drone_controls_t ring = plain();        /* the first voice: a saw at F3, 174.6 Hz, loud in itself and not in the mix */
-        double none, through, closed;
-        uint32_t v;
-        ring.voice[0].on = 1;
-        ring.voice[0].param[DRONE_LEVEL] = 0;
-        ring.voice[1] = ring.voice[0];          /* the second one is heard: its own saw at 92.5 Hz, which has no part at 174.6 Hz */
-        ring.voice[1].param[DRONE_LEVEL] = 127;
-        PITCH(ring, 1) = 42;
-        ring.voice[1].link = 127;               /* the link all open, as FOLLOW: the first voice's sound is not in the second's */
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        none = part_at(SECOND / 2, 174.614);
-        ring.voice[1].link_kind = DRONE_LINK_THROUGH;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        through = part_at(SECOND / 2, 174.614);
-        check("THROUGH: the first voice's sound is heard in the second one", through > 2000.0 && through > 20.0 * none);
-        ring.voice[1].link = 30;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        closed = part_at(SECOND / 2, 174.614);
-        check("the link less open: less of it", closed > 10.0 * none && closed < through / 2.0);
-        ring.voice[1].link = 0;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        check("the link closed: none of it", part_at(SECOND / 2, 174.614) < 2.0 * none + 1.0);
-        ring.voice[1].link = 127;
-        CUTOFF(ring, 1) = 0;                    /* the second voice's filter at 20 Hz */
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        closed = part_at(SECOND / 2, 174.614);
-        check("it goes through the second voice's filter: that filter closed takes most of it away", closed < through / 10.0);
-        CUTOFF(ring, 1) = 127;
-        ring.voice[1].on = 0;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        check("the second voice off: the first one is not heard through it", silent(SECOND / 2));
-        ring.voice[1].on = 1;
-        ring.voice[0].on = 0;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        check("the first voice off: nothing of it in the second", part_at(SECOND / 2, 174.614) < 2.0 * none + 1.0);
-        ring.voice[DRONE_VOICES - 1u] = ring.voice[0];          /* the ring closes: the first voice has the last one's sound (OP5's), a call late */
-        ring.voice[DRONE_VOICES - 1u].on = 1;
-        ring.voice[0] = ring.voice[1];
-        ring.voice[1].on = 0;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        check("the first voice has the last one's sound, OP5's", part_at(SECOND / 2, 174.614) > through / 4.0);
-        ring.voice[0].link_kind = 200;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        check("a kind that does not exist is FOLLOW", part_at(SECOND / 2, 174.614) < 2.0 * none + 1.0);
-        range_ok = 1;
-        for (v = 0; v < 3u; v++) {              /* all three through each other, all open, with resonance: loud, and in range */
-            ring.voice[v].on = 1;
-            ring.voice[v].link = 127;
-            ring.voice[v].link_kind = DRONE_LINK_THROUGH;
-            ring.voice[v].param[DRONE_LEVEL] = 127;
-            RESONANCE(ring, v) = 127;
-        }
-        drone_init(&engine);
-        render(&ring, SECOND);
-        check("the whole ring THROUGH, all open: every sample in its range", range_ok);
-    }
-
-    /* ---- the link's third kind, FM: the sound of the voice before bends the pitch of this voice's oscillators ---- */
-    {
-        drone_controls_t ring = plain();        /* the first voice: a triangle at 440 Hz, loud in itself and not in the mix */
-        double none, bent, less;
-        uint32_t alone, v;
-        ring.voice[0].on = 1;
-        ring.voice[0].param[DRONE_LEVEL] = 0;
-        WAVE(ring, 0) = DRONE_TRIANGLE;
-        PITCH(ring, 0) = 69;
-        ring.voice[1] = ring.voice[0];          /* the second one is heard: a triangle at 92.5 Hz. Bent 440 times a second, it has a part at 440 - 92.5 Hz */
-        ring.voice[1].param[DRONE_LEVEL] = 127;
-        PITCH(ring, 1) = 42;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        none = part_at(SECOND / 2, 347.5);
-        drone_init(&engine);
-        alone = heard(&ring, 40, 256, 2166136261u);
-        ring.voice[1].link_kind = DRONE_LINK_FM;
-        drone_init(&engine);
-        check("FM with the link closed: the same sound to the bit", heard(&ring, 40, 256, 2166136261u) == alone);
-        ring.voice[1].link = 127;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        bent = part_at(SECOND / 2, 347.5);
-        check("FM: the first voice bends the second one's pitch, which gets new parts", bent > 300.0 && bent > 20.0 * none);
-        check("its own sound is not in the second one", part_at(SECOND / 2, 440.0) < bent);
-        ring.voice[1].link = 30;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        less = part_at(SECOND / 2, 347.5);
-        check("the link less open: it bends less", less > 3.0 * none && less < bent / 2.0);
-        ring.voice[1].link = 127;
-        ring.voice[0].on = 0;
-        drone_init(&engine);
-        check("the first voice off: the second one is not bent, to the bit", heard(&ring, 40, 256, 2166136261u) == alone);
-        ring.voice[0].on = 1;                   /* a slow voice before: the pitch goes up and down, here from near nothing to near twice */
-        PITCH(ring, 0) = 0;
-        PITCH(ring, 1) = 69;
-        ring.voice[1].link = 0;
-        drone_init(&engine);
-        render(&ring, SECOND);
-        v = cycles(SECOND);
-        ring.voice[1].link = 127;
-        drone_init(&engine);
-        render(&ring, SECOND / 32);             /* 8.2 Hz: a quarter of its cycle is 31 ms, and a triangle starts at its bottom */
-        check("a slow voice before, at its low side: this voice's pitch is lower", v > 400u && cycles(SECOND / 32) < v / 32u - v / 128u);
-        PITCH(ring, 0) = 69;
-        ring.voice[DRONE_VOICES - 1u] = ring.voice[0];          /* the ring closes: the first voice is bent by the last one (OP5), a call late */
-        ring.voice[0] = ring.voice[1];
-        PITCH(ring, 0) = 42;
-        ring.voice[1].on = 0;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        check("the first voice is bent by the last one, OP5", part_at(SECOND / 2, 347.5) > bent / 2.0);
-        range_ok = 1;
-        for (v = 0; v < 3u; v++) {              /* all three bend each other, all open, at the top pitch, with the feedback on */
-            ring.voice[v].on = 1;
-            ring.voice[v].link = 127;
-            ring.voice[v].link_kind = DRONE_LINK_FM;
-            ring.voice[v].param[DRONE_LEVEL] = 127;
-            ring.voice[v].fb[DRONE_FB_FROM] = FILTER;
-            ring.voice[v].fb[DRONE_FB_LEVEL] = 100;
-            PITCH(ring, v) = 127;
-            WAVE(ring, v) = (uint8_t)(v % 3u);
-        }
-        drone_init(&engine);
-        render(&ring, SECOND);
-        check("the whole ring FM, all open: every sample in its range", range_ok);
-    }
-
-    /* ---- a THROUGH voice's own oscillators can be made quieter, down to nothing: only the other voice's sound is left ---- */
-    {
-        drone_controls_t ring = plain();        /* as the THROUGH test: a saw at 174.6 Hz into the second voice, whose own saw is at 92.5 Hz */
-        double own, other, half;
-        uint32_t whole;
-        ring.voice[0].on = 1;
-        ring.voice[0].param[DRONE_LEVEL] = 0;
-        ring.voice[1] = ring.voice[0];
-        ring.voice[1].param[DRONE_LEVEL] = 127;
-        PITCH(ring, 1) = 42;
-        ring.voice[1].link = 127;
-        ring.voice[1].link_kind = DRONE_LINK_THROUGH;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        own = part_at(SECOND / 2, 92.5);
-        other = part_at(SECOND / 2, 174.614);
-        ring.voice[1].own_less = 127;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        check("THROUGH with its own oscillators taken away: its own sound is gone", own > 2000.0 && part_at(SECOND / 2, 92.5) < own / 200.0);
-        check("and the other voice's sound is still there", part_at(SECOND / 2, 174.614) > other / 2.0);
-        ring.voice[1].own_less = 64;
-        drone_init(&engine);
-        render(&ring, SECOND / 2);
-        half = part_at(SECOND / 2, 92.5);
-        check("half taken away: about half of its own sound", half > own / 3.0 && half < own / 1.5);
-        ring.voice[1].own_less = 0;
-        ring.voice[1].link_kind = DRONE_LINK_FOLLOW;
-        drone_init(&engine);
-        whole = heard(&ring, 40, 256, 2166136261u);
-        ring.voice[1].own_less = 127;
-        drone_init(&engine);
-        check("with FOLLOW it does nothing: a voice is never silenced by it", heard(&ring, 40, 256, 2166136261u) == whole);
-        ring.voice[1].link_kind = DRONE_LINK_FM;
-        ring.voice[1].own_less = 0;
-        drone_init(&engine);
-        whole = heard(&ring, 40, 256, 2166136261u);
-        ring.voice[1].own_less = 127;
-        drone_init(&engine);
-        check("and nothing with FM", heard(&ring, 40, 256, 2166136261u) == whole);
-    }
+    source_tests();
 
     /* ---- the first disruptor, the noise: a new value at its RATE, in so many BITS, some left out by DUST; each voice takes an
      * amount of it, into its SOUND, its PITCH or its CUTOFF. With no amount anywhere it does not run ---- */
@@ -3734,13 +3694,6 @@ int main(void)
         render(&noisy, SECOND / 2);
         rough = part_at(SECOND / 2, 300.0);
         check("into the pitch: the oscillator's parts are spread, in its range", rough > 20.0 * clean && rough > 100.0 && range_ok);
-        noisy.voice[1] = noisy.voice[0];        /* with an FM link too: the two bend the pitch together */
-        noisy.voice[1].link = 127;
-        noisy.voice[1].link_kind = DRONE_LINK_FM;
-        drone_init(&engine);
-        render(&noisy, SECOND / 2);
-        check("the noise and an FM link into the same pitch: every sample in its range", range_ok && peak(SECOND / 2) > 100000);
-        noisy.voice[1].on = 0;
         noisy.voice[0].dis_to[DRONE_DIS_NOISE] = DRONE_TO_CUTOFF;
         noisy.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127 - 64;       /* slow: a new cutoff a few times a second, and the loudness goes with it */
         noisy.dis[DRONE_DIS_NOISE][DRONE_NOISE_BITS] = 2;
@@ -3899,15 +3852,13 @@ int main(void)
         rung.dis[DRONE_DIS_CHOP][DRONE_CHOP_RATE] = 100;
         rung.dis[DRONE_DIS_CHOP][DRONE_CHOP_WIDTH] = 63;
         rung.voice[1] = rung.voice[0];
-        rung.voice[1].link = 127;
-        rung.voice[1].link_kind = DRONE_LINK_FM;
         rung.voice[2] = rung.voice[0];
         for (i = 0; i < DRONE_DISRUPTORS; i++)
             rung.voice[2].dis_to[i] = DRONE_TO_SOUND;
         rung.voice[0].dis_to[DRONE_DIS_RING] = DRONE_TO_CUTOFF;
         drone_init(&engine);
         render(&rung, SECOND);
-        check("the three disruptors all open into every place, with an FM link: every sample in its range", range_ok && peak(SECOND) > 100000);
+        check("the three disruptors all open into every place: every sample in its range", range_ok && peak(SECOND) > 100000);
     }
 
     /* ---- the bank: 12 LFOs for the whole instrument, and a clock ---- */
@@ -4753,7 +4704,7 @@ int main(void)
         check("a route to the feedback cable's level: a level of 0 opens", (engine.voice[0].fb_level.now >> 15) >= 32 * 256 - 260
               && (engine.voice[0].fb_level.now >> 15) <= 32 * 256);
 
-        bank = plain();                         /* LINK: the second voice takes the first one's sound THROUGH, none of its own */
+        bank = plain();                         /* GAIN: the second voice's level, a saw as the first one's */
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             for (k = 0; k < DRONE_BANK_NPARAM; k++)
                 bank.bank[l][k] = drone_bank_spec[k].start;
@@ -4761,47 +4712,7 @@ int main(void)
         bank.voice[0].on = 1;
         bank.voice[0].param[DRONE_LEVEL] = 0;
         bank.voice[1] = bank.voice[0];
-        bank.voice[1].param[DRONE_LEVEL] = 127;
-        bank.voice[1].link_kind = DRONE_LINK_THROUGH;
-        bank.voice[1].own_less = 127;
-        drone_init(&engine);
-        render(&bank, SECOND / 4);
-        check("the link closed: nothing comes through", peak(SECOND / 4) == 0);
-        bank.voice[1].bank_amount[DRONE_BANKED_LINK][BANK_UP] = 100;
-        drone_init(&engine);
-        render(&bank, SECOND / 4);
-        least = peak(SECOND / 4);
-        bank.voice[1].bank_amount[DRONE_BANKED_LINK][BANK_UP] = 0;
-        bank.voice[1].link = 127;
-        drone_init(&engine);
-        render(&bank, SECOND / 4);
-        check("onto LINK: 100 opens it all the way", least > 1000000 && least == peak(SECOND / 4));
-        bank.voice[1].bank_amount[DRONE_BANKED_LINK][BANK_UP] = -100;
-        drone_init(&engine);
-        render(&bank, SECOND / 4);
-        check("-100 closes it, kept in its range", peak(SECOND / 4) == 0);
-
-        bank.voice[1].bank_amount[DRONE_BANKED_LINK][BANK_UP] = 0;     /* OWN: how much of a THROUGH voice's own oscillators is left */
-        bank.voice[1].link = 0;
-        drone_init(&engine);
-        render(&bank, SECOND / 4);
-        check("a THROUGH voice with none of its own and the link closed: silent", peak(SECOND / 4) == 0);
-        bank.voice[1].bank_amount[DRONE_BANKED_OWN][BANK_UP] = 100;
-        drone_init(&engine);
-        render(&bank, SECOND / 4);
-        least = peak(SECOND / 4);
-        bank.voice[1].bank_amount[DRONE_BANKED_OWN][BANK_UP] = 0;
-        bank.voice[1].own_less = 0;
-        drone_init(&engine);
-        render(&bank, SECOND / 4);
-        check("onto OWN: 100 gives it all of its own oscillators", least > 1000000 && least == peak(SECOND / 4));
-        bank.voice[1].bank_amount[DRONE_BANKED_OWN][BANK_UP] = -100;
-        drone_init(&engine);
-        render(&bank, SECOND / 4);
-        check("-100 takes them all away, kept in its range", peak(SECOND / 4) == 0);
-        bank.voice[1].bank_amount[DRONE_BANKED_OWN][BANK_UP] = 0;
-
-        bank.voice[1].param[DRONE_LEVEL] = 0;   /* GAIN: the voice's level */
+        bank.voice[1].param[DRONE_LEVEL] = 0;
         drone_init(&engine);
         render(&bank, SECOND / 4);
         check("a voice with its level at 0: silent", peak(SECOND / 4) == 0);
@@ -5308,7 +5219,7 @@ int main(void)
         }
 
 
-        for (k = 0; k < 4u; k++) {              /* bent a frame at a time, by an FM link and by the noise (a little), at any pitch: in range, and it still sounds */
+        for (k = 0; k < 4u; k++) {              /* bent a frame at a time by the noise (a little), at any pitch: in range, and it still sounds */
             static const uint32_t extremes[] = { 0, 18, 90, 127 };
             pushed = plain();
             pushed.voice[0].on = 1;
@@ -5317,8 +5228,6 @@ int main(void)
             pushed.voice[1].param[DRONE_LEVEL] = 127;
             pushed.voice[1].block[OSC] = bowed(extremes[k]).voice[0].block[OSC];
             string_start(&pushed.voice[1]);
-            pushed.voice[1].link = 8;
-            pushed.voice[1].link_kind = DRONE_LINK_FM;
             pushed.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
             pushed.dis[DRONE_DIS_NOISE][DRONE_NOISE_BITS] = 11;
             pushed.voice[1].dis[DRONE_DIS_NOISE] = 8;
@@ -5327,9 +5236,9 @@ int main(void)
             drone_init(&engine);
             render_string(&pushed, 0, 2 * SECOND);
             printf("bent string %u: peak %d, then %d\n", extremes[k], string_peak(0, 2 * SECOND), string_peak(SECOND, SECOND));
-            check("a string bent by an FM link and the noise, at the lowest and the highest pitches: in range, and it sounds",
+            check("a string bent by the noise, at the lowest and the highest pitches: in range, and it sounds",
                   range_ok && string_peak(0, 2 * SECOND) <= 32767 && string_peak(SECOND, SECOND) > 1000);
-            pushed.voice[1].link = 127;         /* all open: the string is shaken to nothing, but the period stays inside the room */
+            /* all open: the string is shaken to nothing, but the period stays inside the room */
             pushed.voice[1].dis[DRONE_DIS_NOISE] = 127;
             drone_init(&engine);
             render_string(&pushed, 0, SECOND);
@@ -5361,9 +5270,9 @@ int main(void)
         check("SAW, STRING, SAW, STRING: the string starts from rest each time, the same samples",
               !memcmp(kept, string_wave, SECOND / 2 * sizeof kept[0]) && string_peak(0, SECOND / 2) > 8000);
 
-        /* THROUGH: a STRING replaces what comes in with its own sound; what comes in (the voice before's sound times LINK) only pushes it.
-         * A saw an octave under the string (pitch 18, not heard by itself: its level is 0, the link takes the sound before the level: every one of its even
-         * harmonics is a mode of the string, so the string's whole wave is driven), a string at pitch 30 in the second voice, SPEED 0 */
+        /* a BOW that takes a voice (its SOURCE): a STRING replaces what comes in with its own sound; what comes in (that voice's sound times FEEDBACK) only pushes it.
+         * A saw an octave under the string (pitch 18, not heard by itself: its level is 0, the BOW takes the sound before the level: every one of its even
+         * harmonics is a mode of the string, so the string's whole wave is driven), a string at pitch 30 in the second voice, SPEED 0, no comb and no cut */
         {
             drone_controls_t both = plain();
             double want = 4294967296.0 / drone_pitch_step(30, 64), saw = 4294967296.0 / drone_pitch_step(18, 64), before, after, took, start;
@@ -5373,24 +5282,19 @@ int main(void)
             PITCH(both, 0) = 18;
             both.voice[1] = bowed(30).voice[0];
             both.voice[1].string[DRONE_STRING_SPEED] = 0;
-            both.voice[1].link_kind = DRONE_LINK_THROUGH;
-            both.voice[1].link = 0;
+            both.voice[1].loop_source = 1;
+            both.voice[1].loop[DRONE_LOOP_CUTOFF] = 127;
             drone_init(&engine);
             render_string(&both, 0, SECOND);
-            check("THROUGH with SPEED 0 and LINK 0: the string has nothing to ring with, and the saw is not heard: silence", string_peak(0, SECOND) == 0);
-            both.voice[1].link = 127;
+            check("SOURCE OP1 with SPEED 0 and FEEDBACK 0: the string has nothing to ring with, and the saw is not heard: silence", string_peak(0, SECOND) == 0);
+            both.voice[1].loop[DRONE_LOOP_FEEDBACK] = 127;
             drone_init(&engine);
             range_ok = 1;
             render_string(&both, 0, 2 * SECOND);
-            printf("THROUGH, LINK 127: peak %d, the string's period %.1f, the saw's %.1f, found %.1f\n", string_peak(SECOND, SECOND), want, saw,
+            printf("SOURCE OP1, FEEDBACK 127: peak %d, the string's period %.1f, the saw's %.1f, found %.1f\n", string_peak(SECOND, SECOND), want, saw,
                    string_period_near(SECOND, SECOND, want));
-            check("THROUGH with SPEED 0 and LINK 127: the string rings at its own pitch, not the saw's, which is twice as long (its period within 1 %), and it is in range",
+            check("SOURCE OP1 with SPEED 0 and FEEDBACK 127: the string rings at its own pitch, not the saw's, which is twice as long (its period within 1 %), and it is in range",
                   string_peak(SECOND, SECOND) > 1000 && fabs(string_period_near(SECOND, SECOND, want) / want - 1.0) < 0.01 && range_ok);
-            both.voice[1].own_less = 127;       /* OWN has no job on a string: it was the gain of the voice's own oscillators */
-            drone_init(&engine);
-            render_string(&both, 0, SECOND);
-            check("OWN at 0 on a string does not silence it (its gain is all of it)", string_peak(0, SECOND) > 1000);
-            both.voice[1].own_less = 0;
             /* the saw stops after two seconds: its dry sound was never in the output, so the output goes on (the string rings by RING), it does not drop */
             drone_init(&engine);
             render_string(&both, 0, 2 * SECOND);
@@ -5398,8 +5302,8 @@ int main(void)
             render_string(&both, 2 * SECOND, 4 * SECOND);
             before = string_rms(2 * SECOND - 2000, 2000);
             after = string_rms(2 * SECOND + 600, 2000);
-            printf("THROUGH, the saw stops: rms before %.0f, 14 ms after %.0f\n", before, after);
-            check("THROUGH: when the voice before stops, the output does not drop at once (the dry sound is not in it): 14 ms after, 0.8 of the rms before and more",
+            printf("SOURCE OP1, the saw stops: rms before %.0f, 14 ms after %.0f\n", before, after);
+            check("SOURCE OP1: when the voice it takes stops, the output does not drop at once (the dry sound is not in it): 14 ms after, 0.8 of the rms before and more",
                   before > 100 && after > 0.8 * before);
             quarter = (uint32_t)(4294967296.0 / drone_pitch_step(30, 64) + 0.5);
             start = string_rms(2 * SECOND + 600, quarter);
@@ -5407,11 +5311,11 @@ int main(void)
                 if (string_rms(from, quarter) < start * 0.17783)
                     break;
             took = (from - 2.0 * SECOND - 600.0) / RATE;
-            printf("THROUGH, the saw stops: 15 dB down in %.3f s, RING wants %.3f s\n", took, drone_string_ring_ms[DRONE_STRING_RING_START] / 4000.0);
+            printf("SOURCE OP1, the saw stops: 15 dB down in %.3f s, RING wants %.3f s\n", took, drone_string_ring_ms[DRONE_STRING_RING_START] / 4000.0);
             check("and then it falls by RING: 15 dB in a quarter of the RING's time, within 25 %",
                   fabs(took / (drone_string_ring_ms[DRONE_STRING_RING_START] / 4000.0) - 1.0) < 0.25);
         }
-        /* the drive: a saw at the string's own pitch, an octave from it and a fifth, LINK 127, a full level, RING at its start, six seconds: the lines (16 bits) stay under their top */
+        /* the drive: a saw at the string's own pitch, an octave from it and a fifth, FEEDBACK 127, a full level, RING at its start, six seconds: the lines (16 bits) stay under their top */
         for (k = 0; k < 3u; k++) {
             static const uint32_t apart[3] = { 0, 12, 7 };
             drone_controls_t both = plain();
@@ -5422,8 +5326,9 @@ int main(void)
             PITCH(both, 0) = (uint8_t)(42 + apart[k]);
             both.voice[1] = bowed(42).voice[0];
             both.voice[1].string[DRONE_STRING_SPEED] = 0;
-            both.voice[1].link_kind = DRONE_LINK_THROUGH;
-            both.voice[1].link = 127;
+            both.voice[1].loop_source = 1;
+            both.voice[1].loop[DRONE_LOOP_FEEDBACK] = 127;
+            both.voice[1].loop[DRONE_LOOP_CUTOFF] = 127;
             drone_init(&engine);
             range_ok = 1;
             for (at = 0; at < 6u * SECOND; at += DRONE_BLOCK_FRAMES) {
@@ -5433,8 +5338,8 @@ int main(void)
                 for (j = 0; j < DRONE_STRING_BRIDGE; j++)
                     line_top = abs(engine.voice[1].string.bridge[j]) > line_top ? abs(engine.voice[1].string.bridge[j]) : line_top;
             }
-            printf("THROUGH drive, saw %u semitones from the string: the lines' top %d, drive 1/%d\n", apart[k], line_top, 1 << DRONE_STRING_DRIVE);
-            check("a full-level voice before at LINK 127, the saw at the string's pitch, an octave and a fifth from it: it drives the string loud, and its lines stay under their top for six seconds",
+            printf("SOURCE drive, saw %u semitones from the string: the lines' top %d, drive 1/%d\n", apart[k], line_top, 1 << DRONE_STRING_DRIVE);
+            check("a full-level voice taken at FEEDBACK 127, the saw at the string's pitch, an octave and a fifth from it: it drives the string loud, and its lines stay under their top for six seconds",
                   line_top < 32767 && line_top > 5000 && range_ok);
         }
         {   /* the NOISE disruptor sent to SOUND pushes the string, too: it scratches it, and the noise itself is not heard (it goes on ringing when the noise stops) */
@@ -6347,28 +6252,28 @@ int main(void)
         memset(banked_q8, 0, sizeof banked_q8);
         for (w = 0; w < 3u; w++) {
             uint32_t pass;
-            for (pass = 0; pass < 4u; pass++) {         /* the VCO alone; at OWN 64 (a THROUGH voice); with a second one after it; moved to the second place */
+            for (pass = 0; pass < 3u; pass++) {         /* the VCO alone; with a second one after it; moved to the second place */
                 drone_voice_t *v = &engine.voice[0];
                 drone_init(&engine);
                 memset(&one, 0, sizeof one);
-                one.block[pass == 3u ? 1 : 0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = wave_of[w], .param = { 42, 64 } };
-                if (pass == 2u)
+                one.block[pass == 2u ? 1 : 0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = wave_of[w], .param = { 42, 64 } };
+                if (pass == 1u)
                     one.block[1] = one.block[0];
-                if (pass == 3u)
+                if (pass == 2u)
                     one.block[0].type = DRONE_BLOCK_FX;     /* the sound goes through it */
-                if (pass == 3u) {                   /* it plays a while in the first place, then moves to the second */
+                if (pass == 2u) {                   /* it plays a while in the first place, then moves to the second */
                     drone_voice_controls_t first = one;
                     first.block[0] = one.block[1];
                     first.block[1].type = DRONE_BLOCK_NONE;
                     for (call = 0; call < 10u; call++)
-                        drone_chain(v, &first, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 128, banked_q8, string_q8, loop_q8, value, want);
+                        drone_chain(v, &first, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                 }
                 rungler_rest(&rungler);
                 metal_rest(&metal);
                 formula_rest(&formula);
                 for (call = 0, ok = 1, peak = 0; call < 40u; call++) {
                     memset(wave, 0, sizeof wave);
-                    drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, pass == 1u ? 64 : 128, banked_q8, string_q8, loop_q8, value, want);
+                    drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                     if (w == 0u)
                         rungler_render(&rungler, step, value, want, DRONE_BLOCK_FRAMES);
                     else if (w == 1u)
@@ -6376,13 +6281,13 @@ int main(void)
                     else
                         formula_render(&formula, drone_formula_clock(step), value, want, DRONE_BLOCK_FRAMES);
                     for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-                        ok &= wave[i] == (pass == 1u ? (want[i] * 64) >> 7 : want[i]);
+                        ok &= wave[i] == want[i];
                         peak = abs(wave[i]) > peak ? abs(wave[i]) : peak;
                     }
                 }
                 if (!ok)
                     printf("  source %u, pass %u: not the engine's samples\n", w, pass);
-                check("a RUNGLER, METAL or FORMULA VCO: the engine's own samples at its pitch and the four values, from rest; at OWN 64 half of them; "
+                check("a RUNGLER, METAL or FORMULA VCO: the engine's own samples at its pitch and the four values, from rest; "
                       "a second one lets the sound through; moved along the chain, it starts from rest", ok && peak > 1000);
             }
             {   /* the voice's rest (it has faded out): the next time it sounds, its source starts from rest */
@@ -6391,10 +6296,10 @@ int main(void)
                 memset(&one, 0, sizeof one);
                 one.block[0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = wave_of[w], .param = { 42, 64 } };
                 for (call = 0; call < 20u; call++)
-                    drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 128, banked_q8, string_q8, loop_q8, value, want);
+                    drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                 drone_voice_rest(v);
                 memset(wave, 0, sizeof wave);
-                drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 128, banked_q8, string_q8, loop_q8, value, want);
+                drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                 rungler_rest(&rungler);
                 metal_rest(&metal);
                 formula_rest(&formula);

@@ -1156,9 +1156,9 @@ int main(int argc, char **argv)
           pixels_of(VIEW_YELLOW, 8, 30, 224, 62) > 300 && pixels_of(VIEW_YELLOW, 8, 30, 224, 20) == 0);
     check("a knob in its middle: its line straight up; no LFO on it: no arc, no dot", near(knob_line(0), 96) && no_arc(0)
           && ring_dot(0) == -1 && contour_of(0) > 0);
-    check("KNOB4 is LINK, closed at the start: its name, its line at the start, and no link drawn between the voices",
-          near(knob_line(3), 0) && no_arc(3)
-          && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 20 && pixels_of(VIEW_NIGHT, 0, 190, 240, 22) == 240 * 22);
+    check("KNOB4 holds nothing in the first layer: no dial, no name; nothing at the right of the value line, and no link drawn between the voices",
+          knob_line(3) == -1 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0 && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0
+          && pixels_of(VIEW_NIGHT, 138, 172, 94, 14) == 94 * 14 && pixels_of(VIEW_NIGHT, 0, 190, 240, 22) == 240 * 22);
     check("the knob turned last has its name in white, the others in lilac; its name and value are below, large",
           pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 66, 150, 52, 7) == 0
           && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 100);
@@ -1186,48 +1186,17 @@ int main(int argc, char **argv)
     view_show(&m);
     check("a sound: its picture goes up and down, and only the picture is drawn again",
           pixels_of(VIEW_YELLOW, 8, 30, 224, 20) > 100 && pixels_of(VIEW_YELLOW, 8, 72, 224, 20) > 100 && top_drawn >= 30 && bottom_drawn <= 92);
-    /* the links: each voice listens to the voice before it; an arrow into it, thicker as its LINK is more open */
-    m.selected = 1;
-    m.link[1] = 20;
-    watch();
-    view_show(&m);
-    i = (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22);       /* between the middles of box 1 and box 2: six boxes, the kick's the last */
-    check("the selected voice's link: a yellow arrow from the voice before it, between their boxes",
-          i > 35 && pixels_of(VIEW_YELLOW, BOX_MID(1), 190, 240 - BOX_MID(1), 22) == 0 && pixels_of(VIEW_YELLOW, 0, 190, BOX_MID(0) + 1, 22) == 0);
-    m.link[1] = 127;
-    view_show(&m);
-    check("LINK more open: a thicker arrow", (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22) > i + 25);
-    check("the selected voice's kind of link has its name at the right of the knob's value", pixels_of(VIEW_LILAC, 136, 172, 96, 14) > 80);
-    i = (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22);
-    m.link_kind[1] = DRONE_LINK_THROUGH;
-    watch();
-    view_show(&m);
-    check("THROUGH: the arrow's line is whole (14 long from 8 past the middle of the box before), FOLLOW's is in dashes",
-          (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 1, 190, BOX_MID(1) - BOX_MID(0) - 1, 22) > i + 10 && pixels_of(VIEW_YELLOW, BOX_MID(0) + 8, 201, 14, 4) == 14 * 4);
-    check("and only the links and the kind's name are drawn again", top_drawn >= 172);
-    m.link_kind[1] = DRONE_LINK_FOLLOW;
-    m.link[2] = 64;
-    view_show(&m);
-    check("another voice's link: a lilac arrow", pixels_of(VIEW_LILAC, BOX_MID(1) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40
-          && pixels_of(VIEW_YELLOW, BOX_MID(1) + 1, 190, VIEW_VOICE_STEP - 1, 22) == 0);
-    m.link[3] = 64;
-    m.link[4] = 100;
-    view_show(&m);
-    check("OP4's and OP5's links: lilac arrows from the box before each", pixels_of(VIEW_LILAC, BOX_MID(2) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40
-          && pixels_of(VIEW_LILAC, BOX_MID(3) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40 && pixels_of(VIEW_LILAC, BOX_MID(4) + 1, 190, 240 - BOX_MID(4) - 1, 22) == 0);
-    m.link[0] = 64;
-    view_show(&m);
-    check("the first voice listens to the fifth (OP5): the arrow goes up from OP5's box, back over the others, and comes down on its box",
-          pixels_of(VIEW_LILAC, 34, 190, 116, 8) > 200 && pixels_of(VIEW_LILAC, BOX_MID(0) - 8, 198, 17, 13) > 20 && pixels_of(VIEW_LILAC, BOX_MID(4), 196, 3, 10) == 30
-          && pixels_of(VIEW_LILAC, BOX_MID(5) - 8, 190, 240 - BOX_MID(5) + 8, 22) == 0 && as_if_drawn_again(&m));
-    save(directory, "9_play_links");
+    /* no link between the voices: whichever voice is selected, nothing is drawn between the boxes and at the right of the value line */
+    for (i = 0; i < DRONE_VOICES; i++) {
+        m.selected = (uint8_t)i;
+        m.bow_source = (uint8_t)(i + 1u);       /* a source is a BOW's: on a REED it draws nothing */
+        view_show(&m);
+        check("a voice selected, its style no BOW: the band over the boxes and the right of the value line are empty", pixels_of(VIEW_NIGHT, 0, 190, 240, 22) == 240 * 22
+              && pixels_of(VIEW_NIGHT, 138, 172, 94, 14) == 94 * 14 && as_if_drawn_again(&m));
+    }
     m.selected = 0;
+    m.bow_source = 0;
     view_show(&m);
-    check("that voice selected: its arrow is the yellow one, the others' lilac", pixels_of(VIEW_YELLOW, 34, 190, 116, 8) > 200
-          && pixels_of(VIEW_YELLOW, BOX_MID(0) + 5, 198, BOX_MID(4) - BOX_MID(0) - 5, 14) == 0 && pixels_of(VIEW_LILAC, BOX_MID(3) + 1, 190, VIEW_VOICE_STEP - 1, 22) > 40);
-    memset(m.link, 0, sizeof m.link);
-    view_show(&m);
-    check("the links closed again: no arrow left", pixels_of(VIEW_NIGHT, 0, 190, 240, 22) == 240 * 22);
     {   /* ALGORITHM is the STYLE in the first layer: it has no dial, so the value line shows the style its knob is on */
         view_model_t styled = m;
         styled.knob[PLAY_STYLE] = STYLE_GROWL;
@@ -1250,7 +1219,7 @@ int main(int argc, char **argv)
               && as_if_drawn_again(&styled));
         view_show(&m);
     }
-    {   /* a BOW voice: its dials are PRESS, SPEED, POINT, LINK; RING and BOUNCE in the second layer, BRIGHT in the third; each shows what it sets, not its place */
+    {   /* a BOW voice: its dials are PRESS, SPEED, POINT; RING and BOUNCE in the second layer, BRIGHT in the third; each shows what it sets, not its place */
 #define BOW_TEXTS 12u                   /* the string's seven knobs that have a place on the page, and the loop's five */
         static const struct { uint8_t layer, encoder, knob; const char *name; const char *at[3]; } five[BOW_TEXTS] = {
             { 0, PANEL_ENC_VALUES + 0, PLAY_TONE, "PRESS", { "AIR 100%", "PRESS 50%", "PRESS 100%" } },
@@ -1333,7 +1302,7 @@ int main(int argc, char **argv)
             other_style.bank_lfo = 4;
             other_style.bank_amount[banked[who]][4] = 38;
             view_amount_line_text(text, &other_style);
-            check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT, BOUNCE, STRUCTURE and the loop's five hold nothing (BOUNCE's place there is OWN's, which has another amount)", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
+            check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT, BOUNCE, STRUCTURE and the loop's five hold nothing", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
                   : same(text, ""));
         }
         for (at = 0; at < 201u; at++) {       /* the LFO key's line at every amount of the widest name: BOUNCE -100 .. +100 fits the line (130 px) */
@@ -1354,9 +1323,9 @@ int main(int argc, char **argv)
         bow.knob[PLAY_TONE] = 64;
         bow.knob[PLAY_GRIT] = 64;
         view_show(&bow);
-        check("BOW, the first layer: PRESS's name under its dial in white, POINT's, SPEED's and LINK's in lilac; the value line, PRESS 50%",
+        check("BOW, the first layer: PRESS's name under its dial in white, POINT's and SPEED's in lilac, KNOB4 empty; the value line, PRESS 50%",
               pixels_of(VIEW_WHITE, 8, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 20
-              && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60 && as_if_drawn_again(&bow));
+              && pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0 && knob_line(3) == -1 && pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60 && as_if_drawn_again(&bow));
         save(directory, "9b_play_bow_press");
         bow.touched = PANEL_ENC_VALUES + 2;
         view_show(&bow);
@@ -1370,14 +1339,12 @@ int main(int argc, char **argv)
               && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 20 && as_if_drawn_again(&bow));
         save(directory, "9d_play_bow_ring");
         bow.touched = PANEL_ENC_VALUES + 3;
-        bow.knob[PLAY_BOUNCE] = 127;            /* the widest line there is: BOUNCE 100%, 130 px, and THROUGH's name at its right */
-        bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_THROUGH;
+        bow.knob[PLAY_BOUNCE] = 127;            /* the widest line there is: BOUNCE 100%, 130 px, and nothing at its right */
         view_show(&bow);
-        check("BOW, the second layer, KNOB4 turned last: BOUNCE's name in white, and BOUNCE 100% in the value line with THROUGH's name beside it, not over it",
-              pixels_of(VIEW_WHITE, 178, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, 130, 14) > 100 && pixels_of(VIEW_LILAC, 138, 172, 94, 14) > 40
+        check("BOW, the second layer, KNOB4 turned last: BOUNCE's name in white, and BOUNCE 100% in the value line, nothing at its right",
+              pixels_of(VIEW_WHITE, 178, 150, 52, 7) > 20 && pixels_of(VIEW_WHITE, 8, 172, 130, 14) > 100 && pixels_of(VIEW_LILAC, 138, 172, 94, 14) == 0
               && pixels_of(VIEW_WHITE, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
         save(directory, "9f_play_bow_bounce");
-        bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_FOLLOW;
         bow.knob[PLAY_BOUNCE] = DRONE_STRING_BOUNCE_START;
         bow.touched = PANEL_ENC_VALUES + 1;
         bow.layer = 2;
@@ -1419,18 +1386,70 @@ int main(int argc, char **argv)
                   && as_if_drawn_again(&bow));
             save(directory, "9g_play_bow_structure");
             bow.touched = PANEL_ENC_VALUES + 1;
-            bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_THROUGH;
             view_show(&bow);
             view_play_value_text(text, &bow, PLAY_FEEDBACK);
-            check("FEEDBACK turned last: its name in white, FEEDBACK 100% on the wide value line, and no link's name at its right (the band's layer has none either)",
+            check("FEEDBACK turned last, SOURCE SELF: its name in white, FEEDBACK 100% on the wide value line, and SELF in lilac at its right, its last column on the line's end, clear of the text",
                   same(text, "FEEDBACK 100%") && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 8, 150, 52, 7) > 20
-                  && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 100 && last_column_of(VIEW_WHITE, 8, 172, 224, 14) > 138
-                  && pixels_of(VIEW_LILAC, 138, 172, 94, 14) == 0 && as_if_drawn_again(&bow));
+                  && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 100 && last_column_of(VIEW_WHITE, 8, 172, 224, 14) > 138 && last_column_of(VIEW_WHITE, 8, 172, 224, 14) < 232 - 46 - 8
+                  && pixels_of(VIEW_LILAC, 232 - 46, 172, 46, 14) > 40 && last_column_of(VIEW_LILAC, 8, 172, 224, 14) >= 230 && pixels_of(VIEW_LILAC, 8, 172, 232 - 46 - 8, 14) == 0
+                  && as_if_drawn_again(&bow));
             save(directory, "9h_play_bow_feedback");
-            bow.link_kind[bow.selected % DRONE_VOICES] = DRONE_LINK_FOLLOW;
+            bow.bow_source = 2;                 /* OP2, the voice selected is OP1: FEEDBACK is a part of that voice's sound, 0 to 100 % */
+            bow.knob[PLAY_FEEDBACK] = 64;
+            view_show(&bow);
+            view_play_value_text(text, &bow, PLAY_FEEDBACK);
+            check("SOURCE OP2: FEEDBACK 50% (64 of 127 of that voice, where SELF's 64 is 100%), and OP2 at the right, SELF's wider place cleared",
+                  same(text, "FEEDBACK 50%") && pixels_of(VIEW_LILAC, 232 - 34, 172, 34, 14) > 30 && pixels_of(VIEW_LILAC, 232 - 46, 172, 12, 14) == 0 && as_if_drawn_again(&bow));
+            bow.knob[PLAY_FEEDBACK] = 127;
+            view_play_value_text(text, &bow, PLAY_FEEDBACK);
+            check("and 127: FEEDBACK 100%, all of that voice's sound", same(text, "FEEDBACK 100%"));
+            bow.knob[PLAY_FEEDBACK] = 64;
+            bow.touched = PANEL_ENC_KIND;
+            view_show(&bow);
+            view_play_value_text(text, &bow, panel_play_knob(bow.touched, bow.layer, PANEL_PLAY_BOW));
+            check("ALGORITHM turned last on the fourth layer: the value line says SOURCE OP2, in white, and no dial's name is white; OP2 stays at its right",
+                  same(text, "SOURCE OP2") && pixels_of(VIEW_WHITE, 8, 172, 130, 14) > 100 && pixels_of(VIEW_WHITE, 0, 150, 240, 7) == 0
+                  && pixels_of(VIEW_LILAC, 232 - 34, 172, 34, 14) > 30 && pixels_of(VIEW_LILAC, 8, 172, 232 - 46 - 8, 14) == 0 && as_if_drawn_again(&bow));
+            save(directory, "9i_play_bow_source_op2");
+            bow.bow_source = 0;
+            view_show(&bow);
+            view_play_value_text(text, &bow, PANEL_PLAY_BOW_SOURCE);
+            check("turned back to SELF: SOURCE SELF, and SELF at the right", same(text, "SOURCE SELF") && pixels_of(VIEW_LILAC, 232 - 46, 172, 46, 14) > 40 && as_if_drawn_again(&bow));
+            save(directory, "9j_play_bow_source_self");
+            bow.bow_source = 1;                 /* the voice's own number, OP1: the engine takes it as SELF, and so does the screen */
+            view_play_value_text(text, &bow, PANEL_PLAY_BOW_SOURCE);
+            view_show(&bow);
+            check("a source that is the voice's own number: SELF", same(text, "SOURCE SELF") && pixels_of(VIEW_LILAC, 232 - 46, 172, 46, 14) > 40 && as_if_drawn_again(&bow));
+            bow.bow_source = DRONE_VOICES + 3u;
+            view_play_value_text(text, &bow, PANEL_PLAY_BOW_SOURCE);
+            check("a source past OP5 (a flash that is not ours): SELF", same(text, "SOURCE SELF"));
+            bow.bow_source = 5;
+            bow.selected = 3;                   /* another voice selected: OP5 for it, and the name follows */
+            view_show(&bow);
+            view_play_value_text(text, &bow, PANEL_PLAY_BOW_SOURCE);
+            check("another voice selected (OP4) with SOURCE OP5: SOURCE OP5, OP5 at the right", same(text, "SOURCE OP5") && pixels_of(VIEW_LILAC, 232 - 34, 172, 34, 14) > 30
+                  && pixels_of(VIEW_LILAC, 232 - 46, 172, 12, 14) == 0 && as_if_drawn_again(&bow));
+            bow.selected = 0;
+            bow.bow_source = 2;
+            view_show(&bow);
+            bow.lfo_held = 1;
+            bow.amount_touched = PANEL_ENC_KIND;
+            view_show(&bow);
+            view_amount_line_text(text, &bow);
+            check("the LFO key held on ALGORITHM of the fourth layer: SOURCE has no amount, the line is empty; OP2 stays at the right", same(text, "") && pixels_of(VIEW_WHITE, 8, 172, 130, 14) == 0
+                  && pixels_of(VIEW_LILAC, 232 - 34, 172, 34, 14) > 30 && as_if_drawn_again(&bow));
+            bow.lfo_held = 0;
+            bow.touched = PANEL_ENC_VALUES + 1;
+            bow.layer = 4;
+            view_show(&bow);
+            check("from the fourth layer to the fifth: no SOURCE at the right", pixels_of(VIEW_LILAC, 232 - 46, 172, 46, 14) == 0 && as_if_drawn_again(&bow));
+            bow.layer = 3;
+            view_show(&bow);
             bow.layer = 1;
             view_show(&bow);
-            check("from the fourth layer to the second: the link's name back at the right of the value line", pixels_of(VIEW_LILAC, 138, 172, 94, 14) > 40 && as_if_drawn_again(&bow));
+            check("from the fourth layer to the second: nothing at the right of the value line, the same as on the first", pixels_of(VIEW_NIGHT, 138, 172, 94, 14) == 94 * 14
+                  && as_if_drawn_again(&bow));
+            bow.bow_source = 0;
             bow.layer = 3;
             bow.touched = PANEL_ENC_VALUES;
             view_show(&bow);
@@ -1673,11 +1692,12 @@ int main(int argc, char **argv)
                 src.bank_low[2] = -32767;
                 src.bank_high[2] = 32767;
                 view_show(&src);
-                check("the fourth layer: the fourth square yellow; four dials with their lines; the one in hand's name white, the others' lilac; its LFO's marks and range; no link's name",
+                check("the fourth layer: the fourth square yellow; four dials with their lines; the one in hand's name white, the others' lilac; its LFO's marks and range; no SOURCE at the right of the value line",
                       pixels_of(VIEW_YELLOW, 4, 141, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 117, 5, 5) == 16 && knob_line(0) >= 0 && knob_line(1) >= 0
                       && knob_line(2) >= 0 && knob_line(3) >= 0 && near(knob_line(in_hand[st]), 100 * 192 / 127)
                       && pixels_of(VIEW_WHITE, 8 + 56 * (int)in_hand[st], 150, 52, 7) > 3 && pixels_of(VIEW_LILAC, 8 + 56 * (int)((in_hand[st] + 1u) % 4u), 150, 52, 7) > 3
-                      && !no_arc(in_hand[st]) && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 30 && pixels_of(VIEW_YELLOW, 9, 31, 222, 60) > 0 && as_if_drawn_again(&src));
+                      && !no_arc(in_hand[st]) && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 30 && pixels_of(VIEW_YELLOW, 9, 31, 222, 60) > 0 && pixels_of(VIEW_LILAC, 232 - 46, 172, 46, 14) == 0
+                      && as_if_drawn_again(&src));
                 save(directory, layer4[st]);
                 src.lfo_held = 1;
                 src.amount_touched = src.touched;
@@ -1746,7 +1766,7 @@ int main(int argc, char **argv)
           near(knob_line(2), 145) && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 15 && no_arc(2) && ring_dot(2) == -1
           && pixels_of(VIEW_LILAC, 125, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 125, 166, 48, 2) == 12 * 6 && as_if_drawn_again(&m));
     check("KNOB2 and KNOB4 hold nothing there: no marks under them", pixels_of(VIEW_FAINT, 69, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 181, 163, 48, 5) == 0);
-    {   /* an LFO's amount onto the GAIN, and onto a THROUGH voice's OWN */
+    {   /* an LFO's amount onto the GAIN */
         view_model_t gained = m;
         gained.bank_amount[PLAY_BANKED_GAIN][3] = 20;
         gained.bank_lfo = 3;
@@ -1757,13 +1777,7 @@ int main(int argc, char **argv)
               pixels_of(VIEW_LILAC, 125 + 3 * 4, 163, 3, 5) == 15 && same(text, "GAIN +20") && as_if_drawn_again(&gained));
         gained.amount_touched = PANEL_ENC_VALUES + 3;
         view_amount_line_text(text, &gained);
-        check("KNOB4 on a voice that is not THROUGH holds nothing: no amount line", same(text, ""));
-        gained.link_kind[gained.selected % DRONE_VOICES] = DRONE_LINK_THROUGH;
-        gained.bank_amount[PLAY_BANKED_OWN][3] = -35;
-        view_show(&gained);
-        view_amount_line_text(text, &gained);
-        check("on a THROUGH voice: OWN -35, and the marks under OWN's dial", same(text, "OWN -35")
-              && pixels_of(VIEW_LILAC, 181 + 3 * 4, 163, 3, 5) == 15 && pixels_of(VIEW_FAINT, 181, 166, 48, 2) == 11 * 6 && as_if_drawn_again(&gained));
+        check("KNOB4 on a voice that is not a BOW holds nothing: no amount line", same(text, ""));
         view_show(&m);
     }
     m.touched = PANEL_ENC_VALUES + 2;
@@ -1800,20 +1814,10 @@ int main(int argc, char **argv)
     m.freq -= 128u;
     view_show(&m);
     save(directory, "9_play_shift");
-    m.link_kind[0] = DRONE_LINK_THROUGH;
-    view_show(&m);
-    check("the shift key down on a THROUGH voice: KNOB4 is OWN, all of it at the start", near(knob_line(3), 192)
-          && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 10);
-    m.knob[PLAY_OWN] = 0;
     m.touched = PANEL_ENC_VALUES + 3;
     view_show(&m);
-    check("OWN at 0: its line at the start, and its name and value are below", near(knob_line(3), 0)
-          && pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60);
-    save(directory, "9_play_own");
-    m.link_kind[0] = DRONE_LINK_FM;
-    view_show(&m);
-    check("another kind of link: KNOB4 has no knob with shift", pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0 && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0
-          && pixels_of(VIEW_WHITE, 8, 172, 120, 14) == 0);
+    check("the second layer on a voice that is not a BOW: KNOB4 has no knob (no OWN, no LINK): no name, no dial, no value", pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0
+          && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0 && knob_line(3) == -1 && pixels_of(VIEW_WHITE, 8, 172, 120, 14) == 0 && as_if_drawn_again(&m));
     {   /* the third layer: the band at the end of the voice (V0.40) */
         view_model_t band = m;
         band.layer = 2;
@@ -1926,26 +1930,11 @@ int main(int argc, char **argv)
         check("an LFO onto HIGH: HIGH -30, its mark under HIGH's dial", same(text, "HIGH -30") && pixels_of(VIEW_LILAC, 181 + 2 * 4, 163, 3, 5) == 15
               && as_if_drawn_again(&band));
         view_show(&m);
-        check("back to the second layer: the link's kind at the right again", pixels_of(VIEW_LILAC, 136, 172, 96, 14) > 20 && as_if_drawn_again(&m));
+        check("back to the second layer: nothing at the right of the value line", pixels_of(VIEW_NIGHT, 138, 172, 94, 14) == 94 * 14 && as_if_drawn_again(&m));
     }
     m.layer = 0;
     m.touched = PANEL_ENC_VALUES;
-    m.knob[PLAY_OWN] = 127;
-    m.selected = 1;
-    m.link[1] = 127;
-    m.link[0] = 64;
-    m.link_kind[1] = DRONE_LINK_FOLLOW;
-    view_show(&m);
-    i = (uint32_t)pixels_of(VIEW_YELLOW, BOX_MID(0) + 8, 201, 14, 4);        /* the line: 14 pixels between two boxes of six */
-    m.link_kind[1] = DRONE_LINK_FM;
-    view_show(&m);
-    check("FM: the arrow's line is in dots (4 of 2), shorter than FOLLOW's dashes (2 of 6)", pixels_of(VIEW_YELLOW, BOX_MID(0) + 8, 201, 14, 4) == 8 * 4
-          && i == 11u * 4u);
-    check("and its name is at the right of the knob's value", pixels_of(VIEW_LILAC, 136, 172, 96, 14) > 30);
-    save(directory, "9_play_fm");
     m.selected = 0;
-    m.link[0] = m.link[1] = 0;
-    m.link_kind[0] = m.link_kind[1] = DRONE_LINK_FOLLOW;
     view_show(&m);
     m.page = PANEL_DELAY;
     view_show(&m);
@@ -2264,15 +2253,12 @@ int main(int argc, char **argv)
         r = r * 1664525u + 1013904223u;
         m.style = (uint8_t)(r >> 8);
         m.freq = (uint16_t)(r >> 12);
-        m.layer = (uint8_t)(r >> 5 & 1u);
+        m.layer = (uint8_t)((r >> 5) % 5u);
         m.touched = (uint8_t)(r >> 20 & 15u);
         m.selected = (uint8_t)(r >> 3 & 3u);
         for (p = 0; p < PLAY_NKNOB; p++)
             m.knob[p] = (uint8_t)(r >> ((p + 9u) % 32u));     /* 24 knobs: the shift goes round below 32 */
-        for (p = 0; p < DRONE_VOICES; p++) {
-            m.link[p] = (uint8_t)(r >> (p + 2));
-            m.link_kind[p] = (uint8_t)(r >> (p + 15));
-        }
+        m.bow_source = (uint8_t)(r >> 2);
         for (p = 0; p < DRONE_SCOPE_POINTS; p++)
             m.scope[0][p] = (int8_t)(r >> (p % 24u));
         view_show(&m);
@@ -2453,28 +2439,16 @@ int main(int argc, char **argv)
         check("the tone filter all open: OPEN", same(text, "OPEN"));
         view_tone_text(text, 100);
         check("a tone's cut in hertz, as the band's: 11K", same(text, "11K") && font_text_width("LP 34K", 2) <= 104u);
-        /* the play page: TONE and GRIT move more than one thing, so they are percents; LINK is a different thing in each kind of link, a percent too */
+        /* the play page: TONE and GRIT move more than one thing, so they are percents */
         tone.knob[PLAY_TONE] = 64;
         tone.knob[PLAY_GRIT] = 127;
-        tone.knob[PLAY_LINK] = 0;
         tone.knob[PLAY_SPEED] = 64;
-        tone.knob[PLAY_OWN] = 127;
         view_play_value_text(text, &tone, PLAY_TONE);
         check("TONE in the middle: 50%", same(text, "TONE 50%"));
         view_play_value_text(text, &tone, PLAY_GRIT);
         check("GRIT at the top: 100%", same(text, "GRIT 100%"));
-        view_play_value_text(text, &tone, PLAY_LINK);
-        check("LINK shut: 0%", same(text, "LINK 0%"));
         view_play_value_text(text, &tone, PLAY_SPEED);
         check("SPEED in the middle: the style's own speed, X1.0", same(text, "SPEED X1.0"));
-        view_play_value_text(text, &tone, PLAY_OWN);
-        check("OWN at the top: all of it, 0", same(text, "OWN 0"));
-        tone.knob[PLAY_OWN] = 96;
-        view_play_value_text(text, &tone, PLAY_OWN);
-        check("OWN as the mixer's level: -2", same(text, "OWN -2"));
-        tone.knob[PLAY_OWN] = 0;
-        view_play_value_text(text, &tone, PLAY_OWN);
-        check("OWN at nothing: only the other voice's sound, OFF", same(text, "OWN OFF"));
         ok = 1;
         for (k = 0; k < 128; k++) {             /* each LFO's speed moves (SPEED - 64) * 24 / 64 steps, 12 steps an octave (style_patch) */
             double factor = pow(2.0, (double)(((int)k - 64) * 24 / 64) / 12.0);

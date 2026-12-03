@@ -15,6 +15,8 @@ static void check(const char *what, int ok)
     }
 }
 
+#define OLD_FM 2u                       /* what the link's kind byte held in a record of layout 15 or before: FOLLOW 0, THROUGH 1 (STORE_V15_THROUGH), FM 2 */
+
 static store_record_t slots[STORE_SLOTS];
 static store_values_t values_in, values_out;
 #define NEW_MUTED (1u << 3 | 1u << 4)           /* OP4 and OP5: a record of three voices (layout 12 and before) has them muted */
@@ -141,7 +143,7 @@ int main(void)
     values_in.kick_seq_amount[KICKSEQ_SPREAD][11] = -100;
     values_in.kick_seq_amount[KICKSEQ_SWING][6] = 35;
     check("a record of this layout is sealed", store_seal(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 15", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 15u);
+    check("a sealed record is a saved one, with its count, of layout 16", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 16u);
     memset(&values_out, 0x55, sizeof values_out);
     store_values_take(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values", !memcmp(&values_in, &values_out, sizeof values_in)
@@ -182,7 +184,7 @@ int main(void)
               && sizeof(store_values_v1_t) - offsetof(store_values_v1_t, mixer) == STORE_VALUES_V2 - offsetof(store_values_v4_t, mixer));
         memset(&old, 0, sizeof old);
         old.values.play[1].freq = 5000;
-        old.values.play[1].link_kind = DRONE_LINK_FM;
+        old.values.play[1].old_kind = OLD_FM;
         old.values.play[1].knob[PLAY_TONE] = 99;
         old.values.play[1].knob[PLAY_OWN] = 12;
         old.values.play[2].dis[2] = 70;
@@ -207,10 +209,11 @@ int main(void)
                 amounts_none &= !taken.play[v].bank_amount[PLAY_BANKED_LOW][l] && !taken.play[v].bank_amount[PLAY_BANKED_POS][l]
                              && !taken.play[v].bank_amount[PLAY_BANKED_HIGH][l];
         }
-        check("its values are taken as they were", taken.play[1].freq == 5000 && taken.play[1].link_kind == DRONE_LINK_FM
-              && taken.play[1].knob[PLAY_TONE] == 99 && taken.play[1].knob[PLAY_OWN] == 12 && taken.play[2].dis[2] == 70
-              && taken.play[2].bank_amount[PLAY_BANKED_OWN][11] == -33 && taken.mixer[2].value[0] == 77 && taken.tempo == 133
-              && taken.tempo_amount[4] == 25);
+        check("its values are taken as they were", taken.play[1].freq == 5000 && taken.play[1].knob[PLAY_TONE] == 99 && taken.play[2].dis[2] == 70
+              && taken.mixer[2].value[0] == 77 && taken.tempo == 133 && taken.tempo_amount[4] == 25);
+        check("but its link: a FM link on a voice that is no BOW is gone, SOURCE SELF; OWN and its amount at their start, as no knob holds them now",
+              taken.play[1].bow_source == DRONE_LOOP_SELF && taken.play[1].knob[PLAY_OWN] == 127 && taken.play[1].knob[PLAY_LINK] == 0
+              && taken.play[2].bank_amount[PLAY_BANKED_OWN][11] == 0);
         check("and the band each voice did not have is open, with no LFO on it", band_open && amounts_none);
         check("and RING and BRIGHT, which a BOW has since layout 5: at their start, 78 and 79, with no LFO on them", taken.play[1].knob[PLAY_RING] == 78
               && taken.play[1].knob[PLAY_BRIGHT] == 79 && !taken.play[2].bank_amount[PLAY_BANKED_RING][11] && !taken.play[1].bank_amount[PLAY_BANKED_BRIGHT][0]
@@ -312,7 +315,7 @@ int main(void)
         old.values.play[1].knob[PLAY_STYLE] = STYLE_BOW;
         old.values.play[1].knob[PLAY_TONE] = 33;
         old.values.play[1].knob[PLAY_HIGH] = 101;
-        old.values.play[2].link_kind = DRONE_LINK_THROUGH;
+        old.values.play[2].old_kind = STORE_V15_THROUGH;
         old.values.play[2].dis_to[1] = DRONE_TO_PITCH;
         old.values.play[2].bank_amount[PLAY_BANKED_TONE][4] = 45;
         old.values.play[2].bank_amount[PLAY_BANKED_HIGH][11] = -77;
@@ -339,7 +342,7 @@ int main(void)
         check("a layout 4 record: RING 78 and BRIGHT 79 for each voice, with no LFO on them", start_ok && none_ok);
         check("and all the rest as it was saved: the voices, the mixer, the tempo, the DJ filter, the mutes, the bank's cables",
               taken.play[0].freq == 5376 && taken.play[1].knob[PLAY_STYLE] == STYLE_BOW && taken.play[1].knob[PLAY_TONE] == 33
-              && taken.play[1].knob[PLAY_HIGH] == 101 && taken.play[2].link_kind == DRONE_LINK_THROUGH && taken.play[2].dis_to[1] == DRONE_TO_PITCH
+              && taken.play[1].knob[PLAY_HIGH] == 101 && taken.play[2].bow_source == DRONE_LOOP_SELF && taken.play[2].dis_to[1] == DRONE_TO_PITCH
               && taken.play[2].bank_amount[PLAY_BANKED_TONE][4] == 45 && taken.play[2].bank_amount[PLAY_BANKED_HIGH][11] == -77
               && taken.mixer[1].value[0] == 66 && taken.tempo == 99 && taken.dj[DRONE_DJ_KNOB_FILTER] == 30 && taken.muted == (0x04 | NEW_MUTED)
               && taken.bank_amount[3][1][2] == -9);
@@ -358,7 +361,7 @@ int main(void)
         old.values.play[1].knob[PLAY_TONE] = 20;               /* PRESS: the air since layout 6, as saved: layout 5 was never released */
         old.values.play[1].knob[PLAY_RING] = 12;
         old.values.play[1].knob[PLAY_BRIGHT] = 120;
-        old.values.play[2].link_kind = DRONE_LINK_THROUGH;
+        old.values.play[2].old_kind = STORE_V15_THROUGH;
         old.values.play[2].bank_amount[PLAY_BANKED_RING][5] = -60;
         old.values.play[2].bank_amount[PLAY_BANKED_BRIGHT][11] = 100;
         old.values.mixer[1].value[0] = 66;
@@ -384,7 +387,7 @@ int main(void)
         check("a layout 5 record: BOUNCE 51 (40 %) and STRUCTURE 64 for each voice, with no LFO on them", start_ok && none_ok);
         check("and all the rest as it was saved, a PRESS (TONE) of 20 as it is: RING, BRIGHT, their amounts, the mixer, the tempo, the mutes, the bank's cables",
               taken.play[1].knob[PLAY_STYLE] == STYLE_BOW && taken.play[1].knob[PLAY_TONE] == 20 && taken.play[1].knob[PLAY_RING] == 12
-              && taken.play[1].knob[PLAY_BRIGHT] == 120 && taken.play[2].link_kind == DRONE_LINK_THROUGH
+              && taken.play[1].knob[PLAY_BRIGHT] == 120 && taken.play[2].bow_source == DRONE_LOOP_SELF
               && taken.play[2].bank_amount[PLAY_BANKED_RING][5] == -60 && taken.play[2].bank_amount[PLAY_BANKED_BRIGHT][11] == 100
               && taken.mixer[1].value[0] == 66 && taken.tempo == 99 && taken.muted == (0x03 | NEW_MUTED) && taken.bank_amount[3][1][2] == -9);
         old.values.tempo = 100;
@@ -808,6 +811,127 @@ int main(void)
         old.values[3] ^= 1u;
         memcpy(&slots[1], &old, sizeof old);
         check("changed after its seal: left", !store_valid(&slots[1]));
+    }
+    /* ---- a record of layout 15 (the link between voices, its kinds, OWN): the link stays only as a BOW's SOURCE. A BOW whose link was THROUGH and open (its LINK above 0, or an LFO on
+     * it) takes the voice before it as its SOURCE, with its LINK as its FEEDBACK and the LFO amounts with it; every other voice has SOURCE SELF and its FEEDBACK as saved; LINK and OWN
+     * at their start in every case ---- */
+    {
+        static store_values_t was, taken;
+        static store_record_t old;
+        uint32_t v, l, k, others_ok = 1, reset_ok = 1;
+        real_values(&was);
+        was.tempo = 141;
+        was.kick_seq[KICKSEQ_HITS] = 9;                 /* layout 15 has the sequencer: the take must keep it (it is not a layout before 15) */
+        was.kick_seq_amount[KICKSEQ_SPREAD][4] = -50;
+        was.duck_amount[2] = 44;
+        for (v = 0; v < DRONE_VOICES; v++)
+            was.play[v].knob[PLAY_STYLE] = STYLE_BOW;
+        was.play[2].bow_source = STORE_V15_THROUGH;     /* OP3: THROUGH, LINK 80, an LFO on LINK, a FEEDBACK of its own and an LFO on it */
+        was.play[2].knob[PLAY_LINK] = 80;
+        was.play[2].bank_amount[PLAY_BANKED_LINK][3] = 40;
+        was.play[2].bank_amount[PLAY_BANKED_LINK][9] = -25;
+        was.play[2].knob[PLAY_FEEDBACK] = 20;
+        was.play[2].bank_amount[PLAY_BANKED_FEEDBACK][5] = 7;
+        was.play[0].bow_source = STORE_V15_THROUGH;     /* OP1: THROUGH, LINK 5 */
+        was.play[0].knob[PLAY_LINK] = 5;
+        was.play[1].bow_source = STORE_V15_THROUGH;     /* OP2: THROUGH, LINK 0 and an LFO on it: still a link */
+        was.play[1].bank_amount[PLAY_BANKED_LINK][0] = -100;
+        was.play[3].bow_source = STORE_V15_THROUGH;     /* OP4: THROUGH, LINK 0 and no LFO: no link, FEEDBACK as saved */
+        was.play[3].knob[PLAY_FEEDBACK] = 61;
+        was.play[3].bank_amount[PLAY_BANKED_FEEDBACK][2] = 12;
+        was.play[4].bow_source = OLD_FM;                /* OP5: FM, LINK 99: not a THROUGH link */
+        was.play[4].knob[PLAY_LINK] = 99;
+        was.play[4].knob[PLAY_FEEDBACK] = 33;
+        for (v = 0; v < DRONE_VOICES; v++) {
+            was.play[v].knob[PLAY_OWN] = (uint8_t)(10 + v);
+            was.play[v].bank_amount[PLAY_BANKED_OWN][v] = (int8_t)(20 + v);
+        }
+        store_seal(&old, &was, 5);
+        old.layout = 15;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[0], &old, sizeof old);
+        check("a record of layout 15 is a saved one, as long as this layout's", store_size(15) == sizeof(store_record_t) && store_valid(&slots[0]) && store_newest(slots) == 0);
+        memset(&taken, 0x55, sizeof taken);
+        store_values_take(&slots[0], &taken);
+        check("a BOW that was THROUGH with LINK 80 and an LFO on it, OP3: SOURCE OP2 (the voice before it), FEEDBACK 80, the LFO amounts on LINK now on FEEDBACK (its own are gone)",
+              taken.play[2].bow_source == 2 && taken.play[2].knob[PLAY_FEEDBACK] == 80 && taken.play[2].bank_amount[PLAY_BANKED_FEEDBACK][3] == 40
+              && taken.play[2].bank_amount[PLAY_BANKED_FEEDBACK][9] == -25 && taken.play[2].bank_amount[PLAY_BANKED_FEEDBACK][5] == 0);
+        check("OP1, THROUGH, LINK 5: SOURCE OP5, the voice before the first", taken.play[0].bow_source == DRONE_VOICES && taken.play[0].knob[PLAY_FEEDBACK] == 5);
+        check("OP2, THROUGH, LINK 0 with an LFO on it: still a link, SOURCE OP1, FEEDBACK 0 and the amount on FEEDBACK",
+              taken.play[1].bow_source == 1 && taken.play[1].knob[PLAY_FEEDBACK] == 0 && taken.play[1].bank_amount[PLAY_BANKED_FEEDBACK][0] == -100);
+        check("OP4, THROUGH, LINK 0 and no LFO: no link, SOURCE SELF, its FEEDBACK and its amounts as saved",
+              taken.play[3].bow_source == DRONE_LOOP_SELF && taken.play[3].knob[PLAY_FEEDBACK] == 61 && taken.play[3].bank_amount[PLAY_BANKED_FEEDBACK][2] == 12);
+        check("OP5, FM and LINK 99: not a THROUGH link, SOURCE SELF, FEEDBACK as saved", taken.play[4].bow_source == DRONE_LOOP_SELF && taken.play[4].knob[PLAY_FEEDBACK] == 33);
+        for (v = 0; v < DRONE_VOICES; v++) {
+            reset_ok &= taken.play[v].knob[PLAY_LINK] == play_knob_spec[PLAY_LINK].start && taken.play[v].knob[PLAY_OWN] == play_knob_spec[PLAY_OWN].start;
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                reset_ok &= taken.play[v].bank_amount[PLAY_BANKED_LINK][l] == 0 && taken.play[v].bank_amount[PLAY_BANKED_OWN][l] == 0;
+        }
+        check("LINK and OWN at their start, and the LFOs on them 0, on every voice", reset_ok && play_knob_spec[PLAY_LINK].start == 0 && play_knob_spec[PLAY_OWN].start == 127);
+        check("the sequencer and the duck of a layout 15 record stay as saved", taken.kick_seq[KICKSEQ_HITS] == 9 && taken.kick_seq_amount[KICKSEQ_SPREAD][4] == -50
+              && taken.duck_amount[2] == 44 && taken.tempo == 141);
+        for (v = 0; v < DRONE_VOICES; v++)              /* all else of the voices as saved: the style, the frequency, the other knobs and amounts */
+            others_ok &= taken.play[v].freq == was.play[v].freq && taken.play[v].knob[PLAY_STYLE] == STYLE_BOW && !memcmp(taken.play[v].dis, was.play[v].dis, sizeof taken.play[v].dis);
+        for (k = 0; k < PLAY_NKNOB; k++)
+            others_ok &= k == PLAY_LINK || k == PLAY_OWN || k == PLAY_FEEDBACK || taken.play[3].knob[k] == was.play[3].knob[k];
+        check("and all else of the voices as saved", others_ok);
+        was.play[3].bow_source = STORE_V15_THROUGH;     /* a voice that is not a BOW, THROUGH and open: no source, whatever its LINK was */
+        was.play[3].knob[PLAY_STYLE] = STYLE_FLOOR;
+        was.play[3].knob[PLAY_LINK] = 70;
+        store_seal(&old, &was, 5);
+        old.layout = 15;
+        old.check = store_crc(&old, sizeof old);
+        memcpy(&slots[0], &old, sizeof old);
+        store_values_take(&slots[0], &taken);
+        check("a FLOOR voice that was THROUGH with LINK 70: SOURCE SELF, its FEEDBACK as saved", taken.play[3].bow_source == DRONE_LOOP_SELF && taken.play[3].knob[PLAY_FEEDBACK] == 61
+              && taken.play[3].knob[PLAY_LINK] == 0);
+        old.values[3] ^= 1u;
+        memcpy(&slots[0], &old, sizeof old);
+        check("changed after its seal: left", !store_valid(&slots[0]));
+    }
+    /* ---- a record of before layout 15 is a layout 15 voice first (the older steps), then the same: a BOW that was THROUGH and open takes the voice before it ---- */
+    {
+        static store_values_t taken;
+        static store_record_v4_t old;
+        memset(&old, 0, sizeof old);
+        old.values.play[0].knob[PLAY_STYLE] = STYLE_BOW;
+        old.values.play[0].old_kind = STORE_V15_THROUGH;
+        old.values.play[0].knob[PLAY_LINK] = 90;
+        old.values.play[1].knob[PLAY_STYLE] = STYLE_BOW;
+        old.values.play[1].old_kind = STORE_V15_THROUGH;                 /* LINK 0, no LFO: no link */
+        old.values.play[2].knob[PLAY_STYLE] = STYLE_BOW;
+        old.values.play[2].old_kind = STORE_V15_THROUGH;
+        old.values.play[2].bank_amount[PLAY_BANKED_LINK][6] = 60;
+        old.values.play[2].knob[PLAY_OWN] = 3;
+        old.magic = STORE_MAGIC;
+        old.layout = 4;
+        old.count = 50;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[1], &old, sizeof old);
+        memset(&taken, 0x55, sizeof taken);
+        store_values_take(&slots[1], &taken);
+        check("a layout 4 record, BOW voices that were THROUGH: OP1 takes OP5 with FEEDBACK 90; OP2 no link; OP3 takes OP2 with the LFO amount on FEEDBACK; LINK and OWN at their start",
+              taken.play[0].bow_source == DRONE_VOICES && taken.play[0].knob[PLAY_FEEDBACK] == 90 && taken.play[1].bow_source == DRONE_LOOP_SELF && taken.play[1].knob[PLAY_FEEDBACK] == 0
+              && taken.play[2].bow_source == 2 && taken.play[2].knob[PLAY_FEEDBACK] == 0 && taken.play[2].bank_amount[PLAY_BANKED_FEEDBACK][6] == 60
+              && taken.play[0].knob[PLAY_LINK] == 0 && taken.play[2].knob[PLAY_OWN] == 127 && taken.play[2].bank_amount[PLAY_BANKED_LINK][6] == 0
+              && taken.play[3].bow_source == DRONE_LOOP_SELF && taken.play[4].bow_source == DRONE_LOOP_SELF);
+    }
+    {   /* layout 16: a BOW's SOURCE is saved and comes back as it was, through the record */
+        static store_values_t taken;
+        uint32_t v;
+        int ok = 1;
+        real_values(&values_in);
+        for (v = 0; v < DRONE_VOICES; v++) {
+            values_in.play[v].knob[PLAY_STYLE] = STYLE_BOW;
+            values_in.play[v].bow_source = (uint8_t)((v + 2u) % (DRONE_VOICES + 1u));
+        }
+        store_seal(&slots[0], &values_in, 4);
+        store_values_take(&slots[0], &taken);
+        for (v = 0; v < DRONE_VOICES; v++)
+            ok &= taken.play[v].bow_source == (v + 2u) % (DRONE_VOICES + 1u);
+        check("layout 16: each voice's SOURCE comes back as saved, and nothing of a layout 16 record is taken as a link", ok && !memcmp(&values_in, &taken, sizeof taken));
     }
     {   /* layouts 1 and 2 did not have the mutes either */
         static store_record_v1_t old;

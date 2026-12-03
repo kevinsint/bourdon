@@ -41,7 +41,7 @@ static int in_range(const drone_voice_controls_t *patch)     /* every value the 
         ok &= patch->fb[p] <= drone_fb_spec[p].top;
     for (p = 0; p < DRONE_NPARAM; p++)
         ok &= patch->param[p] <= drone_param_spec[p].top;
-    return ok && patch->send <= drone_send_spec.top && patch->link <= drone_link_spec.top && patch->link_kind <= drone_link_kind_spec.top;
+    return ok && patch->send <= drone_send_spec.top && patch->loop_source <= DRONE_VOICES;
 }
 
 static drone_t engine;
@@ -184,26 +184,23 @@ int main(void)
     style_patch(&play, &patch);
     check("a style leaves the voice's level, pan and sends to the mixer", patch.param[DRONE_LEVEL] == 0 && patch.send == 0
           && patch.send_reverb == 0 && patch.pan == 0 && !patch.post && PLAY_NKNOB == 24);
-    check("LINK starts closed: a voice is alone until it is turned", play_knob_spec[PLAY_LINK].start == 0 && patch.link == 0);
-    play.knob[PLAY_LINK] = 90;
+    check("a voice starts with its own loop (SOURCE SELF), and the engine has it so", play.bow_source == DRONE_LOOP_SELF && patch.loop_source == DRONE_LOOP_SELF);
+    play = plain(STYLE_BOW);
+    play.bow_source = 3;
     style_patch(&play, &patch);
-    check("LINK is how much the voice takes from the voice before it", patch.link == 90 && patch.link_kind == DRONE_LINK_FOLLOW);
-    play.link_kind = DRONE_LINK_THROUGH;
+    check("a BOW's SOURCE goes to the engine as its loop's source: OP3", patch.loop_source == 3);
+    play.bow_source = DRONE_VOICES;
     style_patch(&play, &patch);
-    check("the link's kind goes to the engine", patch.link_kind == DRONE_LINK_THROUGH);
-    play.link_kind = 99;
+    check("the last voice, OP5, goes as it is", patch.loop_source == DRONE_VOICES);
+    play.bow_source = DRONE_VOICES + 1u;
     style_patch(&play, &patch);
-    check("a kind that does not exist: the first one", patch.link_kind == DRONE_LINK_FOLLOW);
-    play.link_kind = DRONE_LINK_FM;
+    check("a source past the last voice (a flash that is not ours): SELF", patch.loop_source == DRONE_LOOP_SELF);
+    play = plain(STYLE_FLOOR);
+    play.bow_source = 3;
     style_patch(&play, &patch);
-    check("the third kind, FM, goes to the engine", patch.link_kind == DRONE_LINK_FM);
-    check("OWN starts at the top: a voice has all of its own oscillators", play_knob_spec[PLAY_OWN].start == 127 && patch.own_less == 0);
-    play.knob[PLAY_OWN] = 0;
+    check("a voice of another style has no loop: its SOURCE stays saved but the engine gets SELF, so that no voice is kept running for it", patch.loop_source == DRONE_LOOP_SELF);
+    play = plain(STYLE_REED);
     style_patch(&play, &patch);
-    check("OWN at 0: the engine takes all of them away", patch.own_less == 127);
-    play.knob[PLAY_OWN] = 100;
-    style_patch(&play, &patch);
-    check("OWN between: that much is left", patch.own_less == 27);
     check("the band at power-on: LOW 0, POSITION in the middle, HIGH at the top; the engine has it open",
           play_knob_spec[PLAY_LOW].start == 0 && play_knob_spec[PLAY_POS].start == PLAY_KNOB_MIDDLE
           && play_knob_spec[PLAY_HIGH].start == 127 && patch.band_low == 0 && patch.band_shift == 0 && patch.band_high_less == 0);
@@ -274,7 +271,7 @@ int main(void)
     check("GROWL has a feedback cable, and GRIT makes it louder", patch.fb[DRONE_FB_LEVEL] > 0
           && other.fb[DRONE_FB_LEVEL] > patch.fb[DRONE_FB_LEVEL]);
 
-    /* the bank's cables onto a played voice: FREQ, TONE, GRIT and LINK in the engine; STYLE is not the engine's */
+    /* the bank's cables onto a played voice: FREQ, TONE, GRIT and SPEED in the engine; STYLE is not the engine's */
     play = plain(STYLE_GLASS);
     style_patch(&play, &patch);
     for (s = 0, k = 0; s < DRONE_NBANKED * DRONE_BANK_LFOS; s++)
@@ -285,10 +282,8 @@ int main(void)
     play.bank_amount[PLAY_BANKED_STYLE][0] = 100;
     play.bank_amount[PLAY_BANKED_GRIT][11] = -100;
     play.bank_amount[PLAY_BANKED_GRIT][2] = 20;
-    play.bank_amount[PLAY_BANKED_LINK][7] = 55;
     play.bank_amount[PLAY_BANKED_SPEED][4] = -70;
     play.bank_amount[PLAY_BANKED_GAIN][9] = 33;
-    play.bank_amount[PLAY_BANKED_OWN][1] = -44;
     play.bank_amount[PLAY_BANKED_LOW][2] = 11;
     play.bank_amount[PLAY_BANKED_POS][3] = -22;
     play.bank_amount[PLAY_BANKED_HIGH][5] = -44;
@@ -296,10 +291,8 @@ int main(void)
     check("LOW, POSITION and HIGH: the voice's band", patch.bank_amount[DRONE_BANKED_BAND_LOW][2] == 11 && patch.bank_amount[DRONE_BANKED_BAND_SHIFT][3] == -22
           && patch.bank_amount[DRONE_BANKED_BAND_HIGH][5] == -44
           && patch.bank_amount[DRONE_BANKED_BAND_HIGH][2] == 0);
-    check("GAIN and OWN: the voice's level and how much of its own oscillators is left", patch.bank_amount[DRONE_BANKED_LEVEL][9] == 33
-          && patch.bank_amount[DRONE_BANKED_OWN][1] == -44 && patch.bank_amount[DRONE_BANKED_LEVEL][1] == 0);
-    check("FREQ and LINK: the voice's pitch and its link",
-          patch.bank_amount[DRONE_BANKED_PITCH][3] == 40 && patch.bank_amount[DRONE_BANKED_LINK][7] == 55 && patch.bank_amount[DRONE_BANKED_PITCH][5] == 0);
+    check("GAIN and FREQ: the voice's level and its pitch", patch.bank_amount[DRONE_BANKED_LEVEL][9] == 33 && patch.bank_amount[DRONE_BANKED_LEVEL][1] == 0
+          && patch.bank_amount[DRONE_BANKED_PITCH][3] == 40 && patch.bank_amount[DRONE_BANKED_PITCH][5] == 0);
     check("SPEED: the speed of the voice's own LFOs", patch.bank_amount[DRONE_BANKED_LFO_SPEED][4] == -70
           && patch.bank_amount[DRONE_BANKED_LFO_SPEED][3] == 0 && drone_banked_reach[DRONE_BANKED_LFO_SPEED] == (PLAY_SPEED_REACH * 127 + 32) / PLAY_KNOB_MIDDLE);
     for (s = 0, k = 0; s < DRONE_BANK_LFOS; s++)
@@ -566,9 +559,9 @@ int main(void)
 
     /* ---- EDIT: a voice's knobs and its amounts at random ---- */
     {
-        static const uint8_t random_knob[] = { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_LINK, PLAY_SPEED };
-        static const uint8_t random_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_LINK, PLAY_BANKED_SPEED };
-        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS,
+        static const uint8_t random_knob[] = { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_SPEED };
+        static const uint8_t random_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_SPEED };
+        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_LINK, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS,
                                                PLAY_BANKED_HIGH, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE, PLAY_BANKED_STRUCTURE,
                                                PLAY_BANKED_TUNE, PLAY_BANKED_SYMPA, PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ,
                                                PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE, PLAY_BANKED_SOURCE1, PLAY_BANKED_SOURCE2,
@@ -576,7 +569,7 @@ int main(void)
         uint32_t seed, k, l, moved = 0, cabled = 0, styles = 0;
         int kept = 1, ranged = 1, few = 1, same;
         play_voice_t before = plain(STYLE_REED), other;
-        before.link_kind = DRONE_LINK_FM;
+        before.bow_source = 4;                  /* a BOW's SOURCE: EDIT leaves it, as it left the link's kind */
         before.knob[PLAY_OWN] = 33;
         before.knob[PLAY_LOW] = 30;             /* the band: EDIT leaves it, as the voice's pitch and loudness */
         before.knob[PLAY_HIGH] = 90;
@@ -609,6 +602,7 @@ int main(void)
         before.bank_amount[PLAY_BANKED_FREQ][3] = 40;
         before.bank_amount[PLAY_BANKED_GAIN][4] = -20;
         before.bank_amount[PLAY_BANKED_OWN][5] = 10;
+        before.bank_amount[PLAY_BANKED_LINK][2] = 30;     /* no knob holds LINK now: random does not make it, and does not put an amount on it */
         before.bank_amount[PLAY_BANKED_TONE][0] = 100;      /* an amount of before: a random voice does not keep it */
         before.bank_amount[PLAY_BANKED_TONE][1] = 100;
         before.bank_amount[PLAY_BANKED_TONE][2] = 100;
@@ -616,7 +610,7 @@ int main(void)
             uint32_t state = seed * 2654435761u;
             play = before;
             play_randomize(&play, &state);
-            kept &= play.freq == before.freq && play.link_kind == before.link_kind && play.knob[PLAY_OWN] == before.knob[PLAY_OWN]
+            kept &= play.freq == before.freq && play.bow_source == before.bow_source && play.knob[PLAY_LINK] == before.knob[PLAY_LINK] && play.knob[PLAY_OWN] == before.knob[PLAY_OWN]
                  && play.knob[PLAY_LOW] == before.knob[PLAY_LOW] && play.knob[PLAY_HIGH] == before.knob[PLAY_HIGH]
                  && play.knob[PLAY_RING] == before.knob[PLAY_RING] && play.knob[PLAY_BRIGHT] == before.knob[PLAY_BRIGHT] && play.knob[PLAY_BOUNCE] == before.knob[PLAY_BOUNCE]
                  && play.knob[PLAY_STRUCTURE] == before.knob[PLAY_STRUCTURE] && play.knob[PLAY_TUNE] == before.knob[PLAY_TUNE] && play.knob[PLAY_SYMPA] == before.knob[PLAY_SYMPA]
@@ -643,10 +637,10 @@ int main(void)
             style_patch(&play, &patch);
             ranged &= in_range(&patch);
         }
-        check("a random voice keeps its frequency, its link's kind, its OWN, its band, its RING, BRIGHT, BOUNCE, STRUCTURE, TUNE, SYMPA, its loop, its four SOURCE knobs and its disruptors", kept);
-        check("and the amounts onto its FREQ, its GAIN, its OWN, its band, its RING, BRIGHT, BOUNCE, STRUCTURE, TUNE, SYMPA, its loop and its four SOURCE knobs", kept);
-        check("its TONE, STYLE, GRIT, LINK and SPEED are in their ranges, its amounts -100 to 100, and its patch is one the engine knows", ranged);
-        check("the knobs do change", moved > 800u);
+        check("a random voice keeps its frequency, its SOURCE, its LINK, its OWN, its band, its RING, BRIGHT, BOUNCE, STRUCTURE, TUNE, SYMPA, its loop, its four SOURCE knobs and its disruptors", kept);
+        check("and the amounts onto its FREQ, its GAIN, its LINK, its OWN, its band, its RING, BRIGHT, BOUNCE, STRUCTURE, TUNE, SYMPA, its loop and its four SOURCE knobs", kept);
+        check("its TONE, STYLE, GRIT and SPEED are in their ranges, its amounts -100 to 100, and its patch is one the engine knows", ranged);
+        check("the knobs do change", moved > 600u);
         check("every style comes", styles == (1u << STYLE_NSTYLE) - 1u);
         check("a value has two LFOs at most on it", few);
         check("LFOs do come onto the values, and not onto every one", cabled > 200u && cabled < 200u * sizeof random_banked * PLAY_RANDOM_LFOS);
@@ -661,14 +655,14 @@ int main(void)
 
     /* ---- EDIT's other actions: RANDOM LFO, RESET LFO, SET VOICE ---- */
     {
-        static const uint8_t random_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_LINK, PLAY_BANKED_SPEED };
-        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH,
+        static const uint8_t random_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_SPEED };
+        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_LINK, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH,
                                                PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE, PLAY_BANKED_STRUCTURE,
                                                PLAY_BANKED_TUNE, PLAY_BANKED_SYMPA };
         play_voice_t before = plain(STYLE_REED), after;
         uint32_t seed, k, l, cabled = 0;
         int knobs_stay = 1, kept = 1, few = 1, ranged = 1, again = 0;
-        before.link_kind = DRONE_LINK_FM;
+        before.bow_source = 4;
         before.style_push = 2;
         before.knob[PLAY_TONE] = 11;
         before.knob[PLAY_GRIT] = 22;
@@ -696,7 +690,7 @@ int main(void)
             uint32_t state = seed * 2654435761u;
             after = before;
             play_random_lfo(&after, &state);
-            knobs_stay &= !memcmp(after.knob, before.knob, sizeof after.knob) && after.freq == before.freq && after.link_kind == before.link_kind
+            knobs_stay &= !memcmp(after.knob, before.knob, sizeof after.knob) && after.freq == before.freq && after.bow_source == before.bow_source
                        && after.style_push == before.style_push && !memcmp(after.dis, before.dis, sizeof after.dis)
                        && !memcmp(after.dis_to, before.dis_to, sizeof after.dis_to);
             for (k = 0; k < sizeof kept_banked; k++)
@@ -712,11 +706,11 @@ int main(void)
             }
             again |= memcmp(after.bank_amount[PLAY_BANKED_TONE], before.bank_amount[PLAY_BANKED_TONE], DRONE_BANK_LFOS) != 0;
         }
-        check("RANDOM LFO leaves every knob, the frequency, the link's kind, the push and the disruptors", knobs_stay);
-        check("and the amounts onto FREQ, GAIN, OWN and the band", kept);
-        check("the five values' amounts are made again: -100 to 100, two LFOs at most on each, and some do come", ranged && few && again
+        check("RANDOM LFO leaves every knob, the frequency, the SOURCE, the push and the disruptors", knobs_stay);
+        check("and the amounts onto FREQ, GAIN, LINK, OWN and the band", kept);
+        check("the four values' amounts are made again: -100 to 100, two LFOs at most on each, and some do come", ranged && few && again
               && cabled > 200u && cabled < 200u * sizeof random_banked * PLAY_RANDOM_LFOS);
-        {   /* RANDOM VOICE draws the same numbers for the five amounts as it did: the split is the same law */
+        {   /* RANDOM VOICE draws its four amounts by one law */
             play_voice_t one = before, two = before;
             uint32_t a = 7, b = 7;
             play_randomize(&one, &a);
@@ -733,8 +727,8 @@ int main(void)
         check("RESET LFO: every amount onto the voice is 0, the band's, the FREQ's, STRUCTURE's, TUNE's and SYMPA's too, and the style's push",
               kept && after.style_push == 0 && before.bank_amount[PLAY_BANKED_STRUCTURE][PLAY_BANKED_STRUCTURE % DRONE_BANK_LFOS] != 0
               && before.bank_amount[PLAY_BANKED_TUNE][PLAY_BANKED_TUNE % DRONE_BANK_LFOS] != 0 && before.bank_amount[PLAY_BANKED_SYMPA][PLAY_BANKED_SYMPA % DRONE_BANK_LFOS] != 0);
-        check("it leaves the knobs, the frequency, the link's kind and the disruptors", !memcmp(after.knob, before.knob, sizeof after.knob)
-              && after.freq == before.freq && after.link_kind == before.link_kind && !memcmp(after.dis, before.dis, sizeof after.dis)
+        check("it leaves the knobs, the frequency, the SOURCE and the disruptors", !memcmp(after.knob, before.knob, sizeof after.knob)
+              && after.freq == before.freq && after.bow_source == before.bow_source && !memcmp(after.dis, before.dis, sizeof after.dis)
               && !memcmp(after.dis_to, before.dis_to, sizeof after.dis_to));
 
         after = before;
@@ -748,8 +742,8 @@ int main(void)
               && after.knob[PLAY_SYMPA] == 0 && after.knob[PLAY_TUNE] == 64 && before.knob[PLAY_SYMPA] == 99 && before.knob[PLAY_TUNE] == 5
               && after.knob[PLAY_FEEDBACK] == 0 && after.knob[PLAY_CUTOFF] == 127 && after.knob[PLAY_COMB_FREQ] == 51
               && after.knob[PLAY_SOURCE2] == drone_source_spec[1].start && before.knob[PLAY_SOURCE2] == 3);
-        check("it leaves the frequency, the link's kind, the disruptors, the bank's amounts and the push", after.freq == before.freq
-              && after.link_kind == before.link_kind && !memcmp(after.dis, before.dis, sizeof after.dis)
+        check("it leaves the frequency, the SOURCE, the disruptors, the bank's amounts and the push", after.freq == before.freq
+              && after.bow_source == before.bow_source && !memcmp(after.dis, before.dis, sizeof after.dis)
               && !memcmp(after.dis_to, before.dis_to, sizeof after.dis_to) && !memcmp(after.bank_amount, before.bank_amount, sizeof after.bank_amount)
               && after.style_push == before.style_push);
     }
