@@ -17,7 +17,9 @@
  *
  * What is not the page's: the line lengths are rounded to the sub-rates; the LFO starts again at each hit (the page's sequencer hits on
  * its steps, where its LFO of 16 a bar is back at its start); the levels glide over a call instead of a jump; below 40 BPM the DELAY
- * is half of 1/8 bar (or a quarter...), its room is 1/8 bar at 40 BPM. */
+ * is half of 1/8 bar (or a quarter...), its room is 1/8 bar at 40 BPM; and the page's two low cuts (its HPF: three 30 Hz high-passes on the
+ * body and on the click) are out, so the kick has more sub-bass (9 dB at 20 to 40 Hz, 18 dB under 20 Hz, 3 dB at 40 to 80 Hz) and costs less
+ * of the processor (Kevin's ear on the FM-1, 2026-12-03); tools/kick_golden.js plays the page with its HPF off. */
 #ifndef KICK_H
 #define KICK_H
 
@@ -81,8 +83,6 @@ typedef struct {
     kick_glide_t body_level, click_level, g1, g2;                       /* a frame */
     kick_glide_t texture_level, texture_noise, texture_reverb, texture_low;      /* a texture step */
     kick_glide_t rumble_level, grit, rumble_reverb;                     /* a rumble step */
-    /* the low cuts of the body and of the click, Q24: three stages each, and what came in the frame before */
-    int32_t cut_y[6], cut_x[2];
     /* the sub-rates: what goes in (sums of frames), what comes out (a line between two steps) */
     uint32_t tick;
     int32_t texture_sum, grain_sum, rumble_sum, texture_out, texture_move, rumble_out, rumble_move;
@@ -145,14 +145,6 @@ static int32_t kick_mul(int32_t v, int32_t c)
 {
     uint32_t u = (uint32_t)(v < 0 ? -v : v);
     int32_t r = (int32_t)((u >> 15) * (uint32_t)c + (((u & 32767u) * (uint32_t)c) >> 15));
-    return v < 0 ? -r : r;
-}
-
-/* v * c / 2^15 for a small c (under 512), toward 0: one product; the low 9 bits of v are lost, under 2^-15 of full scale */
-static int32_t kick_small(int32_t v, int32_t c)
-{
-    uint32_t u = (uint32_t)(v < 0 ? -v : v);
-    int32_t r = (int32_t)(((u >> 9) * (uint32_t)c) >> 6);
     return v < 0 ? -r : r;
 }
 
@@ -342,23 +334,6 @@ static void kick_voice_frame(const kick_t *kick, kick_voice_t *v, int32_t *b, in
     v->gate += v->gate_move;
     v->n++;
 }
-
-/* three 30 Hz low cuts in a row, Q24: y = keep (y + x - x before). What came into a stage the frame before is the stage before's y
- * then, so only the first stage keeps its x before: no loop, two stores fewer. With the same x in and each stage under 512, nothing
- * moves (kick_small takes nothing of it): the click's cuts, at rest between two clicks, cost a test */
-static int32_t kick_cut3(int32_t *y, int32_t *x_was, int32_t x)
-{
-    int32_t was0 = y[0], was1 = y[1], w = was0 + x - *x_was;
-    if (x == *x_was && (uint32_t)was0 + 511u < 1023u && (uint32_t)was1 + 511u < 1023u && (uint32_t)y[2] + 511u < 1023u) return y[2];
-    *x_was = x;
-    y[0] = w - kick_small(w, KICK_HP_A);
-    w = was1 + y[0] - was0;
-    y[1] = w - kick_small(w, KICK_HP_A);
-    w = y[2] + y[1] - was1;
-    y[2] = w - kick_small(w, KICK_HP_A);
-    return y[2];
-}
-
 
 /* a part's s (Q16) and fade (Q15) from its MOD LEVEL */
 static void kick_mod_split(int32_t mod, uint32_t *s, int32_t *fade)
@@ -670,8 +645,8 @@ static void kick_render(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t
             grain += vg;
             if (v->n > kick->life + v->hold) v->on = 0u;
         }
-        b = kick_cut3(kick->cut_y, kick->cut_x, b * 512);
-        c = kick_cut3(kick->cut_y + 3, kick->cut_x + 1, c * 512);
+        b *= 512;
+        c *= 512;
         kick->texture_sum += b;
         kick->grain_sum += grain;
         kick->rumble_sum += b + c;
@@ -691,21 +666,16 @@ static void kick_render(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t
     kick_glides_end(kick);
 }
 
-/* a hit still moves: a voice runs (its output can be 0, a MOD LEVEL at 0, and come back with the MOD LEVEL up), or a low cut still falls.
- * A low cut under 512 with nothing in (what came in last is 0: kick_cut3 keeps only that) stays where it is (kick_small takes nothing
- * of it): kick_idle can hold it */
+/* a hit still moves: a voice runs (its output can be 0, a MOD LEVEL at 0, and come back with the MOD LEVEL up) */
 static uint32_t kick_playing(const kick_t *kick)
 {
-    uint32_t j, falls = kick->cut_x[0] || kick->cut_x[1];
-    for (j = 0u; j < 6u; j++) falls |= kick->cut_y[j] >= 512 || kick->cut_y[j] <= -512;
-    return kick->voice[0].on | kick->voice[1].on | falls;
+    return kick->voice[0].on | kick->voice[1].on;
 }
 
 /* the kick at rest (drone.h). From a silence (no voice, its output at 0 for KICK_QUIET_FRAMES): the voices and the texture, which the
  * output shows, are set to 0 at once. The rumble is not: its gate can hide what its lines still hold, and the next hit opens the gate on
- * it; kick_idle runs it on. Nor are the low cuts: a silence leaves them stuck a little off 0 (kick_small takes nothing of under 512),
- * and that goes on into the rumble. What the texture keeps after a silence (kick_mul's low bits) is under 2 of the output's steps after
- * a hit (tests/kick_test.c). Muted (`all`), a hit may still sound: nothing of it is kept, the low cuts and the rumble's lines too; the
+ * it; kick_idle runs it on. What the texture keeps after a silence (kick_mul's low bits) is under 2 of the output's steps after
+ * a hit (tests/kick_test.c). Muted (`all`), a hit may still sound: nothing of it is kept, the rumble's lines too; the
  * rumble's gate, its LFO and the values go on */
 static void kick_hush(kick_t *kick, uint32_t all)
 {
@@ -713,24 +683,20 @@ static void kick_hush(kick_t *kick, uint32_t all)
     kick->texture_sum = kick->grain_sum = kick->texture_out = kick->texture_move = 0;
     kick_texture_clear(kick);
     if (all) {
-        kick_zero_words(kick->cut_y, 6u);
-        kick_zero_words(kick->cut_x, 2u);
         kick->rumble_sum = kick->rumble_out = kick->rumble_move = 0;
         kick_rumble_clear(kick);
     }
 }
 
 /* a call of a hushed kick with no hit, WRITTEN to out as kick_render: its values and glides, the grid of the sub-rates, and the rumble,
- * which goes on with what the low cuts give with nothing in (each its own stuck value). The rest stays at 0 with nothing in, so it is
- * not run: a call costs the rumble's steps (one frame in KICK_RUMBLE_EVERY) and a frame loop of two adds */
+ * which goes on with nothing in. The rest stays at 0 with nothing in, so it is not run: a call costs the rumble's steps (one frame in
+ * KICK_RUMBLE_EVERY) and a frame loop of one add */
 static void kick_idle(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t tempo, int32_t *out, uint32_t frames)
 {
-    int32_t stuck = kick->cut_y[2] + kick->cut_y[5];      /* kick_cut3's body and click, with 0 in */
     uint32_t n;
     if (!frames) return;
     kick_take(kick, mod_q8, tempo, frames);
     for (n = 0u; n < frames; n++) {
-        kick->rumble_sum += stuck;
         if ((++kick->tick & (KICK_RUMBLE_EVERY - 1u)) == 0u) kick_rumble_step(kick);
         kick->rumble_out += kick->rumble_move;
         out[n] = kick_down(kick->rumble_out, 9u);      /* kick_render's, with the rest at 0 */

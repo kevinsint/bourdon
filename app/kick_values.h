@@ -203,7 +203,6 @@ static const int32_t kick_exp2[65] = {      /* 2^(i / 64) in 1/2^14 */
 };
 
 /* at the full rate */
-#define KICK_HP_A 140      /* the three 30 Hz low cuts of the body and of the click: 1 - keep, keep = 1 - 2 pi 30 / rate (the page's) */
 #define KICK_FADE_STEP 95071      /* the voice before a hit fades in 2 ms: Q23 a frame */
 #define KICK_NOISE_RATE 126761u      /* the click's noise falls as exp(-t / 3 ms): Q24 a frame */
 #define KICK_LIFE_MORE 2205u      /* a voice lives 50 ms more than its longest part */

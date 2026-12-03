@@ -211,7 +211,8 @@ static void silence(void)
 }
 
 /* a MOD LEVEL moved to 0 while the kick plays: two calls after the glide's call the texture and the rumble are off, and once the
- * click's three 30 Hz low cuts have let out their tail (30 calls, 170 ms) the kick is silent for good (each part alone, then all four) */
+ * the glide's call is over (it is silent 2 calls after the move; checked from 30 calls, a slack left from the days of the click's low cuts' tail)
+ * the kick is silent for good (each part alone, then all four) */
 static void down_to_nothing(void)
 {
     static kick_t kick;
@@ -260,6 +261,54 @@ static void back_to_nothing(void)
         snprintf(what, sizeof what, "%u BPM: 9 s after one hit the output is within 4 of 0 (%d)", tempo, most);
         check(what, most <= 4);
     }
+}
+
+/* the kick has no low cut (2026-12-03): nothing in it blocks a DC, so nothing may hold one. A hit from rest starts with no step (the body,
+ * the texture and the rumble at 0; the click at its own first sample, 1176 here, 3.6 % of full scale), and once its life and the rumble's
+ * tail are over the output is exactly 0, not within 4 of it: each part alone, then all four, at three tempos. Then a kick that rests as
+ * drone.h rests it, after its output has been 0 for KICK_QUIET_FRAMES, plays exactly 0 */
+static void no_stuck_value(void)
+{
+    static kick_t kick;
+    static const uint32_t tempi[3] = { 120u, 300u, 40u };
+    int32_t out[256];
+    uint32_t part, t, call, n, k, quiet, resting;
+    char what[200];
+    for (part = 0u; part <= KICK_PARTS; part++)
+        for (t = 0u; t < 3u; t++) {
+            int32_t mod[KICK_PARTS] = { 0, 0, 0, 0 }, first = 0;
+            int zero = 1, idle = 1;
+            for (k = 0u; k < KICK_PARTS; k++)
+                if (part == KICK_PARTS || k == part) mod[k] = KICK_MOD_TOP;
+            kick_rest(&kick);
+            quiet = resting = 0u;
+            for (call = 0u; call * 256u < (uint32_t)(10.0 * RATE); call++) {
+                int32_t hit = call == 0u ? 0 : KICK_NO_HIT;
+                if (hit == KICK_NO_HIT && quiet >= KICK_QUIET_FRAMES && !kick_playing(&kick)) {
+                    if (!resting) kick_hush(&kick, 0u);
+                    resting = 1u;
+                    kick_idle(&kick, mod, tempi[t], out, 256u);
+                } else {
+                    resting = 0u;
+                    kick_render(&kick, mod, tempi[t], hit, out, 256u);
+                }
+                if (call == 0u) first = out[0];
+                for (n = 0u; n < 256u; n++) {
+                    quiet = out[n] ? 0u : quiet + 1u;
+                    if (call * 256u > (uint32_t)(9.0 * RATE)) zero &= out[n] == 0;
+                    if (resting) idle &= out[n] == 0;
+                }
+            }
+            snprintf(what, sizeof what, "%s, %u BPM: the first frame is %d, no step (the click's own start at most 1200)", part == KICK_PARTS ? "all four" : part == KICK_CLICK ? "the click" :
+                part == KICK_BODY ? "the body" : part == KICK_TEXTURE ? "the texture" : "the rumble", tempi[t], first);
+            check(what, part == KICK_CLICK || part == KICK_PARTS ? first >= -1200 && first <= 1200 : first == 0);
+            snprintf(what, sizeof what, "%s, %u BPM: 9 s after one hit the output is exactly 0", part == KICK_PARTS ? "all four" : part == KICK_CLICK ? "the click" :
+                part == KICK_BODY ? "the body" : part == KICK_TEXTURE ? "the texture" : "the rumble", tempi[t]);
+            check(what, zero);
+            snprintf(what, sizeof what, "%s, %u BPM: at rest after the quiet time its output is exactly 0", part == KICK_PARTS ? "all four" : part == KICK_CLICK ? "the click" :
+                part == KICK_BODY ? "the body" : part == KICK_TEXTURE ? "the texture" : "the rumble", tempi[t]);
+            check(what, idle);
+        }
 }
 
 /* never past +-32767: every MOD LEVEL 0, 64 or 127, the tempo 10 .. 300, a hit each 50 ms; then MOD LEVELs that jump each call */
@@ -480,7 +529,8 @@ static void rest(void)
     check("a silence shorter than its tail and KICK_QUIET_FRAMES (1.7 s): it does not rest", gap == -1);
 }
 
-/* the sound pinned to the sample: a hash (FNV-1a over the bytes) of every sample of a long script, as f86d507 rendered it. Hits at many
+/* the sound pinned to the sample: a hash (FNV-1a over the bytes) of every sample of a long script, as the kick of e1275fe with
+ * its two low cuts out rendered it (2026-12-03: the build Kevin heard and kept; the hashes were taken from it, not from this engine). Hits at many
  * frames and gaps, the MOD LEVELs through 0, the middle and the top (and moving each call for a while), the tempo moved, calls of 1 .. 256
  * frames, and rests as drone.h takes them (kick_hush, kick_idle), muted ones too: each call's way is in the hash. A change that only makes
  * the kick cost less keeps it */
@@ -530,13 +580,13 @@ static void pinned(void)
     printf("pinned: the script's hash %08x, its loudest sample %d\n", h, most);
 #if KICK_RUMBLE_EVERY == 8u && KICK_TEXTURE_EVERY == 8u
     snprintf(what, sizeof what, "the script's every sample, the texture one frame in 8: hash %08x", h);
-    check(what, h == 0x32404dd1u);
+    check(what, h == 0x828f26ebu);
 #elif KICK_RUMBLE_EVERY == 8u && KICK_TEXTURE_EVERY == 4u
-    snprintf(what, sizeof what, "the script's every sample as f86d507's, the texture one frame in 4: hash %08x", h);
-    check(what, h == 0xaf6fafbau);
+    snprintf(what, sizeof what, "the script's every sample as e1275fe's with the low cuts out, the texture one frame in 4: hash %08x", h);
+    check(what, h == 0xa22c3810u);
 #elif KICK_RUMBLE_EVERY == 1u && KICK_TEXTURE_EVERY == 1u
-    snprintf(what, sizeof what, "the script's every sample as f86d507's, every part at the full rate: hash %08x", h);
-    check(what, h == 0x087f9a9eu);
+    snprintf(what, sizeof what, "the script's every sample as e1275fe's with the low cuts out, every part at the full rate: hash %08x", h);
+    check(what, h == 0x75cf9ab5u);
 #else
     (void)what;
 #endif
@@ -619,6 +669,7 @@ int main(void)
     silence();
     down_to_nothing();
     back_to_nothing();
+    no_stuck_value();
     in_range();
     hit_frame();
     glide();

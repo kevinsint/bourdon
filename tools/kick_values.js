@@ -49,7 +49,8 @@ for (const [, g, level] of PARTS)
     if (knob !== level && v[knob + 1] !== v[knob + 2]) fail(knob + ' moves from marker 1 to 2: only the level knob may');
   }
 const same = (knob, want) => { for (let k = 1; k <= 3; k++) if (v[knob + k] !== (want === undefined ? v[knob + 1] : want)) fail(knob + ' is not ' + (want === undefined ? 'the same at each marker' : want)); };
-same('mode', 0); same('type', 0); same('hpf', 1); same('lshape', 0); same('ldark', 0); same('phase');
+/* the page's HPF (its three 30 Hz low cuts) is not played: the FM-1's kick has none (2026-12-03), so the preset's HPF has no effect */
+same('mode', 0); same('type', 0); same('lshape', 0); same('ldark', 0); same('phase');
 same('rlen'); same('ddiv'); same('lper');
 for (let k = 1; k <= 3; k++) if (v['drive' + k] < 16) fail('drive is under 16 at marker ' + k + ': its dry share is not 0');
 for (const vol of ['bvol', 'cvol', 'tvol', 'rvol']) if (typeof v[vol] !== 'number') fail(vol + ' is missing');
@@ -113,7 +114,6 @@ const voiceLife = (s) => {
   return { body: attack + 3 * decay };
 };
 line('/* at the full rate */');
-line('#define KICK_HP_A ' + int((1 - (1 - 2 * Math.PI * 30 / RATE)) * Q(15), 'hp') + '      /* the three 30 Hz low cuts of the body and of the click: 1 - keep, keep = 1 - 2 pi 30 / rate (the page\'s) */');
 line('#define KICK_FADE_STEP ' + int(Q(23) / (0.002 * RATE), 'fade') + '      /* the voice before a hit fades in 2 ms: Q23 a frame */');
 line('#define KICK_NOISE_RATE ' + int(Q(24) / (0.003 * RATE), 'noise rate') + 'u      /* the click\'s noise falls as exp(-t / 3 ms): Q24 a frame */');
 line('#define KICK_LIFE_MORE ' + Math.floor(0.05 * RATE) + 'u      /* a voice lives 50 ms more than its longest part */');

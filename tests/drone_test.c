@@ -1455,7 +1455,8 @@ static uint32_t delay_ends_within(uint32_t repeats, uint32_t time)
     return CALLS(laps * drone_delay_length(time) / SECOND + 1.1);
 }
 /* one call of a long script: the five voices on and off, their sends through 0, the kick hit, every knob of the two moved, calls of odd sizes;
- * a scene each 2048 calls (12 s), half of them silent, long enough for the two to rest. Its hash was taken at 123689c, before the two rested */
+ * a scene each 2048 calls (12 s), half of them silent, long enough for the two to rest. Its hash was taken at 123689c, before the two rested, and taken again on 2026-12-03 for the kick with its two low cuts out (e1275fe with
+ * them out: the build Kevin kept), the only change of its sound */
 static uint32_t ends_script(drone_controls_t *c, uint32_t *seed, uint32_t call)
 {
     uint32_t r, v, scene = call / 2048u, quiet = scene % 4u == 0u || scene % 4u == 3u;
@@ -1491,9 +1492,9 @@ static uint32_t ends_script(drone_controls_t *c, uint32_t *seed, uint32_t call)
 }
 #define ENDS_SCRIPT_CALLS 24000u
 #if KICK_TEXTURE_EVERY == 8u            /* the script has kick hits: its sound follows the rate of the kick's texture (app/kick.h) */
-#define ENDS_SCRIPT_HASH 0xBC7FB52Au
-#else                                   /* one frame in 4, as at 123689c */
-#define ENDS_SCRIPT_HASH 0x2365DCAFu
+#define ENDS_SCRIPT_HASH 0xD713D7D2u
+#else                                   /* one frame in 4 */
+#define ENDS_SCRIPT_HASH 0xCC13C95Cu
 #endif
 static void ends_rest_tests(void)
 {
@@ -1636,7 +1637,7 @@ static void ends_rest_tests(void)
     }
     printf("the script: the delay rested in %u calls, the reverb in %u, of %u; its hash 0x%08X\n", delay_rested, reverb_rested, ENDS_SCRIPT_CALLS, hash);
     check("a long script: every sample the twin's, and the delay and the reverb rested in it", ends_same && delay_rested > 1000u && reverb_rested > 1000u);
-    check("the script's sound is the one before the rests (123689c, and its kick's texture at this rate), to the bit", hash == ENDS_SCRIPT_HASH);
+    check("the script's sound is the one before the rests (123689c, with the kick's texture at this rate and without its low cuts), to the bit", hash == ENDS_SCRIPT_HASH);
 }
 
 
