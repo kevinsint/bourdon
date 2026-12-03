@@ -97,6 +97,7 @@ typedef struct {
     int16_t delay_line[KICK_DELAY_ROOM];      /* Q13, the one long line: 16 bits */
     uint32_t fresh;                           /* 1 from rest: the first call takes its values with no glide */
     uint32_t hold_next;                       /* the GATE of the next hit, in frames (kick_hold) */
+    uint32_t take_ticks;                      /* the time of kick_take in the last call, when KICK_STAGE_NOW is defined (drone.h reads it) */
 } kick_t;
 
 /* the device has no C library here: plain loops clear the state */
@@ -383,6 +384,14 @@ static void kick_rumble_clear(kick_t *kick)
     kick->dark1 = kick->dark2 = 0;
 }
 
+/* kick_take with its time kept in take_ticks, through KICK_STAGE_NOW(), which the file that includes this one may define as a clock (drone.h: the stage clock).
+ * Not defined, no read and no store: the call as it is. No hardware code here */
+#ifdef KICK_STAGE_NOW
+#define KICK_TAKE(kick, mod_q8, tempo, frames) do { uint32_t began_ = KICK_STAGE_NOW(); kick_take(kick, mod_q8, tempo, frames); (kick)->take_ticks = KICK_STAGE_NOW() - began_; } while (0)
+#else
+#define KICK_TAKE(kick, mod_q8, tempo, frames) kick_take(kick, mod_q8, tempo, frames)
+#endif
+
 /* each call: every value at the MOD LEVELs and the tempo; the levels and gains glide over the call */
 static void kick_take(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t tempo, uint32_t frames)
 {
@@ -619,7 +628,7 @@ static void kick_render(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t
     uint32_t n;
     if (!frames) return;
     if (hit_at >= (int32_t)frames) hit_at = (int32_t)frames - 1;
-    kick_take(kick, mod_q8, tempo, frames);
+    KICK_TAKE(kick, mod_q8, tempo, frames);
     for (n = 0u; n < frames; n++) {
         int32_t b = 0, c = 0, grain = 0, sum, sample;
         if ((int32_t)n == hit_at) kick_hit(kick);
@@ -695,7 +704,7 @@ static void kick_idle(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t t
 {
     uint32_t n;
     if (!frames) return;
-    kick_take(kick, mod_q8, tempo, frames);
+    KICK_TAKE(kick, mod_q8, tempo, frames);
     for (n = 0u; n < frames; n++) {
         if ((++kick->tick & (KICK_RUMBLE_EVERY - 1u)) == 0u) kick_rumble_step(kick);
         kick->rumble_out += kick->rumble_move;

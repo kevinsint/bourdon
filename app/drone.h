@@ -107,6 +107,9 @@
 #include "rungler.h"
 #include "metal.h"
 #include "formula.h"
+#if defined(DRONE_STAGE_NOW) && !defined(KICK_STAGE_NOW)
+#define KICK_STAGE_NOW() DRONE_STAGE_NOW()      /* kick.h has no hardware code: it times kick_take through this */
+#endif
 #include "kick.h"
 #include "kickseq.h"
 
@@ -124,6 +127,25 @@ enum { DRONE_STAGE_BANK, DRONE_STAGE_OP1, DRONE_STAGE_KICK = DRONE_STAGE_OP1 + 5
 #else
 #define DRONE_STAGE_NOW() 0u
 #define DRONE_STAGE_LAP(d, stage, last) ((void)(last))
+#endif
+/* two of the stages in parts, for a read on the FM-1 that says which part takes the time: the BANK's CLEAR (the buffers), LFOS (drone_bank_run), SEQ (drone_kick_hit),
+ * DUCK, PRE (who runs, the disruptors), and the KICK's VALUES (its values, the DJ knobs, and kick_take), ENGINE (its frame loop, or kick_idle's, with the rest decision and
+ * the hit), SCAN (the silence scan), FILTER, DRIVE (with the limit and the picture) and OUT (the channel). One read ends each part; a stage of parts is their sum,
+ * so that the sum is the stage to the tick. A part that does not run (the kick at rest does no DRIVE) keeps its read, 0 ticks or near */
+#define DRONE_NPART 11u
+enum { DRONE_PART_BANK_CLEAR, DRONE_PART_BANK_LFOS, DRONE_PART_BANK_SEQ, DRONE_PART_BANK_DUCK, DRONE_PART_BANK_PRE,
+       DRONE_PART_KICK_VALUES, DRONE_PART_KICK_ENGINE, DRONE_PART_KICK_SCAN, DRONE_PART_KICK_FILTER, DRONE_PART_KICK_DRIVE, DRONE_PART_KICK_OUT };
+#ifdef DRONE_STAGE_NOW
+#define DRONE_PART_LAP(d, part, last) do { uint32_t now_ = DRONE_STAGE_NOW(); (d)->part_ticks[part] = now_ - (last); (last) = now_; } while (0)
+/* a stage that is parts `from` to `to`: their sum */
+#define DRONE_STAGE_OF_PARTS(d, stage, from, to) do { uint32_t part_, sum_ = 0; for (part_ = (from); part_ <= (to); part_++) sum_ += (d)->part_ticks[part_]; (d)->stage_ticks[stage] = sum_; } while (0)
+/* kick_take's own time (`kick`, kick.h) is in the ENGINE's lap: it goes to VALUES, which it is part of (never more than the lap) */
+#define DRONE_PART_TAKEN(d, take) do { uint32_t took_ = (take) < (d)->part_ticks[DRONE_PART_KICK_ENGINE] ? (take) : (d)->part_ticks[DRONE_PART_KICK_ENGINE]; \
+    (d)->part_ticks[DRONE_PART_KICK_ENGINE] -= took_; (d)->part_ticks[DRONE_PART_KICK_VALUES] += took_; } while (0)
+#else
+#define DRONE_PART_LAP(d, part, last) ((void)(last))
+#define DRONE_STAGE_OF_PARTS(d, stage, from, to) ((void)0)
+#define DRONE_PART_TAKEN(d, take) ((void)0)
 #endif
 #define DRONE_STOP_FRAMES 512u          /* STOP: the sound goes down to 0 over this many frames (11.6 ms) before it is cut */
 #define DRONE_MASTER_MAX 256u
@@ -776,6 +798,7 @@ typedef struct {
     int32_t send_reverb[DRONE_BLOCK_FRAMES];    /* and to the reverb; the delay's echoes join them */
     int32_t wet[2u * DRONE_BLOCK_FRAMES];       /* out of the reverb: left, right */
     drone_stop_t stop;
+    uint32_t part_ticks[DRONE_NPART];           /* the same for the parts of the BANK and the KICK (DRONE_PART_LAP) */
     uint32_t stage_ticks[DRONE_NSTAGE];         /* the ticks of each stage of the last call (DRONE_STAGE_NOW); 0 when it is not defined, and in STOP once nothing is rendered */
 } drone_t;
 
@@ -3210,7 +3233,7 @@ static int32_t drone_kick_hit(drone_t *d, const drone_kick_controls_t *c, const 
  * It rests, and costs little (kick_idle, the filter's and the channel's glides), when nothing needs it: muted, once its mute's fade is at 0 (a
  * muted kick from rest starts there); its hits are then dropped, not kept for later, and do not draw. Or silent: no hit in the call, no voice
  * left, and its engine at 0 for KICK_QUIET_FRAMES; a hit wakes it at its frame, within 2 of the same hit with no rest (kick_hush) */
-static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t tempo, const int32_t *bank_now, int32_t hit_at, uint32_t hold, uint32_t frames)
+static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t tempo, const int32_t *bank_now, int32_t hit_at, uint32_t hold, uint32_t frames, uint32_t *stage_last)
 {
     drone_kick_t *k = &d->kick;
     int32_t value_q8[DRONE_KICK_NKNOB], *wave = d->source_wave;
@@ -3224,6 +3247,7 @@ static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t 
     knob[DRONE_DJ_KNOB_LOW_RES] = (uint8_t)drone_bank_whole(value_q8[DRONE_KICK_LPQ]);
     knob[DRONE_DJ_KNOB_HIGH_RES] = (uint8_t)drone_bank_whole(value_q8[DRONE_KICK_HPQ]);
     drone_dj_of_knobs(knob, dj_cut, dj_res);
+    DRONE_PART_LAP(d, DRONE_PART_KICK_VALUES, *stage_last);
     if (muted || (hit_at == KICK_NO_HIT && k->quiet >= KICK_QUIET_FRAMES && !kick_playing(&k->kick))) {    /* muted: its hit is dropped */
         if (k->resting != (muted ? 2u : 1u)) {  /* what still holds sound goes to 0: the engine's, the filter's; muted, all of it */
             kick_hush(&k->kick, (uint32_t)muted);
@@ -3239,32 +3263,41 @@ static void drone_kick_run(drone_t *d, const drone_kick_controls_t *c, uint32_t 
             kick_hold(&k->kick, hold);
         kick_render(&k->kick, value_q8, tempo, hit_at, wave, frames);
     }
+    DRONE_PART_LAP(d, DRONE_PART_KICK_ENGINE, *stage_last);
+    DRONE_PART_TAKEN(d, k->kick.take_ticks);
     for (i = 0; i < frames; i++) {
         if (muted)                              /* a muted kick at rest is heard by nothing */
             wave[i] = 0;
         silent &= !wave[i];
         k->quiet = wave[i] ? 0 : k->quiet < KICK_QUIET_FRAMES ? k->quiet + 1u : KICK_QUIET_FRAMES;
     }
+    DRONE_PART_LAP(d, DRONE_PART_KICK_SCAN, *stage_last);
     if (k->resting && silent) {
         drone_kick_filter_silent(&k->filter, dj_cut, dj_res, frames);
+        DRONE_PART_LAP(d, DRONE_PART_KICK_FILTER, *stage_last);
         if (muted)
             drone_kick_picture(k, wave, KICK_NO_HIT, 0);        /* it gives the picture when asked, and draws nothing */
-        else {
+        else
             drone_kick_picture(k, wave, KICK_NO_HIT, k->point < DRONE_KICK_POINTS ? frames : 0);
+        DRONE_PART_LAP(d, DRONE_PART_KICK_DRIVE, *stage_last);
+        if (!muted)
             drone_out_silent(&k->out, (c->level & 127) * 256, 1, (c->send & 127) * 256, (c->send_reverb & 127) * 256, c->pan, c->muted,
                              fade_step, from_rest, frames);
-        }
         k->moving = 1;
+        DRONE_PART_LAP(d, DRONE_PART_KICK_OUT, *stage_last);
         return;
     }
     drone_kick_filter(&k->filter, dj_cut, dj_res, wave, frames);
+    DRONE_PART_LAP(d, DRONE_PART_KICK_FILTER, *stage_last);
     drone_kick_drive(value_q8[DRONE_KICK_DRIVE], wave, frames);
     for (i = 0; i < frames; i++)
         wave[i] = drone_limited(wave[i], 32767);
     drone_kick_picture(k, wave, hit_at, frames);
+    DRONE_PART_LAP(d, DRONE_PART_KICK_DRIVE, *stage_last);
     drone_out(d, &k->out, wave, (c->level & 127) * 256, 1, (c->send & 127) * 256, (c->send_reverb & 127) * 256, c->pan, c->muted, c->post,
               fade_step, from_rest, 0, frames);       /* never ducked */
     k->moving = 1;
+    DRONE_PART_LAP(d, DRONE_PART_KICK_OUT, *stage_last);
 }
 
 /* the kick rested in the last render: muted, or silent (drone_kick_run) */
@@ -3352,11 +3385,15 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
 
     for (i = 0; i < frames; i++)
         d->mix[2u * i] = d->mix[2u * i + 1u] = d->send[i] = d->send_reverb[i] = 0;
+    DRONE_PART_LAP(d, DRONE_PART_BANK_CLEAR, stage_last);
     drone_bank_run(&d->bank, c, frames);        /* always: the screen follows it */
     for (l = 0; l < DRONE_BANK_LFOS; l++)
         bank_now[l] = d->bank.lfo[l].out;
+    DRONE_PART_LAP(d, DRONE_PART_BANK_LFOS, stage_last);
     kick_hit_at = drone_kick_hit(d, &c->kick, bank_now, frames, &kick_hold_frames);     /* before the voices, as the duck starts at it; the kick runs after them */
+    DRONE_PART_LAP(d, DRONE_PART_BANK_SEQ, stage_last);
     drone_duck_run(d, c, kick_hit_at != KICK_NO_HIT, frames);
+    DRONE_PART_LAP(d, DRONE_PART_BANK_DUCK, stage_last);
     for (n = 0; n < DRONE_VOICES; n++)          /* heard: it sounds, and it is not muted or its mute's fade is still going down (from rest a muted voice's starts at 0) */
         runs[n] = (c->voice[n].on || d->voice[n].level_q16)
                   && !(c->voice[n].muted && (!d->voice[n].moving || !d->voice[n].out.heard_q16));
@@ -3377,7 +3414,8 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
                     drone_ring(&d->ring, c->dis[l], d->dis_out[l], frames);
                 break;
             }
-    DRONE_STAGE_LAP(d, DRONE_STAGE_BANK, stage_last);
+    DRONE_PART_LAP(d, DRONE_PART_BANK_PRE, stage_last);
+    DRONE_STAGE_OF_PARTS(d, DRONE_STAGE_BANK, DRONE_PART_BANK_CLEAR, DRONE_PART_BANK_PRE);
 
     for (n = 0; n < DRONE_VOICES; n++) {      /* its LFOs move one time a block; the glides make that smooth */
         drone_voice_t *v = &d->voice[n];
@@ -3488,8 +3526,8 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
         DRONE_STAGE_LAP(d, DRONE_STAGE_OP1 + n, stage_last);
     }
     drone_kick_run(d, &c->kick, c->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : c->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : c->tempo,
-                   bank_now, kick_hit_at, kick_hold_frames, frames);     /* after the voices, into the same mix and sends */
-    DRONE_STAGE_LAP(d, DRONE_STAGE_KICK, stage_last);
+                   bank_now, kick_hit_at, kick_hold_frames, frames, &stage_last);     /* after the voices, into the same mix and sends */
+    DRONE_STAGE_OF_PARTS(d, DRONE_STAGE_KICK, DRONE_PART_KICK_VALUES, DRONE_PART_KICK_OUT);
 
     drone_delay(&d->delay, c->delay, d->send, d->echo, frames);
     DRONE_STAGE_LAP(d, DRONE_STAGE_DELAY, stage_last);
@@ -3568,6 +3606,8 @@ static void drone_stopping(drone_t *d, const drone_controls_t *c, int32_t *out, 
         out[i] = 0;
     for (i = 0; i < DRONE_NSTAGE; i++)          /* nothing is rendered: no time went to any stage */
         d->stage_ticks[i] = 0;
+    for (i = 0; i < DRONE_NPART; i++)
+        d->part_ticks[i] = 0;
     if (s->state == DRONE_STOP_CUT) {
         if (s->quiet_calls < DRONE_STOP_QUIET_CALLS) {
             s->quiet_calls++;

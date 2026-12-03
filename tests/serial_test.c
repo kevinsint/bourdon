@@ -103,6 +103,23 @@ int main(void)
               SERIAL_STAGE_DIGITS == 6u && n == 18u && !strcmp(text, "0003E8123FFFFFFFFF"));
         check("stage=: a value above 0xFFF is 0xFFF (a peak of 0x1000, a mean of 5000)", !strcmp(text + 12, "FFFFFF"));
     }
+    {   /* the status line's part= field is the same format for the eleven parts (BANK 5, KICK 6): 66 characters, in the order given */
+        uint32_t mean[11], peak[11], n, at;
+        char text[11 * SERIAL_STAGE_DIGITS + 1];
+        int in_order = 1;
+        for (n = 0; n < 11u; n++) {
+            mean[n] = 0x100u + n;
+            peak[n] = 0x200u + 2u * n;
+        }
+        at = serial_stage_hex(text, mean, peak, 11);
+        text[at] = 0;
+        for (n = 0; n < 11u; n++) {
+            char one[7];
+            snprintf(one, sizeof one, "%03X%03X", (unsigned)mean[n], (unsigned)peak[n]);
+            in_order &= !strncmp(text + n * SERIAL_STAGE_DIGITS, one, SERIAL_STAGE_DIGITS);
+        }
+        check("part=: 66 characters for the eleven parts, three hex digits of the mean then three of the peak, in order", at == 66u && in_order);
+    }
     if (failed)
         return 1;
     printf("serial_test: ok\n");

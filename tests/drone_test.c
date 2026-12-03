@@ -2544,15 +2544,43 @@ static void stage_call(drone_t *d, const drone_controls_t *c, uint32_t jump_at)
     stage_clock_on = 0;
 }
 
+/* The reads of one call, in order (the counting clock): read 0 starts it; reads 1 to 5 end the BANK's parts (CLEAR, LFOS, SEQ, DUCK, PRE); 6 to 10 end OP1 to OP5; 11 ends the kick's VALUES,
+ * 12 and 13 are kick_take's own (the start and the end of its time, which moves from the ENGINE to VALUES), 14 ends ENGINE, 15 SCAN, 16 FILTER, 17 DRIVE, 18 OUT; 19 ends DELAY, 20 REVERB, 21 END. */
+#define STAGE_CALL_READS 22u
+/* the part and the stage that a jump of 1000 at read `k` (1 .. 21) lands in: a part's baseline is 1 tick, but VALUES and ENGINE: 2 (the take's 1 moves from one to the other) */
+static void stage_expect(uint32_t k, uint32_t part[DRONE_NPART], uint32_t stage[DRONE_NSTAGE])
+{
+    static const uint8_t part_ends[DRONE_NPART] = { 1, 2, 3, 4, 5, 11, 14, 15, 16, 17, 18 };
+    uint32_t n;
+    for (n = 0; n < DRONE_NPART; n++)
+        part[n] = 1u + (n == DRONE_PART_KICK_VALUES || n == DRONE_PART_KICK_ENGINE);
+    for (n = 0; n < DRONE_NPART; n++)
+        part[n] += part_ends[n] == k ? 1000u : 0u;
+    if (k == 12u) part[DRONE_PART_KICK_ENGINE] += 1000u;        /* before kick_take's own read: the engine's */
+    if (k == 13u) part[DRONE_PART_KICK_VALUES] += 1000u;        /* inside kick_take: its time is the values' */
+    for (n = 0; n < DRONE_NSTAGE; n++)
+        stage[n] = 1u;
+    stage[DRONE_STAGE_BANK] = 5u + (k >= 1u && k <= 5u ? 1000u : 0u);
+    for (n = 0; n < DRONE_VOICES; n++)
+        stage[DRONE_STAGE_OP1 + n] += k == 6u + n ? 1000u : 0u;
+    stage[DRONE_STAGE_KICK] = 8u + (k >= 11u && k <= 18u ? 1000u : 0u);
+    stage[DRONE_STAGE_DELAY] += k == 19u ? 1000u : 0u;
+    stage[DRONE_STAGE_REVERB] += k == 20u ? 1000u : 0u;
+    stage[DRONE_STAGE_END] += k == 21u ? 1000u : 0u;
+}
+
 static void stage_tests(void)
 {
     drone_controls_t c = plain(), stopped;
     drone_t *d = &engine;
-    uint32_t n, k, sum, least = 0xFFFFFFFFu;
-    int in_order = 1, all_above_0 = 1, rest_least = 1;
+    uint32_t n, k, sum, least = 0xFFFFFFFFu, part[DRONE_NPART], stage[DRONE_NSTAGE];
+    int in_order = 1, all_above_0 = 1, rest_least = 1, parts_in_order = 1, bank_adds = 1, kick_adds = 1, kick_rested = 0, kick_played = 0;
 
     check("the stages are ten: BANK, OP1 to OP5, KICK, DELAY, REVERB, END", DRONE_NSTAGE == 10u && DRONE_STAGE_BANK == 0u && DRONE_STAGE_OP1 == 1u
           && DRONE_STAGE_KICK == 1u + DRONE_VOICES && DRONE_STAGE_DELAY == 7u && DRONE_STAGE_REVERB == 8u && DRONE_STAGE_END == 9u);
+    check("the parts are eleven: the BANK's CLEAR, LFOS, SEQ, DUCK, PRE, then the KICK's VALUES, ENGINE, SCAN, FILTER, DRIVE, OUT",
+          DRONE_NPART == 11u && DRONE_PART_BANK_CLEAR == 0u && DRONE_PART_BANK_PRE == 4u && DRONE_PART_KICK_VALUES == 5u && DRONE_PART_KICK_ENGINE == 6u
+          && DRONE_PART_KICK_SCAN == 7u && DRONE_PART_KICK_FILTER == 8u && DRONE_PART_KICK_DRIVE == 9u && DRONE_PART_KICK_OUT == 10u);
     drone_init(d);
     render(&c, 4u * DRONE_BLOCK_FRAMES);        /* OP1 sounds, OP2 to OP5 and the kick rest */
     stage_call(d, &c, 0xFFFFFFFFu);
@@ -2561,29 +2589,53 @@ static void stage_tests(void)
         all_above_0 &= d->stage_ticks[n] > 0u;
     }
     check("each stage that ran has ticks above 0 (a rest voice's and the kick's too: they are read once)", all_above_0);
-    check("the stages together are the reads of the call less one: one read to start, one at the end of each stage", stage_reads == 1u + DRONE_NSTAGE && sum == stage_reads - 1u);
+    check("the stages together are the reads of the call less one: one read to start, one at the end of each stage and each part", stage_reads == STAGE_CALL_READS && sum == stage_reads - 1u);
     for (n = 0; n < DRONE_NSTAGE; n++)
         least = d->stage_ticks[n] < least ? d->stage_ticks[n] : least;
-    for (n = DRONE_STAGE_OP1 + 1u; n < DRONE_STAGE_KICK; n++)     /* a voice that rests and the kick take no more than any stage: with a counter, the same 1 as the least */
+    for (n = DRONE_STAGE_OP1 + 1u; n < DRONE_STAGE_KICK; n++)     /* a voice that rests takes no more than any stage: with a counter, the same 1 as the least */
         rest_least &= d->stage_ticks[n] == least;
-    rest_least &= d->stage_ticks[DRONE_STAGE_KICK] == least;
-    check("a voice at rest and the kick at rest take the least", rest_least);
-    for (k = 1; k <= DRONE_NSTAGE; k++) {       /* the 1000 comes at read k: it goes to the stage that ends there, stage k - 1, and to none other */
+    check("a voice at rest takes the least", rest_least);
+    for (k = 1; k < STAGE_CALL_READS; k++) {    /* the 1000 comes at read k: it goes to the part or the stage that ends there, and to none other */
         stage_call(d, &c, k);
+        stage_expect(k, part, stage);
         for (n = 0; n < DRONE_NSTAGE; n++)
-            in_order &= d->stage_ticks[n] == (n == k - 1u ? 1001u : 1u);
+            in_order &= d->stage_ticks[n] == stage[n];
+        for (n = 0; n < DRONE_NPART; n++)
+            parts_in_order &= d->part_ticks[n] == part[n];
     }
     check("the stages are filled in order: BANK, OP1 .. OP5, KICK, DELAY, REVERB, END, each by its own read", in_order);
+    check("the parts are filled in order, each by its own read, and kick_take's time moves from ENGINE to VALUES", parts_in_order);
+
+    for (n = 0; n < 2u; n++) {                  /* a kick at rest (n 0: kick_idle) and a kick that plays (n 1: a hit by hand, kick_render) */
+        drone_init(d);
+        c = plain();
+        render(&c, 4u * DRONE_BLOCK_FRAMES);
+        if (n)
+            c.kick.hits++;                      /* a hit at the call's first frame: the kick plays in it */
+        stage_call(d, &c, 0xFFFFFFFFu);
+        if (n)
+            kick_played = !drone_kick_resting(d);
+        else
+            kick_rested = drone_kick_resting(d);
+        bank_adds &= d->stage_ticks[DRONE_STAGE_BANK] == d->part_ticks[0] + d->part_ticks[1] + d->part_ticks[2] + d->part_ticks[3] + d->part_ticks[4];
+        kick_adds &= d->stage_ticks[DRONE_STAGE_KICK] == d->part_ticks[5] + d->part_ticks[6] + d->part_ticks[7] + d->part_ticks[8] + d->part_ticks[9] + d->part_ticks[10];
+        for (k = 0; k < DRONE_NPART; k++)
+            all_above_0 &= d->part_ticks[k] > 0u;
+    }
+    check("the BANK's five parts add up to the BANK stage and the KICK's six to the KICK stage, at rest (kick_idle) and playing (kick_render)", bank_adds && kick_adds);
+    check("a kick at rest went through kick_idle (drone_kick_resting), a kick that plays through kick_render, and every part ran in both", kick_rested && kick_played && all_above_0);
 
     stopped = c;
     stopped.stopped = 1;
     stage_call(d, &stopped, 0xFFFFFFFFu);       /* the fade: the engine still plays */
-    check("STOP, in the fade: the stages are there", d->stage_ticks[DRONE_STAGE_END] > 0u);
+    check("STOP, in the fade: the stages and the parts are there", d->stage_ticks[DRONE_STAGE_END] > 0u && d->part_ticks[DRONE_PART_KICK_OUT] > 0u);
     stage_call(d, &stopped, 0xFFFFFFFFu);
     stage_call(d, &stopped, 0xFFFFFFFFu);
     for (n = 0, sum = 0; n < DRONE_NSTAGE; n++)
         sum |= d->stage_ticks[n];
-    check("STOP, after the fade (nothing is rendered): all the stages are 0", sum == 0u && stage_reads == 0u);
+    for (n = 0; n < DRONE_NPART; n++)
+        sum |= d->part_ticks[n];
+    check("STOP, after the fade (nothing is rendered): all the stages and the parts are 0", sum == 0u && stage_reads == 0u);
     drone_init(d);
 }
 #endif

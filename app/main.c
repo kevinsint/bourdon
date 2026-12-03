@@ -116,6 +116,8 @@ static volatile drone_controls_t drone_controls;        /* the main loop writes,
 static volatile uint32_t render_ticks_peak;             /* the longest render since the main loop took it */
 static volatile uint32_t stage_ticks_sum[DRONE_NSTAGE]; /* the ticks of each stage of every render since the main loop took them, and the longest, and how many renders */
 static volatile uint32_t stage_ticks_peak[DRONE_NSTAGE];
+static volatile uint32_t part_ticks_sum[DRONE_NPART];   /* the same for the parts of the BANK and the KICK (DRONE_NPART) */
+static volatile uint32_t part_ticks_peak[DRONE_NPART];
 static volatile uint32_t stage_calls;
 static volatile uint32_t voices_sounding;               /* the voices that ran in the last render */
 static volatile uint32_t voices_resting;                /* a bit for each voice on that rested in it: muted, and the BOW does not take it as its SOURCE */
@@ -146,6 +148,11 @@ void fm1_alnk0_irq(void)
             stage_ticks_sum[stage] += drone_engine.stage_ticks[stage];
             if (drone_engine.stage_ticks[stage] > stage_ticks_peak[stage])
                 stage_ticks_peak[stage] = drone_engine.stage_ticks[stage];
+        }
+        for (stage = 0; stage < DRONE_NPART; stage++) {         /* the parts: the same, and the same count of calls */
+            part_ticks_sum[stage] += drone_engine.part_ticks[stage];
+            if (drone_engine.part_ticks[stage] > part_ticks_peak[stage])
+                part_ticks_peak[stage] = drone_engine.part_ticks[stage];
         }
         stage_calls++;
     }
@@ -272,11 +279,13 @@ static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [
 static uint32_t load_percent;                   /* the processor's time on the sound; 100: it breaks up */
 static uint32_t stage_mean_tenths[DRONE_NSTAGE];        /* each stage's mean and longest time in the last quarter second, in tenths of a percent of a half's time */
 static uint32_t stage_peak_tenths[DRONE_NSTAGE];
+static uint32_t part_mean_tenths[DRONE_NPART];          /* and each part's */
+static uint32_t part_peak_tenths[DRONE_NPART];
 /* the stages' ticks of the last quarter second into tenths of a percent of a half's time: a mean (the sum over the renders, 32-bit: it divides first, then scales)
  * and a peak. The interrupt is off while they are copied and cleared, so that the sums, the peaks and the count belong together */
 static void stage_take(void)
 {
-    uint32_t sum[DRONE_NSTAGE], peak[DRONE_NSTAGE], calls, stage;
+    uint32_t sum[DRONE_NSTAGE], peak[DRONE_NSTAGE], part_sum[DRONE_NPART], part_peak[DRONE_NPART], calls, stage;
     fm1_irq_off();
     calls = stage_calls;
     stage_calls = 0;
@@ -285,10 +294,19 @@ static void stage_take(void)
         peak[stage] = stage_ticks_peak[stage];
         stage_ticks_sum[stage] = stage_ticks_peak[stage] = 0;
     }
+    for (stage = 0; stage < DRONE_NPART; stage++) {
+        part_sum[stage] = part_ticks_sum[stage];
+        part_peak[stage] = part_ticks_peak[stage];
+        part_ticks_sum[stage] = part_ticks_peak[stage] = 0;
+    }
     fm1_irq_on();
     for (stage = 0; stage < DRONE_NSTAGE; stage++) {
         stage_mean_tenths[stage] = calls ? (sum[stage] / calls * 1000u + AUDIO_HALF_TICKS / 2u) / AUDIO_HALF_TICKS : 0;
         stage_peak_tenths[stage] = (peak[stage] * 1000u + AUDIO_HALF_TICKS / 2u) / AUDIO_HALF_TICKS;
+    }
+    for (stage = 0; stage < DRONE_NPART; stage++) {
+        part_mean_tenths[stage] = calls ? (part_sum[stage] / calls * 1000u + AUDIO_HALF_TICKS / 2u) / AUDIO_HALF_TICKS : 0;
+        part_peak_tenths[stage] = (part_peak[stage] * 1000u + AUDIO_HALF_TICKS / 2u) / AUDIO_HALF_TICKS;
     }
 }
 enum { BTN_SEL = PANEL_BTN_SEL, BTN_LFO = PANEL_BTN_LFO, BTN_FX = PANEL_BTN_FX, BTN_GLO = PANEL_BTN_GLO, BTN_EDIT = PANEL_BTN_EDIT,
@@ -1294,6 +1312,13 @@ static void serial_status(uint32_t flash_id)
         uint32_t stage_chars = serial_stage_hex(stage_text, stage_mean_tenths, stage_peak_tenths, DRONE_NSTAGE);
         for (i = 0; i < stage_chars; i++)
             serial_put(stage_text[i]);
+    }
+    serial_text(" part=");                      /* the BANK's CLEAR, LFOS, SEQ, DUCK, PRE, then the KICK's VALUES, ENGINE, SCAN, FILTER, DRIVE, OUT: the same format */
+    {
+        char part_text[DRONE_NPART * SERIAL_STAGE_DIGITS];
+        uint32_t part_chars = serial_stage_hex(part_text, part_mean_tenths, part_peak_tenths, DRONE_NPART);
+        for (i = 0; i < part_chars; i++)
+            serial_put(part_text[i]);
     }
     serial_text(" seq=");                       /* the kick's sequencer's fifteen values, HITS .. the DICE */
     for (i = 0; i < KICKSEQ_NVALUE; i++)
