@@ -99,7 +99,7 @@ static void real_values(store_values_t *values)
     values->tempo = DRONE_TEMPO_START;
     values->mode = 1;
     for (i = 0; i < DRONE_KICK_NKNOB; i++)
-        values->kick[i] = drone_kick_spec[i].start;
+        values->kick[store_kick_place_of(i)] = drone_kick_spec[i].start;
     values->kick_mixer = mixer_channel_new();
     for (i = 0; i < DRONE_DUCK_NPARAM; i++)
         values->duck[i] = drone_duck_spec[i].start;
@@ -109,6 +109,94 @@ static void real_values(store_values_t *values)
     values->play[0].bank_amount[PLAY_BANKED_TONE][2] = 40;
     values->play[3].bank_amount[PLAY_BANKED_FREQ][0] = -15;
     values->bank_amount[1][DRONE_BANK_TO_RATE][0] = 25;
+}
+
+/* the kick of a record, by places: value 20 + place and amount (7 * place + lfo - 30) on each place; with `old`, a record of a build with the rumble and the low-pass: the rumble's place (3) holds 99
+ * and -100 on LFO 11, the low-pass resonance's place (5) 127 and 40 on LFO 0; with none, those two places are 0 */
+static void kick_by_places(store_values_t *values, int old)
+{
+    uint32_t place, l;
+    for (place = 0; place < STORE_KICK_KNOBS; place++) {
+        values->kick[place] = (uint8_t)(20u + place);
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            values->kick_amount[place][l] = (int8_t)(7u * place + l - 30u);
+    }
+    store_kick_dead_drop(values);
+    if (old) {
+        values->kick[STORE_KICK_RUMBLE_PLACE] = 99;
+        values->kick_amount[STORE_KICK_RUMBLE_PLACE][11] = -100;
+        values->kick[STORE_KICK_LPQ_PLACE] = 127;
+        values->kick_amount[STORE_KICK_LPQ_PLACE][0] = 40;
+    }
+}
+/* a taken record's kick, loaded into the instrument's arrays: each knob but HP has its own place's value and amounts (HP is checked by itself: the record's FILTER is converted), and no byte
+ * of the taken record holds the rumble or the low-pass resonance */
+static int kick_each_on_own_knob(const store_values_t *taken)
+{
+    uint8_t knob[DRONE_KICK_NKNOB];
+    int8_t amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];
+    uint32_t k, l, place;
+    int ok = !taken->kick[STORE_KICK_RUMBLE_PLACE] && !taken->kick[STORE_KICK_LPQ_PLACE];
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        ok &= !taken->kick_amount[STORE_KICK_RUMBLE_PLACE][l] && !taken->kick_amount[STORE_KICK_LPQ_PLACE][l];
+    memset(knob, 0xAA, sizeof knob);
+    memset(amount, 0x55, sizeof amount);
+    store_kick_load(taken, knob, &amount[0][0]);
+    for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+        place = store_kick_place_of(k);
+        if (k == DRONE_KICK_HP)
+            continue;
+        ok &= knob[k] == 20u + place;
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            ok &= amount[k][l] == (int8_t)(7u * place + l - 30u);
+    }
+    return ok;
+}
+/* a record of `layout` (12, 14 or 17) whose kick has FILTER `f` (place 4) with the amount `amount` on LFO 3, the rumble and the low-pass resonance set with amounts, and each other place set (kick_by_places):
+ * after the take, HP is `hp` with `hp_amount` on LFO 3 and none on the others, the two dead places are 0 and every other knob is as saved */
+static int kick_filter_taken(uint32_t layout, uint8_t f, int8_t amount, uint8_t hp, int8_t hp_amount)
+{
+    static store_values_t saved, taken;
+    static store_record_t record;
+    static store_record_v12_t record12;
+    uint32_t l;
+    int ok = 1;
+    memset(&saved, 0, sizeof saved);
+    saved.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
+    kick_by_places(&saved, 1);
+    saved.kick[STORE_KICK_FILTER_PLACE] = f;
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        saved.kick_amount[STORE_KICK_FILTER_PLACE][l] = l == 3u ? amount : (int8_t)0;
+    memset(slots, 0xFF, sizeof slots);
+    if (layout == 12u) {
+        memset(&record12, 0, sizeof record12);
+        memcpy(record12.values.kick, saved.kick, sizeof saved.kick);
+        memcpy(record12.values.kick_amount, saved.kick_amount, sizeof saved.kick_amount);
+        record12.magic = STORE_MAGIC;
+        record12.layout = 12;
+        record12.count = 2;
+        record12.check = store_crc(&record12, sizeof record12);
+        memcpy(&slots[0], &record12, sizeof record12);
+    } else {
+        memset(&record, 0, sizeof record);
+        if (layout == 14u) {
+            ok &= store_pack(&saved, STORE_VALUES_V14, record.values, sizeof record.values) > 0u;
+            record.magic = STORE_MAGIC;
+            record.count = 5;
+        } else {
+            ok &= store_seal(&record, &saved, 5);
+        }
+        record.layout = layout;
+        record.check = store_crc(&record, sizeof record);
+        memcpy(&slots[0], &record, sizeof record);
+    }
+    memset(&taken, 0x55, sizeof taken);
+    ok &= store_valid(&slots[0]);
+    store_values_take(&slots[0], &taken);
+    ok &= taken.kick[STORE_KICK_FILTER_PLACE] == hp && kick_each_on_own_knob(&taken);
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        ok &= taken.kick_amount[STORE_KICK_FILTER_PLACE][l] == (l == 3u ? hp_amount : (int8_t)0);
+    return ok;
 }
 
 int main(void)
@@ -144,7 +232,7 @@ int main(void)
     values_in.kick_seq_amount[KICKSEQ_SPREAD][11] = -100;
     values_in.kick_seq_amount[KICKSEQ_SWING][6] = 35;
     check("a record of this layout is sealed", store_seal(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 17", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 17u);
+    check("a sealed record is a saved one, with its count, of layout 18", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 18u);
     memset(&values_out, 0x55, sizeof values_out);
     store_values_take(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values", !memcmp(&values_in, &values_out, sizeof values_in)
@@ -674,15 +762,16 @@ int main(void)
         memcpy(&slots[0], &old, sizeof old);
         memset(&taken, 0, sizeof taken);
         store_values_take(&slots[0], &taken);
-        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
-            start_ok &= taken.kick[k] == drone_kick_spec[k].start;
+        for (k = 0; k < STORE_KICK_KNOBS; k++) {      /* by places: the two that no knob holds are 0 */
+            start_ok &= taken.kick[k] == (store_kick_knob_at(k) < 0 ? 0u : drone_kick_spec[store_kick_knob_at(k)].start);
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 start_ok &= !taken.kick_amount[k][l];
         }
         check("a record of layout 11 is a saved one: 3656 bytes, as that firmware's store_record_t was (measured on ec7a535)",
               STORE_RECORD_V11 == 3656u && store_size(11) == 3656u && store_valid(&slots[0]) && sizeof(store_record_t) > STORE_RECORD_V11);
-        check("the kick it did not have: MODs 64, FILTER in its middle, DRIVE 0, no resonance, no LFO, its channel as a voice's at the start, not muted",
-              start_ok && taken.kick[DRONE_KICK_FILTER] == DRONE_DJ_MIDDLE && taken.kick[DRONE_KICK_BODY] == 64 && taken.kick[DRONE_KICK_DRIVE] == 0
+        check("the kick it did not have: MODs 64, no high-pass (its start, not a conversion of the FILTER's), DRIVE 0, no resonance, no LFO, its channel as a voice's at the start, not muted",
+              start_ok && taken.kick[store_kick_place_of(DRONE_KICK_HP)] == 0 && taken.kick[store_kick_place_of(DRONE_KICK_BODY)] == 64
+              && taken.kick[store_kick_place_of(DRONE_KICK_DRIVE)] == 0
               && taken.kick_mixer.value[MIXER_LEVEL] == mixer_spec[MIXER_LEVEL].start
               && taken.kick_mixer.value[MIXER_PAN] == MIXER_PAN_CENTRE && !taken.kick_mixer.post && !(taken.muted >> MIXER_KICK & 1u));
         check("and its sequencer at its start, HITS 0: silent, as a kick that no LFO hit", seq_from_before(&taken, 0));
@@ -700,12 +789,14 @@ int main(void)
         static store_values_t taken;
         static store_record_v12_t old;
         memset(&old, 0, sizeof old);
-        old.values.kick[DRONE_KICK_CLICK] = 3;
-        old.values.kick[DRONE_KICK_FILTER] = 128;
-        old.values.kick[DRONE_KICK_DRIVE] = 127;
+        old.values.kick[store_kick_place_of(DRONE_KICK_CLICK)] = 3;
+        old.values.kick[STORE_KICK_FILTER_PLACE] = 128;
+        old.values.kick[STORE_KICK_LPQ_PLACE] = 127;
+        old.values.kick_amount[STORE_KICK_LPQ_PLACE][2] = 33;
+        old.values.kick[store_kick_place_of(DRONE_KICK_DRIVE)] = 127;
         old.values.kick_hit_lfo = 12;
-        old.values.kick_amount[DRONE_KICK_RUMBLE][11] = -100;
-        old.values.kick_amount[DRONE_KICK_HPQ][0] = 55;
+        old.values.kick_amount[STORE_KICK_RUMBLE_PLACE][11] = -100;
+        old.values.kick_amount[store_kick_place_of(DRONE_KICK_HPQ)][0] = 55;
         old.values.kick_mixer.value[MIXER_PAN] = 10;
         old.values.kick_mixer.value[MIXER_SEND_REVERB] = 120;
         old.values.kick_mixer.post = 1;
@@ -728,9 +819,11 @@ int main(void)
         check("a record of layout 12 is a saved one: 3768 bytes, as that firmware's store_record_t was (measured on 74d0c82)",
               sizeof old == 3768u && store_size(12) == 3768u && store_valid(&slots[1]) && store_newest(slots) == 1);
         store_values_take(&slots[1], &taken);
-        check("a layout 12 record: the kick's knobs, amounts, channel and mute, with its three voices, their channels and all the rest as saved",
-              taken.kick[DRONE_KICK_CLICK] == 3 && taken.kick[DRONE_KICK_FILTER] == 128 && taken.kick[DRONE_KICK_DRIVE] == 127
-              && taken.kick_amount[DRONE_KICK_RUMBLE][11] == -100 && taken.kick_amount[DRONE_KICK_HPQ][0] == 55 && taken.kick_mixer.value[MIXER_PAN] == 10
+        check("a layout 12 record: the kick's knobs (its FILTER 128 is HP 127, its LPQ gone), amounts, channel and mute, with its three voices, their channels and all the rest as saved",
+              taken.kick[store_kick_place_of(DRONE_KICK_CLICK)] == 3 && taken.kick[store_kick_place_of(DRONE_KICK_HP)] == 127
+              && !taken.kick[STORE_KICK_LPQ_PLACE] && !taken.kick_amount[STORE_KICK_LPQ_PLACE][2]
+              && taken.kick[store_kick_place_of(DRONE_KICK_DRIVE)] == 127 && !taken.kick_amount[STORE_KICK_RUMBLE_PLACE][11]
+              && taken.kick_amount[store_kick_place_of(DRONE_KICK_HPQ)][0] == 55 && taken.kick_mixer.value[MIXER_PAN] == 10
               && taken.kick_mixer.value[MIXER_SEND_REVERB] == 120 && taken.kick_mixer.post == 1 && taken.muted == (0x01 | NEW_MUTED | 1u << MIXER_KICK)
               && taken.play[2].knob[PLAY_SOURCE4] == 11 && taken.play[0].freq == 4000 && taken.mixer[1].value[MIXER_SEND_DELAY] == 99 && taken.mixer[2].post == 1
               && taken.tempo == 133 && taken.dj[DRONE_DJ_KNOB_HIGH_RES] == 44 && taken.bank_amount[11][DRONE_BANK_TO_RAND][0] == -7
@@ -942,7 +1035,7 @@ int main(void)
         store_seal(&slots[0], &values_in, 4);
         store_values_take(&slots[0], &taken);
         ok &= taken.play[DRONE_STRING_VOICE].bow_source == 3u;
-        check("layout 17: OP5's SOURCE comes back as saved, and nothing of a record of this layout is taken as a link", ok && !memcmp(&values_in, &taken, sizeof taken));
+        check("layout 18: OP5's SOURCE comes back as saved, and nothing of a record of this layout is taken as a link", ok && !memcmp(&values_in, &taken, sizeof taken));
     }
     /* ---- the style rule (store_styles_by_rule): OP5 is the BOW and no other voice is. A record of layout 16 (the bytes of this layout), or a record of this layout that broke the rule, is put right ---- */
     {
@@ -1218,6 +1311,7 @@ int main(void)
                     voice->bow_source = DRONE_LOOP_SELF;
                 }
             }
+            store_kick_dead_drop(&random_values);           /* a take puts the two dead places right too: a record of a build with them is tested above */
             size = store_pack(&random_values, sizeof random_values, packed, STORE_PACKED_ROOM);
             memset(&values_out, 0x55, sizeof values_out);
             ok &= size == packed_size(byte, sizeof random_values) && store_unpack(packed, size, &values_out, sizeof values_out)
@@ -1277,6 +1371,73 @@ int main(void)
               && !store_unpack(packed, 80u, 0, sizeof values_out));
         packed[1] = 0u;
         check("a run of 0 zeros is not taken", !store_unpack(packed, 80u, &values_out, sizeof values_out));
+    }
+
+    /* ---- the kick has six knobs on eight places: the rumble's place (3) and the old low-pass resonance's (5) hold none and are 0; the old FILTER's place (4) is HP ---- */
+    {
+        static store_values_t saved, taken;
+        uint8_t knob[DRONE_KICK_NKNOB];
+        int8_t amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];
+        uint32_t k, l, place, map_ok = 1;
+        int zero_ok = 1, own_ok = 1;
+        for (place = 0; place < STORE_KICK_KNOBS + 2u; place++)
+            map_ok &= store_kick_knob_at(place) == (place == 3u || place == 5u || place >= STORE_KICK_KNOBS ? -1 : place == 4u ? (int32_t)DRONE_KICK_HP : place < 3u ? (int32_t)place : (int32_t)place - 2);
+        for (k = 0; k < DRONE_KICK_NKNOB; k++)
+            map_ok &= store_kick_knob_at(store_kick_place_of(k)) == (int32_t)k;
+        check("the map: six knobs on eight places, the places 3 and 5 on none, HP on the old FILTER's (4), HPQ and DRIVE where they were (6, 7), each knob back to its own",
+              map_ok && STORE_KICK_KNOBS == 8u && STORE_KICK_RUMBLE_PLACE == 3u && STORE_KICK_FILTER_PLACE == 4u && STORE_KICK_LPQ_PLACE == 5u && DRONE_KICK_NKNOB == 6u
+              && store_kick_place_of(DRONE_KICK_HP) == 4u && store_kick_place_of(DRONE_KICK_HPQ) == 6u && store_kick_place_of(DRONE_KICK_DRIVE) == 7u);
+        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+            knob[k] = (uint8_t)(20u + store_kick_place_of(k));
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                amount[k][l] = (int8_t)(7u * store_kick_place_of(k) + l - 30u);
+        }
+        memset(&saved, 0x77, sizeof saved);
+        store_kick_save(&saved, knob, &amount[0][0]);
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            zero_ok &= !saved.kick_amount[STORE_KICK_RUMBLE_PLACE][l] && !saved.kick_amount[STORE_KICK_LPQ_PLACE][l];
+        zero_ok &= !saved.kick[STORE_KICK_RUMBLE_PLACE] && !saved.kick[STORE_KICK_LPQ_PLACE];
+        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+            place = store_kick_place_of(k);
+            own_ok &= saved.kick[place] == knob[k] && !memcmp(saved.kick_amount[place], amount[k], DRONE_BANK_LFOS);
+        }
+        check("a save puts each knob and its amounts on its own place, and 0 on the two places no knob holds, value and twelve amounts each", zero_ok && own_ok);
+        memset(&saved, 0, sizeof saved);                /* the 0x77 bytes would not pack into the room */
+        saved.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
+        store_kick_save(&saved, knob, &amount[0][0]);
+        memset(&taken, 0x55, sizeof taken);
+        check("a layout 18 round trip: sealed, taken, loaded: the six knobs and their amounts as they were (HP 24 with its amounts, not converted), 0 in the two old places",
+              store_seal(&slots[0], &saved, 3) && store_valid(&slots[0]) && (store_values_take(&slots[0], &taken), 1) && !memcmp(taken.kick, saved.kick, sizeof saved.kick)
+              && !memcmp(taken.kick_amount, saved.kick_amount, sizeof saved.kick_amount) && taken.kick[STORE_KICK_FILTER_PLACE] == 24u
+              && taken.kick_amount[STORE_KICK_FILTER_PLACE][5] == amount[DRONE_KICK_HP][5] && amount[DRONE_KICK_HP][5] != 0
+              && !taken.kick[STORE_KICK_RUMBLE_PLACE] && !taken.kick[STORE_KICK_LPQ_PLACE]);
+        kick_by_places(&saved, 1);
+        saved.kick[STORE_KICK_FILTER_PLACE] = 15;
+        saved.kick_amount[STORE_KICK_FILTER_PLACE][3] = -77;
+        check("a layout 18 record with HP 15 and an amount on it, and bytes in the two old places: HP and its amount stay as they are, the two places are dropped",
+              store_seal(&slots[0], &saved, 4) && (memset(&taken, 0x55, sizeof taken), store_values_take(&slots[0], &taken), 1) && taken.kick[STORE_KICK_FILTER_PLACE] == 15
+              && taken.kick_amount[STORE_KICK_FILTER_PLACE][3] == -77 && kick_each_on_own_knob(&taken));
+
+        /* layouts 12 to 17: the FILTER (f) is HP: f <= 64 none; above, twice the turn from the middle, at most 127. Its amounts: 0 left of the middle, else doubled, within -100 .. 100 */
+        check("a layout 17 record, FILTER 15, +4 on it, LPQ 127: HP 0, no amount, no LPQ; every other knob as saved, the rumble gone", kick_filter_taken(17, 15, 4, 0, 0));
+        check("a layout 17 record, FILTER 64 (the middle), +4: HP 0, +8", kick_filter_taken(17, 64, 4, 0, 8));
+        check("a layout 17 record, FILTER 100, -60: HP 72, -100 (held)", kick_filter_taken(17, 100, -60, 72, -100));
+        check("a layout 17 record, FILTER 128: HP 127", kick_filter_taken(17, 128, 4, 127, 8));
+        check("a layout 14 record by the same rule", kick_filter_taken(14, 15, 4, 0, 0) && kick_filter_taken(14, 64, 4, 0, 8) && kick_filter_taken(14, 100, -60, 72, -100)
+              && kick_filter_taken(14, 128, 4, 127, 8));
+        check("a layout 12 record by the same rule", kick_filter_taken(12, 15, 4, 0, 0) && kick_filter_taken(12, 64, 4, 0, 8) && kick_filter_taken(12, 100, -60, 72, -100)
+              && kick_filter_taken(12, 128, 4, 127, 8));
+
+        store_kick_at_start(&taken);
+        memset(knob, 0xAA, sizeof knob);
+        store_kick_load(&taken, knob, &amount[0][0]);
+        own_ok = !taken.kick[STORE_KICK_RUMBLE_PLACE] && !taken.kick[STORE_KICK_LPQ_PLACE];
+        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+            own_ok &= knob[k] == drone_kick_spec[k].start;
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                own_ok &= !amount[k][l] && !taken.kick_amount[store_kick_place_of(k)][l] && !taken.kick_amount[STORE_KICK_RUMBLE_PLACE][l] && !taken.kick_amount[STORE_KICK_LPQ_PLACE][l];
+        }
+        check("the kick at its start: the six knobs at their start (HP 0), the two old places 0, no amount", own_ok);
     }
 
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");

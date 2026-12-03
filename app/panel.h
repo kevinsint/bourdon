@@ -67,7 +67,7 @@ typedef struct {
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
     uint8_t kick;                   /* the kick is selected (OP6): its page is the one HOME, GLO and FX go back to. The voices' pages still act on the voice
                                      * selected last */
-    uint8_t kick_layer;             /* the kick's page's layer: 0 its four parts, 1 FILTER, LPQ, HPQ, DRIVE */
+    uint8_t kick_layer;             /* the kick's page's layer: 0 its three parts, 1 HP, HPQ, DRIVE */
     uint8_t seq_layer;              /* the SEQ page's layer: 0 HITS, BREAK, ROLL, GATE; 1 VARY, PROB, JITTER, SWING; 2 STEPS, SHIFT, CURVE, SPREAD */
 } panel_t;
 static uint32_t panel_home_page(const panel_t *panel)   /* the page of the one selected: the kick's, or the play page */
@@ -116,10 +116,17 @@ static int panel_lfo_on(const panel_t *panel, int key_down)
 {
     return key_down || panel->lfo_latched;
 }
-/* the LFO button's light while it is latched: off every other 128 ms of `now_ms`, fast against the layers' keys' 256 ms; lit as the others if not */
-static int panel_latch_light(int latched, uint32_t now_ms)
+/* the time the lights blink on: 512 a blink, and a blink is a beat, so that they all go with the tempo (a light that blinks comes on with the beat).
+ * `beats` and `clock_phase` are the bank's clock's (2^32 a beat). Under 60 BPM a blink is a half, a quarter or an eighth of a beat: never longer than a
+ * second. `stopped`: the clock stands still, and the time is the milliseconds */
+static uint32_t panel_blink_ms(uint32_t beats, uint32_t clock_phase, uint32_t tempo, int stopped, uint32_t now_ms)
 {
-    return !latched || !(now_ms >> 7 & 1u);
+    return stopped ? now_ms : ((beats << 9) + (clock_phase >> 23)) << (tempo >= 60u ? 0 : tempo >= 30u ? 1 : tempo >= 15u ? 2 : 3);
+}
+/* the LFO button's light while it is latched: two blinks in one of the others' (off in the second and the last quarter of `blink_ms`'s 512); lit as the others if not */
+static int panel_latch_light(int latched, uint32_t blink_ms)
+{
+    return !latched || !(blink_ms >> 7 & 1u);
 }
 static void panel_sel_key(panel_t *panel)       /* the SEL key: the SEL page, and from it back to the page before */
 {
@@ -454,7 +461,7 @@ _Static_assert(MIXER_KICK == PANEL_CHANNELS - 1u, "the kick's channel is OP6's, 
  * keys, the ones the panel labels OP1 to OP5 (F sharp, G sharp, A sharp, C sharp, D sharp; OP4's 8 and OP5's 10 are "assumed": pannel-description.md). A press selects its voice. With OCT- held
  * (the shift key) it changes the voice's mute, on every page, and selects nothing: the one way to mute a voice (until
  * V0.40 the white key at the left of each OP key did it in the end of the chain). Its light is always on; a muted
- * voice's blinks: on for 1.9 s, off for 0.1 s */
+ * voice's blinks: off for the last quarter of every second blink (panel_blink_ms) */
 static const uint8_t panel_op_key[] = { 1, 3, 5, 8, 10 };
 _Static_assert(sizeof panel_op_key == DRONE_VOICES, "a key for each voice");
 /* OP6 (F sharp, key 13, "assumed": pannel-description.md) is the kick's key: it selects it, and with OCT- held changes its mute, as an OP key does a
@@ -475,9 +482,9 @@ static int32_t panel_op_selects(uint32_t notes, int shift)     /* the voice a pr
         selects = notes >> panel_op_key[v] & 1u ? v : selects;
     return !shift && notes >> PANEL_KICK_KEY & 1u ? (int32_t)PANEL_KICK_OP : selects;
 }
-static uint32_t panel_op_lights(uint32_t muted, uint32_t now_ms)       /* `muted`: bit n, voice n is muted; bit MIXER_KICK, the kick */
+static uint32_t panel_op_lights(uint32_t muted, uint32_t blink_ms)       /* `muted`: bit n, voice n is muted; bit MIXER_KICK, the kick */
 {
-    uint32_t v, lit = 0, off = now_ms % 2000u >= 1900u;
+    uint32_t v, lit = 0, off = blink_ms % 1024u >= 896u;
     for (v = 0; v < DRONE_VOICES; v++)
         lit |= (uint32_t)!(off && muted >> v & 1u) << panel_op_key[v];
     return lit | (uint32_t)!(off && muted & MIXER_KICK_MUTED) << PANEL_KICK_KEY;
@@ -535,13 +542,13 @@ static int panel_mutes_all(uint32_t pressed)
     return (pressed & ~PANEL_BTNS_USED) != 0;
 }
 
-/* their lights: the layers' keys are lit, and the one in hand's blinks, off every other 256 ms of `now_ms` */
-static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t now_ms)
+/* their lights: the layers' keys are lit, and the one in hand's blinks, off in the second half of each blink (panel_blink_ms) */
+static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t blink_ms)
 {
     uint32_t l, lit = 0;
     in_hand = in_hand < layers ? in_hand : 0;
     for (l = 0; l < layers && l < PANEL_LAYER_KEYS; l++)
-        lit |= (uint32_t)(l != in_hand || !(now_ms >> 8 & 1u)) << panel_layer_key[l];
+        lit |= (uint32_t)(l != in_hand || !(blink_ms >> 8 & 1u)) << panel_layer_key[l];
     return lit;
 }
 /* the function buttons' lights: each button that has a use is lit, and the one of the open page blinks with the
@@ -549,14 +556,14 @@ static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t n
  * while its menu is open (`edit_open`), on any page: then the page's own stays lit. PLAY/STOP is lit while the
  * instrument plays, and blinks, with the same phase, while it is stopped (`stopped`). The three others
  * stay dark (they only mute all the voices). HOME goes back to the play page */
-static uint32_t panel_button_lights(uint32_t page, uint32_t now_ms, int edit_open, int stopped)
+static uint32_t panel_button_lights(uint32_t page, uint32_t blink_ms, int edit_open, int stopped)
 {
     uint32_t lit = PANEL_BTNS_USED;
     int32_t open = edit_open ? PANEL_BTN_EDIT : panel_page_dis(page) >= 0 ? PANEL_BTN_FX : page == PANEL_BANK ? PANEL_BTN_LFO
                  : page == PANEL_SEL ? PANEL_BTN_SEL : page == PANEL_SEQ ? PANEL_BTN_SEQ : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
-    if (stopped && now_ms >> 8 & 1u)
+    if (stopped && blink_ms >> 8 & 1u)
         lit &= ~(1u << PANEL_BTN_PLAY);
-    return open >= 0 && now_ms >> 8 & 1u ? lit & ~(1u << open) : lit;
+    return open >= 0 && blink_ms >> 8 & 1u ? lit & ~(1u << open) : lit;
 }
 
 /* ---- EDIT's menu ----
@@ -939,15 +946,15 @@ static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])
 }
 
 /* ---- the kick's page (OP6) ----
- * Two layers, on white keys 1 and 2: the first KNOB1 to KNOB4 the four parts' MOD LEVELs, CLICK, BODY, TEXTURE, RUMBLE; the second FILTER (the DJ filter's
- * knob and rules: panel_dj_filter_turned), LPQ, HPQ and DRIVE. ALGORITHM holds nothing (it held the TRIG, the bank's LFO that hit it, until the SEQ page). The
- * other white keys hit it by hand. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the four knobs are its amounts onto what they hold, in both
- * layers. EDIT does nothing there, PRESETS holds nothing */
+ * Two layers, on white keys 1 and 2: the first KNOB1 to KNOB3 the three parts' MOD LEVELs, CLICK, BODY, TEXTURE, and KNOB4 nothing (free); the second HP (a high-pass, 0 none, 127 at 20 kHz), nothing on KNOB2 (free), HPQ and DRIVE. ALGORITHM holds nothing (it held the TRIG, the bank's LFO that hit it, until the SEQ page). The
+ * other white keys hit it by hand. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the knobs that hold a value are its amounts onto it, in both
+ * layers; an empty knob takes none. EDIT does nothing there, PRESETS holds nothing */
 #define PANEL_KICK_LAYERS 2u
 static int32_t panel_kick_knob(uint32_t encoder, int layer)    /* DRONE_KICK_..., or -1: none */
 {
+    static const int8_t knob[PANEL_KICK_LAYERS][4] = { { DRONE_KICK_CLICK, DRONE_KICK_BODY, DRONE_KICK_TEXTURE, -1 }, { DRONE_KICK_HP, -1, DRONE_KICK_HPQ, DRONE_KICK_DRIVE } };
     uint32_t n = encoder - PANEL_ENC_VALUES;
-    return encoder < PANEL_ENC_VALUES || n >= 4u ? -1 : (int32_t)(layer ? DRONE_KICK_FILTER + n : DRONE_KICK_CLICK + n);
+    return encoder < PANEL_ENC_VALUES || n >= 4u ? -1 : knob[layer > 0][n];
 }
 static int32_t panel_kick_banked(uint32_t encoder, int layer)  /* the LFO key held: the value an encoder's amount is onto (DRONE_KICK_...), or -1 */
 {

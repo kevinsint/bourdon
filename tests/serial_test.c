@@ -45,6 +45,9 @@ int main(void)
         check("S: the refused ones still come whole, so that the status line answers", feed("S16", &a, &b) == SERIAL_STYLE && !style_settable(a, b)
               && feed("S56", &a, &b) == SERIAL_STYLE && !style_settable(a, b) && feed("S50", &a, &b) == SERIAL_STYLE && !style_settable(a, b));
     }
+    check("V: the part of the values to read, two hex digits, whole; a wrong one cancels it", feed("V00", &a, &b) == SERIAL_VALUES && a == 0
+          && feed("V1f", &a, &b) == SERIAL_VALUES && a == 0x1F && feed("V", &a, &b) == SERIAL_WAIT && feed("u", &a, &b) == SERIAL_CANCEL && feed("V1", &a, &b) == SERIAL_WAIT
+          && feed("r", &a, &b) == SERIAL_CANCEL && feed("M3F", &a, &b) == SERIAL_MUTES && a == 0x3F);
     check("S: waiting after its letter and after its voice", feed("S", &a, &b) == SERIAL_WAIT && feed("3", &a, &b) == SERIAL_WAIT);
     check("S: ... and whole at the style", feed("4", &a, &b) == SERIAL_STYLE && a == 2 && b == 4);
     check("S: voice 0 cancels", feed("S0", &a, &b) == SERIAL_CANCEL);

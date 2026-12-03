@@ -7,7 +7,7 @@
  *   - test commands on the serial port, each answered with the status line (serial_cmd.h): S<voice 1-4><style 0-9 but 6> sets a voice's style as
  *     the play page's STYLE knob does (OP5 is the BOW always, and no other voice is: it does nothing for voice 5 and for style 6, BOW), M<hex><hex> sets the mutes (bit 0 to 4 OP1 to OP5, bit 5 the kick), H hits the kick once, D<0-5><hh> sets a voice's DUCK
  *     (1 to 5) or the duck's DEPTH (0), hh from 00 to 7F, as OCT- with the level's knob and KNOB4 of the DUCK page do, Q<0-E><hh> sets a value of the kick's sequencer
- *     (0 HITS .. E the DICE, kept in its range), P is a press of PLAY/STOP
+ *     (0 HITS .. E the DICE, kept in its range), P is a press of PLAY/STOP. V<hh> changes nothing: it gives part hh of the values as SAVE would keep them
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
  *   - a press of the voice's key selects it, on every page (in the mixer its channel too); a muted voice rests, except while the BOW (OP5) that is heard takes it as its SOURCE
@@ -256,11 +256,6 @@ static uint32_t dj_turned_ms;                   /* FILTER's last click; 0: none 
 static uint32_t dj_rest_ms(uint32_t now_ms)
 {
     return dj_turned_ms ? now_ms - dj_turned_ms : PANEL_DJ_REST_MS;
-}
-static uint32_t kick_turned_ms;                 /* the kick's FILTER's last click, as dj_turned_ms is the DJ filter's */
-static uint32_t kick_rest_ms(uint32_t now_ms)
-{
-    return kick_turned_ms ? now_ms - kick_turned_ms : PANEL_DJ_REST_MS;
 }
 static int8_t kick_picture[2][DRONE_KICK_POINTS];       /* the kick's page: its last hit, as the engine gave it last, as the screen wants it */
 static uint8_t seq_value[KICKSEQ_NVALUE];       /* the SEQ page: the sequencer's values as the engine gave them last, with the bank's LFOs, */
@@ -666,11 +661,11 @@ static void dis_controls(uint32_t v, uint32_t dis, int snap)
         play_apply(v);
 }
 
-/* the kick's page: in its first layer KNOB1 to KNOB4 its four parts' MOD LEVELs; in its second FILTER (the DJ filter's rules: panel_dj_filter_turned, its own
- * rest), LPQ, HPQ and DRIVE; OCT- held (`snap`): a knob snaps, FILTER is free. The LFO key held or latched (`held`): SELECT chooses the bank's LFO, the four knobs are
- * its amounts onto what they hold (as any amount, 5 a click). ALGORITHM and PRESETS hold nothing: their clicks are dropped. SELECT not held has been taken before
+/* the kick's page: in its first layer KNOB1 to KNOB3 its three parts' MOD LEVELs and KNOB4 nothing; in its second HP (a high-pass), nothing, HPQ and DRIVE; OCT- held (`snap`):
+ * a knob snaps. The LFO key held or latched (`held`): SELECT chooses the bank's LFO, the four knobs are
+ * its amounts onto what they hold (as any amount, 5 a click). ALGORITHM, PRESETS and layer 1's KNOB4 hold nothing: their clicks are taken and dropped. SELECT not held has been taken before
  * this (controls_show: it chooses the voice or the kick here) */
-static void kick_controls(int snap, int held, uint32_t now_ms)
+static void kick_controls(int snap, int held)
 {
     volatile drone_kick_controls_t *kick = &drone_controls.kick;
     uint32_t i;
@@ -685,12 +680,7 @@ static void kick_controls(int snap, int held, uint32_t now_ms)
             amount_touched = (uint8_t)i;
             continue;
         }
-        if (knob == DRONE_KICK_FILTER) {
-            kick->knob[knob] = (uint8_t)panel_dj_filter_turned(kick->knob[knob], clicks, snap, kick_rest_ms(now_ms));
-            kick_turned_ms = now_ms ? now_ms : 1u;
-        } else {
-            kick->knob[knob] = knob_turned(i, &drone_kick_spec[knob], kick->knob[knob], clicks, snap);
-        }
+        kick->knob[knob] = knob_turned(i, &drone_kick_spec[knob], kick->knob[knob], clicks, snap);
         touched[PANEL_KICK] = (uint8_t)i;
     }
 }
@@ -792,7 +782,8 @@ static void values_move(store_values_t *values, int give)
                    && sizeof values->bank == sizeof drone_controls.bank && sizeof values->bank_amount == sizeof drone_controls.bank_amount
                    && sizeof values->tempo_amount == sizeof drone_controls.tempo_amount && sizeof values->play == sizeof play_voice
                    && sizeof values->mixer == sizeof mixer_channels && sizeof values->duck_amount == sizeof mixer_duck && sizeof values->duck == sizeof drone_controls.duck && sizeof values->dj == sizeof dj_knob && sizeof values->muted * 8u > MIXER_KICK
-                   && sizeof values->kick == sizeof drone_controls.kick.knob && sizeof values->kick_amount == sizeof drone_controls.kick.bank_amount
+                   && sizeof values->kick == STORE_KICK_KNOBS && sizeof drone_controls.kick.knob == DRONE_KICK_NKNOB
+                   && sizeof drone_controls.kick.bank_amount == DRONE_KICK_NKNOB * DRONE_BANK_LFOS
                    && sizeof values->kick_seq == sizeof drone_controls.kick.seq && sizeof values->kick_seq_amount == sizeof drone_controls.kick.seq_amount,
                    "the saved values are as the instrument has them");
     STORE_BOTH_WAYS(values->play, play_voice);
@@ -807,8 +798,10 @@ static void values_move(store_values_t *values, int give)
     STORE_BOTH_WAYS(values->bank, drone_controls.bank);
     STORE_BOTH_WAYS(values->bank_amount, drone_controls.bank_amount);
     STORE_BOTH_WAYS(values->tempo_amount, drone_controls.tempo_amount);
-    STORE_BOTH_WAYS(values->kick, drone_controls.kick.knob);
-    STORE_BOTH_WAYS(values->kick_amount, drone_controls.kick.bank_amount);
+    if (give)                                   /* the record has a place more than the kick has knobs: the map (store_kick_save, store_kick_load) */
+        store_kick_load(values, drone_controls.kick.knob, &drone_controls.kick.bank_amount[0][0]);
+    else
+        store_kick_save(values, drone_controls.kick.knob, &drone_controls.kick.bank_amount[0][0]);
     STORE_BOTH_WAYS(values->kick_seq, drone_controls.kick.seq);
     STORE_BOTH_WAYS(values->kick_seq_amount, drone_controls.kick.seq_amount);
     if (give)                                   /* a struct, not an array: its own size */
@@ -887,6 +880,18 @@ static void screen_draw(void)                   /* the whole screen again, after
     view_reset();
 }
 
+/* the time the lights blink on (panel_blink_ms), from the engine's clock as the last render left it */
+static uint32_t blink_now(uint32_t now_ms)
+{
+    const volatile drone_bank_t *bank = &drone_engine.bank;
+    uint32_t beats, clock_phase;
+    do {                                        /* the two of one render: the audio interrupt can come between the reads */
+        beats = bank->beats;
+        clock_phase = bank->clock_phase;
+    } while (beats != bank->beats);
+    return panel_blink_ms(beats, clock_phase, drone_controls.tempo, transport_stopped, now_ms);
+}
+
 /* the main loop: the keys, buttons and encoders into the engine's controls, and all of it shown (view.h) */
 static void controls_show(uint32_t now_ms)
 {
@@ -897,7 +902,7 @@ static void controls_show(uint32_t now_ms)
     int32_t kick_layer = panel_layer_of_keys(notes_pressed, PANEL_KICK_LAYERS);     /* or of the kick's page: white keys 1 and 2 */
     int32_t seq_layer = panel_layer_of_keys(notes_pressed, PANEL_SEQ_LAYERS);       /* or of its sequencer's: white keys 1 to 3 */
     int play_kind;                                              /* the selected voice's kind (panel_play_kind): what layers it has */
-    uint32_t keys_on = 0;
+    uint32_t keys_on = 0, blink_ms = blink_now(now_ms);
     uint32_t snap = buttons >> FM1_BTN_OCT_DOWN & 1u, lfo_key = buttons >> BTN_LFO & 1u;      /* OCT- held: a knob snaps to its places */
     uint32_t lfo_down = (uint32_t)panel_lfo_on(&panel, (int)lfo_key);   /* the LFO key is down, or assign mode (OCT- and a press of LFO) holds it for us: the amounts' mode */
     uint32_t oct_up = buttons >> FM1_BTN_OCT_UP & 1u;           /* held: the FREQ knob moves the frequency by octaves */
@@ -920,7 +925,7 @@ static void controls_show(uint32_t now_ms)
             mixer_selected = selected_voice + 1u;
     }
     mutes_set(muted);
-    keys_on |= panel_op_lights(mixer_muted, now_ms);            /* always on; a muted voice's blinks slowly, the kick's too */
+    keys_on |= panel_op_lights(mixer_muted, blink_ms);          /* always on; a muted voice's blinks slowly, the kick's too */
     model.voices_heard = (uint8_t)(~mixer_muted & (MIXER_ALL_MUTED | MIXER_KICK_MUTED));
     /* the LFO key let go with nothing turned while it was down: the bank's page, or back; with OCT- held, a press of it starts assign mode (and a press in it ends it) */
     panel_lfo_button(&panel, (int)(pressed >> BTN_LFO & 1u), (int)(released >> BTN_LFO & 1u), lfo_down && turned, (int)snap);
@@ -981,7 +986,7 @@ static void controls_show(uint32_t now_ms)
     else if (panel.page == PANEL_SEL)
         sel_controls((int)snap, (int)lfo_down);
     else if (panel.page == PANEL_KICK)
-        kick_controls((int)snap, (int)lfo_down, now_ms);
+        kick_controls((int)snap, (int)lfo_down);
     else if (panel.page == PANEL_SEQ)
         seq_controls((int)snap, (int)lfo_down);
     else if (panel.page == PANEL_MIXER)
@@ -1097,7 +1102,6 @@ static void controls_show(uint32_t now_ms)
         model.seq_amount[i / DRONE_BANK_LFOS][i % DRONE_BANK_LFOS] = drone_controls.kick.seq_amount[i / DRONE_BANK_LFOS][i % DRONE_BANK_LFOS];
     model.seq_count = seq_count;
     model.seq_layer = panel.seq_layer;
-    model.kick_locked = (uint8_t)panel_dj_locked(drone_controls.kick.knob[DRONE_KICK_FILTER], (int)snap, kick_rest_ms(now_ms));
     model.edit_open = panel.edit_open;
     model.edit_choice = panel.edit_choice;
     model.edit_voice = (uint8_t)selected_voice;
@@ -1166,19 +1170,19 @@ static void controls_show(uint32_t now_ms)
     model.faults = (uint8_t)((fm1_crash.magic == FM1_CRASH_MAGIC ? VIEW_CRASHED : 0) | (audio_start_error ? VIEW_NO_AUDIO : 0));
     view_show(&model);
 
-    buttons |= panel_button_lights(panel.page, now_ms, panel.edit_open, transport_stopped);         /* a button held is lit; the ones with a use too, the open page's blinking */
+    buttons |= panel_button_lights(panel.page, blink_ms, panel.edit_open, transport_stopped);         /* a button held is lit; the ones with a use too, the open page's blinking */
     if (!panel_save_light(store_error, saved_at && now_ms - saved_at < SAVED_LIGHT_MS, now_ms))
         buttons &= ~(1u << BTN_SAVE);           /* SAVE's says how the last save went */
-    if (!panel_latch_light(panel.lfo_latched, now_ms))
+    if (!panel_latch_light(panel.lfo_latched, blink_ms))
         buttons &= ~(1u << BTN_LFO);            /* LFO's blinks fast in assign mode, on every page */
     if (panel.page == PANEL_BANK && !lfo_key)   /* the layers' keys (they work in assign mode, not while the key is down); the one in hand's blinks */
-        keys_on |= panel_layer_lights(PANEL_BANK_NSET, panel.bank_set, now_ms);
+        keys_on |= panel_layer_lights(PANEL_BANK_NSET, panel.bank_set, blink_ms);
     if (panel.page == PANEL_PLAY)
-        keys_on |= panel_layer_lights(panel_play_layers(play_kind), panel.play_layer, now_ms);
+        keys_on |= panel_layer_lights(panel_play_layers(play_kind), panel.play_layer, blink_ms);
     if (panel.page == PANEL_KICK)
-        keys_on |= panel_layer_lights(PANEL_KICK_LAYERS, panel.kick_layer, now_ms);
+        keys_on |= panel_layer_lights(PANEL_KICK_LAYERS, panel.kick_layer, blink_ms);
     if (panel.page == PANEL_SEQ)
-        keys_on |= panel_layer_lights(PANEL_SEQ_LAYERS, panel.seq_layer, now_ms);
+        keys_on |= panel_layer_lights(PANEL_SEQ_LAYERS, panel.seq_layer, blink_ms);
     for (i = 0; i < NBUTTON; i++)
         if ((buttons ^ lit.buttons) >> i & 1u)
             fm1_led_key(i, buttons >> i & 1u);                  /* felucca-bsp's ids: buttons 0..13, then the notes */
@@ -1329,6 +1333,7 @@ static void serial_status(uint32_t flash_id)
 /* the status line is the answer to every command, and to any other character. A style is set as the play page's STYLE knob sets it
  * (the knob's value, then play_apply): nothing else of the voice moves, and the bank's push on it stays. Only a style that the voice may have is set (style_settable:
  * OP5 is the BOW, no other voice is), so a command for voice 5, or for BOW on another voice, does nothing */
+#define VALUES_PART 256u                        /* the bytes of one V command's answer */
 static void serial_command(char c, uint32_t flash_id)
 {
     static serial_cmd_t port;
@@ -1360,6 +1365,17 @@ static void serial_command(char c, uint32_t flash_id)
     case SERIAL_SEQ:                            /* a value of the kick's sequencer, kept in its range (STEPS 1 or more), as its knob sets it */
         drone_controls.kick.seq[a] = (uint8_t)panel_seq_clicked(a, b, 0);
         break;
+    case SERIAL_VALUES:                         /* the values as SAVE would keep them now (store_values_t), a part of them: they are read, nothing is saved */
+        values_move(&store_values, 0);
+        serial_text("values ");
+        serial_hex(sizeof store_values, 4);
+        serial_text(" ");
+        serial_hex(a * VALUES_PART, 4);
+        serial_text(" ");
+        for (b = a * VALUES_PART; b < (a + 1u) * VALUES_PART && b < sizeof store_values; b++)
+            serial_hex(((const uint8_t *)&store_values)[b], 2);
+        serial_text("\r\n");
+        return;
     case SERIAL_WAIT:
         return;
     case SERIAL_PLAIN:

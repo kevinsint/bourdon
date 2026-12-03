@@ -3626,12 +3626,11 @@ int main(int argc, char **argv)
         view_show(&k);
         check("the kick's page shown again with nothing new: nothing is drawn", draws == 0);
         k.kick_layer = 1;
-        k.kick_locked = 1;
         k.touched = PANEL_ENC_VALUES;
         view_show(&k);
         watch();
         view_show(&k);
-        check("its second layer, the padlock on: shown again, nothing is drawn", draws == 0 && as_if_drawn_again(&k));
+        check("its second layer: shown again, nothing is drawn", draws == 0 && as_if_drawn_again(&k));
         k.lfo_held = 1;
         k.amount_touched = PANEL_ENC_VALUES + 3u;
         k.kick_amount[DRONE_KICK_DRIVE][2] = 40;
@@ -3640,6 +3639,127 @@ int main(int argc, char **argv)
         watch();
         view_show(&k);
         check("the LFO key held: shown again, nothing is drawn", draws == 0 && as_if_drawn_again(&k));
+    }
+
+    {   /* the kick has three knobs on its first layer: KNOB4 of it holds nothing, as the play page's does */
+        view_model_t k = plain();
+        uint32_t n;
+        int empty_ok;
+        k.page = PANEL_KICK;
+        k.selected = PANEL_KICK_OP;
+        k.voices_heard = 7 | 1u << MIXER_KICK;
+        for (n = 0; n < DRONE_KICK_NKNOB; n++)
+            k.kick_knob[n] = drone_kick_spec[n].start;
+        k.kick_amount[DRONE_KICK_DRIVE][2] = 40;        /* the amounts of the knob that sits at KNOB4 of layer 2 and of the one at KNOB3 of layer 1 */
+        k.kick_amount[DRONE_KICK_TEXTURE][5] = -30;
+        k.kick_layer = 1;
+        k.touched = PANEL_ENC_VALUES + 3u;              /* DRIVE turned last, on the second layer */
+        view_reset();
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("layer 2: DRIVE at KNOB4, its dial drawn (a knob's line), its name in white and DRIVE 0% on the value line", knob_line(3) != -1 && same(text, "DRIVE 0%")
+              && pixels_of(VIEW_WHITE, 178, 150, 52, 7) > 20 && as_if_drawn_again(&k));
+        save(directory, "9m_kick_layer2");
+        k.kick_layer = 0;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        empty_ok = knob_line(3) == -1 && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0
+                   && pixels_of(VIEW_NIGHT, 181, VIEW_MARKS_Y - 5, 47, 5) == 47 * 5;
+        check("layer 1 after it, touched still at KNOB4: its dial is empty, no name, no marks, and the value line is blank", empty_ok && same(text, "")
+              && pixels_of(VIEW_WHITE, 8, 172, 224, 14) == 0 && as_if_drawn_again(&k));
+        check("layer 1: CLICK, BODY and TEXTURE named under their dials, the fourth none", pixels_of(VIEW_LILAC, 10, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 20
+              && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0);
+        k.touched = PANEL_ENC_VALUES + 2u;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("TEXTURE turned last: TEXTURE 50% on the value line", same(text, "TEXTURE 50%") && as_if_drawn_again(&k));
+        save(directory, "9m_kick_layer1");
+        k.lfo_held = 1;
+        k.bank_lfo = 5;
+        k.amount_touched = PANEL_ENC_VALUES + 3u;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        empty_ok = knob_line(3) == -1 && pixels_of(VIEW_NIGHT, 181, VIEW_MARKS_Y - 5, 47, 5) == 47 * 5 && pixels_of(VIEW_TURQUOISE, 178, 150, 52, 7) == 0
+                   && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0;
+        check("the LFO key held, an amount turned last at KNOB4 of layer 1: nothing to show, its dial empty, no marks, a blank line", empty_ok && same(text, "")
+              && pixels_of(VIEW_WHITE, 8, 172, 224, 14) == 0 && as_if_drawn_again(&k));
+        k.amount_touched = PANEL_ENC_VALUES + 2u;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("the LFO key held, TEXTURE's amount turned: TEXTURE -30 on the line, KNOB4 still empty", same(text, "TEXTURE -30") && knob_line(3) == -1 && as_if_drawn_again(&k));
+        save(directory, "9m_kick_layer1_lfo");
+        k.kick_layer = 1;
+        k.amount_touched = PANEL_ENC_VALUES + 3u;
+        k.bank_lfo = 2;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("the LFO key held, layer 2: DRIVE's amount, DRIVE +40 on the line, its dial drawn again", same(text, "DRIVE +40") && knob_line(3) != -1 && as_if_drawn_again(&k));
+        k.kick_layer = 0;
+        view_show(&k);
+        check("and back to layer 1: KNOB4 empty again, none of DRIVE's marks left", knob_line(3) == -1 && pixels_of(VIEW_NIGHT, 181, VIEW_MARKS_Y - 5, 47, 5) == 47 * 5
+              && as_if_drawn_again(&k));
+    }
+
+    {   /* the kick's second layer: HP, nothing, HPQ, DRIVE; the picture is the high-pass's curve alone (as the DJ filter page's right half), no padlock */
+        view_model_t k = plain();
+        uint32_t n;
+        int flat_ok, bends_ok, down_ok;
+        k.page = PANEL_KICK;
+        k.selected = PANEL_KICK_OP;
+        k.voices_heard = 7 | 1u << MIXER_KICK;
+        k.kick_layer = 1;
+        for (n = 0; n < DRONE_KICK_NKNOB; n++)
+            k.kick_knob[n] = drone_kick_spec[n].start;
+        k.kick_amount[DRONE_KICK_HP][4] = 20;
+        k.kick_amount[DRONE_KICK_DRIVE][4] = -60;
+        k.touched = PANEL_ENC_VALUES;
+        view_reset();
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        flat_ok = pixels_of(VIEW_YELLOW, 16, 38, 208, 20) == 2 * 208 && pixels_of(VIEW_YELLOW, 16, 58, 208, 26) == 0;     /* a line, two pixels thick, a quarter of the way down */
+        check("layer 2, HP at 0: HP OFF on the line, KNOB1 at its start, its curve a flat line, no padlock", same(text, "HP OFF") && near(knob_line(0), 0) && flat_ok
+              && pixels_of(VIEW_WHITE, 12, 34, 9, 11) == 0 && as_if_drawn_again(&k));
+        check("its names: HP, none at KNOB2 (no dial, no name, no marks), HPQ and DRIVE", pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 10 && knob_line(1) == -1
+              && pixels_of(VIEW_LILAC, 66, 150, 52, 7) == 0 && pixels_of(VIEW_WHITE, 66, 150, 52, 7) == 0 && pixels_of(VIEW_NIGHT, 69, VIEW_MARKS_Y - 5, 47, 5) == 47 * 5
+              && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 20 && knob_line(2) != -1 && knob_line(3) != -1);
+        save(directory, "9m_kick_hp_off");
+        k.kick_knob[DRONE_KICK_HP] = 33;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        bends_ok = pixels_of(VIEW_YELLOW, 16, 58, 40, 26) > 0 && pixels_of(VIEW_YELLOW, 190, 38, 34, 20) > 0;       /* it falls to the left and is level at the right */
+        check("HP turned to 33: the cut in Hz on the line, the knob a quarter of the way, the curve down at the left, no padlock", same(text, "HP 120 HZ") && near(knob_line(0), 50)
+              && bends_ok && pixels_of(VIEW_WHITE, 12, 34, 9, 11) == 0 && as_if_drawn_again(&k));
+        save(directory, "9m_kick_hp");
+        k.kick_knob[DRONE_KICK_HP] = 127;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("HP at 127: 20 kHz, the knob at its end", same(text, "HP 20 KHZ") && near(knob_line(0), 192) && as_if_drawn_again(&k));
+        k.touched = PANEL_ENC_VALUES + 2u;
+        k.kick_knob[DRONE_KICK_HPQ] = 127;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        down_ok = same(text, "HPQ 22DB");
+        k.kick_knob[DRONE_KICK_HPQ] = 0;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("HPQ: the DJ filter's text, its peak in dB", down_ok && same(text, "HPQ -3DB") && as_if_drawn_again(&k));
+        k.kick_knob[DRONE_KICK_HP] = 40;
+        for (n = 0; n < DRONE_BANK_LFOS; n++) {        /* every LFO swings its whole range, and is in the middle of it now */
+            k.bank_low[n] = -32767;
+            k.bank_high[n] = 32767;
+        }
+        k.lfo_held = 1;
+        k.bank_lfo = 4;
+        k.amount_touched = PANEL_ENC_VALUES;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("the LFO key held: HP +20 on the line, its range in turquoise over the 0 to 127 travel (40 +- 25), the dot and the curve follow", same(text, "HP +20")
+              && arc_is(0, VIEW_TURQUOISE, 22, 99) && near(knob_line(0), 60) && knob_line(1) == -1 && pixels_of(VIEW_WHITE, 12, 34, 9, 11) == 0 && as_if_drawn_again(&k));
+        save(directory, "9m_kick_hp_lfo");
+        k.amount_touched = PANEL_ENC_VALUES + 1u;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("the LFO key held, an amount turned at KNOB2: nothing to show, a blank line, its dial empty", same(text, "") && knob_line(1) == -1 && as_if_drawn_again(&k));
     }
 
 

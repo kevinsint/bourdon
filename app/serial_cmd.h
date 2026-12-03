@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
-/* The serial port's commands, from the characters that come in one by one: S<voice 1-5><style 0-9> (the caller refuses voice 5 and style 6: style_settable), M<hex><hex>, D<0-5><hex><hex>, Q<0-E><hex><hex>, H and P.
+/* The serial port's commands, from the characters that come in one by one: S<voice 1-5><style 0-9> (the caller refuses voice 5 and style 6: style_settable), M<hex><hex>, D<0-5><hex><hex>, Q<0-E><hex><hex>, V<hex><hex>, H and P.
  * No I/O here. A wrong character inside a command cancels it and is dropped, so that it is never taken for 'u' or 'r'. */
 #pragma once
 #include <stdint.h>
@@ -14,7 +14,8 @@ typedef enum {
     SERIAL_HIT,         /* whole: one hit of the kick */
     SERIAL_DUCK,        /* whole: *a is 0 for the duck's DEPTH or a voice 1 to 5, *b the value, 0 to 127 */
     SERIAL_PLAY,        /* whole: one press of PLAY/STOP */
-    SERIAL_SEQ          /* whole: *a is a value of the kick's sequencer, 0 (HITS) to 14 (the DICE), *b its value, 0 to 127 */
+    SERIAL_SEQ,         /* whole: *a is a value of the kick's sequencer, 0 (HITS) to 14 (the DICE), *b its value, 0 to 127 */
+    SERIAL_VALUES       /* whole: *a is the part of the instrument's values to read, 0 to 255 */
 } serial_kind_t;
 
 typedef struct {
@@ -42,7 +43,7 @@ static serial_kind_t serial_cmd_feed(serial_cmd_t *cmd, char c, uint32_t *a, uin
 {
     int32_t digit;
     if (!cmd->letter) {
-        if (c != 'S' && c != 'M' && c != 'H' && c != 'D' && c != 'Q' && c != 'P')
+        if (c != 'S' && c != 'M' && c != 'H' && c != 'D' && c != 'Q' && c != 'P' && c != 'V')
             return SERIAL_PLAIN;
         if (c == 'H')
             return SERIAL_HIT;
@@ -82,7 +83,7 @@ static serial_kind_t serial_cmd_feed(serial_cmd_t *cmd, char c, uint32_t *a, uin
         *b = cmd->letter == 'S' ? (uint32_t)digit : 0u;
     c = cmd->letter;
     serial_cmd_init(cmd);
-    return c == 'S' ? SERIAL_STYLE : c == 'D' ? SERIAL_DUCK : c == 'Q' ? SERIAL_SEQ : SERIAL_MUTES;
+    return c == 'S' ? SERIAL_STYLE : c == 'D' ? SERIAL_DUCK : c == 'Q' ? SERIAL_SEQ : c == 'V' ? SERIAL_VALUES : SERIAL_MUTES;
 }
 
 /* the status line's stage= field: for each of `count` stages three hex digits of its mean and three of its peak (tenths of a percent of a call's time),

@@ -1160,13 +1160,27 @@ int main(void)
           && panel_op_selects(1u << 10, 1) == -1);
     {
         const uint32_t all = 1u << 1 | 1u << 3 | 1u << 5 | 1u << 8 | 1u << 10 | 1u << PANEL_KICK_KEY;
-        check("the OP keys' lights, OP6's as theirs: always on when heard; a muted one's is on for 1.9 s, then off for 0.1 s",
-              panel_op_lights(0, 0) == all && panel_op_lights(0, 1950) == all
-              && panel_op_lights(2u, 100) == all && panel_op_lights(2u, 1899) == all
-              && panel_op_lights(2u, 1900) == (all & ~(1u << 3)) && panel_op_lights(2u, 1999) == (all & ~(1u << 3))
-              && panel_op_lights(7u, 2000) == all && panel_op_lights(7u, 2000 + 1950) == (1u << 8 | 1u << 10 | 1u << PANEL_KICK_KEY)
-              && panel_op_lights(0x18u, 1950) == (all & ~(1u << 8 | 1u << 10))
-              && panel_op_lights(MIXER_KICK_MUTED, 1950) == (all & ~(1u << PANEL_KICK_KEY)) && panel_op_lights(MIXER_KICK_MUTED, 100) == all);
+        check("the OP keys' lights: on; a muted one's goes off for the last quarter of every second blink",
+              panel_op_lights(0, 0) == all && panel_op_lights(0, 1000) == all
+              && panel_op_lights(2u, 0) == all && panel_op_lights(2u, 895) == all
+              && panel_op_lights(2u, 896) == (all & ~(1u << 3)) && panel_op_lights(2u, 1023) == (all & ~(1u << 3))
+              && panel_op_lights(7u, 1024) == all && panel_op_lights(7u, 1024 + 1000) == (1u << 8 | 1u << 10 | 1u << PANEL_KICK_KEY)
+              && panel_op_lights(0x18u, 1000) == (all & ~(1u << 8 | 1u << 10))
+              && panel_op_lights(MIXER_KICK_MUTED, 1000) == (all & ~(1u << PANEL_KICK_KEY)) && panel_op_lights(MIXER_KICK_MUTED, 100) == all);
+    }
+    {   /* the time the lights blink on: the clock's beats while the instrument plays, the milliseconds while it is stopped */
+        const uint32_t half = 0x80000000u, quarter = 0x40000000u, last = 0xFFFFFFFFu;
+        check("a beat is one blink, 512 of its time: a light in hand is on from the beat to its middle, and off to the next beat",
+              panel_blink_ms(0, 0, 120, 0, 77777) == 0 && panel_blink_ms(0, half, 120, 0, 77777) == 256 && panel_blink_ms(0, last, 120, 0, 77777) == 511
+              && panel_blink_ms(1, 0, 120, 0, 77777) == 512 && panel_blink_ms(7, quarter, 120, 0, 77777) == 7 * 512 + 128
+              && (panel_layer_lights(1, 0, panel_blink_ms(3, half - 1u, 120, 0, 5)) & 1u) && !(panel_layer_lights(1, 0, panel_blink_ms(3, half, 120, 0, 5)) & 1u)
+              && (panel_layer_lights(1, 0, panel_blink_ms(4, 0, 120, 0, 5)) & 1u));
+        check("the same at 60 and at 300 BPM; slower, the blinks are on the half, the quarter and the eighth of a beat, so that a blink is never longer than a second",
+              panel_blink_ms(5, half, 60, 0, 0) == 5 * 512 + 256 && panel_blink_ms(5, half, 300, 0, 0) == 5 * 512 + 256
+              && panel_blink_ms(5, half, 59, 0, 0) == 11 * 512 && panel_blink_ms(5, half, 30, 0, 0) == 11 * 512
+              && panel_blink_ms(5, half, 29, 0, 0) == 22 * 512 && panel_blink_ms(5, half, 15, 0, 0) == 22 * 512
+              && panel_blink_ms(5, half, 14, 0, 0) == 44 * 512 && panel_blink_ms(5, half, 10, 0, 0) == 44 * 512);
+        check("stopped, the clock stands still: the time is the milliseconds", panel_blink_ms(9, half, 120, 1, 1234) == 1234 && panel_blink_ms(0, 0, 10, 1, 256) == 256);
     }
     check("the band's graph: from a band knob's turn to a second after it; never before one is turned",
           !panel_band_graph(0, 0) && !panel_band_graph(0, 500) && panel_band_graph(1, 1) && panel_band_graph(5000, 5999)
@@ -1291,12 +1305,12 @@ int main(void)
         }
         check("on the kick's page, the fourteen white keys that are not the layers' hit it; the layers' keys and the black keys do not",
               hits == 14u && !others && !panel_kick_hit(0, PANEL_KICK_LAYERS));
-        check("layer 1: CLICK, BODY, TEXTURE, RUMBLE on KNOB1 to KNOB4; ALGORITHM holds nothing (it held the TRIG: the SEQ page hits the kick now)",
+        check("layer 1: CLICK, BODY, TEXTURE on KNOB1 to KNOB3, nothing on KNOB4; ALGORITHM holds nothing (it held the TRIG: the SEQ page hits the kick now)",
               panel_kick_knob(PANEL_ENC_VALUES, 0) == DRONE_KICK_CLICK && panel_kick_knob(PANEL_ENC_VALUES + 1u, 0) == DRONE_KICK_BODY
-              && panel_kick_knob(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_knob(PANEL_ENC_VALUES + 3u, 0) == DRONE_KICK_RUMBLE
+              && panel_kick_knob(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_knob(PANEL_ENC_VALUES + 3u, 0) == -1
               && panel_kick_knob(PANEL_ENC_KIND, 0) < 0);
-        check("layer 2: FILTER, LPQ, HPQ, DRIVE; ALGORITHM holds nothing; SELECT and PRESETS hold nothing in either",
-              panel_kick_knob(PANEL_ENC_VALUES, 1) == DRONE_KICK_FILTER && panel_kick_knob(PANEL_ENC_VALUES + 1u, 1) == DRONE_KICK_LPQ
+        check("layer 2: HP on KNOB1, nothing on KNOB2, HPQ and DRIVE on KNOB3 and KNOB4; ALGORITHM holds nothing; SELECT and PRESETS hold nothing in either",
+              panel_kick_knob(PANEL_ENC_VALUES, 1) == DRONE_KICK_HP && panel_kick_knob(PANEL_ENC_VALUES + 1u, 1) == -1
               && panel_kick_knob(PANEL_ENC_VALUES + 2u, 1) == DRONE_KICK_HPQ && panel_kick_knob(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_DRIVE
               && panel_kick_knob(PANEL_ENC_KIND, 1) < 0 && panel_kick_knob(0, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 1) < 0);
         for (n = 0, key = 1; n < 2u; n++) {
@@ -1305,9 +1319,12 @@ int main(void)
                 key &= panel_kick_banked(e, (int)n) == panel_kick_knob(e, (int)n);
             key &= panel_kick_banked(PANEL_ENC_KIND, (int)n) < 0 && panel_kick_banked(0, (int)n) < 0 && panel_kick_banked(PANEL_ENC_MOVE, (int)n) < 0;
         }
-        check("the LFO key held: each of the four knobs in each layer is its LFO's amount onto its value", key);
-        check("FILTER is the DJ filter's knob: the same range and middle, so its limits, rest and padlock are the same (panel_dj_filter_turned)",
-              drone_kick_spec[DRONE_KICK_FILTER].top == drone_dj_knob_spec[DRONE_DJ_KNOB_FILTER].top && drone_kick_spec[DRONE_KICK_FILTER].start == DRONE_DJ_MIDDLE);
+        check("the LFO key held: each knob in each layer is its LFO's amount onto its value; KNOB4 of layer 1 and KNOB2 of layer 2 hold nothing, held or not", key
+              && panel_kick_banked(PANEL_ENC_VALUES + 3u, 0) == -1 && panel_kick_banked(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_DRIVE
+              && panel_kick_banked(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_banked(PANEL_ENC_VALUES + 1u, 1) == -1
+              && panel_kick_banked(PANEL_ENC_VALUES, 1) == DRONE_KICK_HP && panel_kick_banked(PANEL_ENC_VALUES + 2u, 1) == DRONE_KICK_HPQ);
+        check("HP turns as any play knob, 0 to 127 from 0 (no middle, no rest, no padlock): its spec is an ordinary one",
+              drone_kick_spec[DRONE_KICK_HP].top == 127u && drone_kick_spec[DRONE_KICK_HP].start == 0u && DRONE_KICK_NKNOB == 6u);
     }
 
     /* ---- the kick's sequencer (the SEQ key): its page, its three layers, its keys ---- */
