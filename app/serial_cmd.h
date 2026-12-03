@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
-/* The serial port's commands, from the characters that come in one by one: S<voice 1-5><style 0-9>, M<hex><hex>, D<0-5><hex><hex>, Q<0-E><hex><hex>, H and P.
+/* The serial port's commands, from the characters that come in one by one: S<voice 1-5><style 0-9> (the caller refuses voice 5 and style 6: style_settable), M<hex><hex>, D<0-5><hex><hex>, Q<0-E><hex><hex>, H and P.
  * No I/O here. A wrong character inside a command cancels it and is dropped, so that it is never taken for 'u' or 'r'. */
 #pragma once
 #include <stdint.h>

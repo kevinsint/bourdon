@@ -9,11 +9,12 @@
  *   VCA   a level
  *   FX    nothing now: the sound goes through it as it is (the voice's own small reverb is gone; its block type stays for
  *         the screen). The reverb at the end of the chain is the shared one, always, and it hears the voices' sends.
- * The STRING wave is a bowed string that sounds by itself: a loop of two delay lines (the voice's own, 5760 frames in all,
- * 11.3 KB, and an allpass line of 1020 more, 2 KB) with a bow, a friction that falls as the string slips, a low-pass at the bridge and an allpass at the nut.
+ * The STRING wave is a bowed string that sounds by itself: a loop of two delay lines (5760 frames in all, 11.3 KB, and an allpass line of 1020 more, 2 KB) with a
+ * bow, a friction that falls as the string slips, a low-pass at the bridge and an allpass at the nut. The engine has one string (drone_t's `string`, 23.5 KB with its
+ * loop), and only one voice plays it: DRONE_STRING_VOICE, OP5, the BOW. A STRING oscillator in another voice's chain plays nothing and lets the sound through.
  * What comes in only pushes
  * the string: the string's sound replaces it, so a BOW that takes another voice (its loop's SOURCE, below) is a resonator that the
- * other voice plays. A voice has one string, the chain's first STRING oscillator's: a second one lets the sound through. Nine
+ * other voice plays. The string is the chain's first STRING oscillator's: a second one lets the sound through. Nine
  * values of the voice (drone_voice_controls_t's `string`) are the bow's and the string's: PRESS (the height of the bow in
  * the air, and how hard it presses on the string), SPEED (how fast it goes), POINT (where it touches, from the bridge),
  * BOUNCE (how much the bow jumps when it lands), RING (how long the string keeps its sound) and BRIGHT (what the bridge
@@ -24,7 +25,8 @@
  * low-pass of four poles (CUTOFF, RESONANCE), five values of the voice (drone_voice_controls_t's `loop`); FEEDBACK 0 is off. The bank's cables reach each one (DRONE_BANKED_LOOP).
  * The loop's SOURCE (`loop_source`) is that sound (SELF), or the sound of another voice that the player selects (drone_loop_take): FEEDBACK, the comb and the low-pass
  * then take it, and it pushes the string where nothing goes back into the bow's speed. One or the other, never both; a change of SOURCE starts the loop clear. A voice with
- * no string takes no other voice's sound.
+ * no string (every voice but DRONE_STRING_VOICE, and that one with no STRING oscillator) takes no other voice's sound. OP1 to OP4 are all before the string's voice in the
+ * render, so it takes the sound of the same call.
  * The RUNGLER, METAL and FORMULA waves are three engines of their own (rungler.h: two oscillators and a shift register that drive each other; metal.h: eight
  * resonators of a piece of metal, hit by dust; formula.h: one formula of a counter t, the sound of its low 8 bits). A voice has one of each, the chain's first VCO of
  * that wave's; a second one lets the sound through, as a second STRING does. Its pitch is the VCO's (FORMULA's counter steps 64 times a cycle of it), and its four values
@@ -109,6 +111,7 @@
 #include "kickseq.h"
 
 #define DRONE_VOICES 5u
+#define DRONE_STRING_VOICE (DRONE_VOICES - 1u)      /* OP5: the only voice that has a string (the BOW). A STRING block in another voice's chain plays nothing */
 #define DRONE_LFOS 3u
 #define DRONE_BLOCK_FRAMES 256u         /* the most frames a call renders */
 #define DRONE_STOP_FRAMES 512u          /* STOP: the sound goes down to 0 over this many frames (11.6 ms) before it is cut */
@@ -559,7 +562,7 @@ typedef struct {                        /* a BOW's own feedback loop (drone_loop
     uint8_t source;                     /* what it takes: DRONE_LOOP_SELF (the string's own loop runs), or a voice from 1 (drone_loop_take); a change starts it clear */
 } drone_loop_t;
 
-typedef struct {                        /* a bowed string, as a waveguide: what a voice's STRING oscillator keeps */
+typedef struct {                        /* a bowed string, as a waveguide: what the STRING oscillator of the string's voice (DRONE_STRING_VOICE) keeps */
     int16_t neck[DRONE_STRING_NECK];    /* the wave on its way from the bow to the nut and back, then to the bridge line */
     int16_t bridge[DRONE_STRING_BRIDGE];/* and from the bow to the bridge */
     int16_t allpass[DRONE_STRING_ALLPASS];  /* STRUCTURE's allpass, on the nut's reflection: its sum w, the wave a quarter of a period ago comes out of it */
@@ -586,7 +589,6 @@ typedef struct {                        /* the end of a voice, or of the kick (d
 
 typedef struct {
     drone_block_t block[DRONE_SLOTS];   /* a patch's blocks */
-    drone_string_t string;
     rungler_t rungler;                  /* its own sources (DRONE_RUNGLER .. DRONE_FORMULA): each the engine of the chain's first VCO of that wave */
     metal_t metal;
     formula_t formula;
@@ -598,7 +600,7 @@ typedef struct {
     drone_glide_t fb_level;
     drone_out_t out;                    /* its level, sends, pan and mute's fade (drone_out) */
     uint32_t level_q16;                 /* the fade: 0 .. DRONE_LEVEL_TOP */
-    int16_t sent[DRONE_BLOCK_FRAMES];   /* its sound after its fade, as the last call rendered it: what a BOW that takes it hears */
+    int16_t sent[DRONE_BLOCK_FRAMES];   /* its sound after its fade, as it was last rendered: what the BOW that takes it hears */
     int32_t band[8];                    /* its band's four filters' states, 16 times a sample: the low cut's two, the high cut's two */
     int32_t band_was[2];                /* the band's low cut and high cut at the end of the last call, 1/256 of a step */
     uint8_t moving;                     /* it sounded in the last block: its values glide from where they are */
@@ -738,6 +740,7 @@ enum { DRONE_STOP_NONE, DRONE_STOP_FADING, DRONE_STOP_CUT, DRONE_STOP_CLEAN };  
 
 typedef struct {
     drone_voice_t voice[DRONE_VOICES];
+    drone_string_t string;              /* the one string: voice DRONE_STRING_VOICE's (drone_voice_string) */
     drone_kick_t kick;
     drone_duck_t duck;
     drone_scope_t scope;
@@ -1800,7 +1803,13 @@ static void drone_block_rest(drone_block_t *b)      /* the next start is from re
     b->moving = 0;
 }
 
-/* the place of the chain's first STRING oscillator, which has the voice's string, or DRONE_SLOTS */
+/* the string of voice `n`: the engine's one string for DRONE_STRING_VOICE, 0 (none) for the others */
+static drone_string_t *drone_voice_string(drone_t *d, uint32_t n)
+{
+    return n == DRONE_STRING_VOICE ? &d->string : 0;
+}
+
+/* the place of the chain's first STRING oscillator, which has the string on the string's voice, or DRONE_SLOTS */
 static uint32_t drone_string_slot(const drone_block_controls_t *blocks)
 {
     uint32_t s;
@@ -1856,10 +1865,12 @@ static void drone_source_rest(drone_voice_t *v, uint32_t source, uint32_t slot) 
     v->source_slot[source] = (uint8_t)slot;
 }
 
-static void drone_voice_rest(drone_voice_t *v)
+/* `string`: 0, or the voice's string (drone_voice_string) */
+static void drone_voice_rest(drone_voice_t *v, drone_string_t *string)
 {
     uint32_t s;
-    v->string.slot = DRONE_SLOTS;               /* its lines are cleared when a block takes them again: this runs every call of a silent voice */
+    if (string)                                 /* its lines are cleared when a block takes them again: this runs every call of a silent voice */
+        string->slot = DRONE_SLOTS;
     for (s = 0; s < DRONE_NSOURCE; s++)         /* the same for its sources */
         v->source_slot[s] = DRONE_SLOTS;
     for (s = 0; s < DRONE_SLOTS; s++)
@@ -1893,12 +1904,12 @@ static void drone_init(drone_t *d)
         d->voice[n].level_q16 = 0;
         for (l = 0; l < DRONE_LFOS; l++)
             d->voice[n].lfo_phase[l] = 0, d->voice[n].lfo_was[l] = 0;
-        drone_voice_rest(&d->voice[n]);
-        drone_string_rest(&d->voice[n].string, DRONE_SLOTS);
-        d->voice[n].string.loop.source = DRONE_LOOP_SELF;
+        drone_voice_rest(&d->voice[n], drone_voice_string(d, n));
         for (l = 0; l < DRONE_NSOURCE; l++)
             drone_source_rest(&d->voice[n], l, DRONE_SLOTS);
     }
+    drone_string_rest(&d->string, DRONE_SLOTS);
+    d->string.loop.source = DRONE_LOOP_SELF;
     d->scope.wanted = d->scope.running = 0;
     d->scope.waited = 0;
     d->scope.before = 0;
@@ -1945,11 +1956,12 @@ static uint32_t drone_voices_sounding(const drone_t *d)    /* the voices that ra
     return count;
 }
 /* the voice that voice `n`'s loop takes (its SOURCE, 1 .. DRONE_VOICES), or DRONE_VOICES: none, as it takes its own sound (SELF, its own number, or past the last voice)
- * or has no string */
+ * or has no string: it is not the string's voice (DRONE_STRING_VOICE), or that one has no STRING oscillator */
 static uint32_t drone_loop_voice(const drone_voice_controls_t *controls, uint32_t n)
 {
     uint32_t source = controls->loop_source;
-    return source && source <= DRONE_VOICES && source != n + 1u && drone_string_slot(controls->block) < DRONE_SLOTS ? source - 1u : DRONE_VOICES;
+    return n == DRONE_STRING_VOICE && source && source <= DRONE_VOICES && source != n + 1u && drone_string_slot(controls->block) < DRONE_SLOTS
+           ? source - 1u : DRONE_VOICES;
 }
 /* its FEEDBACK can let some in: it is above 0, or a bank LFO moves it, which can open it in any call: the voice it takes is kept running, also while it is at 0 */
 static int drone_loop_opens(const drone_voice_controls_t *controls)
@@ -1962,7 +1974,7 @@ static int drone_loop_opens(const drone_voice_controls_t *controls)
             return 1;
     return 0;
 }
-/* after the last render, with the controls `c` it had: a bit for each voice on that rested (muted, and no BOW that is heard takes it). One that ran has its fade above 0 */
+/* after the last render, with the controls `c` it had: a bit for each voice on that rested (muted, and the BOW, heard, does not take it). One that ran has its fade above 0 */
 static uint32_t drone_voices_resting(const drone_t *d, const drone_controls_t *c)
 {
     uint32_t n, resting = 0;
@@ -2377,7 +2389,7 @@ static void drone_loop_select(drone_loop_t *loop, uint32_t source)
     loop->on = 0;
     loop->source = (uint8_t)source;
 }
-/* a BOW that takes another voice: `taken`, that voice's sound (this call's when it is before this one, the last call's when it is after), times FEEDBACK in whole steps,
+/* the BOW that takes another voice: `taken`, that voice's sound (this call's: every other voice is before the string's), times FEEDBACK in whole steps,
  * `(x * feedback) >> 7` (no glide), then the loop's comb and low-pass, a piece at a time as drone_loop_piece's, added to `wave`, what pushes the string. FEEDBACK 0 lets
  * nothing in and turns the comb off, as the string's own loop does; back from 0 it starts clear. COMB 0 and CUTOFF 127: the filters do no work, the sound goes in as it is */
 static void drone_loop_take(drone_loop_t *loop, const int16_t *taken, const int32_t *loop_q8, int32_t *wave, uint32_t frames)
@@ -2840,8 +2852,9 @@ static int drone_fb_on(const drone_voice_controls_t *c)     /* the feedback cabl
 /* a patch over a piece of sound: each block in its turn, the sound starting silent. A block that is new in its place
  * starts from rest. `values`: each block's values, in 1/256 of a step, with the filters' cutoffs moved by the disruptors, and
  * [DRONE_SLOTS][0] the feedback cable's level (drone_chain). With the feedback on (`fb_on`), the piece is not longer than the cable's
- * time: before the cable's second block it gets what was after the first one that time ago. The rest is drone_chain's */
-static void drone_chain_piece(drone_voice_t *v, const drone_voice_controls_t *controls, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t fb_on,
+ * time: before the cable's second block it gets what was after the first one that time ago. A STRING oscillator plays `string` when it has it (its `slot`);
+ * with no string (0: not the string's voice) it lets the sound through. The rest is drone_chain's */
+static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const drone_voice_controls_t *controls, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t fb_on,
                               int32_t *wave, uint32_t frames, drone_scope_t *scope, const int16_t *bend, int32_t bend_depth,
                               const int32_t *string_q8, const int32_t *loop_q8, const uint8_t *source, int32_t *source_wave)
 {
@@ -2876,9 +2889,9 @@ static void drone_chain_piece(drone_voice_t *v, const drone_voice_controls_t *co
             uint32_t step = drone_step_q8(pitch_q8);
             if (at_once)
                 b->phase_step = step;
-            if (kind == DRONE_STRING) {         /* a second one lets the sound through */
-                if (s == v->string.slot)
-                    drone_string(&v->string, step, wave, frames, bend, bend_depth, string_q8, loop_q8);
+            if (kind == DRONE_STRING) {         /* a second one lets the sound through, and one on a voice with no string */
+                if (string && s == string->slot)
+                    drone_string(string, step, wave, frames, bend, bend_depth, string_q8, loop_q8);
                 b->phase_step = step;           /* so that a wave after it starts at the pitch */
             } else if (kind >= DRONE_RUNGLER) { /* a source: added as an oscillator's wave; a second one of the same lets the sound through */
                 if (s == v->source_slot[kind - DRONE_RUNGLER]) {
@@ -2909,12 +2922,13 @@ static void drone_chain_piece(drone_voice_t *v, const drone_voice_controls_t *co
  * Its values are worked out once, as they are the same for every piece. `scope`: 0, or it gets the two sounds that meet where the cable goes back in.
  * `cutoff_q8`: what the disruptors add to every filter's cutoff, in 1/256 of a step.
  * `bend`: 0, or a disruptor's sound (or several, in one), which bends the oscillators' pitch by `bend_depth`.
+ * `string`: 0, or the voice's string (drone_voice_string): a voice with none has no string to rest and takes no voice, at no cost.
  * `taken`: 0, or the sound of the voice that its string's loop takes (drone_loop_take): it pushes the string, from before the chain's first block.
  * `banked_q8`: what the bank adds to each block's values and to the feedback's level (drone_bank_voice).
  * `string_q8`: the string's nine values, in 1/256 of a step (drone_string_values); `loop_q8`: its own loop's five (drone_loop_values).
  * `source`: its source's four values, 0 .. 127 (drone_source_values, to the nearest step); `source_wave`: `frames` of room for a source's sound.
  * With six oscillators and the feedback the sum is 8 full samples: every product here has room for that */
-static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls, const int32_t *lfo_now, int32_t *wave, uint32_t frames,
+static void drone_chain(drone_voice_t *v, drone_string_t *string, const drone_voice_controls_t *controls, const int32_t *lfo_now, int32_t *wave, uint32_t frames,
                         drone_scope_t *scope, int32_t cutoff_q8,
                         const int16_t *bend, int32_t bend_depth, const int16_t *taken, int32_t (*banked_q8)[DRONE_BLOCK_NPARAM], const int32_t *string_q8,
                         const int32_t *loop_q8, const uint8_t *source, int32_t *source_wave)
@@ -2923,11 +2937,13 @@ static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls
     int32_t values[DRONE_SLOTS + 1u][DRONE_BLOCK_NPARAM];
     uint32_t s, p, at, fb_on = (uint32_t)drone_fb_on(controls), time = DRONE_FB_FRAMES(controls->fb[DRONE_FB_TIME]);
     uint32_t piece = !fb_on ? frames : time < DRONE_FB_PIECE ? time : DRONE_FB_PIECE;
-    uint32_t string_slot = drone_string_slot(blocks);
-    if (v->string.slot != string_slot)                  /* a string that is new, or moved along the chain: from rest */
-        drone_string_rest(&v->string, string_slot);
-    if (taken)                                          /* after the rest: it starts from a clear loop */
-        drone_loop_take(&v->string.loop, taken, loop_q8, wave, frames);
+    if (string) {
+        uint32_t string_slot = drone_string_slot(blocks);
+        if (string->slot != string_slot)                /* a string that is new, or moved along the chain: from rest */
+            drone_string_rest(string, string_slot);
+        if (taken)                                      /* after the rest: it starts from a clear loop */
+            drone_loop_take(&string->loop, taken, loop_q8, wave, frames);
+    }
     for (s = 0; s < DRONE_NSOURCE; s++)                 /* and each source */
         if (v->source_slot[s] != drone_source_slot(blocks, DRONE_RUNGLER + s))
             drone_source_rest(v, s, drone_source_slot(blocks, DRONE_RUNGLER + s));
@@ -2943,7 +2959,7 @@ static void drone_chain(drone_voice_t *v, const drone_voice_controls_t *controls
     values[DRONE_SLOTS][0] = drone_moved_q8(&drone_fb_spec[DRONE_FB_LEVEL], controls->fb[DRONE_FB_LEVEL],
                                             drone_cabled_q8(lfo_now, controls->fb_amount, 127) + banked_q8[DRONE_SLOTS][0]);
     for (at = 0; at < frames; at += piece)
-        drone_chain_piece(v, controls, values, fb_on, wave + at, frames - at < piece ? frames - at : piece, scope, bend ? bend + at : 0, bend_depth,
+        drone_chain_piece(v, string, controls, values, fb_on, wave + at, frames - at < piece ? frames - at : piece, scope, bend ? bend + at : 0, bend_depth,
                           string_q8, loop_q8, source, source_wave);
 }
 
@@ -3026,8 +3042,8 @@ static void drone_out_silent(drone_out_t *o, int32_t level_q8, int level_log, in
 }
 /* the end of every voice: `wave` through the fade, as an on and off at the FADE's rate (in place: `wave` is the voice's after it), then drone_out
  * by its level, sends, pan and mute. The wave's filters have bent it already: here it is only cut off at a full
- * sample, so a patch with oscillators that add up to more wants a level or a filter after them */
-static void drone_voice_out(drone_t *d, drone_voice_t *v, const drone_voice_controls_t *controls, int32_t *wave,
+ * sample, so a patch with oscillators that add up to more wants a level or a filter after them. `string`: 0, or the voice's string, which rests with it */
+static void drone_voice_out(drone_t *d, drone_voice_t *v, drone_string_t *string, const drone_voice_controls_t *controls, int32_t *wave,
                             int32_t level_q8, int32_t send_q8, int32_t send_reverb_q8, int32_t duck_q8, uint32_t frames)
 {
     uint32_t fade_step = drone_fade_step(controls->param[DRONE_FADE]), i, level_q16 = v->level_q16;   /* in a copy, as `on`: the stores to the wave do not make it read them again */
@@ -3039,7 +3055,7 @@ static void drone_voice_out(drone_t *d, drone_voice_t *v, const drone_voice_cont
         else
             level_q16 = level_q16 > fade_step ? level_q16 - fade_step : 0;
         sample = (drone_limited(wave[i], 32767) * (int32_t)(level_q16 >> 16)) >> 15;
-        v->sent[i] = (int16_t)sample;               /* a BOW that takes it hears it muted or not, while it runs */
+        v->sent[i] = (int16_t)sample;               /* the BOW that takes it hears it muted or not, while it runs */
         wave[i] = sample;
     }
     v->level_q16 = level_q16;
@@ -3047,7 +3063,7 @@ static void drone_voice_out(drone_t *d, drone_voice_t *v, const drone_voice_cont
     drone_out(d, &v->out, wave, level_q8, controls->level_log, send_q8, send_reverb_q8, controls->pan, controls->muted, controls->post, fade_step, !v->moving, duck_q8, frames);
     v->moving = 1;
     if (!v->level_q16)                          /* faded out */
-        drone_voice_rest(v);
+        drone_voice_rest(v, string);
 }
 
 /* ---- the kick (OP6), once a call after the voices: hit, its engine, its filter and DRIVE, then into the mix as a voice ---- */
@@ -3316,7 +3332,8 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
     uint32_t i, n, l;
     int32_t master = c->master > DRONE_MASTER_MAX ? (int32_t)DRONE_MASTER_MAX : (int32_t)c->master;
     int32_t bank_now[DRONE_BANK_LFOS];          /* the bank's outputs in this call */
-    uint8_t runs[DRONE_VOICES];                 /* it is rendered in this call: heard, or heard through a BOW that takes it */
+    uint8_t runs[DRONE_VOICES];                 /* it is rendered in this call: heard, or heard through the BOW that takes it */
+    uint32_t from;                              /* the voice that the BOW takes, or DRONE_VOICES */
     int32_t kick_hit_at;                        /* the frame of the kick's hit in this call, or KICK_NO_HIT */
     uint32_t kick_hold_frames = 0;              /* and its GATE */
 
@@ -3330,16 +3347,12 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
     for (n = 0; n < DRONE_VOICES; n++)          /* heard: it sounds, and it is not muted or its mute's fade is still going down (from rest a muted voice's starts at 0) */
         runs[n] = (c->voice[n].on || d->voice[n].level_q16)
                   && !(c->voice[n].muted && (!d->voice[n].moving || !d->voice[n].out.heard_q16));
-    /* a muted voice runs only when a BOW that runs takes it (its SOURCE, with FEEDBACK above 0 or a bank LFO on it): from each heard voice, along what each BOW
-     * takes, while that voice sounds. The others rest: they cost nothing */
-    for (n = 0; n < DRONE_VOICES; n++) {
-        uint32_t hearer = n, from;
-        for (; runs[n] && (from = drone_loop_voice(&c->voice[hearer], hearer)) < DRONE_VOICES && drone_loop_opens(&c->voice[hearer]); hearer = from) {
-            if (runs[from] || (!c->voice[from].on && !d->voice[from].level_q16))
-                break;
-            runs[from] = 1;
-        }
-    }
+    /* a muted voice runs only when the BOW (the string's voice, DRONE_STRING_VOICE) runs and takes it: its SOURCE, with FEEDBACK above 0 or a bank LFO on it, while
+     * that voice sounds. The others rest: they cost nothing */
+    from = drone_loop_voice(&c->voice[DRONE_STRING_VOICE], DRONE_STRING_VOICE);
+    if (runs[DRONE_STRING_VOICE] && from < DRONE_VOICES && drone_loop_opens(&c->voice[DRONE_STRING_VOICE])
+        && (c->voice[from].on || d->voice[from].level_q16))
+        runs[from] = 1;
     for (l = 0; l < DRONE_DISRUPTORS; l++)      /* a disruptor runs only for a voice that takes some and runs */
         for (n = 0; n < DRONE_VOICES; n++)
             if ((c->voice[n].dis[l] & 127u) && runs[n]) {
@@ -3354,6 +3367,7 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
 
     for (n = 0; n < DRONE_VOICES; n++) {      /* its LFOs move one time a block; the glides make that smooth */
         drone_voice_t *v = &d->voice[n];
+        drone_string_t *string = drone_voice_string(d, n);
         const drone_voice_controls_t *controls = &c->voice[n];
         int32_t lfo_now[DRONE_LFOS], *wave = d->one_voice, banked_q8[DRONE_SLOTS + 1u][DRONE_BLOCK_NPARAM], lfo_depth_q8, lfo_speed_q8, string_q8[DRONE_STRING_NCTL], loop_q8[DRONE_LOOP_NCTL];
         int32_t source_q8[DRONE_SOURCE_NCTL];
@@ -3363,22 +3377,21 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
         /* what bends its pitch: a disruptor, or more than one in one bend, kept in a sample's range */
         const int16_t *bend = 0;
         int32_t bend_depth = 0, benders = 0;
-        /* what its string's loop takes of another voice (its SOURCE): its sound, this call's when it is before this one, the last call's when it is after */
+        /* what its string's loop takes of another voice (its SOURCE): its sound, this call's, as the string's voice is the last */
         const int16_t *taken = 0;
         uint32_t k;
-        if (!runs[n]) {                         /* silent, or muted and no BOW that is heard takes it: it costs nothing */
+        if (!runs[n]) {                         /* silent, or muted and the BOW, heard, does not take it: it costs nothing */
             if (v->moving || v->level_q16) {   /* muted: it rests once, as a voice that is off, its fade at 0 too: it comes back as a voice turned on, from nothing */
-                drone_voice_rest(v);
+                drone_voice_rest(v, string);
                 v->level_q16 = 0;
             }
             continue;
         }
         drone_bank_voice(controls, bank_now, banked_q8);
-        if (drone_string_slot(controls->block) < DRONE_SLOTS) {     /* only a string takes them, and another voice's sound */
-            uint32_t from = drone_loop_voice(controls, n);
+        if (string && drone_string_slot(controls->block) < DRONE_SLOTS) {     /* only the string takes them, and another voice's sound */
             drone_string_values(controls, bank_now, string_q8);
             drone_loop_values(controls, bank_now, loop_q8);
-            drone_loop_select(&v->string.loop, from < DRONE_VOICES ? from + 1u : DRONE_LOOP_SELF);
+            drone_loop_select(&string->loop, from < DRONE_VOICES ? from + 1u : DRONE_LOOP_SELF);
             taken = from < DRONE_VOICES ? d->voice[from].sent : 0;
         }
         for (k = 0; k < DRONE_NSOURCE && drone_source_slot(controls->block, DRONE_RUNGLER + k) == DRONE_SLOTS; k++)
@@ -3432,7 +3445,7 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
         }
         for (l = 0; l < DRONE_LFOS; l++)
             v->lfo_was[l] = lfo_now[l];
-        drone_chain(v, controls, lfo_now, wave, frames, scope && !scope->out ? scope : 0,
+        drone_chain(v, string, controls, lfo_now, wave, frames, scope && !scope->out ? scope : 0,
                     cutoff_q8, bend, bend_depth, taken, banked_q8, string_q8, loop_q8, source, d->source_wave);
         for (k = DRONE_DIS_CHOP; k < DRONE_DISRUPTORS; k++) {   /* into its sound, after its chain: the pulse cuts it, the sine multiplies it */
             int32_t amount = controls->dis[k] & 127;
@@ -3448,7 +3461,7 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
         drone_band(v, controls, bank_now, wave, frames);       /* last: the band */
         for (i = 0; scope && scope->out && i < frames; i++)
             drone_scope_point(scope, wave[i], 0);
-        drone_voice_out(d, v, controls, wave,
+        drone_voice_out(d, v, string, controls, wave,
                         drone_moved_q8(&drone_param_spec[DRONE_LEVEL], controls->param[DRONE_LEVEL],
                                        drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_LEVEL], DRONE_OUT_REACH)
                                        + drone_banked_q8(controls, bank_now, DRONE_BANKED_LEVEL, drone_banked_reach[DRONE_BANKED_LEVEL])),

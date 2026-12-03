@@ -6,12 +6,15 @@
  * and at its end, the band (the engine's drone_band): LOW the low cut, HIGH the high cut (its width is HIGH less
  * LOW), POSITION moves the two. At power-on it is open: LOW 0, HIGH at the top, POSITION in the middle.
  * The voice's level, pan and sends are the mixer's (mixer.h): a style leaves them at 0.
+ * BOW is the style of OP5 and of no other voice (DRONE_STRING_VOICE: the engine plays a string only there): OP5's STYLE is always BOW, with no push from an LFO and no LFO amount onto STYLE,
+ * and the STYLE of OP1 to OP4 is never BOW, by the knob or by a push (style_allowed). STYLE_BOW keeps its number, 6, so that a saved style keeps its meaning; the other nine are the stops of the
+ * STYLE knob in order, BOW skipped (style_stop, style_turned, style_now).
  * (BOW is not as the others: it is a bowed string, and its knobs are the bow's and the string's: TONE is the bow's PRESS,
  * GRIT is its POINT, SPEED is the bow's speed, and nine more that no other style has: BOUNCE,
  * RING and BRIGHT, in the second and the third layer, and in a fourth layer STRUCTURE. They are the engine's string values, the knob's value as it is (drone.h: DRONE_STRING_...).
  * The fourth layer also has FEEDBACK, and a fifth the rest of the string's loop: COMB, COMB FREQ, CUTOFF and RESONANCE (drone.h: DRONE_LOOP_...), the knob's value as it is.
- * The loop takes a sound back into the bow's speed: the string's own (SOURCE SELF) or another voice's, OP1 to OP5 (`bow_source`, on the fourth layer's ALGORITHM; a BOW takes one of the
- * two, never both). FEEDBACK is how much, for both.
+ * The loop takes a sound back: the string's own (SOURCE SELF) goes back into the bow's speed; another voice's, OP1 to OP4 (`bow_source`, on the fourth layer's ALGORITHM) pushes the string. A BOW takes one of the
+ * two, never both. FEEDBACK is how much, for both.
  * SYMPA and TUNE (the two sympathetic strings) have no knob since the loop came, and the engine has no such strings any more (drone.h: their places stay).
  * LINK and OWN, the voices' link, have no knob since layout 16: the link stays only as a BOW's SOURCE.)
  * RUNGLER, METAL and FORMULA (on the screen RUNG, METAL and FORM) are each a sound engine of its own (drone.h: a voice's source), then a low-pass and a level: TONE, GRIT, SPEED and LINK do what they do on
@@ -26,7 +29,7 @@
  * GAIN (its level, the mixer's), and the band's LOW, POSITION and HIGH (their whole range each way), and a BOW's BOUNCE, RING, BRIGHT, STRUCTURE and its loop's five,
  * and the four SOURCE knobs of RUNGLER, METAL and FORMULA. They move its STYLE too (the whole list each way),
  * but not in the engine: a style is a whole patch, so the main loop gives the engine the patch of the style the
- * voice has now (style_pushed, style_now).
+ * voice has now (style_pushed, style_now). OP5, the BOW, has no amount onto its STYLE.
  * style_patch() makes the engine's controls for a voice from its style, its frequency and its knobs. */
 #pragma once
 #include <stdint.h>
@@ -76,7 +79,7 @@ typedef struct {
  * apart (40 cents and more off), nor a third or a sixth (20 cents and more off). OP4's and OP5's go on from the first three's (V0.20's), as far apart in hertz */
 static const uint16_t play_freq_at_start[] = { 5376, 6577, 7377, 7923, 8387 };
 _Static_assert(sizeof play_freq_at_start / sizeof play_freq_at_start[0] == DRONE_VOICES, "a frequency for each voice");
-/* voice `v` as the instrument starts it with nothing saved (and as a record of fewer voices gives the ones it did not have): its own style (the v-th), its own
+/* voice `v` as the instrument starts it with nothing saved (and as a record of fewer voices gives the ones it did not have): its own style (the v-th, FLOOR to GROWL; OP5 the BOW), its own
  * frequency, its knobs at their start, its SOURCE SELF, no disruptor, no LFO on it */
 static void play_voice_start(play_voice_t *play, uint32_t v)
 {
@@ -84,7 +87,7 @@ static void play_voice_start(play_voice_t *play, uint32_t v)
     *play = (play_voice_t){ .freq = play_freq_at_start[v % DRONE_VOICES] };
     for (k = 0; k < PLAY_NKNOB; k++)
         play->knob[k] = (uint8_t)play_knob_spec[k].start;
-    play->knob[PLAY_STYLE] = (uint8_t)(v % STYLE_NSTYLE);
+    play->knob[PLAY_STYLE] = (uint8_t)(v == DRONE_STRING_VOICE ? STYLE_BOW : v % STYLE_NSTYLE);
 }
 
 #define STYLE_ROUTES 3u
@@ -195,10 +198,37 @@ static uint32_t style_freq_hz10(uint32_t freq)
     return (drone_step_q8((int32_t)freq * 2) + 4867u) / 9735u;
 }
 
-/* the style a voice has now: the one its STYLE knob is on, and what the bank's LFOs add; it stops at the list's ends */
+/* the STYLE knob's stops: the nine styles that are not BOW, in the list's order (FLOOR .. PULSE, then RUNG, METAL, FORM). A style past the list is the last stop. A BOW has no stop (it is 6, as RUNG's) */
+#define STYLE_NSTOPS (STYLE_NSTYLE - 1)
+static int32_t style_stop(uint32_t style)
+{
+    return style_kept(style > STYLE_BOW ? (int32_t)style - 1 : (int32_t)style, STYLE_NSTOPS - 1);
+}
+static uint32_t style_at_stop(int32_t stop)
+{
+    int32_t kept = style_kept(stop, STYLE_NSTOPS - 1);
+    return (uint32_t)(kept >= STYLE_BOW ? kept + 1 : kept);
+}
+/* the STYLE knob after `clicks` (a click a stop; it stops at both ends). A BOW stays a BOW: it is OP5's, and no knob turns it */
+static uint32_t style_turned(uint32_t style, int32_t clicks)
+{
+    return style == STYLE_BOW ? (uint32_t)STYLE_BOW : style_at_stop(style_stop(style) + clicks);
+}
+/* the style a voice may have: OP5, the engine's string voice, BOW only; OP1 to OP4 any but BOW. The rule that every place a style is made or changed keeps */
+static int style_allowed(uint32_t voice, uint32_t style)
+{
+    return voice < DRONE_VOICES && style < STYLE_NSTYLE && (voice == DRONE_STRING_VOICE) == (style == STYLE_BOW);
+}
+/* the serial port's S command: the style a test may set on a voice. Not OP5 (it is a BOW, and stays one), and not BOW on any other */
+static int style_settable(uint32_t voice, uint32_t style)
+{
+    return voice != DRONE_STRING_VOICE && style_allowed(voice, style);
+}
+/* the style a voice has now: a STYLE knob on BOW is a BOW (OP5's, with no push: it has no amount onto STYLE); any other is the stop the knob is on and what the bank's LFOs add, in stops, and it
+ * stops at the list's ends: BOW is skipped, so a voice that is not OP5 is never a BOW */
 static uint32_t style_now(const play_voice_t *play)
 {
-    return (uint32_t)style_kept((int32_t)play->knob[PLAY_STYLE] + play->style_push, STYLE_NSTYLE - 1);
+    return play->knob[PLAY_STYLE] == STYLE_BOW ? (uint32_t)STYLE_BOW : style_at_stop(style_stop(play->knob[PLAY_STYLE]) + play->style_push);
 }
 /* a style with a source of its own (RUNGLER, METAL, FORMULA): the four SOURCE knobs are its */
 static int style_source(uint32_t style)
@@ -211,15 +241,15 @@ static uint32_t style_knob_zones(uint32_t style, uint32_t knob)
 {
     return style == STYLE_FORMULA && knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4 ? FORMULA_ZONES : 0u;
 }
-/* what the bank's LFOs add to a voice's STYLE through their amounts, to the nearest style: at 100, an LFO at its top
- * is the whole list up, as a knob that an LFO moves goes its whole range. `out`: each LFO's output, -32767 .. 32767 */
+/* what the bank's LFOs add to a voice's STYLE through their amounts, to the nearest stop: at 100, an LFO at its top
+ * is the whole list of nine up (eight stops), as a knob that an LFO moves goes its whole range. `out`: each LFO's output, -32767 .. 32767 */
 static int32_t style_pushed(const play_voice_t *play, const int16_t out[DRONE_BANK_LFOS])
 {
     int32_t bank_now[DRONE_BANK_LFOS];
     uint32_t l;
     for (l = 0; l < DRONE_BANK_LFOS; l++)
         bank_now[l] = out[l];
-    return (drone_bank_cabled_q8(bank_now, play->bank_amount[PLAY_BANKED_STYLE], STYLE_NSTYLE - 1) + 128) >> 8;
+    return (drone_bank_cabled_q8(bank_now, play->bank_amount[PLAY_BANKED_STYLE], STYLE_NSTOPS - 1) + 128) >> 8;
 }
 
 /* the bank moves a knob's value no further than the knob's own ends. The room the knob has left down and up from
@@ -319,8 +349,8 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
     patch->on = 0;
 }
 
-/* EDIT, RANDOM VOICE: a voice at random. Its TONE, STYLE, GRIT and SPEED each get any value of the knob, and the
- * bank's amounts onto each of the four are made again: none, one or two LFOs, each with any amount (play_random_lfo).
+/* EDIT, RANDOM VOICE: a voice at random. Its TONE, STYLE (one of the nine that are not BOW), GRIT and SPEED each get any value of the knob, and the
+ * bank's amounts onto each of the four are made again: none, one or two LFOs, each with any amount (play_random_lfo). OP5, the BOW, keeps its STYLE, with no amount onto it.
  * What makes the voice's pitch and loudness stays: its frequency, its SOURCE, its band, its
  * disruptors, and the amounts onto its FREQ, GAIN and band. The bank's LFOs are not a voice's: they stay too.
  * `seed`: the random numbers', kept between calls */
@@ -339,18 +369,26 @@ static void play_random_amount(play_voice_t *play, uint32_t *seed, uint32_t r)  
     uint32_t l;
     for (l = 0; l < DRONE_BANK_LFOS; l++)
         amount[l] = 0;
+    if (play_random_value[r][0] == PLAY_STYLE && play->knob[PLAY_STYLE] == STYLE_BOW)      /* a BOW (OP5) keeps its STYLE: no amount onto it */
+        return;
     for (l = play_random(seed, PLAY_RANDOM_LFOS + 1u); l; l--)
         amount[play_random(seed, DRONE_BANK_LFOS)] = (int8_t)((int32_t)play_random(seed, 201u) - 100);
 }
+/* a BOW (OP5) keeps BOW and draws the other three: PRESS, SPEED and POINT (TONE, SPEED, GRIT); any other voice draws its STYLE among the nine that are not BOW */
 static void play_randomize(play_voice_t *play, uint32_t *seed)
 {
     uint32_t r;
     for (r = 0; r < sizeof play_random_value / sizeof play_random_value[0]; r++) {
-        play->knob[play_random_value[r][0]] = (uint8_t)play_random(seed, play_knob_spec[play_random_value[r][0]].top + 1u);
+        uint32_t knob = play_random_value[r][0];
+        if (knob == PLAY_STYLE && play->knob[PLAY_STYLE] == STYLE_BOW) {
+            play_random_amount(play, seed, r);      /* none: it puts right an amount that a record broke the rule with */
+            continue;
+        }
+        play->knob[knob] = (uint8_t)(knob == PLAY_STYLE ? style_at_stop((int32_t)play_random(seed, STYLE_NSTOPS)) : play_random(seed, play_knob_spec[knob].top + 1u));
         play_random_amount(play, seed, r);
     }
 }
-/* EDIT, RANDOM LFO: only the bank's amounts onto those four values are made again, as play_randomize does; the knobs stay */
+/* EDIT, RANDOM LFO: only the bank's amounts onto those four values are made again, as play_randomize does (a BOW's none onto its STYLE); the knobs stay */
 static void play_random_lfo(play_voice_t *play, uint32_t *seed)
 {
     uint32_t r;

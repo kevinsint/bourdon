@@ -503,15 +503,23 @@ static void string_start(drone_voice_controls_t *voice)      /* its string's val
     for (k = 0; k < DRONE_STRING_NCTL; k++)
         voice->string[k] = drone_string_spec[k].start;
 }
-static drone_controls_t bowed(uint32_t pitch)       /* a string at a pitch, then a level; from rest; its controls at their start */
+static drone_controls_t bowed(uint32_t pitch)       /* the string's voice (OP5), plain()'s first voice moved there: a string at a pitch, then a level; from rest; its
+                                                     * controls at their start; no other voice */
 {
     drone_controls_t c = plain();
-    c.voice[0].on = 1;
-    string_start(&c.voice[0]);
-    c.voice[0].block[OSC] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { (uint8_t)pitch, 64 } };
-    c.voice[0].block[FILTER] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCA, .param = { 127, 0 } };
-    c.voice[0].block[AMP].type = DRONE_BLOCK_NONE;
+    drone_voice_controls_t *bow = &c.voice[DRONE_STRING_VOICE];
+    *bow = c.voice[0];
+    memset(&c.voice[0], 0, sizeof c.voice[0]);
+    bow->on = 1;
+    string_start(bow);
+    bow->block[OSC] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { (uint8_t)pitch, 64 } };
+    bow->block[FILTER] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCA, .param = { 127, 0 } };
+    bow->block[AMP].type = DRONE_BLOCK_NONE;
     return c;
+}
+static drone_string_t *bow_string(drone_t *e)       /* the string's state: the engine's one string, which voice DRONE_STRING_VOICE plays */
+{
+    return &e->string;
 }
 
 /* ---- the bow's tip: the engine's fixed-point step and the page's (Bow Craft Draft 5) floats side by side. Arm and depth: 1 is the top height ---- */
@@ -561,7 +569,7 @@ static void tip_run_reference(tip_run_t *run, double from, double to, double bou
  * times the arm goes from the air up to the string's line (0 or more), which the LFO's steps up are */
 static uint32_t string_landings(const drone_controls_t *c, uint32_t from, uint32_t n, uint32_t *crossings)
 {
-    uint32_t at, count = 0, was = engine.voice[0].string.tip.touching, i, arm_on = 0, first = 1;
+    uint32_t at, count = 0, was = bow_string(&engine)->tip.touching, i, arm_on = 0, first = 1;
     if (crossings)
         *crossings = 0;
     for (at = from; at < from + n; at += 16u) {
@@ -571,11 +579,11 @@ static uint32_t string_landings(const drone_controls_t *c, uint32_t from, uint32
                 range_ok = 0;
             string_wave[at + i] = out[2 * i] / 256;
         }
-        count += engine.voice[0].string.tip.touching && !was;
-        was = engine.voice[0].string.tip.touching;
+        count += bow_string(&engine)->tip.touching && !was;
+        was = bow_string(&engine)->tip.touching;
         if (crossings && !first)
-            *crossings += engine.voice[0].string.arm >= 0 && !arm_on;
-        arm_on = engine.voice[0].string.arm >= 0;
+            *crossings += bow_string(&engine)->arm >= 0 && !arm_on;
+        arm_on = bow_string(&engine)->arm >= 0;
         first = 0;
     }
     return count;
@@ -585,13 +593,13 @@ static uint32_t string_landings(const drone_controls_t *c, uint32_t from, uint32
 static void string_struck(uint32_t pitch, uint32_t structure)
 {
     drone_controls_t bow = bowed(pitch);
-    bow.voice[0].string[DRONE_STRING_PRESS] = 0;
-    bow.voice[0].string[DRONE_STRING_SPEED] = 0;
-    bow.voice[0].string[DRONE_STRING_BOUNCE] = 0;
-    bow.voice[0].string[DRONE_STRING_STRUCTURE] = (uint8_t)structure;
+    bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 0;
+    bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
+    bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_BOUNCE] = 0;
+    bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_STRUCTURE] = (uint8_t)structure;
     drone_init(&engine);
     string_landings(&bow, 0, SECOND / 2, 0);
-    bow.voice[0].string[DRONE_STRING_PRESS] = 64;
+    bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 64;
     string_landings(&bow, SECOND / 2, 3 * SECOND - SECOND / 2, 0);
 }
 
@@ -1118,7 +1126,7 @@ static void kick_tests(void)
 }
 
 /* ---- a muted voice that no BOW takes rests: it is not rendered until it is heard again. A voice is heard when it is not muted (or its
- * mute's fade is still going down), or when a heard voice with a string takes it as its loop's SOURCE, with FEEDBACK that can let some in ---- */
+ * mute's fade is still going down), or when the string's voice (OP5), heard, takes it as its loop's SOURCE, with FEEDBACK that can let some in ---- */
 static drone_t twin;                            /* the same set-up with one change, side by side */
 static int32_t twin_out[2u * DRONE_BLOCK_FRAMES];
 static drone_controls_t muted_ring(void)        /* five saws at their own notes, on, as plain()'s first voice; OP1 muted */
@@ -1189,11 +1197,11 @@ static void mute_rest_tests(void)
     check("at rest: the sound is the same, sample for sample, as with the voice off", same && voice_rests(0));
     check("the voices that ran in the last call: one; the one on that rested: OP1", drone_voices_sounding(&engine) == 1 && drone_voices_resting(&engine, &c) == 1u);
 
-    /* 2. muted, a heard BOW takes it with FEEDBACK above 0: it runs, and the BOW hears it as when it is not muted */
+    /* 2. muted, the heard BOW (OP5) takes it with FEEDBACK above 0: it runs, and the BOW hears it as when it is not muted */
     c = muted_ring();
-    for (i = 2; i < DRONE_VOICES; i++)
+    for (i = 1; i < DRONE_STRING_VOICE; i++)
         c.voice[i].on = 0;
-    bow_takes(&c.voice[1], 0, 64);
+    bow_takes(&c.voice[DRONE_STRING_VOICE], 0, 64);
     t = c;
     t.voice[0].muted = 0;
     drone_init(&engine);
@@ -1201,66 +1209,58 @@ static void mute_rest_tests(void)
     for (call = 0, same = 1; call < CALLS(1.5); call++) {
         drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
         drone_render(&twin, &t, twin_out, DRONE_BLOCK_FRAMES);
-        same &= !memcmp(engine.voice[1].sent, twin.voice[1].sent, sizeof engine.voice[1].sent) && engine.voice[0].moving;
+        same &= !memcmp(engine.voice[DRONE_STRING_VOICE].sent, twin.voice[DRONE_STRING_VOICE].sent, sizeof engine.voice[0].sent) && engine.voice[0].moving;
     }
-    check("muted, taken by a heard BOW with FEEDBACK above 0: it runs, the BOW's sound is as with it not muted",
-          same && sent_peak(&engine, 0) > 1000 && sent_peak(&engine, 1) > 1000 && engine.voice[0].out.heard_q16 == 0);
+    check("muted, taken by the heard BOW with FEEDBACK above 0: it runs, the BOW's sound is as with it not muted",
+          same && sent_peak(&engine, 0) > 1000 && sent_peak(&engine, DRONE_STRING_VOICE) > 1000 && engine.voice[0].out.heard_q16 == 0);
 
-    /* 3. a chain: OP1 muted, OP2 a muted BOW that takes it, OP3 a heard BOW that takes OP2: OP1 and OP2 run. OP3's FEEDBACK at 0: both rest */
+    /* 3. all five muted, OP5 a BOW that takes OP4 with FEEDBACK at its top: no voice is heard, so none runs */
     c = muted_ring();
-    c.voice[1].muted = 1;
-    bow_takes(&c.voice[1], 0, 64);
-    bow_takes(&c.voice[2], 1, 64);
-    c.voice[3].on = c.voice[4].on = 0;
-    drone_init(&engine);
-    calls_of(&engine, &c, CALLS(1));
-    check("a chain of muted voices that ends in a heard BOW: all of it runs", engine.voice[0].moving && engine.voice[1].moving
-          && sent_peak(&engine, 0) > 1000 && sent_peak(&engine, 1) > 1000 && drone_voices_sounding(&engine) == 3 && drone_voices_resting(&engine, &c) == 0);
-    c.voice[2].loop[DRONE_LOOP_FEEDBACK] = 0;
-    calls_of(&engine, &c, CALLS(1));
-    check("its last BOW's FEEDBACK at 0: the muted ones rest", voice_rests(0) && voice_rests(1) && engine.voice[2].moving && drone_voices_sounding(&engine) == 1
-          && drone_voices_resting(&engine, &c) == 3u);
-
-    /* 4. all five muted, each a BOW that takes the one before, FEEDBACK at its top: no voice is heard, so none runs */
-    c = muted_ring();
-    for (i = 0; i < DRONE_VOICES; i++) {
+    for (i = 0; i < DRONE_VOICES; i++)
         c.voice[i].muted = 1;
-        bow_takes(&c.voice[i], (i + DRONE_VOICES - 1u) % DRONE_VOICES, 127);
-    }
+    bow_takes(&c.voice[DRONE_STRING_VOICE], DRONE_STRING_VOICE - 1u, 127);
     drone_init(&engine);
     calls_of(&engine, &c, CALLS(1));
     for (i = 0, same = 1; i < DRONE_VOICES; i++)
         same &= voice_rests(i);
     render(&c, SECOND / 4);
-    check("all five muted, each taken by a BOW: all five rest, silence", same && silent(SECOND / 4) && drone_voices_sounding(&engine) == 0
+    check("all five muted, OP4 taken by the BOW: all five rest, silence", same && silent(SECOND / 4) && drone_voices_sounding(&engine) == 0
           && drone_voices_resting(&engine, &c) == (1u << DRONE_VOICES) - 1u);
 
-    /* every other muted voice rests: taken by a heard voice with no string (whatever its SOURCE and FEEDBACK), or by a BOW on SELF or on another voice */
-    for (n = 0; n < 3u; n++) {
+    /* every other muted voice rests: taken by OP5 with no string (whatever its SOURCE and FEEDBACK), by OP5's BOW on SELF or on another voice, by OP5 muted
+     * or off, or by a STRING block in another voice's chain (OP2: it has no string, OP5 is the one hearer) */
+    for (n = 0; n < 6u; n++) {
+        static const char *const why[6] = { "muted, the SOURCE of OP5 with no string: it rests (a voice with no string takes no voice)",
+                                            "muted, and the BOW is on SELF: it rests", "muted, and the BOW takes another voice: it rests",
+                                            "muted, the SOURCE of a STRING block on OP2 at FEEDBACK 127: it rests (only OP5 takes a voice)",
+                                            "muted, the SOURCE of the BOW, which is muted too: both rest", "muted, the SOURCE of the BOW, which is off: it rests" };
         c = muted_ring();
-        for (i = 3; i < DRONE_VOICES; i++)
-            c.voice[i].on = 0;
-        if (n == 0u) {                          /* OP2 a saw, its SOURCE OP1 and FEEDBACK at its top */
-            c.voice[1].loop_source = 1;
-            c.voice[1].loop[DRONE_LOOP_FEEDBACK] = 127;
-        } else {                                /* OP2 a BOW on SELF, or that takes OP3 */
-            bow_takes(&c.voice[1], n == 1u ? 1u : 2u, 127);
+        c.voice[3].on = 0;
+        if (n == 0u) {                          /* OP5 a saw, its SOURCE OP1 and FEEDBACK at its top */
+            c.voice[DRONE_STRING_VOICE].loop_source = 1;
+            c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_FEEDBACK] = 127;
+        } else if (n < 3u) {                    /* OP5 a BOW on SELF (its own number), or that takes OP3 */
+            bow_takes(&c.voice[DRONE_STRING_VOICE], n == 1u ? DRONE_STRING_VOICE : 2u, 127);
+        } else if (n == 3u) {
+            bow_takes(&c.voice[1], 0, 127);
+        } else {
+            bow_takes(&c.voice[DRONE_STRING_VOICE], 0, 127);
+            c.voice[DRONE_STRING_VOICE].muted = n == 4u;
+            c.voice[DRONE_STRING_VOICE].on = n == 4u;
         }
         drone_init(&engine);
         calls_of(&engine, &c, CALLS(1));
-        check(n == 0u ? "muted, the SOURCE of a voice with no string: it rests (a voice with no string takes no voice)"
-              : n == 1u ? "muted, and the BOW after it is on SELF: it rests" : "muted, and the BOW after it takes another voice: it rests",
-              voice_rests(0) && engine.voice[1].moving && engine.voice[2].moving);
+        check(why[n], voice_rests(0) && engine.voice[1].moving && engine.voice[2].moving && (n < 4u ? engine.voice[DRONE_STRING_VOICE].moving : voice_rests(DRONE_STRING_VOICE)));
     }
 
-    /* 5. unmuted after a rest: it fades in from nothing, as an unmute of a voice that ran muted (a BOW took it, at no level) */
+    /* 4. unmuted after a rest: it fades in from nothing, as an unmute of a voice that ran muted (a BOW took it, at no level) */
     c = muted_ring();
     for (i = 1; i < DRONE_VOICES; i++)
         c.voice[i].on = 0;
     t = c;
-    t.voice[1].on = 1;                          /* the twin: OP2 a BOW that takes OP1, so OP1 runs muted; OP2 at no level is not in the mix */
-    t.voice[1].param[DRONE_LEVEL] = 0;
-    bow_takes(&t.voice[1], 0, 64);
+    t.voice[DRONE_STRING_VOICE].on = 1;         /* the twin: OP5 a BOW that takes OP1, so OP1 runs muted; OP5 at no level is not in the mix */
+    t.voice[DRONE_STRING_VOICE].param[DRONE_LEVEL] = 0;
+    bow_takes(&t.voice[DRONE_STRING_VOICE], 0, 64);
     drone_init(&engine);
     drone_init(&twin);
     calls_of(&engine, &c, CALLS(1));
@@ -1283,7 +1283,7 @@ static void mute_rest_tests(void)
     }
     check("unmuted after a rest: its first frames near nothing, then it climbs at the FADE's rate, as an unmute", x < top / 100 && same && top > 1000000);
 
-    /* 6. the mute's fade ends before the rest: the rest starts at a call where it is silent already */
+    /* 5. the mute's fade ends before the rest: the rest starts at a call where it is silent already */
     c = muted_ring();
     for (i = 1; i < DRONE_VOICES; i++)
         c.voice[i].on = 0;
@@ -1304,30 +1304,30 @@ static void mute_rest_tests(void)
     }
     check("the mute's fade ends, then it rests: no step in the sound where the rest starts", n && same);
 
-    /* 7. a bank LFO onto a BOW's FEEDBACK, which is at 0, wakes the muted voice it takes: it is heard through the BOW */
+    /* 6. a bank LFO onto a BOW's FEEDBACK, which is at 0, wakes the muted voice it takes: it is heard through the BOW */
     c = muted_ring();
-    for (i = 2; i < DRONE_VOICES; i++)
+    for (i = 1; i < DRONE_STRING_VOICE; i++)
         c.voice[i].on = 0;
     for (n = 0; n < DRONE_BANK_LFOS; n++)
         bank_start(c.bank[n]);
     bank_steady(&c);
-    bow_takes(&c.voice[1], 0, 0);
+    bow_takes(&c.voice[DRONE_STRING_VOICE], 0, 0);
     drone_init(&engine);
     calls_of(&engine, &c, CALLS(1));
     check("the BOW's FEEDBACK at 0, no bank amount on it: the muted voice rests", voice_rests(0));
-    c.voice[1].bank_amount[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK][BANK_UP] = 100;
+    c.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK][BANK_UP] = 100;
     drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
     n = engine.voice[0].moving;
     calls_of(&engine, &c, CALLS(0.5));
     check("a bank LFO opens that FEEDBACK: in that call it runs again, heard by the BOW only", n && engine.voice[0].moving && sent_peak(&engine, 0) > 1000
           && engine.voice[0].out.heard_q16 == 0);
-    c.voice[1].loop[DRONE_LOOP_FEEDBACK] = 64;  /* the knob open, the same LFO takes all of it away: FEEDBACK is at 0 in each call */
-    c.voice[1].bank_amount[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK][BANK_UP] = -100;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_FEEDBACK] = 64;     /* the knob open, the same LFO takes all of it away: FEEDBACK is at 0 in each call */
+    c.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK][BANK_UP] = -100;
     calls_of(&engine, &c, CALLS(1));
     check("a bank LFO holds that FEEDBACK at 0: the muted voice runs on, so the LFO does not start its sound again each time it opens",
           engine.voice[0].moving && sent_peak(&engine, 0) > 1000 && engine.voice[0].out.heard_q16 == 0);
 
-    /* 8. turned off while it rests, then unmuted: nothing; no fade out of a sound that was not there */
+    /* 7. turned off while it rests, then unmuted: nothing; no fade out of a sound that was not there */
     c = muted_ring();
     for (i = 1; i < DRONE_VOICES; i++)
         c.voice[i].on = 0;
@@ -2036,7 +2036,7 @@ static void kickseq_tests(void)
 
 static drone_controls_t stop_start(void)        /* five voices of five styles, the kick on its sequencer with an LFO on it, delay, reverb, a duck, a disruptor */
 {
-    static const uint8_t style[DRONE_VOICES] = { DRONE_SAW, DRONE_STRING, DRONE_RUNGLER, DRONE_METAL, DRONE_FORMULA };
+    static const uint8_t style[DRONE_VOICES] = { DRONE_SAW, DRONE_FORMULA, DRONE_RUNGLER, DRONE_METAL, DRONE_STRING };   /* the string on its voice, OP5 */
     drone_controls_t c = duck_start(DRONE_VOICES, 40);
     uint32_t v, k;
     for (v = 0; v < DRONE_VOICES; v++) {
@@ -2295,15 +2295,15 @@ static uint32_t resonator_heard(const drone_controls_t *c)     /* from a new eng
     drone_init(&engine);
     return heard(c, 200, DRONE_BLOCK_FRAMES, heard(c, 1, 100, 2166136261u));
 }
-/* the resonator as it was before SOURCE: the link THROUGH from the voice before (OP5 for OP1, a call late), at a LINK of FEEDBACK's value, its sound pinned from the
- * engine at afa3f4b. With COMB 0 and CUTOFF 127 a BOW that takes that voice must give the same samples */
+/* the resonator as it was before SOURCE: the link THROUGH from the voice before, at a LINK of FEEDBACK's value, its sound pinned from the engine at afa3f4b. With COMB 0
+ * and CUTOFF 127 a BOW that takes that voice must give the same samples. Pinned there with the BOW on OP2 and OP1 before it; the string's voice, OP5, takes OP1's sound
+ * of the same call too, so the samples are the same */
 static const struct { uint32_t from, to, feedback, speed, noise, hash; const char *what; } resonator_pinned[] = {
-    { 0, 1, 127, 0, 0, 0xAB1EED5Du, "OP2 takes OP1 at FEEDBACK 127, a still bow: the old resonator's samples" },
-    { 0, 1, 64, 0, 0, 0x014237E9u, "OP2 takes OP1 at FEEDBACK 64, a still bow: the old resonator's samples" },
-    { 0, 1, 20, 0, 0, 0xC4C348CDu, "OP2 takes OP1 at FEEDBACK 20, a still bow: the old resonator's samples" },
-    { 0, 1, 127, 64, 0, 0x33EA843Du, "OP2 takes OP1 at FEEDBACK 127, the bow at SPEED 64: the old resonator's samples" },
-    { 0, 1, 64, 0, 30, 0xFEA523D9u, "OP2 takes OP1 at FEEDBACK 64, with the NOISE into its SOUND: the old resonator's samples" },
-    { 4, 0, 127, 0, 0, 0x13A014B1u, "OP1 takes OP5 (a call late) at FEEDBACK 127: the old resonator's samples" },
+    { 0, DRONE_STRING_VOICE, 127, 0, 0, 0xAB1EED5Du, "OP5 takes OP1 at FEEDBACK 127, a still bow: the old resonator's samples" },
+    { 0, DRONE_STRING_VOICE, 64, 0, 0, 0x014237E9u, "OP5 takes OP1 at FEEDBACK 64, a still bow: the old resonator's samples" },
+    { 0, DRONE_STRING_VOICE, 20, 0, 0, 0xC4C348CDu, "OP5 takes OP1 at FEEDBACK 20, a still bow: the old resonator's samples" },
+    { 0, DRONE_STRING_VOICE, 127, 64, 0, 0x33EA843Du, "OP5 takes OP1 at FEEDBACK 127, the bow at SPEED 64: the old resonator's samples" },
+    { 0, DRONE_STRING_VOICE, 64, 0, 30, 0xFEA523D9u, "OP5 takes OP1 at FEEDBACK 64, with the NOISE into its SOUND: the old resonator's samples" },
 };
 static void loop_cleared(drone_loop_t *loop)    /* what a change of SOURCE must leave: the ring, the comb's line and the low-pass clear, the comb off */
 {
@@ -2331,93 +2331,190 @@ static void source_tests(void)
         check(resonator_pinned[k].what, got == resonator_pinned[k].hash);
     }
 
-    /* c. a voice that is not the one before: OP5 takes OP2, OP1 takes OP3. The voice before it plays the same saw and is not taken */
-    for (k = 0; k < 2u; k++) {
-        uint32_t from = k ? 2u : 1u, to = k ? 0u : 4u, before = to ? to - 1u : DRONE_VOICES - 1u;
-        c = resonator(from, to, 127, 0, 0);
-        c.voice[before] = c.voice[from];
-        c.voice[from].on = 0;
-        drone_init(&engine);
-        render(&c, SECOND / 2);
-        check(k ? "OP1 takes OP3, a still bow: silent while OP3 is, though OP5 before it plays" : "OP5 takes OP2, a still bow: silent while OP2 is, though OP4 before it plays",
-              silent(SECOND / 2));
-        c.voice[from].on = 1;
-        render(&c, SECOND);
-        check(k ? "OP3 plays: OP1's string rings" : "OP2 plays: OP5's string rings", peak(SECOND) > 100000);
-    }
+    /* c. a voice that is not the one before: OP5 takes OP2. OP4, before it, plays the same saw and is not taken */
+    c = resonator(1, DRONE_STRING_VOICE, 127, 0, 0);
+    c.voice[DRONE_STRING_VOICE - 1u] = c.voice[1];
+    c.voice[1].on = 0;
+    drone_init(&engine);
+    render(&c, SECOND / 2);
+    check("OP5 takes OP2, a still bow: silent while OP2 is, though OP4 before it plays", silent(SECOND / 2));
+    c.voice[1].on = 1;
+    render(&c, SECOND);
+    check("OP2 plays: OP5's string rings", peak(SECOND) > 100000);
 
     /* d. SOURCE at the voice's own number, or past the last voice: its own loop, SELF */
-    c = resonator(0, 1, 64, 64, 0);
-    c.voice[1].loop[DRONE_LOOP_COMB] = 64;
-    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 80;
-    c.voice[1].loop[DRONE_LOOP_RESONANCE] = 64;
+    c = resonator(0, DRONE_STRING_VOICE, 64, 64, 0);
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_COMB] = 64;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_CUTOFF] = 80;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_RESONANCE] = 64;
     taken = resonator_heard(&c);                /* it takes OP1 */
-    c.voice[1].loop_source = DRONE_LOOP_SELF;
+    c.voice[DRONE_STRING_VOICE].loop_source = DRONE_LOOP_SELF;
     self = resonator_heard(&c);
-    c.voice[1].loop_source = 2;
+    c.voice[DRONE_STRING_VOICE].loop_source = DRONE_STRING_VOICE + 1u;
     check("SOURCE at the BOW's own number: its own loop, SELF's samples", resonator_heard(&c) == self && self != taken);
-    c.voice[1].loop_source = DRONE_VOICES + 1u;
+    c.voice[DRONE_STRING_VOICE].loop_source = DRONE_VOICES + 1u;
     check("SOURCE past the last voice: SELF's samples", resonator_heard(&c) == self);
 
     /* e. a voice as SOURCE: FEEDBACK 0 lets nothing in; the comb and the low-pass shape it; all of it at the top stays within a full sample */
-    c = resonator(0, 1, 0, 0, 0);
+    c = resonator(0, DRONE_STRING_VOICE, 0, 0, 0);
     drone_init(&engine);
     render(&c, SECOND / 2);
     check("a voice as SOURCE, FEEDBACK 0, a still bow: nothing comes in, silence", silent(SECOND / 2));
-    c = resonator(0, 1, 96, 0, 0);
+    c = resonator(0, DRONE_STRING_VOICE, 96, 0, 0);
     taken = resonator_heard(&c);
-    c.voice[1].loop[DRONE_LOOP_COMB] = 64;      /* at 20 Hz: a line of 2200 frames, longer than a call, so the comb must keep it from one call to the next */
-    c.voice[1].loop[DRONE_LOOP_COMB_FREQ] = 0;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_COMB] = 64;      /* at 20 Hz: a line of 2200 frames, longer than a call, so the comb must keep it from one call to the next */
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_COMB_FREQ] = 0;
     check("a voice as SOURCE through COMB 64 at 20 Hz: another sound", resonator_heard(&c) != taken);
-    c.voice[1].loop[DRONE_LOOP_COMB] = 0;
-    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 60;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_COMB] = 0;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_CUTOFF] = 60;
     check("a voice as SOURCE through CUTOFF 60: another sound", resonator_heard(&c) != taken);
-    c = resonator(0, 1, 127, 64, 0);
+    c = resonator(0, DRONE_STRING_VOICE, 127, 64, 0);
     c.voice[0].param[DRONE_LEVEL] = 127;
-    c.voice[1].loop[DRONE_LOOP_COMB] = 127;
-    c.voice[1].loop[DRONE_LOOP_COMB_FREQ] = 64;
-    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 40;
-    c.voice[1].loop[DRONE_LOOP_RESONANCE] = 127;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_COMB] = 127;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_COMB_FREQ] = 64;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_CUTOFF] = 40;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_RESONANCE] = 127;
     drone_init(&engine);
     range_ok = 1;
     render_string(&c, 0, 2 * SECOND);
     loud = string_peak(0, 2 * SECOND);
     check("a voice as SOURCE, FEEDBACK, COMB and RESONANCE at the top: every sample within a full sample", range_ok && loud <= 32767 && loud > 1000);
 
-    /* f. a voice with no string: SOURCE does nothing, SELF's samples */
+    /* f. the string's voice with no string (a saw): SOURCE does nothing, SELF's samples */
     c = plain();
     c.voice[0].on = 1;
-    c.voice[1] = c.voice[0];
-    PITCH(c, 1) = 42;
-    c.voice[1].loop[DRONE_LOOP_FEEDBACK] = 127;
-    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 127;
+    c.voice[DRONE_STRING_VOICE] = c.voice[0];
+    PITCH(c, DRONE_STRING_VOICE) = 42;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_FEEDBACK] = 127;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_CUTOFF] = 127;
     drone_init(&engine);
     self = heard(&c, 120, DRONE_BLOCK_FRAMES, 2166136261u);
-    c.voice[1].loop_source = 1;
+    c.voice[DRONE_STRING_VOICE].loop_source = 1;
     drone_init(&engine);
     check("a voice with no string and a SOURCE: SELF's samples, it takes nothing", heard(&c, 120, DRONE_BLOCK_FRAMES, 2166136261u) == self);
 
     /* h. a change of SOURCE starts the loop clear: SELF, OP1, OP3, then SELF again, side by side with a twin whose loop is cleared by hand at each change */
-    c = resonator(0, 1, 96, 64, 0);
+    c = resonator(0, DRONE_STRING_VOICE, 96, 64, 0);
     c.voice[2] = c.voice[0];
     PITCH(c, 2) = 25;
-    c.voice[1].loop[DRONE_LOOP_COMB] = 100;
-    c.voice[1].loop[DRONE_LOOP_CUTOFF] = 60;
-    c.voice[1].loop[DRONE_LOOP_RESONANCE] = 64;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_COMB] = 100;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_CUTOFF] = 60;
+    c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_RESONANCE] = 64;
     drone_init(&engine);
     drone_init(&twin);
     for (call = 0, same = 1; call < 4u * 60u; call++) {
         if (!(call % 60u)) {
             static const uint8_t sources[4] = { DRONE_LOOP_SELF, 1, 3, DRONE_LOOP_SELF };
-            c.voice[1].loop_source = sources[call / 60u];
+            c.voice[DRONE_STRING_VOICE].loop_source = sources[call / 60u];
             if (call)
-                loop_cleared(&twin.voice[1].string.loop);
+                loop_cleared(&bow_string(&twin)->loop);
         }
         drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
         drone_render(&twin, &c, twin_out, DRONE_BLOCK_FRAMES);
         same &= !memcmp(out, twin_out, sizeof out);
     }
     check("a change of SOURCE (SELF to a voice, a voice to another, a voice to SELF) starts the loop's ring, comb and low-pass clear", same);
+}
+
+/* ---- the string's voice (DRONE_STRING_VOICE, OP5) as a BOW: its sound pinned from the engine at 542eca8, where each voice had a string of its own. The one string
+ * of the engine now must give the same samples. Each case from a new engine, a call of 256 frames at a time, its controls changed at the calls given ---- */
+static const struct { uint32_t calls, hash; int32_t loud; const char *what; } string_voice_pinned[] = {
+    { 300, 0x6636B8F1u, 4120064, "the bow moving with its start values" },
+    { 300, 0xB3438675u, 1668096, "SPEED 0, the bow from the air (PRESS 0) lands at call 60 (PRESS 64)" },
+    { 300, 0x3AD11C09u, 3869952, "its own loop (SELF): FEEDBACK 64, COMB 60, CUTOFF 80" },
+    { 300, 0x19AB7521u, 711424, "SOURCE OP2, a saw at level 0, FEEDBACK 80, a still bow" },
+    { 300, 0x19AB7521u, 711424, "the same, OP2 muted" },
+    { 300, 0xC31B1EE9u, 285952, "the NOISE into its SOUND, a still bow" },
+    { 400, 0x7C04D199u, 4120064, "muted at call 100 (it rests), unmuted at call 250" },
+    { 330, 0x3BC52575u, 4120064, "STOP at call 100, PLAY at call 130" },
+};
+static drone_controls_t string_voice_case(uint32_t k, uint32_t call)       /* case k's controls at that call */
+{
+    drone_controls_t c = k == 3u || k == 4u ? resonator(1, DRONE_STRING_VOICE, 80, 0, 0) : bowed(42);
+    drone_voice_controls_t *bow = &c.voice[DRONE_STRING_VOICE];
+    if (k == 1u) {
+        bow->string[DRONE_STRING_SPEED] = 0;
+        bow->string[DRONE_STRING_PRESS] = call < 60u ? 0 : 64;
+    } else if (k == 2u) {
+        bow->loop[DRONE_LOOP_FEEDBACK] = 64;
+        bow->loop[DRONE_LOOP_COMB] = 60;
+        bow->loop[DRONE_LOOP_COMB_FREQ] = drone_loop_spec[DRONE_LOOP_COMB_FREQ].start;
+        bow->loop[DRONE_LOOP_CUTOFF] = 80;
+    } else if (k == 4u) {
+        c.voice[1].muted = 1;
+    } else if (k == 5u) {
+        bow->string[DRONE_STRING_SPEED] = 0;
+        c.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
+        c.dis[DRONE_DIS_NOISE][DRONE_NOISE_BITS] = 11;
+        bow->dis[DRONE_DIS_NOISE] = 127;
+        bow->dis_to[DRONE_DIS_NOISE] = DRONE_TO_SOUND;
+    } else if (k == 6u) {
+        bow->param[DRONE_FADE] = 96;
+        bow->muted = call >= 100u && call < 250u;
+    } else if (k == 7u) {
+        c.stopped = call >= 100u && call < 130u;
+    }
+    return c;
+}
+static void string_voice_tests(void)
+{
+    uint32_t k, call, i, b;
+    for (k = 0; k < sizeof string_voice_pinned / sizeof string_voice_pinned[0]; k++) {
+        uint32_t hash = 2166136261u;
+        int32_t loud = 0;
+        int rested = 1;
+        drone_init(&engine);
+        for (call = 0; call < string_voice_pinned[k].calls; call++) {
+            drone_controls_t c = string_voice_case(k, call);
+            drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+            for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++) {
+                loud = abs(out[i]) > loud ? abs(out[i]) : loud;
+                for (b = 0; b < 32u; b += 8u)
+                    hash = (hash ^ ((uint32_t)out[i] >> b & 255u)) * 16777619u;
+            }
+            if (k == 6u && call == 249u)        /* muted long enough: it rests */
+                rested = !engine.voice[DRONE_STRING_VOICE].moving && engine.voice[DRONE_STRING_VOICE].level_q16 == 0;
+        }
+        printf("string voice, %s: 0x%08X, peak %d\n", string_voice_pinned[k].what, hash, loud);
+        check(string_voice_pinned[k].what, hash == string_voice_pinned[k].hash && loud == string_voice_pinned[k].loud && loud > 100000 && rested);
+    }
+
+    /* a STRING block in another voice's chain plays nothing: alone, silence; after a saw, it lets the saw through, and a SOURCE there takes nothing */
+    for (k = 0; k < DRONE_STRING_VOICE; k++) {
+        drone_controls_t c = bowed(42), other;
+        uint32_t through, with_string;
+        c.voice[k] = c.voice[DRONE_STRING_VOICE];
+        memset(&c.voice[DRONE_STRING_VOICE], 0, sizeof c.voice[0]);
+        c.voice[k].block[FILTER].type = DRONE_BLOCK_NONE;
+        drone_init(&engine);
+        render(&c, SECOND / 2);
+        check("a STRING block alone in the chain of OP1 to OP4: silence, every sample", silent(SECOND / 2));
+        other = plain();                        /* the voice a saw, then the STRING block, then its level; another voice a saw at level 0 that it could take */
+        other.voice[k] = other.voice[0];
+        other.voice[k].on = 1;
+        other.voice[(k + 1u) % DRONE_STRING_VOICE] = other.voice[0];
+        other.voice[(k + 1u) % DRONE_STRING_VOICE].on = 1;
+        other.voice[(k + 1u) % DRONE_STRING_VOICE].param[DRONE_LEVEL] = 0;
+        PITCH(other, (k + 1u) % DRONE_STRING_VOICE) = 30;
+        other.voice[k].block[AMP] = other.voice[k].block[FILTER];
+        other.voice[k].block[FILTER].type = DRONE_BLOCK_NONE;
+        drone_init(&engine);
+        through = heard(&other, 120, DRONE_BLOCK_FRAMES, 2166136261u);
+        string_start(&other.voice[k]);
+        other.voice[k].block[FILTER] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { 42, 64 } };
+        drone_init(&engine);
+        with_string = heard(&other, 120, DRONE_BLOCK_FRAMES, 2166136261u);
+        check("a STRING block after a saw on OP1 to OP4: the saw goes through it as it is", with_string == through);
+        other.voice[k].loop_source = (uint8_t)((k + 1u) % DRONE_STRING_VOICE + 1u);
+        other.voice[k].loop[DRONE_LOOP_FEEDBACK] = 127;
+        other.voice[k].loop[DRONE_LOOP_CUTOFF] = 127;
+        drone_init(&engine);
+        check("... and with a SOURCE (another voice, FEEDBACK 127) there, the same samples: it takes nothing",
+              heard(&other, 120, DRONE_BLOCK_FRAMES, 2166136261u) == through);
+    }
+
+    printf("sizeof(drone_t): %u bytes\n", (unsigned)sizeof(drone_t));
+    check("the engine has one string, not one in each voice: under 210,000 bytes", sizeof(drone_t) < 210000u);
 }
 
 int main(void)
@@ -2809,10 +2906,10 @@ int main(void)
     c.reverb[DRONE_REVERB_DECAY] = 0;
     c.reverb[DRONE_REVERB_RETURN] = 127;
     c.delay[DRONE_DELAY_LEVEL] = 0;
-    c.voice[1] = c.voice[0];                    /* OP2 a BOW that takes it, at no level and no send: OP1 runs muted */
-    c.voice[1].param[DRONE_LEVEL] = 0;
-    c.voice[1].send = c.voice[1].send_reverb = 0;
-    bow_takes(&c.voice[1], 0, 64);
+    c.voice[DRONE_STRING_VOICE] = c.voice[0];   /* OP5 a BOW that takes it, at no level and no send: OP1 runs muted */
+    c.voice[DRONE_STRING_VOICE].param[DRONE_LEVEL] = 0;
+    c.voice[DRONE_STRING_VOICE].send = c.voice[DRONE_STRING_VOICE].send_reverb = 0;
+    bow_takes(&c.voice[DRONE_STRING_VOICE], 0, 64);
     render(&c, SECOND);
     x = peak(SECOND);
     c.voice[0].muted = 1;
@@ -3153,32 +3250,34 @@ int main(void)
     stereo_same = 1;
 
     drone_init(&engine);
-    c = plain();
-    c.voice[0].on = 1;
+    c = plain();                                /* on the string's voice (OP5): only it plays a STRING block */
+    c.voice[DRONE_STRING_VOICE] = c.voice[0];
+    memset(&c.voice[0], 0, sizeof c.voice[0]);
+    c.voice[DRONE_STRING_VOICE].on = 1;
     for (i = 0; i < 4000; i++) {                /* any blocks in any order, any values, also ones out of range */
         uint32_t r = i * 2654435761u;
         if (i % 5 == 0)
             for (p = 0; p < DRONE_SLOTS; p++) {
-                c.voice[0].block[p].type = (uint8_t)((r >> (p * 3)) % (i % 40 == 0 ? 7u : DRONE_NBLOCK));
-                c.voice[0].block[p].kind = (uint8_t)(r >> (p + 9) & 7u);
-                c.voice[0].block[p].param[0] = (uint8_t)(r >> (p * 2 + 1));
-                c.voice[0].block[p].param[1] = (uint8_t)(i % 3 ? r >> (p + 4) : 127u);
-                c.voice[0].block[p].param[2] = (uint8_t)(r >> (p + 10));
-                c.voice[0].block[p].amount[p & 1][p % DRONE_LFOS] = (int8_t)(r >> (p + 6));       /* also beyond -100 .. 100 */
-                c.voice[0].lfo[p % DRONE_LFOS][DRONE_LFO_SPEED] = (uint8_t)(r >> (p + 2));
-                c.voice[0].lfo[p % DRONE_LFOS][DRONE_LFO_WAVE] = (uint8_t)(r >> (p + 11) & 7u);
-                c.voice[0].out_amount[p & 1][p % DRONE_LFOS] = (int8_t)(r >> (p + 15));
-                c.voice[0].lfo[p % DRONE_LFOS][DRONE_LFO_DEPTH] = (uint8_t)(r >> (p + 5));
-                c.voice[0].lfo_amount[p % DRONE_LFOS][p & 1][(p + 1) % DRONE_LFOS] = (int8_t)(r >> (p + 12));
-                c.voice[0].fb[p % DRONE_FB_NPARAM] = (uint8_t)(i % 7 ? r >> (p + 3) : 255u);
-                c.voice[0].fb_amount[p % DRONE_LFOS] = (int8_t)(r >> (p + 17));
-                c.voice[0].string[p % DRONE_STRING_NCTL] = (uint8_t)(r >> (p + 7));        /* the string's values, also above 127 */
+                c.voice[DRONE_STRING_VOICE].block[p].type = (uint8_t)((r >> (p * 3)) % (i % 40 == 0 ? 7u : DRONE_NBLOCK));
+                c.voice[DRONE_STRING_VOICE].block[p].kind = (uint8_t)(r >> (p + 9) & 7u);
+                c.voice[DRONE_STRING_VOICE].block[p].param[0] = (uint8_t)(r >> (p * 2 + 1));
+                c.voice[DRONE_STRING_VOICE].block[p].param[1] = (uint8_t)(i % 3 ? r >> (p + 4) : 127u);
+                c.voice[DRONE_STRING_VOICE].block[p].param[2] = (uint8_t)(r >> (p + 10));
+                c.voice[DRONE_STRING_VOICE].block[p].amount[p & 1][p % DRONE_LFOS] = (int8_t)(r >> (p + 6));       /* also beyond -100 .. 100 */
+                c.voice[DRONE_STRING_VOICE].lfo[p % DRONE_LFOS][DRONE_LFO_SPEED] = (uint8_t)(r >> (p + 2));
+                c.voice[DRONE_STRING_VOICE].lfo[p % DRONE_LFOS][DRONE_LFO_WAVE] = (uint8_t)(r >> (p + 11) & 7u);
+                c.voice[DRONE_STRING_VOICE].out_amount[p & 1][p % DRONE_LFOS] = (int8_t)(r >> (p + 15));
+                c.voice[DRONE_STRING_VOICE].lfo[p % DRONE_LFOS][DRONE_LFO_DEPTH] = (uint8_t)(r >> (p + 5));
+                c.voice[DRONE_STRING_VOICE].lfo_amount[p % DRONE_LFOS][p & 1][(p + 1) % DRONE_LFOS] = (int8_t)(r >> (p + 12));
+                c.voice[DRONE_STRING_VOICE].fb[p % DRONE_FB_NPARAM] = (uint8_t)(i % 7 ? r >> (p + 3) : 255u);
+                c.voice[DRONE_STRING_VOICE].fb_amount[p % DRONE_LFOS] = (int8_t)(r >> (p + 17));
+                c.voice[DRONE_STRING_VOICE].string[p % DRONE_STRING_NCTL] = (uint8_t)(r >> (p + 7));        /* the string's values, also above 127 */
             }
         if (i == 2000)                          /* six oscillators at once */
             for (p = 0; p < DRONE_SLOTS; p++)
-                c.voice[0].block[p] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_SQUARE, .param = { 40, 64 } };
-        c.voice[0].on = (r >> 29) != 0;
-        engine.scope.voice = 0;
+                c.voice[DRONE_STRING_VOICE].block[p] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_SQUARE, .param = { 40, 64 } };
+        c.voice[DRONE_STRING_VOICE].on = (r >> 29) != 0;
+        engine.scope.voice = DRONE_STRING_VOICE;
         engine.scope.wanted = 1;
         render(&c, DRONE_BLOCK_FRAMES);
     }
@@ -3601,6 +3700,7 @@ int main(void)
     }
 
     source_tests();
+    string_voice_tests();
 
     /* ---- the first disruptor, the noise: a new value at its RATE, in so many BITS, some left out by DUST; each voice takes an
      * amount of it, into its SOUND, its PITCH or its CUTOFF. With no amount anywhere it does not run ---- */
@@ -5191,19 +5291,19 @@ int main(void)
         check("from rest twice: the same samples", !memcmp(kept, string_wave, sizeof kept));
 
         pushed = bow;                           /* what comes in drives it: the feedback cable, from the level back to the string */
-        pushed.voice[0].fb[DRONE_FB_FROM] = FILTER;
-        pushed.voice[0].fb[DRONE_FB_TO] = OSC;
-        pushed.voice[0].fb[DRONE_FB_TIME] = 100;
-        pushed.voice[0].fb[DRONE_FB_LEVEL] = 64;
+        pushed.voice[DRONE_STRING_VOICE].fb[DRONE_FB_FROM] = FILTER;
+        pushed.voice[DRONE_STRING_VOICE].fb[DRONE_FB_TO] = OSC;
+        pushed.voice[DRONE_STRING_VOICE].fb[DRONE_FB_TIME] = 100;
+        pushed.voice[DRONE_STRING_VOICE].fb[DRONE_FB_LEVEL] = 64;
         drone_init(&engine);
         render_string(&pushed, 0, SECOND);
         check("with the feedback cable on the string's sound is not the same", memcmp(kept, string_wave, sizeof kept) != 0);
-        pushed.voice[0].fb[DRONE_FB_LEVEL] = 127;
+        pushed.voice[DRONE_STRING_VOICE].fb[DRONE_FB_LEVEL] = 127;
         drone_init(&engine);
         render_string(&pushed, 0, 5 * SECOND);
         check("and with the cable's level all up it stays in range, a full sample at most", string_peak(0, 5 * SECOND) <= 32767 && range_ok);
         for (k = 0; k < 3u; k++) {              /* every line sample is a 16-bit one by its type: the loop cannot grow without end if the peak stays */
-            pushed.voice[0].fb[DRONE_FB_TIME] = (uint8_t)(k * 100u);
+            pushed.voice[DRONE_STRING_VOICE].fb[DRONE_FB_TIME] = (uint8_t)(k * 100u);
             drone_init(&engine);
             render_string(&pushed, 0, 2 * SECOND);
             check("any time of the cable: in range", string_peak(0, 2 * SECOND) <= 32767 && range_ok);
@@ -5224,14 +5324,14 @@ int main(void)
             pushed = plain();
             pushed.voice[0].on = 1;
             pushed.voice[0].param[DRONE_LEVEL] = 0;
-            pushed.voice[1] = pushed.voice[0];
-            pushed.voice[1].param[DRONE_LEVEL] = 127;
-            pushed.voice[1].block[OSC] = bowed(extremes[k]).voice[0].block[OSC];
-            string_start(&pushed.voice[1]);
+            pushed.voice[DRONE_STRING_VOICE] = pushed.voice[0];
+            pushed.voice[DRONE_STRING_VOICE].param[DRONE_LEVEL] = 127;
+            pushed.voice[DRONE_STRING_VOICE].block[OSC] = bowed(extremes[k]).voice[DRONE_STRING_VOICE].block[OSC];
+            string_start(&pushed.voice[DRONE_STRING_VOICE]);
             pushed.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
             pushed.dis[DRONE_DIS_NOISE][DRONE_NOISE_BITS] = 11;
-            pushed.voice[1].dis[DRONE_DIS_NOISE] = 8;
-            pushed.voice[1].dis_to[DRONE_DIS_NOISE] = DRONE_TO_PITCH;
+            pushed.voice[DRONE_STRING_VOICE].dis[DRONE_DIS_NOISE] = 8;
+            pushed.voice[DRONE_STRING_VOICE].dis_to[DRONE_DIS_NOISE] = DRONE_TO_PITCH;
             range_ok = 1;
             drone_init(&engine);
             render_string(&pushed, 0, 2 * SECOND);
@@ -5239,40 +5339,40 @@ int main(void)
             check("a string bent by the noise, at the lowest and the highest pitches: in range, and it sounds",
                   range_ok && string_peak(0, 2 * SECOND) <= 32767 && string_peak(SECOND, SECOND) > 1000);
             /* all open: the string is shaken to nothing, but the period stays inside the room */
-            pushed.voice[1].dis[DRONE_DIS_NOISE] = 127;
+            pushed.voice[DRONE_STRING_VOICE].dis[DRONE_DIS_NOISE] = 127;
             drone_init(&engine);
             render_string(&pushed, 0, SECOND);
             check("and bent all the way: in range", range_ok && string_peak(0, SECOND) <= 32767);
         }
 
         bow = bowed(42);                        /* a second STRING block adds nothing */
-        bow.voice[0].block[AMP] = bow.voice[0].block[FILTER];
-        bow.voice[0].block[FILTER] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { 54, 64 } };
+        bow.voice[DRONE_STRING_VOICE].block[AMP] = bow.voice[DRONE_STRING_VOICE].block[FILTER];
+        bow.voice[DRONE_STRING_VOICE].block[FILTER] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { 54, 64 } };
         drone_init(&engine);
         render_string(&bow, 0, SECOND);
         memcpy(kept, string_wave, sizeof kept);
-        bow.voice[0].block[FILTER].type = DRONE_BLOCK_NONE;
+        bow.voice[DRONE_STRING_VOICE].block[FILTER].type = DRONE_BLOCK_NONE;
         drone_init(&engine);
         render_string(&bow, 0, SECOND);
         check("a second STRING block in the chain changes nothing", !memcmp(kept, string_wave, sizeof kept));
 
         bow = bowed(42);                        /* a change of kind to or from STRING starts it from rest */
         drone_init(&engine);
-        WAVE(bow, 0) = DRONE_SAW;
+        WAVE(bow, DRONE_STRING_VOICE) = DRONE_SAW;
         render_string(&bow, 0, SECOND / 4);
-        WAVE(bow, 0) = DRONE_STRING;
+        WAVE(bow, DRONE_STRING_VOICE) = DRONE_STRING;
         render_string(&bow, 0, SECOND / 2);
         memcpy(kept, string_wave, SECOND / 2 * sizeof kept[0]);
-        WAVE(bow, 0) = DRONE_SAW;
+        WAVE(bow, DRONE_STRING_VOICE) = DRONE_SAW;
         render_string(&bow, 0, SECOND / 4);
-        WAVE(bow, 0) = DRONE_STRING;
+        WAVE(bow, DRONE_STRING_VOICE) = DRONE_STRING;
         render_string(&bow, 0, SECOND / 2);
         check("SAW, STRING, SAW, STRING: the string starts from rest each time, the same samples",
               !memcmp(kept, string_wave, SECOND / 2 * sizeof kept[0]) && string_peak(0, SECOND / 2) > 8000);
 
         /* a BOW that takes a voice (its SOURCE): a STRING replaces what comes in with its own sound; what comes in (that voice's sound times FEEDBACK) only pushes it.
          * A saw an octave under the string (pitch 18, not heard by itself: its level is 0, the BOW takes the sound before the level: every one of its even
-         * harmonics is a mode of the string, so the string's whole wave is driven), a string at pitch 30 in the second voice, SPEED 0, no comb and no cut */
+         * harmonics is a mode of the string, so the string's whole wave is driven), a string at pitch 30 on the string's voice (OP5), SPEED 0, no comb and no cut */
         {
             drone_controls_t both = plain();
             double want = 4294967296.0 / drone_pitch_step(30, 64), saw = 4294967296.0 / drone_pitch_step(18, 64), before, after, took, start;
@@ -5280,14 +5380,14 @@ int main(void)
             both.voice[0].on = 1;
             both.voice[0].param[DRONE_LEVEL] = 0;
             PITCH(both, 0) = 18;
-            both.voice[1] = bowed(30).voice[0];
-            both.voice[1].string[DRONE_STRING_SPEED] = 0;
-            both.voice[1].loop_source = 1;
-            both.voice[1].loop[DRONE_LOOP_CUTOFF] = 127;
+            both.voice[DRONE_STRING_VOICE] = bowed(30).voice[DRONE_STRING_VOICE];
+            both.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
+            both.voice[DRONE_STRING_VOICE].loop_source = 1;
+            both.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_CUTOFF] = 127;
             drone_init(&engine);
             render_string(&both, 0, SECOND);
             check("SOURCE OP1 with SPEED 0 and FEEDBACK 0: the string has nothing to ring with, and the saw is not heard: silence", string_peak(0, SECOND) == 0);
-            both.voice[1].loop[DRONE_LOOP_FEEDBACK] = 127;
+            both.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_FEEDBACK] = 127;
             drone_init(&engine);
             range_ok = 1;
             render_string(&both, 0, 2 * SECOND);
@@ -5324,19 +5424,19 @@ int main(void)
             both.voice[0].on = 1;
             both.voice[0].param[DRONE_LEVEL] = 0;
             PITCH(both, 0) = (uint8_t)(42 + apart[k]);
-            both.voice[1] = bowed(42).voice[0];
-            both.voice[1].string[DRONE_STRING_SPEED] = 0;
-            both.voice[1].loop_source = 1;
-            both.voice[1].loop[DRONE_LOOP_FEEDBACK] = 127;
-            both.voice[1].loop[DRONE_LOOP_CUTOFF] = 127;
+            both.voice[DRONE_STRING_VOICE] = bowed(42).voice[DRONE_STRING_VOICE];
+            both.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
+            both.voice[DRONE_STRING_VOICE].loop_source = 1;
+            both.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_FEEDBACK] = 127;
+            both.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_CUTOFF] = 127;
             drone_init(&engine);
             range_ok = 1;
             for (at = 0; at < 6u * SECOND; at += DRONE_BLOCK_FRAMES) {
                 render_string(&both, at % (5u * SECOND), DRONE_BLOCK_FRAMES);
                 for (j = 0; j < DRONE_STRING_NECK; j++)
-                    line_top = abs(engine.voice[1].string.neck[j]) > line_top ? abs(engine.voice[1].string.neck[j]) : line_top;
+                    line_top = abs(bow_string(&engine)->neck[j]) > line_top ? abs(bow_string(&engine)->neck[j]) : line_top;
                 for (j = 0; j < DRONE_STRING_BRIDGE; j++)
-                    line_top = abs(engine.voice[1].string.bridge[j]) > line_top ? abs(engine.voice[1].string.bridge[j]) : line_top;
+                    line_top = abs(bow_string(&engine)->bridge[j]) > line_top ? abs(bow_string(&engine)->bridge[j]) : line_top;
             }
             printf("SOURCE drive, saw %u semitones from the string: the lines' top %d, drive 1/%d\n", apart[k], line_top, 1 << DRONE_STRING_DRIVE);
             check("a full-level voice taken at FEEDBACK 127, the saw at the string's pitch, an octave and a fifth from it: it drives the string loud, and its lines stay under their top for six seconds",
@@ -5345,17 +5445,17 @@ int main(void)
         {   /* the NOISE disruptor sent to SOUND pushes the string, too: it scratches it, and the noise itself is not heard (it goes on ringing when the noise stops) */
             drone_controls_t scratch = bowed(42);
             double before, after;
-            scratch.voice[0].string[DRONE_STRING_SPEED] = 0;
+            scratch.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
             scratch.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
             scratch.dis[DRONE_DIS_NOISE][DRONE_NOISE_BITS] = 11;
             drone_init(&engine);
             render_string(&scratch, 0, SECOND / 2);
             check("a string with SPEED 0 and nothing coming in is silent", string_peak(0, SECOND / 2) == 0);
-            scratch.voice[0].dis[DRONE_DIS_NOISE] = 127;
-            scratch.voice[0].dis_to[DRONE_DIS_NOISE] = DRONE_TO_SOUND;
+            scratch.voice[DRONE_STRING_VOICE].dis[DRONE_DIS_NOISE] = 127;
+            scratch.voice[DRONE_STRING_VOICE].dis_to[DRONE_DIS_NOISE] = DRONE_TO_SOUND;
             render_string(&scratch, 0, SECOND);
             before = string_rms(SECOND - 2000, 2000);
-            scratch.voice[0].dis[DRONE_DIS_NOISE] = 0;
+            scratch.voice[DRONE_STRING_VOICE].dis[DRONE_DIS_NOISE] = 0;
             render_string(&scratch, SECOND, SECOND / 2);
             after = string_rms(SECOND + 600, 2000);
             printf("string scratched by the noise: rms %.0f, 14 ms after it stops %.0f\n", before, after);
@@ -5368,7 +5468,7 @@ int main(void)
         render_string(&bow, 0, 2 * SECOND);
         steady = string_jump(SECOND, SECOND);
         step_up = bow;
-        PITCH(step_up, 0) = 45;
+        PITCH(step_up, DRONE_STRING_VOICE) = 45;
         render_string(&step_up, 2 * SECOND, SECOND);
         check("a pitch step in a held note: no frame jumps more than 4 times the steady note's largest", string_jump(2 * SECOND, SECOND) < 4 * steady && steady > 0);
         printf("string worst tuning error %.3f %%\n", worst * 100.0);
@@ -5418,12 +5518,12 @@ int main(void)
             static const uint32_t pitch_at[] = { 0, 5, 18, 90, 127 };
             for (k = 0, ok = 1; k < 5u * 32u; k++) {
                 bow = bowed(pitch_at[k / 32u]);
-                bow.voice[0].string[DRONE_STRING_STRUCTURE] = (k & 16u) ? 127 : 0;
-                bow.voice[0].string[DRONE_STRING_POINT] = (k & 1u) ? 127 : 0;
-                bow.voice[0].string[DRONE_STRING_BRIGHT] = (k & 2u) ? 127 : 0;
-                bow.voice[0].string[DRONE_STRING_SPEED] = (k & 4u) ? 127 : 64;
-                bow.voice[0].string[DRONE_STRING_PRESS] = (k & 8u) ? 127 : 0;
-                bow.voice[0].string[DRONE_STRING_RING] = (k & 4u) ? 127 : 0;
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_STRUCTURE] = (k & 16u) ? 127 : 0;
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_POINT] = (k & 1u) ? 127 : 0;
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_BRIGHT] = (k & 2u) ? 127 : 0;
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = (k & 4u) ? 127 : 64;
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = (k & 8u) ? 127 : 0;
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_RING] = (k & 4u) ? 127 : 0;
                 range_ok = 1;
                 drone_init(&engine);
                 render_string(&bow, 0, SECOND / 4);
@@ -5438,7 +5538,7 @@ int main(void)
                 for (end = 0; end < 2u; end++) {
                     uint32_t which = ctl ? DRONE_STRING_POINT : DRONE_STRING_BRIGHT;
                     bow = bowed(tuned[k]);
-                    bow.voice[0].string[which] = end ? 127 : 0;
+                    bow.voice[DRONE_STRING_VOICE].string[which] = end ? 127 : 0;
                     want = 4294967296.0 / drone_pitch_step(tuned[k], 64);
                     drone_init(&engine);
                     render_string(&bow, 0, 3 * SECOND);
@@ -5456,7 +5556,7 @@ int main(void)
             static const uint32_t levels[] = { 24, 30, 36, 42, 45, 48, 54, 60, 66, 72, 78 };
             for (k = 0; k < sizeof levels / sizeof levels[0]; k++) {
                 bow = bowed(levels[k]);
-                bow.voice[0].string[DRONE_STRING_SPEED] = 127;
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 127;
                 drone_init(&engine);
                 render_string(&bow, 0, 2 * SECOND);
                 worst = string_peak(SECOND, SECOND) > worst ? string_peak(SECOND, SECOND) : worst;
@@ -5467,7 +5567,7 @@ int main(void)
         for (k = 0; k < 3u; k++) {
             static const uint8_t speed[3] = { 20, 64, 127 };
             bow = bowed(42);
-            bow.voice[0].string[DRONE_STRING_SPEED] = speed[k];
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = speed[k];
             drone_init(&engine);
             render_string(&bow, 0, 3 * SECOND);
             rms[k] = string_rms(2 * SECOND, SECOND);
@@ -5477,7 +5577,7 @@ int main(void)
         }
         check("louder at SPEED 127 than at 64, and at 64 than at 20", rms[2] > rms[1] && rms[1] > rms[0] && rms[0] > 100);
         bow = bowed(42);
-        bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+        bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
         drone_init(&engine);
         render_string(&bow, 0, SECOND);
         check("SPEED 0 from rest: silence, every sample", string_peak(0, SECOND) == 0);
@@ -5491,11 +5591,11 @@ int main(void)
                 period = (uint32_t)(4294967296.0 / drone_pitch_step(pitch, 64) + 0.5);
                 ring_ms = drone_string_ring_ms[ring[n]];
                 bow = bowed(pitch);
-                bow.voice[0].string[DRONE_STRING_RING] = ring[n];
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_RING] = ring[n];
                 drone_init(&engine);
                 render_string(&bow, 0, 2 * SECOND);
                 start = string_rms(2 * SECOND - period, period);
-                bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
                 render_string(&bow, 2 * SECOND, 7 * SECOND);
                 for (from = 2 * SECOND; from + period < 9 * SECOND; from += 32u)
                     if (string_rms(from, period) < start * 0.17783)
@@ -5508,7 +5608,7 @@ int main(void)
         /* BRIGHT: more of the highs */
         for (k = 0; k < 2u; k++) {
             bow = bowed(42);
-            bow.voice[0].string[DRONE_STRING_BRIGHT] = k ? 127 : 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_BRIGHT] = k ? 127 : 0;
             drone_init(&engine);
             render_string(&bow, 0, 2 * SECOND);
             rms[k] = string_highs(SECOND, SECOND);
@@ -5522,7 +5622,7 @@ int main(void)
             for (k = 0; k < 3u; k++) {
                 static const uint8_t place[2][3] = { { 40, 64, 127 }, { 0, 64, 127 } };     /* PRESS under 32 is the bow in the air: no sound, see the body's tests */
                 bow = bowed(42);
-                bow.voice[0].string[ctl ? DRONE_STRING_POINT : DRONE_STRING_PRESS] = place[ctl][k];
+                bow.voice[DRONE_STRING_VOICE].string[ctl ? DRONE_STRING_POINT : DRONE_STRING_PRESS] = place[ctl][k];
                 drone_init(&engine);
                 render_string(&bow, 0, 2 * SECOND);
                 memcpy(wave_at[k], string_wave + SECOND, sizeof wave_at[k]);
@@ -5533,8 +5633,8 @@ int main(void)
                   && memcmp(wave_at[1], wave_at[2], sizeof wave_at[0]) != 0 && memcmp(wave_at[0], wave_at[2], sizeof wave_at[0]) != 0);
         }
         bow = bowed(42);                        /* POINT to the neck: louder, and at SPEED 127 too, not above a full sample */
-        bow.voice[0].string[DRONE_STRING_SPEED] = 127;
-        bow.voice[0].string[DRONE_STRING_POINT] = 0;
+        bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 127;
+        bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_POINT] = 0;
         drone_init(&engine);
         render_string(&bow, 0, 3 * SECOND);
         check("SPEED 127 and POINT at the neck: no frame at the rails", string_at_rails(0, 3 * SECOND) == 0 && range_ok);
@@ -5545,19 +5645,19 @@ int main(void)
             int32_t knob = 40, top = (int32_t)drone_string_spec[k].top, down = 10, up = 20;
             for (end = 0; end < 2u; end++) {
                 memset(&bow, 0, sizeof bow);
-                bow.voice[0].string[k] = (uint8_t)knob;
-                bow.voice[0].bank_amount[DRONE_BANKED_STRING + k][3] = 100;
+                bow.voice[DRONE_STRING_VOICE].string[k] = (uint8_t)knob;
+                bow.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + k][3] = 100;
                 bank_now[3] = end ? 32767 : -32767;
-                drone_string_values(&bow.voice[0], bank_now, value_q8);
+                drone_string_values(&bow.voice[DRONE_STRING_VOICE], bank_now, value_q8);
                 check("a bank LFO's amount of 100 at its top goes to the top of the knob; at its bottom, to the bottom (no room set: the engine stops there)",
                       value_q8[k] == (end ? top * 256 : 0));
-                bow.voice[0].bank_low[DRONE_BANKED_STRING + k] = (int16_t)-knob;     /* the room a knob has: down to 0, up to its top */
-                bow.voice[0].bank_high[DRONE_BANKED_STRING + k] = (int16_t)(top - knob);
-                drone_string_values(&bow.voice[0], bank_now, value_q8);
+                bow.voice[DRONE_STRING_VOICE].bank_low[DRONE_BANKED_STRING + k] = (int16_t)-knob;     /* the room a knob has: down to 0, up to its top */
+                bow.voice[DRONE_STRING_VOICE].bank_high[DRONE_BANKED_STRING + k] = (int16_t)(top - knob);
+                drone_string_values(&bow.voice[DRONE_STRING_VOICE], bank_now, value_q8);
                 check("with the knob's room: the same, to the step", value_q8[k] == (end ? top * 256 : 0));
-                bow.voice[0].bank_low[DRONE_BANKED_STRING + k] = (int16_t)-down;     /* a smaller room: it stops there */
-                bow.voice[0].bank_high[DRONE_BANKED_STRING + k] = (int16_t)up;
-                drone_string_values(&bow.voice[0], bank_now, value_q8);
+                bow.voice[DRONE_STRING_VOICE].bank_low[DRONE_BANKED_STRING + k] = (int16_t)-down;     /* a smaller room: it stops there */
+                bow.voice[DRONE_STRING_VOICE].bank_high[DRONE_BANKED_STRING + k] = (int16_t)up;
+                drone_string_values(&bow.voice[DRONE_STRING_VOICE], bank_now, value_q8);
                 check("and a room less than the knob's: the value stops at the room's end", value_q8[k] == (end ? (knob + up) * 256 : (knob - down) * 256));
             }
         }
@@ -5572,17 +5672,17 @@ int main(void)
             uint32_t j;
             for (end = 0; end < 2u; end++) {
                 memset(&bow, 0, sizeof bow);
-                bow.voice[0].loop[k] = (uint8_t)knob;
-                bow.voice[0].bank_amount[DRONE_BANKED_LOOP + k][3] = 100;
+                bow.voice[DRONE_STRING_VOICE].loop[k] = (uint8_t)knob;
+                bow.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_LOOP + k][3] = 100;
                 bank_now[3] = end ? 32767 : -32767;
-                drone_loop_values(&bow.voice[0], bank_now, loop_q8);
+                drone_loop_values(&bow.voice[DRONE_STRING_VOICE], bank_now, loop_q8);
                 for (j = 0; j < DRONE_LOOP_NCTL; j++)
                     others_ok &= j == k || loop_q8[j] == 0;
                 check("the loop: a bank LFO's amount of 100 at its top goes to the top of the knob, at its bottom to the bottom; the four others stay",
                       loop_q8[k] == (end ? top * 256 : 0) && others_ok);
-                bow.voice[0].bank_low[DRONE_BANKED_LOOP + k] = (int16_t)-down;
-                bow.voice[0].bank_high[DRONE_BANKED_LOOP + k] = (int16_t)up;
-                drone_loop_values(&bow.voice[0], bank_now, loop_q8);
+                bow.voice[DRONE_STRING_VOICE].bank_low[DRONE_BANKED_LOOP + k] = (int16_t)-down;
+                bow.voice[DRONE_STRING_VOICE].bank_high[DRONE_BANKED_LOOP + k] = (int16_t)up;
+                drone_loop_values(&bow.voice[DRONE_STRING_VOICE], bank_now, loop_q8);
                 check("the loop: a room less than the knob's: the value stops at the room's end", loop_q8[k] == (end ? (knob + up) * 256 : (knob - down) * 256));
             }
         }
@@ -5596,11 +5696,11 @@ int main(void)
                                                      { DRONE_STRING_BRIGHT, DRONE_STRING_BRIGHT }, { DRONE_STRING_PRESS, DRONE_STRING_PRESS },
                                                      { DRONE_STRING_RING, DRONE_STRING_RING } };
                 bank = banked();
-                bank.voice[0] = bowed(42).voice[0];
+                bank.voice[DRONE_STRING_VOICE] = bowed(42).voice[DRONE_STRING_VOICE];
                 bank.bank[0][DRONE_BANK_RATE] = 90;     /* a fast sine */
                 bank.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_SINE;
-                bank.voice[0].bank_amount[DRONE_BANKED_STRING + moved[k][0]][0] = 100;
-                bank.voice[0].bank_amount[DRONE_BANKED_STRING + moved[k][1]][0] = 100;
+                bank.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + moved[k][0]][0] = 100;
+                bank.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + moved[k][1]][0] = 100;
                 drone_init(&engine);
                 range_ok = 1;
                 render_string(&bank, 0, 4 * SECOND);
@@ -5609,9 +5709,9 @@ int main(void)
                     double steady = 0;
                     for (n = 0; n < 4u; n++) {
                         bow = bowed(42);
-                        bow.voice[0].string[moved[k][n & 1u]] = (n & 2u) ? 127 : 0;
+                        bow.voice[DRONE_STRING_VOICE].string[moved[k][n & 1u]] = (n & 2u) ? 127 : 0;
                         if (moved[k][0] != moved[k][1] && (n & 1u))
-                            bow.voice[0].string[moved[k][0]] = drone_string_spec[moved[k][0]].start;
+                            bow.voice[DRONE_STRING_VOICE].string[moved[k][0]] = drone_string_spec[moved[k][0]].start;
                         drone_init(&engine);
                         render_string(&bow, 0, 3 * SECOND);
                         steady = string_jump(2 * SECOND, SECOND) > steady ? string_jump(2 * SECOND, SECOND) : steady;
@@ -5674,18 +5774,18 @@ int main(void)
             static int32_t wave_at[3][SECOND];
             double got;
             bow = bowed(42);
-            bow.voice[0].string[DRONE_STRING_STRUCTURE] = (uint8_t)(k == 0 ? 0 : k == 1 ? 64 : 127);
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_STRUCTURE] = (uint8_t)(k == 0 ? 0 : k == 1 ? 64 : 127);
             drone_init(&engine);
             range_ok = 1;
             render_string(&bow, 0, 3 * SECOND);
             got = string_period_near(SECOND, 2 * SECOND, want);
-            printf("bowed string, STRUCTURE %u: period error %+.3f %%\n", bow.voice[0].string[DRONE_STRING_STRUCTURE], (got / want - 1.0) * 100.0);
+            printf("bowed string, STRUCTURE %u: period error %+.3f %%\n", bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_STRUCTURE], (got / want - 1.0) * 100.0);
             string_spectrum(SECOND, want);
             {   /* the strongest line of the bowed string is the pitch, within 3 % (the bow flattens it: 0.98 at 127) */
                 uint32_t top = 0, line;
                 for (line = 1; line < SPECTRUM_STEPS; line++)
                     top = spectrum[line] > spectrum[top] ? line : top;
-                printf("bowed string, STRUCTURE %u: the strongest line is %.3f times the pitch\n", bow.voice[0].string[DRONE_STRING_STRUCTURE], spectrum_peak_at(top ? top : 1));
+                printf("bowed string, STRUCTURE %u: the strongest line is %.3f times the pitch\n", bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_STRUCTURE], spectrum_peak_at(top ? top : 1));
                 check("a bowed string with STRUCTURE at 0, 64 and 127 sounds in range, and its strongest line is the pitch within 3 %",
                       range_ok && string_peak(2 * SECOND, SECOND) > 1000 && top > 1u && top + 1u < SPECTRUM_STEPS && fabs(spectrum_peak_at(top) - 1.0) < 0.03);
             }
@@ -5695,16 +5795,16 @@ int main(void)
         }
         {   /* a string that starts again from rest has its allpass's line cleared with the others: a bowed string at STRUCTURE 127, a style change, then a string at SPEED 0, the bow in the air */
             bow = bowed(42);
-            bow.voice[0].string[DRONE_STRING_STRUCTURE] = 127;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_STRUCTURE] = 127;
             drone_init(&engine);
             render_string(&bow, 0, SECOND / 2);
             for (k = 0, ok = 0; k < DRONE_STRING_ALLPASS; k++)
-                ok |= engine.voice[0].string.allpass[k] != 0;
-            WAVE(bow, 0) = DRONE_SAW;
+                ok |= bow_string(&engine)->allpass[k] != 0;
+            WAVE(bow, DRONE_STRING_VOICE) = DRONE_SAW;
             render_string(&bow, 0, SECOND / 8);
-            WAVE(bow, 0) = DRONE_STRING;
-            bow.voice[0].string[DRONE_STRING_SPEED] = 0;
-            bow.voice[0].string[DRONE_STRING_PRESS] = 0;
+            WAVE(bow, DRONE_STRING_VOICE) = DRONE_STRING;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 0;
             render_string(&bow, 0, SECOND / 4);
             check("a string from rest again: its allpass's line is clear (it was not, bowed), and with SPEED 0 and the bow in the air it is silent, every sample", ok && string_peak(0, SECOND / 4) == 0);
         }
@@ -5738,12 +5838,12 @@ int main(void)
             drone_controls_t slide;
             int32_t steady_jump;
             bow = bowed(42);
-            bow.voice[0].string[DRONE_STRING_STRUCTURE] = k ? 127 : 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_STRUCTURE] = k ? 127 : 0;
             drone_init(&engine);
             render_string(&bow, 0, 3 * SECOND);
             steady_jump = string_jump(2 * SECOND, SECOND);
             slide = bow;
-            PITCH(slide, 0) = 48;
+            PITCH(slide, DRONE_STRING_VOICE) = 48;
             render_string(&slide, 3 * SECOND, SECOND);
             printf("STRUCTURE %u, a pitch step: largest jump %d, steady %d\n", k ? 127u : 0u, string_jump(3 * SECOND, SECOND), steady_jump);
             check("STRUCTURE at 0 and at 127, the note stepped up: no frame jumps more than 4 times the steady wave's largest step", string_jump(3 * SECOND, SECOND) < 4 * steady_jump && range_ok);
@@ -5754,15 +5854,15 @@ int main(void)
             double steady = 0, lfo_jump;
             for (k = 0; k < 3u; k++) {
                 bow = bowed(42);
-                bow.voice[0].string[DRONE_STRING_STRUCTURE] = (uint8_t)(k == 0 ? 0 : k == 1 ? 64 : 127);
+                bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_STRUCTURE] = (uint8_t)(k == 0 ? 0 : k == 1 ? 64 : 127);
                 drone_init(&engine);
                 render_string(&bow, 0, 3 * SECOND);
                 steady = string_jump(2 * SECOND, SECOND) > steady ? string_jump(2 * SECOND, SECOND) : steady;
             }
-            lfo.voice[0] = bowed(42).voice[0];
+            lfo.voice[DRONE_STRING_VOICE] = bowed(42).voice[DRONE_STRING_VOICE];
             lfo.bank[0][DRONE_BANK_RATE] = 90;
             lfo.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_GATE;
-            lfo.voice[0].bank_amount[DRONE_BANKED_STRING + DRONE_STRING_STRUCTURE][0] = 100;
+            lfo.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + DRONE_STRING_STRUCTURE][0] = 100;
             drone_init(&engine);
             range_ok = 1;
             render_string(&lfo, 0, 4 * SECOND);
@@ -5793,13 +5893,13 @@ int main(void)
         for (k = 0; k < 5u; k++) {
             double sum = 0;
             bow = bowed(as_before[k].pitch);
-            bow.voice[0].string[DRONE_STRING_TUNE] = (uint8_t)(k * 30u);
-            bow.voice[0].string[DRONE_STRING_SYMPA] = (uint8_t)(k & 1u ? 127u : k * 20u);
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_TUNE] = (uint8_t)(k * 30u);
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SYMPA] = (uint8_t)(k & 1u ? 127u : k * 20u);
             drone_init(&engine);
             render_string(&bow, 0, 3 * SECOND);
             for (i = SECOND + 1u; i < 3 * SECOND; i++)
                 sum += abs(string_wave[i]);
-            printf("SYMPA %u, TUNE %u at pitch %u: sum %.0f (was %.0f), peak %d (was %d), rms %.2f\n", bow.voice[0].string[DRONE_STRING_SYMPA], k * 30u, as_before[k].pitch, sum,
+            printf("SYMPA %u, TUNE %u at pitch %u: sum %.0f (was %.0f), peak %d (was %d), rms %.2f\n", bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SYMPA], k * 30u, as_before[k].pitch, sum,
                    as_before[k].sum, string_peak(SECOND + 1u, 2 * SECOND), as_before[k].top, string_rms(SECOND + 1u, 2 * SECOND));
             check("any SYMPA and TUNE: the string as at ca353ed, sample for sample (the sum of |sample| over two seconds, and the peak, the same; the rms within 0.01)",
                   sum == as_before[k].sum && string_peak(SECOND + 1u, 2 * SECOND) == as_before[k].top && fabs(string_rms(SECOND + 1u, 2 * SECOND) - as_before[k].rms) < 0.01);
@@ -5898,8 +5998,8 @@ int main(void)
         for (k = 0, ok = 1; k < 4u; k++) {      /* the bow in the air: it does not touch the string, so there is no sound from rest, at any SPEED */
             static const uint8_t press_in_air[4] = { 0, 12, 31, 32 };
             bow = bowed(42);
-            bow.voice[0].string[DRONE_STRING_PRESS] = press_in_air[k];
-            bow.voice[0].string[DRONE_STRING_SPEED] = 64;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = press_in_air[k];
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 64;
             drone_init(&engine);
             render_string(&bow, 0, SECOND);
             ok &= string_peak(0, SECOND) == 0;
@@ -5908,7 +6008,7 @@ int main(void)
         bow = bowed(42);                        /* the air after the string has been bowed: the sound falls by RING, not at once */
         drone_init(&engine);
         render_string(&bow, 0, 2 * SECOND);
-        bow.voice[0].string[DRONE_STRING_PRESS] = 0;
+        bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 0;
         render_string(&bow, 2 * SECOND, 4 * SECOND);
         {
             uint32_t period = (uint32_t)(4294967296.0 / drone_pitch_step(42, 64) + 0.5), from;
@@ -5937,14 +6037,14 @@ int main(void)
         for (k = 0, ok = 1; k < 7u; k++) {      /* no false hit at the start: SPEED 0 from rest at any PRESS is silent, a string that starts at power-on or at a style change */
             static const uint8_t press_from_rest[7] = { 0, 20, 32, 33, 64, 100, 127 };
             bow = bowed(42);
-            bow.voice[0].string[DRONE_STRING_PRESS] = press_from_rest[k];
-            bow.voice[0].string[DRONE_STRING_SPEED] = 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = press_from_rest[k];
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
             drone_init(&engine);
             render_string(&bow, 0, SECOND / 2);
             ok &= string_peak(0, SECOND / 2) == 0;
-            WAVE(bow, 0) = DRONE_SAW;           /* a style change: the block is a saw, then a string again, from rest at the same PRESS */
+            WAVE(bow, DRONE_STRING_VOICE) = DRONE_SAW;           /* a style change: the block is a saw, then a string again, from rest at the same PRESS */
             render_string(&bow, 0, SECOND / 8);
-            WAVE(bow, 0) = DRONE_STRING;
+            WAVE(bow, DRONE_STRING_VOICE) = DRONE_STRING;
             render_string(&bow, 0, SECOND / 4);
             ok &= string_peak(0, SECOND / 4) == 0;
         }
@@ -5953,14 +6053,14 @@ int main(void)
         /* the drop in the engine, calls of 16 frames: the bow in the air for half a second, then PRESS 64; SPEED 0, so the hits are all there is */
         for (k = 0; k < 2u; k++) {
             bow = bowed(42);
-            bow.voice[0].string[DRONE_STRING_PRESS] = 0;
-            bow.voice[0].string[DRONE_STRING_SPEED] = 0;
-            bow.voice[0].string[DRONE_STRING_BOUNCE] = k ? 127 : 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_BOUNCE] = k ? 127 : 0;
             drone_init(&engine);
             range_ok = 1;
             string_landings(&bow, 0, SECOND / 2, 0);
             check("the bow in the air, SPEED 0: silence", string_peak(0, SECOND / 2) == 0);
-            bow.voice[0].string[DRONE_STRING_PRESS] = 64;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 64;
             landings = string_landings(&bow, SECOND / 2, 2 * SECOND, 0);
             rms_at[k] = string_rms(SECOND / 2, SECOND);
             printf("engine drop, SPEED 0, BOUNCE %u: %u landings, peak %d, rms of the second after %.0f, all in range %d\n", k ? 127u : 0u, landings,
@@ -5974,12 +6074,12 @@ int main(void)
             uint32_t period = (uint32_t)(4294967296.0 / drone_pitch_step(42, 64) + 0.5), from, begin = SECOND / 2 + SECOND / 4;
             double start, took;
             bow = bowed(42);
-            bow.voice[0].string[DRONE_STRING_PRESS] = 0;
-            bow.voice[0].string[DRONE_STRING_SPEED] = 0;
-            bow.voice[0].string[DRONE_STRING_BOUNCE] = 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_BOUNCE] = 0;
             drone_init(&engine);
             string_landings(&bow, 0, SECOND / 2, 0);
-            bow.voice[0].string[DRONE_STRING_PRESS] = 64;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 64;
             string_landings(&bow, SECOND / 2, 5 * SECOND, 0);
             start = string_rms(begin, period);
             for (from = begin; from + period < 5 * SECOND; from += 32u)
@@ -5993,13 +6093,13 @@ int main(void)
         for (k = 0; k < 3u; k++) {              /* the hardest drop with the bow going: SPEED 127, from the top height to the most force, BOUNCE 127: in range, finite, no frame at the rails */
             static const uint8_t pitch_at[3] = { 30, 45, 60 };
             bow = bowed(pitch_at[k]);
-            bow.voice[0].string[DRONE_STRING_PRESS] = 0;
-            bow.voice[0].string[DRONE_STRING_SPEED] = 127;
-            bow.voice[0].string[DRONE_STRING_BOUNCE] = 127;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 0;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_SPEED] = 127;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_BOUNCE] = 127;
             drone_init(&engine);
             range_ok = 1;
             string_landings(&bow, 0, SECOND / 4, 0);
-            bow.voice[0].string[DRONE_STRING_PRESS] = 127;
+            bow.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = 127;
             landings = string_landings(&bow, SECOND / 4, 3 * SECOND, 0);
             printf("hardest drop at pitch %u: %u landings, peak %d, at the rails %u frames\n", pitch_at[k], landings, string_peak(SECOND / 4, 3 * SECOND), string_at_rails(SECOND / 4, 3 * SECOND));
             check("the hardest drop (PRESS 0 to 127, SPEED 127, BOUNCE 127): it bounces, it sounds, in range, and no frame at the rails",
@@ -6011,12 +6111,12 @@ int main(void)
         for (k = 0; k < 2u; k++) {
             drone_controls_t lfo = banked();
             uint32_t steps;
-            lfo.voice[0] = bowed(42).voice[0];
+            lfo.voice[DRONE_STRING_VOICE] = bowed(42).voice[DRONE_STRING_VOICE];
             lfo.bank[0][DRONE_BANK_RATE] = k ? 100 : 75;
             lfo.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_GATE;
-            lfo.voice[0].string[DRONE_STRING_PRESS] = k ? 60 : 24;  /* slow: in the air, and the LFO takes it from 0 up to 127; fast: a small step, 28 (an eighth of the top height) to 92 */
-            lfo.voice[0].string[DRONE_STRING_BOUNCE] = k ? 127 : 0;
-            lfo.voice[0].bank_amount[DRONE_BANKED_STRING + DRONE_STRING_PRESS][0] = k ? 25 : 100;
+            lfo.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = k ? 60 : 24;  /* slow: in the air, and the LFO takes it from 0 up to 127; fast: a small step, 28 (an eighth of the top height) to 92 */
+            lfo.voice[DRONE_STRING_VOICE].string[DRONE_STRING_BOUNCE] = k ? 127 : 0;
+            lfo.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + DRONE_STRING_PRESS][0] = k ? 25 : 100;
             drone_init(&engine);
             range_ok = 1;
             landings = string_landings(&lfo, 0, 6 * SECOND / 2, &steps);
@@ -6137,14 +6237,14 @@ int main(void)
             drone_init(&engine);
             plain_hash = heard(&bow, 200, DRONE_BLOCK_FRAMES, 2166136261u);
             for (k = 0; k < DRONE_LOOP_NCTL; k++)
-                bow.voice[0].loop[k] = off_but[k];
+                bow.voice[DRONE_STRING_VOICE].loop[k] = off_but[k];
             drone_init(&engine);
             other_hash = heard(&bow, 200, DRONE_BLOCK_FRAMES, 2166136261u);
             for (n = 0, ok = 1; n < DRONE_FB_RING; n++)
-                ok &= engine.voice[0].string.loop.ring[n] == 0;
+                ok &= bow_string(&engine)->loop.ring[n] == 0;
             check("FEEDBACK 0: the same sound to the bit, whatever COMB, COMB FREQ, CUTOFF and RESONANCE hold; the loop's ring is not written, the comb is off",
-                  plain_hash == other_hash && ok && engine.voice[0].string.loop.comb_gain == 0 && engine.voice[0].string.loop.comb_gain_to == 0);
-            bow.voice[0].loop[DRONE_LOOP_FEEDBACK] = 127;
+                  plain_hash == other_hash && ok && bow_string(&engine)->loop.comb_gain == 0 && bow_string(&engine)->loop.comb_gain_to == 0);
+            bow.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_FEEDBACK] = 127;
             drone_init(&engine);
             check("FEEDBACK 127 through the voice's controls: the sound is another one", heard(&bow, 200, DRONE_BLOCK_FRAMES, 2166136261u) != plain_hash);
         }
@@ -6266,14 +6366,14 @@ int main(void)
                     first.block[0] = one.block[1];
                     first.block[1].type = DRONE_BLOCK_NONE;
                     for (call = 0; call < 10u; call++)
-                        drone_chain(v, &first, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                        drone_chain(v, 0, &first, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                 }
                 rungler_rest(&rungler);
                 metal_rest(&metal);
                 formula_rest(&formula);
                 for (call = 0, ok = 1, peak = 0; call < 40u; call++) {
                     memset(wave, 0, sizeof wave);
-                    drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                     if (w == 0u)
                         rungler_render(&rungler, step, value, want, DRONE_BLOCK_FRAMES);
                     else if (w == 1u)
@@ -6296,10 +6396,10 @@ int main(void)
                 memset(&one, 0, sizeof one);
                 one.block[0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = wave_of[w], .param = { 42, 64 } };
                 for (call = 0; call < 20u; call++)
-                    drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
-                drone_voice_rest(v);
+                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                drone_voice_rest(v, 0);
                 memset(wave, 0, sizeof wave);
-                drone_chain(v, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                 rungler_rest(&rungler);
                 metal_rest(&metal);
                 formula_rest(&formula);

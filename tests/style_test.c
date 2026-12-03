@@ -59,9 +59,9 @@ static uint32_t loudest(const drone_voice_controls_t *patch)    /* the engine pl
         controls.delay[i] = drone_delay_spec[i].start;
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         controls.comp[i] = drone_comp_spec[i].start;
-    controls.voice[0] = *patch;
-    controls.voice[0].on = 1;
-    controls.voice[0].param[DRONE_LEVEL] = 32;  /* the mixer's, at its start */
+    controls.voice[DRONE_STRING_VOICE] = *patch;
+    controls.voice[DRONE_STRING_VOICE].on = 1;
+    controls.voice[DRONE_STRING_VOICE].param[DRONE_LEVEL] = 32;  /* the mixer's, at its start */
     drone_init(&engine);
     for (block = 0; block < 86u; block++) {
         drone_render(&engine, &controls, out, DRONE_BLOCK_FRAMES);
@@ -93,7 +93,7 @@ int main(void)
         for (s = 0; s < DRONE_SLOTS; s++)
             fx |= patch.block[s].type == DRONE_BLOCK_FX;
         check("no style has an FX block: the voice's own reverb is gone, and the sound goes through such a block", !fx);
-        check("the engine plays it: there is sound", loudest(&patch) > 1000u);
+        check("the engine plays it on OP5, the voice that has a string: there is sound", loudest(&patch) > 1000u);
         if (style == STYLE_BOW) {               /* a bowed string and a level, nothing else; its knobs are the string's values */
             uint32_t vco = 0, vcf = 0, vca = 0, cabled = 0, l, p;
             for (s = 0; s < DRONE_SLOTS; s++) {
@@ -231,31 +231,78 @@ int main(void)
         lfo_out[4] = 32767;
         check("no amount: the bank does not push the style", style_pushed(&play, lfo_out) == 0);
         play.bank_amount[PLAY_BANKED_STYLE][4] = 100;
-        check("an amount of 100 and the LFO at its top: the whole list up", style_pushed(&play, lfo_out) == STYLE_NSTYLE - 1);
+        check("an amount of 100 and the LFO at its top: the whole list up, nine stops with no BOW, so eight", style_pushed(&play, lfo_out) == STYLE_NSTOPS - 1);
         lfo_out[4] = -32767;
-        check("at its bottom: the whole list down", style_pushed(&play, lfo_out) == -(STYLE_NSTYLE - 1));
-        lfo_out[4] = 32767 / (STYLE_NSTYLE - 1) + 10;
+        check("at its bottom: the whole list down", style_pushed(&play, lfo_out) == -(STYLE_NSTOPS - 1));
+        lfo_out[4] = 32767 / (STYLE_NSTOPS - 1) + 10;
         check("one part of the list up: one style", style_pushed(&play, lfo_out) == 1);
-        lfo_out[4] = 32767 / (2 * (STYLE_NSTYLE - 1)) - 300;
+        lfo_out[4] = 32767 / (2 * (STYLE_NSTOPS - 1)) - 300;
         check("less than half a style: none", style_pushed(&play, lfo_out) == 0);
-        lfo_out[4] = 32767 / (2 * (STYLE_NSTYLE - 1)) + 300;
+        lfo_out[4] = 32767 / (2 * (STYLE_NSTOPS - 1)) + 300;
         check("more than half a style: to the nearest, one", style_pushed(&play, lfo_out) == 1);
         play.bank_amount[PLAY_BANKED_STYLE][4] = -40;
         lfo_out[4] = 32767;
-        check("an amount below 0: the LFO upside down, -40 is four styles down (-3.6 of the nine places, to the nearest)", style_pushed(&play, lfo_out) == -4);
+        check("an amount below 0: the LFO upside down, -40 is three styles down (-3.2 of the eight places, to the nearest)", style_pushed(&play, lfo_out) == -3);
         play.bank_amount[PLAY_BANKED_STYLE][4] = 100;
         play.bank_amount[PLAY_BANKED_STYLE][9] = 100;
-        lfo_out[4] = 32767 / (STYLE_NSTYLE - 1) + 10;
-        lfo_out[9] = 2 * 32767 / (STYLE_NSTYLE - 1) + 10;
+        lfo_out[4] = 32767 / (STYLE_NSTOPS - 1) + 10;
+        lfo_out[9] = 2 * 32767 / (STYLE_NSTOPS - 1) + 10;
         check("two LFOs add up: one style and two styles are three", style_pushed(&play, lfo_out) == 3);
         play.style_push = 2;
         style_patch(&play, &other);
         check("REED pushed two styles up is GROWL: the patch is GROWL's, the knob stays on REED", style_now(&play) == STYLE_GROWL
               && other.block[1].kind == DRONE_POLIVOKS && play.knob[PLAY_STYLE] == STYLE_REED);
-        play.style_push = STYLE_NSTYLE - 1;
+        play.style_push = STYLE_NSTOPS - 1;
         check("a push past the last style stops at it", style_now(&play) == STYLE_NSTYLE - 1);
-        play.style_push = -(int8_t)(STYLE_NSTYLE - 1);
+        play.style_push = -(int8_t)(STYLE_NSTOPS - 1);
         check("and below the first style, at the first", style_now(&play) == STYLE_FLOOR);
+        play = plain(STYLE_PULSE);
+        play.style_push = 1;
+        check("PULSE pushed one up is RUNG: BOW is skipped", style_now(&play) == STYLE_RUNGLER);
+        play = plain(STYLE_RUNGLER);
+        play.style_push = -1;
+        check("RUNG pushed one down is PULSE", style_now(&play) == STYLE_PULSE);
+    }
+    {   /* the rule: a voice whose STYLE knob is BOW is a BOW (OP5), whatever pushes it; any other is never BOW, by the knob or by the push */
+        static const uint8_t stops[STYLE_NSTOPS] = { STYLE_FLOOR, STYLE_REED, STYLE_GLASS, STYLE_GROWL, STYLE_TIDE, STYLE_PULSE, STYLE_RUNGLER, STYLE_METAL, STYLE_FORMULA };
+        uint32_t knob, ok = 1, bow_stays = 1, in_order = 1;
+        int32_t push;
+        for (knob = 0; knob < 256u; knob++)
+            for (push = -127; push <= 127; push++) {
+                uint32_t now;
+                play = plain(knob);
+                play.style_push = (int8_t)push;
+                now = style_now(&play);
+                if (knob == STYLE_BOW)
+                    bow_stays &= now == STYLE_BOW;
+                else
+                    ok &= now != STYLE_BOW && now < STYLE_NSTYLE;
+            }
+        check("a STYLE knob on BOW is a BOW with any push; any other knob value, any push, never gives BOW", bow_stays && ok);
+        for (knob = 0; knob < STYLE_NSTOPS; knob++) {
+            play = plain(stops[0]);
+            play.style_push = (int8_t)knob;
+            in_order &= style_now(&play) == stops[knob];
+            play = plain(stops[STYLE_NSTOPS - 1u]);
+            play.style_push = -(int8_t)knob;
+            in_order &= style_now(&play) == stops[STYLE_NSTOPS - 1u - knob];
+        }
+        check("nine stops in order, FLOOR REED GLASS GROWL TIDE PULSE RUNG METAL FORM, from each end", in_order && STYLE_NSTOPS == STYLE_NSTYLE - 1);
+        play = plain(STYLE_BOW);
+        play.bank_amount[PLAY_BANKED_STYLE][2] = 100;
+        {
+            int16_t lfo_out[DRONE_BANK_LFOS] = { 0 };
+            lfo_out[2] = 32767;
+            play.style_push = (int8_t)style_pushed(&play, lfo_out);
+            check("a BOW (OP5) with an amount of 100 on STYLE still is a BOW", style_now(&play) == STYLE_BOW);
+        }
+        for (knob = 0, ok = 1; knob < DRONE_VOICES; knob++) {
+            uint32_t style;
+            for (style = 0; style < STYLE_NSTYLE; style++)
+                ok &= style_allowed(knob, style) == (knob == DRONE_STRING_VOICE ? style == STYLE_BOW : style != STYLE_BOW);
+            ok &= !style_allowed(knob, STYLE_NSTYLE) && !style_allowed(knob, 200u);
+        }
+        check("OP5 may have BOW only; OP1 to OP4 any style but BOW; no style past the list", ok && DRONE_STRING_VOICE == DRONE_VOICES - 1u);
     }
     play = plain(STYLE_FLOOR);
     play.knob[PLAY_SPEED] = 127;
@@ -541,9 +588,9 @@ int main(void)
                 uint32_t peak = 0;
                 play = plain(walk[step_at]);
                 style_patch(&play, &patch);
-                controls.voice[0] = patch;
-                controls.voice[0].on = 1;
-                controls.voice[0].param[DRONE_LEVEL] = 32;
+                controls.voice[DRONE_STRING_VOICE] = patch;
+                controls.voice[DRONE_STRING_VOICE].on = 1;
+                controls.voice[DRONE_STRING_VOICE].param[DRONE_LEVEL] = 32;
                 for (block = 0; block < 40u; block++) {
                     drone_render(&engine, &controls, out, DRONE_BLOCK_FRAMES);
                     for (i = 0; block >= 20u && i < 2u * DRONE_BLOCK_FRAMES; i++) {
@@ -641,7 +688,7 @@ int main(void)
         check("and the amounts onto its FREQ, its GAIN, its LINK, its OWN, its band, its RING, BRIGHT, BOUNCE, STRUCTURE, TUNE, SYMPA, its loop and its four SOURCE knobs", kept);
         check("its TONE, STYLE, GRIT and SPEED are in their ranges, its amounts -100 to 100, and its patch is one the engine knows", ranged);
         check("the knobs do change", moved > 600u);
-        check("every style comes", styles == (1u << STYLE_NSTYLE) - 1u);
+        check("every style but BOW comes", styles == (1u << STYLE_NSTYLE) - 1u - (1u << STYLE_BOW));
         check("a value has two LFOs at most on it", few);
         check("LFOs do come onto the values, and not onto every one", cabled > 200u && cabled < 200u * sizeof random_banked * PLAY_RANDOM_LFOS);
         seed = 5;
@@ -748,6 +795,53 @@ int main(void)
               && after.style_push == before.style_push);
     }
 
+    /* ---- RANDOM VOICE and RANDOM LFO on OP5, the BOW: it keeps BOW; PRESS, SPEED and POINT (TONE, SPEED, GRIT) are drawn; no amount ever comes onto STYLE ---- */
+    {
+        static const uint8_t drawn[] = { PLAY_TONE, PLAY_SPEED, PLAY_GRIT };
+        static const uint8_t drawn_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT };
+        play_voice_t before = plain(STYLE_BOW), after;
+        uint32_t seed, k, l, moved = 0, cabled = 0;
+        int bow = 1, no_style_amount = 1, kept = 1, few = 1;
+        before.knob[PLAY_RING] = 99;
+        before.knob[PLAY_FEEDBACK] = 70;
+        before.bow_source = 2;
+        before.freq = 4000;
+        before.bank_amount[PLAY_BANKED_RING][3] = 12;
+        before.bank_amount[PLAY_BANKED_STYLE][1] = 80;      /* a record that broke the rule: random puts it right */
+        before.bank_amount[PLAY_BANKED_TONE][0] = 100;
+        for (seed = 1; seed <= 300u; seed++) {
+            uint32_t state = seed * 2654435761u;
+            int random_lfo;
+            for (random_lfo = 0; random_lfo < 2; random_lfo++) {
+                after = before;
+                if (random_lfo)
+                    play_random_lfo(&after, &state);
+                else
+                    play_randomize(&after, &state);
+                bow &= after.knob[PLAY_STYLE] == STYLE_BOW && style_now(&after) == STYLE_BOW;
+                for (l = 0; l < DRONE_BANK_LFOS; l++)
+                    no_style_amount &= after.bank_amount[PLAY_BANKED_STYLE][l] == 0;
+                kept &= after.freq == before.freq && after.bow_source == before.bow_source && after.knob[PLAY_RING] == before.knob[PLAY_RING]
+                     && after.knob[PLAY_FEEDBACK] == before.knob[PLAY_FEEDBACK] && !memcmp(after.bank_amount[PLAY_BANKED_RING], before.bank_amount[PLAY_BANKED_RING], DRONE_BANK_LFOS);
+                if (!random_lfo)
+                    for (k = 0; k < sizeof drawn; k++)
+                        moved += after.knob[drawn[k]] != before.knob[drawn[k]];
+                else
+                    kept &= !memcmp(after.knob, before.knob, sizeof after.knob);
+                for (k = 0; k < sizeof drawn_banked; k++) {
+                    uint32_t on_it = 0;
+                    for (l = 0; l < DRONE_BANK_LFOS; l++)
+                        on_it += after.bank_amount[drawn_banked[k]][l] != 0;
+                    few &= on_it <= PLAY_RANDOM_LFOS;
+                    cabled += on_it;
+                }
+            }
+        }
+        check("RANDOM VOICE and RANDOM LFO on a BOW: it stays BOW, with no amount onto STYLE (a broken record is put right)", bow && no_style_amount);
+        check("and its frequency, SOURCE, RING, FEEDBACK and the amounts onto RING stay; RANDOM LFO leaves every knob", kept);
+        check("PRESS, SPEED and POINT are drawn, with two LFOs at most on each, and some do come", moved > 400u && few && cabled > 300u);
+    }
+
     play = plain(200);
     style_patch(&play, &patch);
     check("a style number that does not exist: the last style, in range", in_range(&patch) && patch.block[0].type == DRONE_BLOCK_VCO
@@ -761,15 +855,16 @@ int main(void)
         memset(voice, 0x55, sizeof voice);
         for (v = 0; v < DRONE_VOICES; v++) {
             play_voice_start(&voice[v], v);
-            plain_voice = plain(v % STYLE_NSTYLE);
+            plain_voice = plain(v == DRONE_STRING_VOICE ? STYLE_BOW : v);
             plain_voice.freq = voice[v].freq;
-            ok &= !memcmp(&plain_voice, &voice[v], sizeof plain_voice) && voice[v].knob[PLAY_STYLE] == v;
+            ok &= !memcmp(&plain_voice, &voice[v], sizeof plain_voice) && voice[v].knob[PLAY_STYLE] == (v == DRONE_STRING_VOICE ? STYLE_BOW : v)
+               && style_allowed(v, voice[v].knob[PLAY_STYLE]);
             ok &= (double)style_freq_hz10(voice[v].freq) > hz_at_start[v] * 10.0 - 1.0 && (double)style_freq_hz10(voice[v].freq) < hz_at_start[v] * 10.0 + 1.0;
             for (k = 0; k < PLAY_NBANKED; k++)
                 for (l = 0; l < DRONE_BANK_LFOS; l++)
                     ok &= !voice[v].bank_amount[k][l];
         }
-        check("each voice starts with its own style (FLOOR, REED, GLASS, GROWL, TIDE), its knobs at their start, no LFO on it, and its own frequency: 92, 159, 228, 292 and 360 Hz",
+        check("each voice starts with its own style (FLOOR, REED, GLASS, GROWL, and OP5 the BOW), its knobs at their start, no LFO on it, and its own frequency: 92, 159, 228, 292 and 360 Hz",
               ok && DRONE_VOICES == 5u);
         /* no chord: no two of the five a unison, an octave, a fifth or a fourth apart (within 40 cents, by whole octaves), nor a major or a minor third (within 20) */
         for (v = 0; v < DRONE_VOICES; v++)

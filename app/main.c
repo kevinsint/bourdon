@@ -4,13 +4,13 @@
  *   - the boot guard: two starts in a row that do not stay up 2 s end in the chip's update mode
  *   - the update entry: the installer (bsp/tools/fm1_install.py) replaces this firmware over USB-MIDI
  *   - update mode on request: the USB-MIDI command, or 'u' on the serial port; 'r' restarts, any other character prints the status line
- *   - test commands on the serial port, each answered with the status line (serial_cmd.h): S<voice 1-5><style 0-9> sets a voice's style as
- *     the play page's STYLE knob does, M<hex><hex> sets the mutes (bit 0 to 4 OP1 to OP5, bit 5 the kick), H hits the kick once, D<0-5><hh> sets a voice's DUCK
+ *   - test commands on the serial port, each answered with the status line (serial_cmd.h): S<voice 1-4><style 0-9 but 6> sets a voice's style as
+ *     the play page's STYLE knob does (OP5 is the BOW always, and no other voice is: it does nothing for voice 5 and for style 6, BOW), M<hex><hex> sets the mutes (bit 0 to 4 OP1 to OP5, bit 5 the kick), H hits the kick once, D<0-5><hh> sets a voice's DUCK
  *     (1 to 5) or the duck's DEPTH (0), hh from 00 to 7F, as OCT- with the level's knob and KNOB4 of the DUCK page do, Q<0-E><hh> sets a value of the kick's sequencer
  *     (0 HITS .. E the DICE, kept in its range), P is a press of PLAY/STOP
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
- *   - a press of the voice's key selects it, on every page (in the mixer its channel too); a muted voice rests, except while a BOW that is heard takes it as its SOURCE
+ *   - a press of the voice's key selects it, on every page (in the mixer its channel too); a muted voice rests, except while the BOW (OP5) that is heard takes it as its SOURCE
  *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks slowly while its voice is muted
  *   - ENV, ARP and REC mute all the voices and the kick (panel_mutes_all); the other buttons have a use; the MASTER knob is the level
@@ -25,7 +25,7 @@
  *   - OCT- was the shift key until V0.35 (SELECT chose a block, PRESETS moved it, the encoders had their second
  *     values). It is the snap key now: held, a knob's click takes its value to the next of its places (its bottom,
  *     middle, value at power-on, top). The second sets are layers, on the leftmost white keys: the play page's three
- *     (white keys 1 to 3; a BOW voice has a fourth and a fifth, keys 4 and 5, and on its fourth ALGORITHM is its SOURCE, what its loop takes: its string's own sound (SELF) or another voice's, OP1 to OP5; a RUNGLER, METAL or FORMULA voice a fourth), the bank's page's four (white keys 1 to 4). No key opens a patch's page, so its second set has none
+ *     (white keys 1 to 3; OP5, the BOW, has a fourth and a fifth, keys 4 and 5, and on its fourth ALGORITHM is its SOURCE, what its loop takes: its string's own sound (SELF), which goes back into the bow's speed, or another voice's, OP1 to OP4, which pushes the string; a RUNGLER, METAL or FORMULA voice a fourth), the bank's page's four (white keys 1 to 4). No key opens a patch's page, so its second set has none
  *   - OCT+ moves the pitch of the oscillator under the cursor an octave up; with OCT- held, an octave down
  *   - the LFO key, pressed and let go, opens the bank's page (V0.32): the twelve LFOs for the whole instrument and
  *     the clock's tempo, white keys 1 to 4 the layer, the set of an LFO's values the right encoders hold; again, it
@@ -114,7 +114,7 @@ static drone_t drone_engine;
 static volatile drone_controls_t drone_controls;        /* the main loop writes, the audio interrupt reads */
 static volatile uint32_t render_ticks_peak;             /* the longest render since the main loop took it */
 static volatile uint32_t voices_sounding;               /* the voices that ran in the last render */
-static volatile uint32_t voices_resting;                /* a bit for each voice on that rested in it: muted, and no BOW takes it as its SOURCE */
+static volatile uint32_t voices_resting;                /* a bit for each voice on that rested in it: muted, and the BOW does not take it as its SOURCE */
 static volatile uint32_t kick_resting;                  /* the kick rested in it: muted, or silent (drone_kick_run) */
 static volatile uint32_t ends_resting;                  /* the delay (bit 0) and the reverb (bit 1) rested in it: nothing in, all they hold 0 */
 static int audio_start_error;                           /* not 0: the audio did not start (FM1_AUDIO_ERR_*) */
@@ -408,11 +408,11 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
                              oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE);
 }
 
-/* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing); ALGORITHM is its STYLE, a
- * style a click. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
+/* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing); ALGORITHM is its STYLE on OP1 to OP4, one of nine (no BOW), a
+ * style a click, and OCT- does not snap it; on OP5, the BOW, it holds nothing (OP5 is a BOW always). In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
  * KNOB3 its GAIN (its level, the mixer's); KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style; ALGORITHM holds nothing. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
- * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE goes back into the bow's speed), and ALGORITHM
- * its SOURCE: SELF or another voice, a click a stop (panel_bow_source_turned), turned by plain clicks, with no snap; and a fifth,
+ * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string), and ALGORITHM
+ * its SOURCE: SELF or one of OP1 to OP4, a click a stop (panel_bow_source_turned), turned by plain clicks, with no snap; and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click. OCT- held (`snap`): a knob snaps.
  * SELECT has been taken before this (controls_show: it chooses the voice here), and ALGORITHM where it has no value: its clicks are dropped. A turn of LOW or HIGH that opens the band puts POSITION at its start */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
@@ -446,6 +446,12 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
             changed = 1;
             continue;
         }
+        if (knob == PLAY_STYLE) {               /* a choice among the nine styles that are not BOW: one stop a click, and OCT- does not snap it (a snap could land on BOW) */
+            play->knob[PLAY_STYLE] = (uint8_t)style_turned(play->knob[PLAY_STYLE], clicks);
+            touched[PANEL_PLAY] = (uint8_t)i;
+            changed = 1;
+            continue;
+        }
         zones = style_knob_zones(style_now(play), (uint32_t)knob);
         play->knob[knob] = zones ? (uint8_t)panel_zone_turned(play->knob[knob], clicks, zones)       /* a list: a choice a click, at any speed, OCT- or not */
                                  : value_turned(i, &play_knob_spec[knob], play->knob[knob], clicks, snap);
@@ -472,9 +478,9 @@ static int32_t lfo_select_take(void)
 }
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
- * hold in the layer in hand (TONE, SPEED, GRIT, and the STYLE on ALGORITHM; in the second layer the FREQ, the
+ * hold in the layer in hand (TONE, SPEED, GRIT, and the STYLE on ALGORITHM, but OP5's, the BOW's: it has no amount onto its STYLE; in the second layer the FREQ, the
  * GAIN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
- * 100. An encoder with no amount (ALGORITHM in the second layer, a BOW's SOURCE): its clicks are dropped, or they would come after
+ * 100. An encoder with no amount (ALGORITHM in the second layer, the BOW's STYLE and SOURCE): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)
 {
@@ -1258,14 +1264,15 @@ static void serial_status(uint32_t flash_id)
 }
 
 /* the status line is the answer to every command, and to any other character. A style is set as the play page's STYLE knob sets it
- * (the knob's value, then play_apply): nothing else of the voice moves, and the bank's push on it stays */
+ * (the knob's value, then play_apply): nothing else of the voice moves, and the bank's push on it stays. Only a style that the voice may have is set (style_settable:
+ * OP5 is the BOW, no other voice is), so a command for voice 5, or for BOW on another voice, does nothing */
 static void serial_command(char c, uint32_t flash_id)
 {
     static serial_cmd_t port;
     uint32_t a = 0, b = 0;
     switch (serial_cmd_feed(&port, c, &a, &b)) {
     case SERIAL_STYLE:
-        if (b < STYLE_NSTYLE) {
+        if (style_settable(a, b)) {
             play_voice[a].knob[PLAY_STYLE] = (uint8_t)b;
             play_apply(a);
         }

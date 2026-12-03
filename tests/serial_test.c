@@ -4,6 +4,7 @@
  * character cancels it and is dropped (it is never 'u' or 'r'); with no command waiting a character is plain. */
 #include <stdio.h>
 #include "serial_cmd.h"
+#include "style.h"
 
 static int failed;
 static void check(const char *what, int ok)
@@ -31,6 +32,18 @@ int main(void)
     check("S: voice and style, whole", feed("S39", &a, &b) == SERIAL_STYLE && a == 2 && b == 9);
     check("S: the first voice and the first style", feed("S10", &a, &b) == SERIAL_STYLE && a == 0 && b == 0);
     check("S: the fifth voice", feed("S53", &a, &b) == SERIAL_STYLE && a == 4 && b == 3);
+    {   /* what main.c's serial_command does with a whole S command: style_settable. The parse gives the numbers as ever; OP5 is the BOW, and no other voice is */
+        uint32_t voice, style, ok = 1;
+        for (voice = 0; voice < DRONE_VOICES; voice++)
+            for (style = 0; style < 10u; style++) {
+                char text[4] = { 'S', (char)('1' + voice), (char)('0' + style), 0 };
+                int whole = feed(text, &a, &b) == SERIAL_STYLE && a == voice && b == style;
+                ok &= whole && style_settable(a, b) == (voice != 4u && style != 6u);
+            }
+        check("S: voice 5 is refused with any style, BOW (6) is refused on voices 1 to 4, every other style is taken on voices 1 to 4", ok && STYLE_BOW == 6 && DRONE_STRING_VOICE == 4u);
+        check("S: the refused ones still come whole, so that the status line answers", feed("S16", &a, &b) == SERIAL_STYLE && !style_settable(a, b)
+              && feed("S56", &a, &b) == SERIAL_STYLE && !style_settable(a, b) && feed("S50", &a, &b) == SERIAL_STYLE && !style_settable(a, b));
+    }
     check("S: waiting after its letter and after its voice", feed("S", &a, &b) == SERIAL_WAIT && feed("3", &a, &b) == SERIAL_WAIT);
     check("S: ... and whole at the style", feed("4", &a, &b) == SERIAL_STYLE && a == 2 && b == 4);
     check("S: voice 0 cancels", feed("S0", &a, &b) == SERIAL_CANCEL);

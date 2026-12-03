@@ -315,7 +315,7 @@ int main(void)
             enum { N = -1, F = PANEL_PLAY_FREQ, G = PANEL_PLAY_GAIN, SRC = PANEL_PLAY_BOW_SOURCE };
             static const int8_t held[3][PANEL_PLAY_LAYERS][7] = {
                 { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, N, F, N, G, N, N }, { N, N, PLAY_LOW, PLAY_POS, N, PLAY_HIGH, N }, { N, N, N, N, N, N, N }, { N, N, N, N, N, N, N } },
-                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, N, F, PLAY_RING, G, PLAY_BOUNCE, N }, { N, N, PLAY_LOW, PLAY_POS, PLAY_BRIGHT, PLAY_HIGH, N },
+                { { N, N, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, N, F, PLAY_RING, G, PLAY_BOUNCE, N }, { N, N, PLAY_LOW, PLAY_POS, PLAY_BRIGHT, PLAY_HIGH, N },
                   { N, SRC, PLAY_STRUCTURE, PLAY_FEEDBACK, N, N, N }, { N, N, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, N } },
                 { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, N, F, N, G, N, N }, { N, N, PLAY_LOW, PLAY_POS, N, PLAY_HIGH, N },
                   { N, N, PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4, N }, { N, N, N, N, N, N, N } },
@@ -451,11 +451,42 @@ int main(void)
                   ok && param_snapped(&play_knob_spec[PLAY_COMB_FREQ], 0, 1) == 51 && param_snapped(&play_knob_spec[PLAY_COMB_FREQ], 51, 1) == 64
                   && param_snapped(&play_knob_spec[PLAY_CUTOFF], 64, 1) == 127 && param_snapped(&play_knob_spec[PLAY_FEEDBACK], 64, -1) == 0);
         }
-        check("ALGORITHM is the voice's STYLE in the first layer, on any voice; in the second it holds nothing",
-              panel_play_knob(PANEL_ENC_KIND, 0, 0) == PLAY_STYLE && panel_play_knob(PANEL_ENC_KIND, 0, PANEL_PLAY_BOW) == PLAY_STYLE
+        check("ALGORITHM is the STYLE in the first layer on OP1 to OP4 (any kind but BOW); on OP5, the BOW, it holds nothing, with or without the LFO key; in the second it holds nothing",
+              panel_play_knob(PANEL_ENC_KIND, 0, 0) == PLAY_STYLE && panel_play_knob(PANEL_ENC_KIND, 0, PANEL_PLAY_SOURCE) == PLAY_STYLE
+              && panel_play_knob(PANEL_ENC_KIND, 0, PANEL_PLAY_BOW) < 0 && panel_banked(PANEL_ENC_KIND, 0, PANEL_PLAY_BOW) < 0
+              && panel_banked(PANEL_ENC_KIND, 0, 0) == PLAY_BANKED_STYLE
               && panel_play_knob(PANEL_ENC_KIND, 1, 0) < 0 && panel_play_knob(PANEL_ENC_KIND, 1, PANEL_PLAY_BOW) < 0);
-        check("the STYLE goes through all the styles, one a click", play_knob_spec[PLAY_STYLE].top == STYLE_NSTYLE - 1
-              && play_knob_spec[PLAY_STYLE].per_click == 1);
+        {   /* the STYLE turn: nine stops (no BOW), a click a stop, both ends hold; the knob keeps 6 for the BOW as a saved value */
+            static const uint8_t stops[9] = { STYLE_FLOOR, STYLE_REED, STYLE_GLASS, STYLE_GROWL, STYLE_TIDE, STYLE_PULSE, STYLE_RUNGLER, STYLE_METAL, STYLE_FORMULA };
+            uint32_t n, at = STYLE_FLOOR, ok = 1, ends = 1;
+            for (n = 1; n < 9u; n++) {
+                at = style_turned(at, 1);
+                ok &= at == stops[n];
+            }
+            for (n = 8; n > 0; n--) {
+                ok &= at == stops[n];
+                at = style_turned(at, -1);
+            }
+            ends &= at == STYLE_FLOOR && style_turned(STYLE_FLOOR, -1) == STYLE_FLOOR && style_turned(STYLE_FORMULA, 1) == STYLE_FORMULA
+                 && style_turned(STYLE_FLOOR, 1000) == STYLE_FORMULA && style_turned(STYLE_FORMULA, -1000) == STYLE_FLOOR
+                 && style_turned(STYLE_REED, 0) == STYLE_REED && style_turned(STYLE_PULSE, 1) == STYLE_RUNGLER && style_turned(STYLE_RUNGLER, -1) == STYLE_PULSE
+                 && style_turned(STYLE_BOW, 1) == STYLE_BOW && style_turned(STYLE_BOW, -1) == STYLE_BOW && style_turned(STYLE_BOW, 0) == STYLE_BOW
+                 && style_turned(200, -1) == STYLE_METAL;
+            check("the STYLE turn goes over nine stops in order, FLOOR to FORM and back, BOW skipped, a click a stop", ok);
+            check("it stops at both ends, a big turn goes to the end, a BOW stays a BOW, a value past the list is the last style", ends);
+            check("the knob's own range still holds the BOW (6): saved styles keep their meaning", play_knob_spec[PLAY_STYLE].top == STYLE_NSTYLE - 1
+                  && play_knob_spec[PLAY_STYLE].per_click == 1 && STYLE_BOW == 6);
+        }
+        {   /* OP5's SOURCE: SELF, then OP1 to OP4; no OP5 (its own number); the ends hold */
+            uint32_t at = DRONE_LOOP_SELF, n, ok = 1;
+            for (n = 1; n <= 4u; n++) {
+                at = panel_bow_source_turned(DRONE_STRING_VOICE, at, 1);
+                ok &= at == n;
+            }
+            ok &= panel_bow_source_turned(DRONE_STRING_VOICE, at, 1) == 4u && panel_bow_source_turned(DRONE_STRING_VOICE, at, -4) == DRONE_LOOP_SELF
+                  && panel_bow_source_turned(DRONE_STRING_VOICE, DRONE_VOICES, 1) == 1u;
+            check("OP5's SOURCE stops: SELF, OP1, OP2, OP3, OP4 (never OP5, its own number); the ends hold; its own number is SELF", ok);
+        }
     }
     /* ---- the function buttons' lights ---- */
     {
@@ -556,7 +587,11 @@ int main(void)
         check("RANDOM LFO is done: the knobs stay", voice.knob[PLAY_TONE] == play_knob_spec[PLAY_TONE].start && voice.knob[PLAY_STYLE] == 5);
         voice.knob[PLAY_TONE] = 77;
         panel_edit_do(&voice, PANEL_EDIT_RANDOM_VOICE, &seed);
-        check("RANDOM VOICE is done: the seed moved", seed != 1u && voice.freq == 6000);
+        check("RANDOM VOICE is done: the seed moved, and the voice is not a BOW", seed != 1u && voice.freq == 6000 && voice.knob[PLAY_STYLE] != STYLE_BOW);
+        voice.knob[PLAY_STYLE] = STYLE_BOW;
+        voice.bank_amount[PLAY_BANKED_STYLE][2] = 50;
+        panel_edit_do(&voice, PANEL_EDIT_RANDOM_VOICE, &seed);
+        check("RANDOM VOICE on a BOW: still a BOW, no amount onto its STYLE", voice.knob[PLAY_STYLE] == STYLE_BOW && !voice.bank_amount[PLAY_BANKED_STYLE][2]);
         panel_edit_do(&voice, 99, &seed);
         check("an action that does not exist does nothing", voice.freq == 6000);
     }
