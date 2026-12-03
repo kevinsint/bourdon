@@ -48,6 +48,7 @@ enum { KICK_CLICK, KICK_BODY, KICK_TEXTURE, KICK_RUMBLE, KICK_PARTS };
  * (0.75 s, 6 times the texture's lines): what kick_hush sets to 0 has nothing left in it that would come out later */
 #define KICK_QUIET_FRAMES (KICK_DELAY_ROOM * KICK_RUMBLE_EVERY)
 #define KICK_RUMBLE_SHIFT (KICK_RUMBLE_EVERY == 1u ? 0u : KICK_RUMBLE_EVERY == 2u ? 1u : KICK_RUMBLE_EVERY == 4u ? 2u : 3u)
+#define KICK_STEP_EVERY (KICK_TEXTURE_EVERY < KICK_RUMBLE_EVERY ? KICK_TEXTURE_EVERY : KICK_RUMBLE_EVERY)      /* a frame with a step of either */
 
 typedef struct {
     uint32_t on, n;                         /* it sounds; frames since its hit */
@@ -141,12 +142,11 @@ static int64_t kick_wide(int32_t a, int32_t b)
     return (int64_t)a * b;
 }
 
-/* v * c / 2^15 for |v| < 2^30 and 0 <= c <= 32768, toward 0: two products under 2^31, the low 15 bits of v kept */
+/* v * c / 2^15 for |v| < 2^30 and 0 <= c <= 32768, toward 0: two products under 2^31, the low 15 bits of v kept; a v under 0 has 32767
+ * more under the shift (a quotient rounded up is one toward 0), so there is no sign to take off and put back */
 static int32_t kick_mul(int32_t v, int32_t c)
 {
-    uint32_t u = (uint32_t)(v < 0 ? -v : v);
-    int32_t r = (int32_t)((u >> 15) * (uint32_t)c + (((u & 32767u) * (uint32_t)c) >> 15));
-    return v < 0 ? -r : r;
+    return (int32_t)((uint32_t)(v >> 15) * (uint32_t)c + ((((uint32_t)v & 32767u) * (uint32_t)c + ((uint32_t)(v >> 31) >> 17)) >> 15));
 }
 
 /* a table over s at s (Q16, 0 .. 65536), a straight line between its points */
@@ -176,7 +176,15 @@ static int32_t kick_sin(uint32_t phase)       /* sin(2 pi phase / 2^32), Q15 */
     return a + (((kick_sine[i + 1u] - a) * (int32_t)((phase >> 7) & 65535u)) >> 16);
 }
 
-static int32_t kick_tanh_of(int32_t v)        /* tanh of a Q15 value, Q15 */
+/* a small function that a loop or a step calls goes in it: at -Os the compiler keeps a function called from two places apart, and a call
+ * costs the loop its registers */
+#if defined(__GNUC__)
+#define KICK_IN_LOOP __attribute__((always_inline)) inline
+#else
+#define KICK_IN_LOOP
+#endif
+
+static KICK_IN_LOOP int32_t kick_tanh_of(int32_t v)        /* tanh of a Q15 value, Q15 */
 {
     uint32_t u = (uint32_t)(v < 0 ? -v : v), i = u >> 9;
     int32_t r = i >= 384u ? 32767 : kick_tanh[i] + (((kick_tanh[i + 1u] - kick_tanh[i]) * (int32_t)(u & 511u)) >> 9);
@@ -217,9 +225,10 @@ static uint32_t kick_fall(uint32_t u, int32_t snap)
 /* a note's step raised by oct (Q12 octaves) times fall (Q15): note 2^(oct fall) */
 static uint32_t kick_pitch(uint32_t note, int32_t oct, uint32_t fall)
 {
-    uint32_t e = ((uint32_t)oct * fall) >> 15, whole = e >> 12, j = (e & 4095u) >> 6, r = e & 63u;
-    uint32_t m = (uint32_t)kick_exp2[j] + ((uint32_t)(kick_exp2[j + 1u] - kick_exp2[j]) * r >> 6);
-    uint32_t step = (note >> 14) * m + (((note & 16383u) * m) >> 14);
+    uint32_t e = ((uint32_t)oct * fall) >> 15, whole = e >> 12, j = (e & 4095u) >> 6, r = e & 63u, m, step;
+    if (!e) return note > 0x7fffffffu ? 0x7fffffffu : note;      /* the sweep is over, for most of a hit: 2^0 */
+    m = (uint32_t)kick_exp2[j] + ((uint32_t)(kick_exp2[j + 1u] - kick_exp2[j]) * r >> 6);
+    step = (note >> 14) * m + (((note & 16383u) * m) >> 14);
     return whole >= 31u || step > (0x7fffffffu >> whole) ? 0x7fffffffu : step << whole;
 }
 
@@ -481,6 +490,25 @@ static void kick_take(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t t
     kick->fresh = 0u;
 }
 
+/* one echo of the texture or the rumble for a step: its line of `length`, damped, on its way back; what comes out. In the step, once for
+ * each of the four: the lengths, the places and the signs are then the compiler's constants, with no loop */
+static KICK_IN_LOOP int32_t kick_echo(int32_t *line, uint32_t length, uint32_t *at, int32_t *damp, int32_t damp_a, int32_t back, int32_t in)
+{
+    uint32_t i = *at;
+    int32_t was = line[i], damped = *damp + kick_mul(was - *damp, damp_a);
+    *damp = damped;
+    line[i] = in + kick_mul(damped, back);
+    *at = i + 1u == length ? 0u : i + 1u;
+    return was;
+}
+/* the four echoes, their lines one after the other in `line`: one in two upside down in the sum, as the page */
+#define KICK_FOUR_ECHOES(sum, line, lengths, at, damp, damp_a, back, in) do { \
+    sum = kick_echo(line, lengths[0], &at[0], &damp[0], damp_a, back[0], in); \
+    sum -= kick_echo(line + lengths[0], lengths[1], &at[1], &damp[1], damp_a, back[1], in); \
+    sum += kick_echo(line + lengths[0] + lengths[1], lengths[2], &at[2], &damp[2], damp_a, back[2], in); \
+    sum -= kick_echo(line + lengths[0] + lengths[1] + lengths[2], lengths[3], &at[3], &damp[3], damp_a, back[3], in); \
+} while (0)
+
 /* one step of the texture, from the mean of its frames: the gate (a low-pass and a level in one), four echoes, two all-pass loops,
  * LOW CUT, HIGH CUT, its level */
 static void kick_texture_step(kick_t *kick)
@@ -488,8 +516,8 @@ static void kick_texture_step(kick_t *kick)
     int32_t b = kick->texture_sum >> KICK_TEXTURE_SHIFT, grain = (kick->grain_sum * 512) >> KICK_TEXTURE_SHIFT, x = 0;
     kick->texture_sum = kick->grain_sum = 0;
     if (kick->texture_on) {
-        int32_t in = b + kick_mul(grain, kick_now(&kick->texture_noise)) * 4, gate = kick->voice[0].on ? kick->voice[0].gate : 0, oct, a, gated, sum = 0;
-        uint32_t k, i, at = 0u;
+        int32_t in = b + kick_mul(grain, kick_now(&kick->texture_noise)) * 4, gate = kick->voice[0].on ? kick->voice[0].gate : 0, oct, a, gated, sum, into;
+        uint32_t k, i, at;
         kick->texture_gate += kick_mul(gate - kick->texture_gate, KICK_TEXTURE_SMOOTH);
         oct = ((kick->texture_gate >> 8) * kick->open) >> 15;      /* closed: 30 Hz; open: OPEN, as 30 Hz OPEN^gate */
         i = (uint32_t)oct >> 8;
@@ -497,16 +525,11 @@ static void kick_texture_step(kick_t *kick)
         kick->tex1 += kick_mul(in - kick->tex1, a);
         kick->tex2 += kick_mul(kick->tex1 - kick->tex2, a);
         gated = kick_mul(kick->tex2, kick->texture_gate >> 8);
-        for (k = 0u; k < 4u; k++) {
-            int32_t *line = kick->texture_line + at, was = line[kick->texture_at[k]];
-            kick->texture_damp[k] += kick_mul(was - kick->texture_damp[k], KICK_TEXTURE_DAMP);
-            line[kick->texture_at[k]] = kick_down(gated, 2u) + kick_mul(kick->texture_damp[k], kick->texture_back[k]);
-            kick->texture_at[k] = kick->texture_at[k] + 1u == kick_texture_lines[k] ? 0u : kick->texture_at[k] + 1u;
-            sum += k & 1u ? -was : was;      /* one echo in two upside down, as the page */
-            at += kick_texture_lines[k];
-        }
+        into = kick_down(gated, 2u);
+        KICK_FOUR_ECHOES(sum, kick->texture_line, kick_texture_lines, kick->texture_at, kick->texture_damp, KICK_TEXTURE_DAMP, kick->texture_back, into);
         for (k = 0u, at = 0u; k < 2u; k++) {
-            int32_t *line = kick->pass_line + at, was = line[kick->pass_at[k]], into = sum + kick_down(was, 1u);
+            int32_t *line = kick->pass_line + at, was = line[kick->pass_at[k]];
+            into = sum + kick_down(was, 1u);
             line[kick->pass_at[k]] = into;
             sum = was - kick_down(into, 1u);
             kick->pass_at[k] = kick->pass_at[k] + 1u == kick_pass_lines[k] ? 0u : kick->pass_at[k] + 1u;
@@ -539,27 +562,21 @@ static void kick_rumble_step(kick_t *kick)
     int32_t in = kick->rumble_sum >> KICK_RUMBLE_SHIFT, r = 0;
     kick->rumble_sum = 0;
     if (kick->rumble_on) {
-        int32_t wave = kick_sin(kick->lfo_phase + kick->lfo_from), feed = in, sum = 0, y;
-        uint32_t k, at = 0u, to;
+        int32_t wave = kick_sin(kick->lfo_phase + kick->lfo_from), feed = in, into, sum, y;
+        uint32_t to;
         kick->lfo_phase += kick->lfo_step;
         to = 32768u - (((uint32_t)kick->lfo_level * (uint32_t)(32768 - wave)) >> 16);      /* 1 - LFO LEVEL (0.5 - 0.5 wave) */
         kick->lfo_gain += kick_mul((int32_t)to * 256 - kick->lfo_gain, KICK_RUMBLE_SMOOTH);
         kick->dark_now += kick_mul(kick->dark_a * 256 - kick->dark_now, KICK_RUMBLE_SMOOTH);
         if (kick->echo_mix) {      /* DELAY: repeats of the kick before the reverb */
             uint32_t back = kick->delay_at >= kick->delay_length ? kick->delay_at - kick->delay_length : kick->delay_at + KICK_DELAY_ROOM - kick->delay_length;
-            int32_t heard = kick->delay_line[back] * 2048, keep = kick_down(in + kick_mul(heard, kick->echo_back), 11u);
+            int32_t heard = kick->delay_line[back], keep = kick_down(in + kick_down(heard * kick->echo_back, 4u), 11u);      /* Q13 to Q24 (* 2048) and a share in Q15: one product under 2^31, / 16 */
             kick->delay_line[kick->delay_at] = (int16_t)(keep > 32767 ? 32767 : keep < -32767 ? -32767 : keep);
             kick->delay_at = kick->delay_at + 1u == KICK_DELAY_ROOM ? 0u : kick->delay_at + 1u;
-            feed = in + kick_mul(heard, kick->echo_mix);
+            feed = in + kick_down(heard * kick->echo_mix, 4u);
         }
-        for (k = 0u; k < 4u; k++) {
-            int32_t *line = kick->rumble_line + at, was = line[kick->rumble_at[k]];
-            kick->rumble_damp[k] += kick_mul(was - kick->rumble_damp[k], KICK_RUMBLE_DAMP);
-            line[kick->rumble_at[k]] = kick_down(feed, 1u) + kick_mul(kick->rumble_damp[k], kick->rumble_back[k]);
-            kick->rumble_at[k] = kick->rumble_at[k] + 1u == kick_rumble_lines[k] ? 0u : kick->rumble_at[k] + 1u;
-            sum += k & 1u ? -was : was;
-            at += kick_rumble_lines[k];
-        }
+        into = kick_down(feed, 1u);
+        KICK_FOUR_ECHOES(sum, kick->rumble_line, kick_rumble_lines, kick->rumble_at, kick->rumble_damp, KICK_RUMBLE_DAMP, kick->rumble_back, into);
         sum = feed + kick_mul(sum - feed, kick_now(&kick->rumble_reverb));
         kick->dark1 += kick_mul(sum - kick->dark1, kick->dark_now >> 8);
         kick->dark2 += kick_mul(kick->dark1 - kick->dark2, kick->dark_now >> 8);
@@ -571,8 +588,9 @@ static void kick_rumble_step(kick_t *kick)
             kick->u_rise = kick->u_rise + kick->rise_rate > KICK_U_TOP ? KICK_U_TOP : kick->u_rise + kick->rise_rate;
             if (kick->since < 0xffffffffu) kick->since++;
         }
-        y = kick_tanh_of((kick_mul(kick->dark2, kick_now(&kick->grit)) * 16) >> 9) * 512;      /* tanh(dark GRIT) */
-        y = kick_mul(kick_mul(kick_mul(y, kick->rumble_gain >> 8), kick->lfo_gain >> 8), kick_now(&kick->rumble_level)) * 2;
+        y = kick_tanh_of((kick_mul(kick->dark2, kick_now(&kick->grit)) * 16) >> 9);      /* tanh(dark GRIT), Q15 */
+        y = kick_down(y * (kick->rumble_gain >> 8), 6u);      /* in Q24 (* 512) at a gain in Q15: one product under 2^31, / 64 */
+        y = kick_mul(kick_mul(y, kick->lfo_gain >> 8), kick_now(&kick->rumble_level)) * 2;
         kick->late_line[kick->late_at] = y;
         kick->late_now += kick->late_now < kick->late_length ? 1u : kick->late_now > kick->late_length ? 0xffffffffu : 0u;      /* PHASE moves one step a step: its read point never jumps */
         r = kick->late_line[kick->late_at >= kick->late_now ? kick->late_at - kick->late_now : kick->late_at + KICK_LATE_ROOM - kick->late_now];
@@ -618,6 +636,176 @@ static void kick_hold(kick_t *kick, uint32_t frames)
     kick->hold_next = frames;
 }
 
+/* the texture's and the rumble's steps of a frame, when its tick has one */
+static void kick_steps(kick_t *kick)
+{
+    if ((kick->tick & (KICK_TEXTURE_EVERY - 1u)) == 0u) kick_texture_step(kick);
+    if ((kick->tick & (KICK_RUMBLE_EVERY - 1u)) == 0u) kick_rumble_step(kick);
+}
+
+/* a frame's end, after the steps: the body (b, Q15: both voices' at most) at its LEVEL, which is after what the body feeds, the click (c, Q24)
+ * and the texture through the soft top, then the rumble after it, as the page. b at a LEVEL is one product under 2^31: a LEVEL is under 2^15
+ * (kick_level) and kick_mul(b * 512, LEVEL) is b * LEVEL / 64 */
+static KICK_IN_LOOP int32_t kick_out_of(int32_t b, int32_t c, int32_t body_level, int32_t texture_out, int32_t rumble_out)
+{
+    int32_t sample = kick_soft_of(kick_down(b * (body_level >> 8), 6u) + c + texture_out) + kick_down(rumble_out, 9u);
+    return sample > 32767 ? 32767 : sample < -32767 ? -32767 : sample;
+}
+
+/* a value that moves by `move` a frame, for `frames` frames that do not read it: where it lands, the same bits as the adds one by
+ * one (uint32_t: a wrap is the device's) */
+static int32_t kick_moved(int32_t at, int32_t move, uint32_t frames)
+{
+    return (int32_t)((uint32_t)at + (uint32_t)move * frames);
+}
+
+/* voice[0] and the tick on by `frames` frames in what only a step reads: the texture's grain (its random numbers and their sum),
+ * the texture's gate, the tick */
+static void kick_alone_steps_on(kick_t *kick, uint32_t frames)
+{
+    kick_voice_t *v = &kick->voice[0];
+    uint32_t seed = v->grain_seed, k;
+    int32_t sum = kick->grain_sum;
+    for (k = frames; k; k--) {
+        seed = seed * 1664525u + 1013904223u;
+        sum += (int32_t)(seed >> 16) - 32768;
+    }
+    v->grain_seed = seed;
+    kick->grain_sum = sum;
+    v->gate = kick_moved(v->gate, v->gate_move, frames);
+    kick->tick += frames;
+}
+
+/* m frames (1 .. 16) of voice[0] alone, all in one block of its values and with no hit: kick_voice_frame's and kick_render's frame
+ * in two loops, each with what it moves in registers, the same numbers in the same order. The first runs the voice: the body after
+ * its drive into out (Q15), and the click and its noise (they sound or not for the whole block: a level and its move both 0, or not).
+ * The second runs the rest of each frame: the sums, the sub-rates' lines, the mix; at a step's frame it puts what the step reads in
+ * place (the sums, the grain, the tick, the texture's gate and the voice's end as at that frame, the lines' ends) and takes the step
+ * out of the frames' loop, so that no call is in it. Then what no frame reads is put on at once: the frame count, the click's
+ * LEVEL, the click's phase and step while it is silent */
+static KICK_IN_LOOP void kick_alone_run(kick_t *kick, int32_t *out, uint32_t m, const uint32_t sounding)
+{
+    kick_voice_t *v = &kick->voice[0];
+    const uint32_t click = sounding && (v->click | v->click_move) != 0, noise = sounding && (v->noise_level | v->noise_move) != 0;
+    int32_t c_of[KICK_BLOCK];
+    uint32_t j;
+    {
+        uint32_t phase = v->phase, step = v->step;
+        int32_t level = v->level, g1 = kick->g1.now, g2 = kick->g2.now;
+        for (j = 0u; j < m; j++) {
+            int32_t x = (kick_sin(phase) * (level >> 8)) >> 15;
+            out[j] = kick_sin((uint32_t)((kick_tanh_of((x * (g1 >> 8)) >> 12) * (g2 >> 8)) >> 12) << 15);      /* a soft top, then the fold sin(pi / 2 v) */
+            phase += step;
+            step += (uint32_t)v->step_move;
+            level += v->level_move;
+            if (sounding) {
+                int32_t c = 0;
+                if (click) {
+                    c = (kick_sin(v->click_phase) * (v->click >> 8)) >> 15;
+                    v->click_phase += v->click_step;
+                    v->click_step += (uint32_t)v->click_step_move;
+                    v->click += v->click_move;
+                }
+                if (noise) {
+                    int32_t white;
+                    v->seed = v->seed * 1664525u + 1013904223u;
+                    white = (int32_t)(v->seed >> 16) - 32768;
+                    v->noise += ((white - v->noise) * kick->noise_a) >> 14;
+                    c += (v->noise * (v->noise_level >> 9)) >> 14;
+                    v->noise_level += v->noise_move;
+                }
+                c_of[j] = c * 512;
+            }
+            g1 += kick->g1.move;
+            g2 += kick->g2.move;
+        }
+        v->phase = phase;
+        v->step = step;
+        v->level = level;
+        kick->g1.now = g1;
+        kick->g2.now = g2;
+    }
+    {
+        uint32_t at = KICK_STEP_EVERY - 1u - (kick->tick & (KICK_STEP_EVERY - 1u)), done = 0u;      /* the first step's frame; the frames put on */
+        int32_t b_sum = 0, c_sum = 0, body = kick->body_level.now, body_move = kick->body_level.move;
+        int32_t texture_out = kick->texture_out, texture_move = kick->texture_move, rumble_out = kick->rumble_out, rumble_move = kick->rumble_move;
+        j = 0u;
+        for (;;) {
+            int32_t b, c;
+            uint32_t stop = at < m ? at : m;
+            for (; j < stop; j++) {
+                b = out[j];
+                c = sounding ? c_of[j] : 0;
+                b_sum += b;
+                c_sum += c;
+                texture_out += texture_move;
+                rumble_out += rumble_move;
+                out[j] = kick_out_of(b, c, body, texture_out, rumble_out);
+                body += body_move;
+            }
+            if (j == m) break;
+            b = out[j];      /* a step's frame: what the step reads, as at this frame, then the step */
+            c = sounding ? c_of[j] : 0;
+            kick_alone_steps_on(kick, j + 1u - done);
+            done = j + 1u;
+            kick->texture_sum += (b_sum + b) * 512;
+            kick->rumble_sum += (b_sum + b) * 512 + c_sum + c;
+            if (done == m) v->on = v->n + m <= kick->life + v->hold;
+            kick->texture_out = texture_out;
+            kick->rumble_out = rumble_out;
+            kick_steps(kick);
+            b_sum = c_sum = 0;
+            texture_move = kick->texture_move;
+            rumble_move = kick->rumble_move;
+            texture_out += texture_move;
+            rumble_out += rumble_move;
+            out[j] = kick_out_of(b, c, body, texture_out, rumble_out);
+            body += body_move;
+            j++;
+            at += KICK_STEP_EVERY;
+        }
+        kick_alone_steps_on(kick, m - done);
+        kick->texture_sum += b_sum * 512;
+        kick->rumble_sum += b_sum * 512 + c_sum;
+        kick->body_level.now = body;
+        kick->texture_out = texture_out;
+        kick->rumble_out = rumble_out;
+    }
+    v->on = v->n + m <= kick->life + v->hold;
+    v->n += m;
+    if (!click) {
+        v->click_phase += v->click_step * m + (uint32_t)v->click_step_move * (m * (m - 1u) / 2u);
+        v->click_step += (uint32_t)v->click_step_move * m;
+    }
+    kick->click_level.now = kick_moved(kick->click_level.now, kick->click_level.move, m);
+}
+
+/* the run in one of two loops: with the click or its noise sounding, and with neither (most frames), which then has no test of them */
+static void kick_alone_frames(kick_t *kick, int32_t *out, uint32_t m)
+{
+    const kick_voice_t *v = &kick->voice[0];
+    if (v->click | v->click_move | v->noise_level | v->noise_move) kick_alone_run(kick, out, m, 1u);
+    else kick_alone_run(kick, out, m, 0u);
+}
+
+/* the frames n .. end - 1 (no hit among them) while voice[0] plays alone, the usual frames, in runs of kick_alone_frames: each
+ * run starts after a block's start (its values worked out, as kick_voice_frame) and ends at the next block's start or at the voice's
+ * last frame. Returns the frame after the last one done: `end`, or the frame after the voice's end */
+static uint32_t kick_alone(kick_t *kick, int32_t *out, uint32_t n, uint32_t end)
+{
+    kick_voice_t *v = &kick->voice[0];
+    while (n < end && v->on) {
+        uint32_t m = end - n, k = KICK_BLOCK - (v->n & (KICK_BLOCK - 1u)), last = kick->life + v->hold;
+        if (v->n && k == KICK_BLOCK) kick_voice_ahead(kick, v);
+        m = k < m ? k : m;
+        if (v->n >= last) m = 1u;      /* the voice ends after its next frame */
+        else if (last - v->n < m) m = last - v->n + 1u;
+        kick_alone_frames(kick, out + n, m);
+        n += m;
+    }
+    return n;
+}
+
 /* `frames` samples (at most 256) of the kick, mono, WRITTEN to out: 16-bit full scale held in int32, never past -32767 .. 32767.
  * mod_q8: the four parts' MOD LEVELs now, a knob's 0 .. 127 in 1/256 of a step (0 .. KICK_MOD_TOP), after their LFOs; taken once a
  * call, and the engine glides inside so that nothing clicks. tempo: BPM, 10 .. 300. hit_at: the frame of this call (0 .. frames - 1)
@@ -630,7 +818,11 @@ static void kick_render(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t
     if (hit_at >= (int32_t)frames) hit_at = (int32_t)frames - 1;
     KICK_TAKE(kick, mod_q8, tempo, frames);
     for (n = 0u; n < frames; n++) {
-        int32_t b = 0, c = 0, grain = 0, sum, sample;
+        int32_t b = 0, c = 0, grain = 0;
+        if ((int32_t)n != hit_at && kick->voice[0].on && !kick->voice[1].on) {      /* the usual frames, until the next hit */
+            n = kick_alone(kick, out, n, hit_at > (int32_t)n ? (uint32_t)hit_at : frames) - 1u;
+            continue;
+        }
         if ((int32_t)n == hit_at) kick_hit(kick);
         if (kick->voice[1].on) {      /* the voice before, the 2 ms after a hit */
             kick_voice_t *v = &kick->voice[1];
@@ -654,19 +846,15 @@ static void kick_render(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t
             grain += vg;
             if (v->n > kick->life + v->hold) v->on = 0u;
         }
-        b *= 512;
         c *= 512;
-        kick->texture_sum += b;
+        kick->texture_sum += b * 512;
         kick->grain_sum += grain;
-        kick->rumble_sum += b + c;
+        kick->rumble_sum += b * 512 + c;
         kick->tick++;
-        if ((kick->tick & (KICK_TEXTURE_EVERY - 1u)) == 0u) kick_texture_step(kick);
-        if ((kick->tick & (KICK_RUMBLE_EVERY - 1u)) == 0u) kick_rumble_step(kick);
+        kick_steps(kick);
         kick->texture_out += kick->texture_move;
         kick->rumble_out += kick->rumble_move;
-        sum = kick_mul(b, kick_now(&kick->body_level)) + c + kick->texture_out;      /* the body's LEVEL is after what it feeds */
-        sample = kick_soft_of(sum) + kick_down(kick->rumble_out, 9u);      /* the rumble after the soft top, as the page */
-        out[n] = sample > 32767 ? 32767 : sample < -32767 ? -32767 : sample;
+        out[n] = kick_out_of(b, c, kick->body_level.now, kick->texture_out, kick->rumble_out);
         kick->body_level.now += kick->body_level.move;
         kick->click_level.now += kick->click_level.move;
         kick->g1.now += kick->g1.move;
