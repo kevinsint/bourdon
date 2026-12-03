@@ -114,6 +114,17 @@
 #define DRONE_STRING_VOICE (DRONE_VOICES - 1u)      /* OP5: the only voice that has a string (the BOW). A STRING block in another voice's chain plays nothing */
 #define DRONE_LFOS 3u
 #define DRONE_BLOCK_FRAMES 256u         /* the most frames a call renders */
+/* the time of each stage of a call (drone_play), read through DRONE_STAGE_NOW(): the file that includes this one defines it before the include, as the
+ * processor's tick counter, and the engine then keeps in stage_ticks the ticks of each stage of the last call. Not defined, the engine does no timing
+ * at all (no read, no store). No hardware code here: the host tests run this file */
+#define DRONE_NSTAGE 10u
+enum { DRONE_STAGE_BANK, DRONE_STAGE_OP1, DRONE_STAGE_KICK = DRONE_STAGE_OP1 + 5u, DRONE_STAGE_DELAY, DRONE_STAGE_REVERB, DRONE_STAGE_END };
+#ifdef DRONE_STAGE_NOW
+#define DRONE_STAGE_LAP(d, stage, last) do { uint32_t now_ = DRONE_STAGE_NOW(); (d)->stage_ticks[stage] = now_ - (last); (last) = now_; } while (0)
+#else
+#define DRONE_STAGE_NOW() 0u
+#define DRONE_STAGE_LAP(d, stage, last) ((void)(last))
+#endif
 #define DRONE_STOP_FRAMES 512u          /* STOP: the sound goes down to 0 over this many frames (11.6 ms) before it is cut */
 #define DRONE_MASTER_MAX 256u
 enum { DRONE_LEVEL, DRONE_FADE, DRONE_NPARAM };     /* a voice's own, after its chain */
@@ -765,6 +776,7 @@ typedef struct {
     int32_t send_reverb[DRONE_BLOCK_FRAMES];    /* and to the reverb; the delay's echoes join them */
     int32_t wet[2u * DRONE_BLOCK_FRAMES];       /* out of the reverb: left, right */
     drone_stop_t stop;
+    uint32_t stage_ticks[DRONE_NSTAGE];         /* the ticks of each stage of the last call (DRONE_STAGE_NOW); 0 when it is not defined, and in STOP once nothing is rendered */
 } drone_t;
 
 #define DRONE_LEVEL_TOP 0x7FFF0000u
@@ -3336,6 +3348,7 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
     uint32_t from;                              /* the voice that the BOW takes, or DRONE_VOICES */
     int32_t kick_hit_at;                        /* the frame of the kick's hit in this call, or KICK_NO_HIT */
     uint32_t kick_hold_frames = 0;              /* and its GATE */
+    uint32_t stage_last = DRONE_STAGE_NOW();    /* the clock at the end of the stage before (DRONE_STAGE_LAP) */
 
     for (i = 0; i < frames; i++)
         d->mix[2u * i] = d->mix[2u * i + 1u] = d->send[i] = d->send_reverb[i] = 0;
@@ -3364,6 +3377,7 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
                     drone_ring(&d->ring, c->dis[l], d->dis_out[l], frames);
                 break;
             }
+    DRONE_STAGE_LAP(d, DRONE_STAGE_BANK, stage_last);
 
     for (n = 0; n < DRONE_VOICES; n++) {      /* its LFOs move one time a block; the glides make that smooth */
         drone_voice_t *v = &d->voice[n];
@@ -3385,6 +3399,7 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
                 drone_voice_rest(v, string);
                 v->level_q16 = 0;
             }
+            DRONE_STAGE_LAP(d, DRONE_STAGE_OP1 + n, stage_last);
             continue;
         }
         drone_bank_voice(controls, bank_now, banked_q8);
@@ -3470,16 +3485,20 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
                         drone_moved_q8(&drone_send_spec, controls->send_reverb,     /* an LFO's cable to the send moves the two */
                                        drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
                         drone_duck_places_q8(d, c, controls->duck), frames);
+        DRONE_STAGE_LAP(d, DRONE_STAGE_OP1 + n, stage_last);
     }
     drone_kick_run(d, &c->kick, c->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : c->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : c->tempo,
                    bank_now, kick_hit_at, kick_hold_frames, frames);     /* after the voices, into the same mix and sends */
+    DRONE_STAGE_LAP(d, DRONE_STAGE_KICK, stage_last);
 
     drone_delay(&d->delay, c->delay, d->send, d->echo, frames);
+    DRONE_STAGE_LAP(d, DRONE_STAGE_DELAY, stage_last);
     for (i = 0; i < frames; i++)                /* the delay first, the reverb second: the sends and their echoes go in */
         d->send_reverb[i] += d->echo[i];
     drone_reverb(&d->reverb, c->reverb, d->send_reverb, d->wet, frames);
     drone_glide_to(&d->reverb.back, (int32_t)c->reverb[DRONE_REVERB_RETURN] * 256, frames, !d->reverb.moving);
     d->reverb.moving = 1;
+    DRONE_STAGE_LAP(d, DRONE_STAGE_REVERB, stage_last);     /* the echoes' sum into its send and its return's glide are the reverb's */
     for (i = 0; i < frames; i++) {
         /* the voices together go above a full sample: bent, not cut. 16 bits times 0..256: the 24-bit range */
         int32_t back = DRONE_GLIDE(d->reverb.back);
@@ -3492,6 +3511,7 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
     drone_dj(&d->dj, c->dj_cut, c->dj_res, out, d->one_voice, frames);
     if (drone_compress(&d->comp, c->comp, out, frames, master))
         d->out_cut = 1;
+    DRONE_STAGE_LAP(d, DRONE_STAGE_END, stage_last);
 }
 
 /* the bank's picture while the engine is stopped and at its start (drone_stopping) */
@@ -3546,6 +3566,8 @@ static void drone_stopping(drone_t *d, const drone_controls_t *c, int32_t *out, 
     }
     for (i = 0; i < 2u * frames; i++)
         out[i] = 0;
+    for (i = 0; i < DRONE_NSTAGE; i++)          /* nothing is rendered: no time went to any stage */
+        d->stage_ticks[i] = 0;
     if (s->state == DRONE_STOP_CUT) {
         if (s->quiet_calls < DRONE_STOP_QUIET_CALLS) {
             s->quiet_calls++;

@@ -3,6 +3,7 @@
 /* The serial port's commands: S<voice><style>, M<hex><hex>, D<0-5><hex><hex>, Q<0-E><hex><hex>, H. A whole command comes out at its last character; a wrong
  * character cancels it and is dropped (it is never 'u' or 'r'); with no command waiting a character is plain. */
 #include <stdio.h>
+#include <string.h>
 #include "serial_cmd.h"
 #include "style.h"
 
@@ -93,6 +94,15 @@ int main(void)
           && feed("Q12z", &a, &b) == SERIAL_CANCEL && feed("Qu", &a, &b) == SERIAL_CANCEL && feed("Q1r", &a, &b) == SERIAL_CANCEL
           && feed("u", &a, &b) == SERIAL_PLAIN && feed("r", &a, &b) == SERIAL_PLAIN);
     check("Q: a fourth digit is plain, no command waits", feed("Q12", &a, &b) == SERIAL_WAIT && feed("3", &a, &b) == SERIAL_SEQ && feed("4", &a, &b) == SERIAL_PLAIN);
+    {   /* the status line's stage= field: for each stage, three hex digits of its mean, three of its peak, in the order given; above 0xFFF is 0xFFF */
+        static const uint32_t mean[3] = { 0, 0x123, 5000 }, peak[3] = { 1000, 0xFFF, 0x1000 };
+        char text[3 * SERIAL_STAGE_DIGITS + 1];
+        uint32_t n = serial_stage_hex(text, mean, peak, 3);
+        text[n] = 0;
+        check("stage=: three hex digits of the mean and three of the peak for each stage, in order, and the count of characters",
+              SERIAL_STAGE_DIGITS == 6u && n == 18u && !strcmp(text, "0003E8123FFFFFFFFF"));
+        check("stage=: a value above 0xFFF is 0xFFF (a peak of 0x1000, a mean of 5000)", !strcmp(text + 12, "FFFFFF"));
+    }
     if (failed)
         return 1;
     printf("serial_test: ok\n");

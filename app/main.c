@@ -74,6 +74,7 @@
 #define FONT_RECT(x, y, w, h, colour) fm1_lcd_fill_rect(x, y, w, h, colour)
 #include "font.h"
 #include "params.h"
+#define DRONE_STAGE_NOW() fm1_ticks()           /* the engine times its stages (DRONE_NSTAGE) in the processor's ticks */
 #include "drone.h"
 #include "panel.h"
 #include "store.h"
@@ -113,6 +114,9 @@ static int32_t audio_buffer[2u * AUDIO_HALF_WORDS] __attribute__((aligned(4)));
 static drone_t drone_engine;
 static volatile drone_controls_t drone_controls;        /* the main loop writes, the audio interrupt reads */
 static volatile uint32_t render_ticks_peak;             /* the longest render since the main loop took it */
+static volatile uint32_t stage_ticks_sum[DRONE_NSTAGE]; /* the ticks of each stage of every render since the main loop took them, and the longest, and how many renders */
+static volatile uint32_t stage_ticks_peak[DRONE_NSTAGE];
+static volatile uint32_t stage_calls;
 static volatile uint32_t voices_sounding;               /* the voices that ran in the last render */
 static volatile uint32_t voices_resting;                /* a bit for each voice on that rested in it: muted, and the BOW does not take it as its SOURCE */
 static volatile uint32_t kick_resting;                  /* the kick rested in it: muted, or silent (drone_kick_run) */
@@ -125,7 +129,7 @@ void fm1_alnk0_irq(void)
     uint8_t pending = fm1_audio_pending();
     fm1_audio_ack_aux(pending);
     if (pending & FM1_AUDIO_HALF) {
-        uint32_t started = fm1_ticks(), took;
+        uint32_t started = fm1_ticks(), took, stage;
         static drone_controls_t controls_now;   /* not on the interrupt's stack: 4.6 KB. This interrupt does not come inside itself */
         controls_now = drone_controls;
         drone_render(&drone_engine, &controls_now, audio_buffer + fm1_audio_free_half() * AUDIO_HALF_WORDS,
@@ -138,6 +142,12 @@ void fm1_alnk0_irq(void)
         took = fm1_ticks() - started;           /* with the key scan's interrupts in it: the time really gone */
         if (took > render_ticks_peak)
             render_ticks_peak = took;
+        for (stage = 0; stage < DRONE_NSTAGE; stage++) {        /* sums and compares only: the divisions are the main loop's */
+            stage_ticks_sum[stage] += drone_engine.stage_ticks[stage];
+            if (drone_engine.stage_ticks[stage] > stage_ticks_peak[stage])
+                stage_ticks_peak[stage] = drone_engine.stage_ticks[stage];
+        }
+        stage_calls++;
     }
 }
 
@@ -260,6 +270,27 @@ static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [
                                         [PANEL_BANK] = DRONE_BANK_RATE, [PANEL_SEL] = PANEL_ENC_VALUES, [PANEL_KICK] = PANEL_ENC_VALUES,
                                         [PANEL_SEQ] = PANEL_ENC_VALUES };      /* the encoder turned last on each page; the bank's: its value */
 static uint32_t load_percent;                   /* the processor's time on the sound; 100: it breaks up */
+static uint32_t stage_mean_tenths[DRONE_NSTAGE];        /* each stage's mean and longest time in the last quarter second, in tenths of a percent of a half's time */
+static uint32_t stage_peak_tenths[DRONE_NSTAGE];
+/* the stages' ticks of the last quarter second into tenths of a percent of a half's time: a mean (the sum over the renders, 32-bit: it divides first, then scales)
+ * and a peak. The interrupt is off while they are copied and cleared, so that the sums, the peaks and the count belong together */
+static void stage_take(void)
+{
+    uint32_t sum[DRONE_NSTAGE], peak[DRONE_NSTAGE], calls, stage;
+    fm1_irq_off();
+    calls = stage_calls;
+    stage_calls = 0;
+    for (stage = 0; stage < DRONE_NSTAGE; stage++) {
+        sum[stage] = stage_ticks_sum[stage];
+        peak[stage] = stage_ticks_peak[stage];
+        stage_ticks_sum[stage] = stage_ticks_peak[stage] = 0;
+    }
+    fm1_irq_on();
+    for (stage = 0; stage < DRONE_NSTAGE; stage++) {
+        stage_mean_tenths[stage] = calls ? (sum[stage] / calls * 1000u + AUDIO_HALF_TICKS / 2u) / AUDIO_HALF_TICKS : 0;
+        stage_peak_tenths[stage] = (peak[stage] * 1000u + AUDIO_HALF_TICKS / 2u) / AUDIO_HALF_TICKS;
+    }
+}
 enum { BTN_SEL = PANEL_BTN_SEL, BTN_LFO = PANEL_BTN_LFO, BTN_FX = PANEL_BTN_FX, BTN_GLO = PANEL_BTN_GLO, BTN_EDIT = PANEL_BTN_EDIT,
        BTN_HOME = PANEL_BTN_HOME, BTN_SAVE = PANEL_BTN_SAVE, BTN_SEQ = PANEL_BTN_SEQ, BTN_PLAY = PANEL_BTN_PLAY };   /* panel.h has where they come from */
 _Static_assert(FM1_BTN_OCT_DOWN == PANEL_BTN_OCT_DOWN && FM1_BTN_OCT_UP == PANEL_BTN_OCT_UP, "the octave buttons as felucca-bsp numbers them");
@@ -1257,6 +1288,13 @@ static void serial_status(uint32_t flash_id)
     for (v = 0; v < DRONE_VOICES; v++)
         serial_hex(mixer_duck[v], 2);
     serial_text(transport_stopped ? " stop=1" : " stop=0");
+    serial_text(" stage=");                     /* BANK, OP1 to OP5, KICK, DELAY, REVERB, END: mean then peak, 3 hex digits each, tenths of a percent */
+    {
+        char stage_text[DRONE_NSTAGE * SERIAL_STAGE_DIGITS];
+        uint32_t stage_chars = serial_stage_hex(stage_text, stage_mean_tenths, stage_peak_tenths, DRONE_NSTAGE);
+        for (i = 0; i < stage_chars; i++)
+            serial_put(stage_text[i]);
+    }
     serial_text(" seq=");                       /* the kick's sequencer's fifteen values, HITS .. the DICE */
     for (i = 0; i < KICKSEQ_NVALUE; i++)
         serial_hex(drone_controls.kick.seq[i], 2);
@@ -1396,6 +1434,7 @@ static void app_main(void)
             render_ticks_peak = 0;
             measured_at = now;
             load_percent = (peak * 100u + AUDIO_HALF_TICKS / 2u) / AUDIO_HALF_TICKS;
+            stage_take();
         }
         while (ci_r != ci_w)
             serial_command((char)cdc_in[ci_r++ % CI_N], flash_id);

@@ -84,3 +84,22 @@ static serial_kind_t serial_cmd_feed(serial_cmd_t *cmd, char c, uint32_t *a, uin
     serial_cmd_init(cmd);
     return c == 'S' ? SERIAL_STYLE : c == 'D' ? SERIAL_DUCK : c == 'Q' ? SERIAL_SEQ : SERIAL_MUTES;
 }
+
+/* the status line's stage= field: for each of `count` stages three hex digits of its mean and three of its peak (tenths of a percent of a call's time),
+ * 0xFFF at most. Writes SERIAL_STAGE_DIGITS characters a stage into `text` (no end 0), and gives how many */
+#define SERIAL_STAGE_DIGITS 6u
+static uint32_t serial_stage_hex(char *text, const uint32_t *mean, const uint32_t *peak, uint32_t count)
+{
+    uint32_t n, d, at = 0;
+    for (n = 0; n < count; n++) {
+        uint32_t pair[2];
+        pair[0] = mean[n] > 0xFFFu ? 0xFFFu : mean[n];
+        pair[1] = peak[n] > 0xFFFu ? 0xFFFu : peak[n];
+        for (d = 0; d < 2u; d++) {
+            text[at++] = "0123456789ABCDEF"[pair[d] >> 8];
+            text[at++] = "0123456789ABCDEF"[pair[d] >> 4 & 15u];
+            text[at++] = "0123456789ABCDEF"[pair[d] & 15u];
+        }
+    }
+    return at;
+}

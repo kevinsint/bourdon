@@ -6,6 +6,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* the stage clock (DRONE_STAGE_NOW): a counter that goes up by 1 at each read, and from read `stage_jump_at` on by 1000 more; off, it reads 0 and counts nothing,
+ * so that every other test here runs as with no clock. -DSTAGE_NO_CLOCK builds the suite with the macro not defined at all (the engine's default) */
+#ifndef STAGE_NO_CLOCK
+static uint32_t stage_clock_on, stage_reads, stage_jump_at;
+static uint32_t stage_clock(void)
+{
+    uint32_t now;
+    if (!stage_clock_on)
+        return 0u;
+    now = stage_reads + (stage_reads >= stage_jump_at ? 1000u : 0u);
+    stage_reads++;
+    return now;
+}
+#define DRONE_STAGE_NOW() stage_clock()
+#endif
 #include "drone.h"
 
 static int failed;
@@ -2516,6 +2531,61 @@ static void string_voice_tests(void)
     printf("sizeof(drone_t): %u bytes\n", (unsigned)sizeof(drone_t));
     check("the engine has one string, not one in each voice: under 210,000 bytes", sizeof(drone_t) < 210000u);
 }
+
+#ifndef STAGE_NO_CLOCK
+/* one call of the engine with the stage clock on: the ticks of each stage; `jump_at` is the read that carries the 1000 (0xFFFFFFFF: none) */
+static void stage_call(drone_t *d, const drone_controls_t *c, uint32_t jump_at)
+{
+    stage_reads = 0;
+    stage_jump_at = jump_at;
+    stage_clock_on = 1;
+    drone_render(d, c, out, DRONE_BLOCK_FRAMES);
+    stage_clock_on = 0;
+}
+
+static void stage_tests(void)
+{
+    drone_controls_t c = plain(), stopped;
+    drone_t *d = &engine;
+    uint32_t n, k, sum, least = 0xFFFFFFFFu;
+    int in_order = 1, all_above_0 = 1, rest_least = 1;
+
+    check("the stages are ten: BANK, OP1 to OP5, KICK, DELAY, REVERB, END", DRONE_NSTAGE == 10u && DRONE_STAGE_BANK == 0u && DRONE_STAGE_OP1 == 1u
+          && DRONE_STAGE_KICK == 1u + DRONE_VOICES && DRONE_STAGE_DELAY == 7u && DRONE_STAGE_REVERB == 8u && DRONE_STAGE_END == 9u);
+    drone_init(d);
+    render(&c, 4u * DRONE_BLOCK_FRAMES);        /* OP1 sounds, OP2 to OP5 and the kick rest */
+    stage_call(d, &c, 0xFFFFFFFFu);
+    for (n = 0, sum = 0; n < DRONE_NSTAGE; n++) {
+        sum += d->stage_ticks[n];
+        all_above_0 &= d->stage_ticks[n] > 0u;
+    }
+    check("each stage that ran has ticks above 0 (a rest voice's and the kick's too: they are read once)", all_above_0);
+    check("the stages together are the reads of the call less one: one read to start, one at the end of each stage", stage_reads == 1u + DRONE_NSTAGE && sum == stage_reads - 1u);
+    for (n = 0; n < DRONE_NSTAGE; n++)
+        least = d->stage_ticks[n] < least ? d->stage_ticks[n] : least;
+    for (n = DRONE_STAGE_OP1 + 1u; n < DRONE_STAGE_KICK; n++)     /* a voice that rests and the kick take no more than any stage: with a counter, the same 1 as the least */
+        rest_least &= d->stage_ticks[n] == least;
+    rest_least &= d->stage_ticks[DRONE_STAGE_KICK] == least;
+    check("a voice at rest and the kick at rest take the least", rest_least);
+    for (k = 1; k <= DRONE_NSTAGE; k++) {       /* the 1000 comes at read k: it goes to the stage that ends there, stage k - 1, and to none other */
+        stage_call(d, &c, k);
+        for (n = 0; n < DRONE_NSTAGE; n++)
+            in_order &= d->stage_ticks[n] == (n == k - 1u ? 1001u : 1u);
+    }
+    check("the stages are filled in order: BANK, OP1 .. OP5, KICK, DELAY, REVERB, END, each by its own read", in_order);
+
+    stopped = c;
+    stopped.stopped = 1;
+    stage_call(d, &stopped, 0xFFFFFFFFu);       /* the fade: the engine still plays */
+    check("STOP, in the fade: the stages are there", d->stage_ticks[DRONE_STAGE_END] > 0u);
+    stage_call(d, &stopped, 0xFFFFFFFFu);
+    stage_call(d, &stopped, 0xFFFFFFFFu);
+    for (n = 0, sum = 0; n < DRONE_NSTAGE; n++)
+        sum |= d->stage_ticks[n];
+    check("STOP, after the fade (nothing is rendered): all the stages are 0", sum == 0u && stage_reads == 0u);
+    drone_init(d);
+}
+#endif
 
 int main(void)
 {
@@ -6466,6 +6536,9 @@ int main(void)
     duck_tests();
     kickseq_tests();
     stop_tests();
+#ifndef STAGE_NO_CLOCK
+    stage_tests();
+#endif
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");
     return failed;
 }
