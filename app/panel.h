@@ -14,6 +14,7 @@
  * play page again.
  * The kick (OP6, drone.h's KICK) has a page of its own (PANEL_KICK): OP6, or SELECT past OP5 on the play page, selects it and opens it. While it is
  * selected, HOME, GLO and FX go back to its page, as they go back to the play page for a voice (panel_home_page).
+ * The SEQ key opens the kick's sequencer (PANEL_SEQ: twelve knobs on three layers make its loop, kickseq.h); pressed again it goes back to the page before, as SEL does.
  *
  * A voice is a patch (drone.h) and has its chain on its page: the SELECT encoder moves along the places of the
  * chain (each block, then the empty place for a new one while there is room, then OUT). The ALGORITHM encoder is
@@ -37,9 +38,9 @@
  * instrument is played on, the mixer's, the disruptors' and the bank's (from V0.20 the patch's pages have no key:
  * they wait for the EDIT key) */
 enum { PANEL_VOICE, PANEL_FEEDBACK = 1 + DRONE_LFOS, PANEL_NPATCH, PANEL_DUCK = PANEL_NPATCH, PANEL_DELAY, PANEL_REVERB, PANEL_FILTER, PANEL_COMP, PANEL_PLAY, PANEL_MIXER, PANEL_NOISE, PANEL_CHOP, PANEL_RING,
-       PANEL_BANK, PANEL_SEL, PANEL_KICK, PANEL_NPAGE };
+       PANEL_BANK, PANEL_SEL, PANEL_KICK, PANEL_SEQ, PANEL_NPAGE };
 _Static_assert(PANEL_RING - PANEL_NOISE + 1 == DRONE_DISRUPTORS, "a page for each disruptor, in the engine's order");
-static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DUCK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK", "SEL", "KICK" };
+static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DUCK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK", "SEL", "KICK", "SEQ" };
 
 static int32_t panel_page_lfo(uint32_t page)    /* the LFO a page is of, or -1 */
 {
@@ -56,6 +57,7 @@ typedef struct {
     uint8_t eoc_page;               /* the end of the chain's page that was open last; 0: none yet, the delay */
     uint8_t before_bank;            /* the page the bank's was opened from: the LFO key goes back to it */
     uint8_t before_sel;             /* the page the SEL page was opened from: the SEL key goes back to it */
+    uint8_t before_seq;             /* the page the SEQ page was opened from: the SEQ key goes back to it */
     uint8_t lfo_used;               /* this press of the LFO key has turned a knob: its release opens no page */
     uint8_t lfo_latched;            /* assign mode: the LFO key is held for us (OCT- and a press of LFO) until LFO or HOME is pressed; not saved */
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
@@ -65,7 +67,8 @@ typedef struct {
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
     uint8_t kick;                   /* the kick is selected (OP6): its page is the one HOME, GLO and FX go back to. The voices' pages still act on the voice
                                      * selected last */
-    uint8_t kick_layer;             /* the kick's page's layer: 0 its four parts and TRIG, 1 FILTER, LPQ, HPQ, DRIVE */
+    uint8_t kick_layer;             /* the kick's page's layer: 0 its four parts, 1 FILTER, LPQ, HPQ, DRIVE */
+    uint8_t seq_layer;              /* the SEQ page's layer: 0 HITS, BREAK, ROLL, GATE; 1 VARY, PROB, JITTER, SWING; 2 STEPS, SHIFT, CURVE, SPREAD */
 } panel_t;
 static uint32_t panel_home_page(const panel_t *panel)   /* the page of the one selected: the kick's, or the play page */
 {
@@ -125,6 +128,15 @@ static void panel_sel_key(panel_t *panel)       /* the SEL key: the SEL page, an
     } else {
         panel->before_sel = panel->page;
         panel->page = PANEL_SEL;
+    }
+}
+static void panel_seq_key(panel_t *panel)       /* the SEQ key: the kick's sequencer, and from it back to the page before. The one selected stays as it is */
+{
+    if (panel->page == PANEL_SEQ) {
+        panel->page = panel->before_seq;
+    } else {
+        panel->before_seq = panel->page;
+        panel->page = PANEL_SEQ;
     }
 }
 static void panel_glo_key(panel_t *panel)       /* the GLO key: the end of the chain, on the module open last (the mixer first), and back to play (or the kick's page) */
@@ -473,7 +485,7 @@ static uint32_t panel_op_lights(uint32_t muted, uint32_t now_ms)       /* `muted
     return lit | (uint32_t)!(off && muted & MIXER_KICK_MUTED) << PANEL_KICK_KEY;
 }
 /* an OP key's press, or SELECT's stop (`op`: a voice, or PANEL_KICK_OP): the kick opens its page; a voice is the one the voices' pages act on (`voice`),
- * and from the kick's page it opens the play page. On any other page the page stays, as before the kick */
+ * and from the kick's page or its sequencer's it opens the play page. On any other page the page stays, as before the kick */
 static void panel_select_op(panel_t *panel, uint32_t *voice, uint32_t op)
 {
     if (op >= PANEL_KICK_OP) {
@@ -483,7 +495,7 @@ static void panel_select_op(panel_t *panel, uint32_t *voice, uint32_t op)
     }
     *voice = op;
     panel->kick = 0;
-    if (panel->page == PANEL_KICK)
+    if (panel->page == PANEL_KICK || panel->page == PANEL_SEQ)
         panel->page = PANEL_PLAY;
 }
 
@@ -513,9 +525,17 @@ static uint32_t panel_zone_turned(uint32_t value, int32_t clicks, uint32_t zones
 
 /* the function buttons that have a use: OCT- and OCT+ as felucca-bsp numbers them; SEL and LFO read from an FM-1
  * with tools/fm1_keys.py; EDIT and SAVE proved in use on an FM-1 (V0.38); FX and GLO not read yet: the top row
- * counts 2 to 7, FX its first and GLO its last; PLAY/STOP is the bottom row's number 12, proved in use on an FM-1 */
+ * counts 2 to 7, FX its first and GLO its last; PLAY/STOP is the bottom row's number 12, proved in use on an FM-1; SEQ is its number 11, assumed (not
+ * confirmed on an FM-1) */
 enum { PANEL_BTN_OCT_DOWN = 0, PANEL_BTN_OCT_UP = 1, PANEL_BTN_FX = 2, PANEL_BTN_SEL = 3, PANEL_BTN_LFO = 5, PANEL_BTN_EDIT = 6, PANEL_BTN_GLO = 7,
-       PANEL_BTN_HOME = 8, PANEL_BTN_SAVE = 9, PANEL_BTN_PLAY = 12 };
+       PANEL_BTN_HOME = 8, PANEL_BTN_SAVE = 9, PANEL_BTN_SEQ = 11, PANEL_BTN_PLAY = 12 };
+#define PANEL_BTNS_USED (1u << PANEL_BTN_OCT_DOWN | 1u << PANEL_BTN_OCT_UP | 1u << PANEL_BTN_FX | 1u << PANEL_BTN_SEL | 1u << PANEL_BTN_LFO | 1u << PANEL_BTN_GLO \
+                         | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE | 1u << PANEL_BTN_SEQ | 1u << PANEL_BTN_PLAY)
+/* a press of a button with no use (ENV, ARP, REC: `pressed`, the buttons pressed now) mutes all the voices and the kick */
+static int panel_mutes_all(uint32_t pressed)
+{
+    return (pressed & ~PANEL_BTNS_USED) != 0;
+}
 
 /* their lights: the layers' keys are lit, and the one in hand's blinks, off every other 256 ms of `now_ms` */
 static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t now_ms)
@@ -527,16 +547,15 @@ static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t n
     return lit;
 }
 /* the function buttons' lights: each button that has a use is lit, and the one of the open page blinks with the
- * layers' keys: FX on a disruptor's page, LFO on the bank's, SEL on the SEL page, GLO in the mixer and the end of the chain. EDIT blinks
+ * layers' keys: FX on a disruptor's page, LFO on the bank's, SEL on the SEL page, SEQ on the kick's sequencer's, GLO in the mixer and the end of the chain. EDIT blinks
  * while its menu is open (`edit_open`), on any page: then the page's own stays lit. PLAY/STOP is lit while the
- * instrument plays, and blinks, with the same phase, while it is stopped (`stopped`). The four others
+ * instrument plays, and blinks, with the same phase, while it is stopped (`stopped`). The three others
  * stay dark (they only mute all the voices). HOME goes back to the play page */
 static uint32_t panel_button_lights(uint32_t page, uint32_t now_ms, int edit_open, int stopped)
 {
-    uint32_t lit = 1u << PANEL_BTN_OCT_DOWN | 1u << PANEL_BTN_OCT_UP | 1u << PANEL_BTN_FX | 1u << PANEL_BTN_SEL | 1u << PANEL_BTN_LFO
-                 | 1u << PANEL_BTN_GLO | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE | 1u << PANEL_BTN_PLAY;
+    uint32_t lit = PANEL_BTNS_USED;
     int32_t open = edit_open ? PANEL_BTN_EDIT : panel_page_dis(page) >= 0 ? PANEL_BTN_FX : page == PANEL_BANK ? PANEL_BTN_LFO
-                 : page == PANEL_SEL ? PANEL_BTN_SEL : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
+                 : page == PANEL_SEL ? PANEL_BTN_SEL : page == PANEL_SEQ ? PANEL_BTN_SEQ : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
     if (stopped && now_ms >> 8 & 1u)
         lit &= ~(1u << PANEL_BTN_PLAY);
     return open >= 0 && now_ms >> 8 & 1u ? lit & ~(1u << open) : lit;
@@ -559,7 +578,7 @@ static int32_t panel_edit_press(panel_t *panel, int edit, int other)
         panel->edit_open = 0;
         return -1;
     }
-    if (!edit || panel->page == PANEL_KICK)     /* its actions are a voice's: none on the kick's page */
+    if (!edit || panel->page == PANEL_KICK || panel->page == PANEL_SEQ)     /* its actions are a voice's: none on the kick's pages */
         return -1;
     if (!panel->edit_open) {
         panel->edit_open = 1;
@@ -920,29 +939,64 @@ static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])
 }
 
 /* ---- the kick's page (OP6) ----
- * Two layers, on white keys 1 and 2: the first KNOB1 to KNOB4 the four parts' MOD LEVELs, CLICK, BODY, TEXTURE, RUMBLE, and ALGORITHM its TRIG (OFF, LFO 1
- * .. 12: the bank's LFO that hits it, a choice a click); the second FILTER (the DJ filter's knob and rules: panel_dj_filter_turned), LPQ, HPQ and DRIVE,
- * ALGORITHM nothing. The other white keys hit it by hand. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the four knobs are its
- * amounts onto what they hold, in both layers; TRIG takes none. EDIT does nothing there, PRESETS holds nothing */
+ * Two layers, on white keys 1 and 2: the first KNOB1 to KNOB4 the four parts' MOD LEVELs, CLICK, BODY, TEXTURE, RUMBLE; the second FILTER (the DJ filter's
+ * knob and rules: panel_dj_filter_turned), LPQ, HPQ and DRIVE. ALGORITHM holds nothing (it held the TRIG, the bank's LFO that hit it, until the SEQ page). The
+ * other white keys hit it by hand. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the four knobs are its amounts onto what they hold, in both
+ * layers. EDIT does nothing there, PRESETS holds nothing */
 #define PANEL_KICK_LAYERS 2u
-#define PANEL_KICK_TRIG DRONE_KICK_NKNOB        /* what ALGORITHM holds in the first layer */
-static int32_t panel_kick_knob(uint32_t encoder, int layer)    /* DRONE_KICK_..., PANEL_KICK_TRIG, or -1: none */
+static int32_t panel_kick_knob(uint32_t encoder, int layer)    /* DRONE_KICK_..., or -1: none */
 {
     uint32_t n = encoder - PANEL_ENC_VALUES;
-    if (encoder == PANEL_ENC_KIND)
-        return layer ? -1 : PANEL_KICK_TRIG;
     return encoder < PANEL_ENC_VALUES || n >= 4u ? -1 : (int32_t)(layer ? DRONE_KICK_FILTER + n : DRONE_KICK_CLICK + n);
 }
 static int32_t panel_kick_banked(uint32_t encoder, int layer)  /* the LFO key held: the value an encoder's amount is onto (DRONE_KICK_...), or -1 */
 {
-    int32_t knob = panel_kick_knob(encoder, layer);
-    return knob == PANEL_KICK_TRIG ? -1 : knob;
+    return panel_kick_knob(encoder, layer);
 }
-/* the white keys that hit it by hand: all but the two layers' (F, G, A, B, C, D, E from key 0: 0, 2, 4, 6, 7, 9, 11 of each twelve) */
-static int panel_kick_hit(uint32_t notes)
+/* the white keys that hit the kick by hand, on its page and its sequencer's: all but the `layers` layers' (F, G, A, B, C, D, E from key 0: 0, 2, 4, 6, 7, 9, 11 of
+ * each twelve) */
+static int panel_kick_hit(uint32_t notes, uint32_t layers)
 {
     uint32_t key, hit = 0;
     for (key = 0; key < 27u; key++)
-        hit |= (notes >> key & 1u) && (0xAD5u >> (key % 12u) & 1u) && key != panel_layer_key[0] && key != panel_layer_key[1];
+        hit |= (notes >> key & 1u) && (0xAD5u >> (key % 12u) & 1u) && panel_layer_of_keys(1u << key, layers) < 0;
     return (int)hit;
+}
+
+/* ---- the kick's sequencer's page (the SEQ key) ----
+ * Three layers, on white keys 1 to 3; KNOB1 to KNOB4 hold: the first HITS, BREAK, ROLL, GATE (and ALGORITHM the DIVISION), the second VARY, PROB, JITTER, SWING
+ * (ALGORITHM EVERY), the third STEPS, SHIFT, CURVE, SPREAD (ALGORITHM the DIVISION again); PRESETS the DICE in all. The other white keys hit the kick by hand, as on its
+ * page. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the four knobs are its amounts onto what they hold, in the three layers; nothing else
+ * moves. SELECT (the LFO key not held), EDIT and OCT+ do nothing there */
+#define PANEL_SEQ_LAYERS 3u
+_Static_assert(PANEL_SEQ_LAYERS <= PANEL_LAYER_KEYS, "a key for each layer");
+static int32_t panel_seq_knob(uint32_t encoder, int layer)     /* KICKSEQ_..., or -1: none */
+{
+    static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_HITS, KICKSEQ_BREAK, KICKSEQ_ROLL, KICKSEQ_GATE }, { KICKSEQ_VARY, KICKSEQ_PROB, KICKSEQ_JITTER, KICKSEQ_SWING },
+                                                     { KICKSEQ_STEPS, KICKSEQ_SHIFT, KICKSEQ_CURVE, KICKSEQ_SPREAD } };
+    uint32_t n = encoder - PANEL_ENC_VALUES;
+    layer = layer > 0 && layer < (int)PANEL_SEQ_LAYERS ? layer : 0;
+    if (encoder == PANEL_ENC_KIND)
+        return layer == 1 ? KICKSEQ_EVERY : KICKSEQ_DIVISION;
+    if (encoder == PANEL_ENC_MOVE)
+        return KICKSEQ_DICE;
+    return encoder < PANEL_ENC_VALUES || n >= 4u ? -1 : knob[layer][n];
+}
+static int32_t panel_seq_banked(uint32_t encoder, int layer)   /* the LFO key held: the knob an encoder's amount is onto (KICKSEQ_HITS .. KICKSEQ_SPREAD), or -1 */
+{
+    int32_t knob = panel_seq_knob(encoder, layer);
+    return knob < KICKSEQ_NKNOB ? knob : -1;
+}
+/* a value that goes one a click, however fast the knob turns, and stops at its ends: the counts (HITS, STEPS, SHIFT) and the choices (DIVISION, EVERY, the DICE).
+ * The nine others turn as a play knob does */
+static int panel_seq_by_click(uint32_t which)
+{
+    return which == KICKSEQ_HITS || which == KICKSEQ_STEPS || which == KICKSEQ_SHIFT || which >= KICKSEQ_NKNOB;
+}
+/* such a value after its clicks, from where it is kept in its range. STEPS stays 1 or more: the engine takes 0 as 1 */
+static uint32_t panel_seq_clicked(uint32_t which, uint32_t value, int32_t clicks)
+{
+    const param_spec_t *spec = &kickseq_spec[which < KICKSEQ_NVALUE ? which : KICKSEQ_HITS];
+    uint32_t to = (uint32_t)param_turned(spec, (int32_t)(value > spec->top ? spec->top : value), clicks);
+    return which == KICKSEQ_STEPS && !to ? 1u : to;
 }

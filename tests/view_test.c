@@ -136,7 +136,7 @@ static void dials_have_faces(const char *name)
 {
     uint32_t n, page = view_shown.page;
     int ok = 1;
-    if (view_shown.edit_open || !(page == PANEL_PLAY || page == PANEL_BANK || page == PANEL_KICK || page == PANEL_SEL || panel_page_dis(page) >= 0))
+    if (view_shown.edit_open || !(page == PANEL_PLAY || page == PANEL_BANK || page == PANEL_KICK || page == PANEL_SEQ || page == PANEL_SEL || panel_page_dis(page) >= 0))
         return;
     for (n = 0; n < 4u; n++)
         ok &= screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 205);
@@ -3585,7 +3585,6 @@ int main(int argc, char **argv)
         k.voices_heard = 7 | 1u << MIXER_KICK;
         for (n = 0; n < DRONE_KICK_NKNOB; n++)
             k.kick_knob[n] = drone_kick_spec[n].start;
-        k.kick_trig = 3;
         k.touched = PANEL_ENC_VALUES + 1u;
         for (n = 0; n < DRONE_KICK_POINTS; n++) {      /* a hit that dies away */
             k.kick_picture[1][n] = (int8_t)(28 * (int32_t)(DRONE_KICK_POINTS - n) / (int32_t)DRONE_KICK_POINTS);
@@ -3597,6 +3596,8 @@ int main(int argc, char **argv)
         check("the kick's page: OP6 in the white box, BODY 50% on the value line, its box (the sixth) with the yellow mark",
               same(text, "BODY 50%") && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_YELLOW, BOX_X(5), 232, BOX_W, 4) == BOX_W * 4
               && pixels_of(VIEW_YELLOW, 0, 232, BOX_X(5), 4) == 0);
+        check("its top line: KICK, and SEQ at the right in lilac, a hint of where its hits are set (no TRIG now)", pixels_of(VIEW_WHITE, 56, 6, 60, 14) == (int)(4u * glyph_pixels("KICK"))
+              && pixels_of(VIEW_LILAC, 232 - (int)font_text_width("SEQ", 2), 6, (int)font_text_width("SEQ", 2), 14) == (int)(4u * glyph_pixels("SEQ")));
         save(directory, "9m_kick");
         watch();
         view_show(&k);
@@ -3618,15 +3619,192 @@ int main(int argc, char **argv)
         check("the LFO key held: shown again, nothing is drawn", draws == 0 && as_if_drawn_again(&k));
     }
 
+
+    {   /* the kick's sequencer's page (SEQ): the loop that plays, its knobs, the eight loops */
+        view_model_t q = plain();
+        static const char *const layer_name[3] = { "9s_seq_vary", "9s_seq_layer2", "9s_seq_layer3" };
+        uint32_t n, k, layer, value;
+        int widths = 1, hits_drawn = 1, cells = 1;
+        q.page = PANEL_SEQ;
+        q.selected = PANEL_KICK_OP;
+        q.voices_heard = 7 | 1u << MIXER_KICK;
+        q.tempo = 125;
+        for (n = 0; n < KICKSEQ_NVALUE; n++)
+            q.seq_knob[n] = q.seq_value[n] = kickseq_spec[n].start;
+        q.seq_knob[KICKSEQ_HITS] = q.seq_value[KICKSEQ_HITS] = 4;
+        q.seq_count = 4;                        /* the fifth step of the first loop */
+        q.touched = PANEL_ENC_VALUES;
+        view_reset();
+        view_show(&q);
+        view_seq_value_text(text, &q);
+        check("the SEQ page: OP6 in the white box, SEQ, #1 (the DICE) in lilac, 1/16 at the right; HITS 4 OF 16; the sixth box with the yellow mark", same(text, "HITS 4 OF 16")
+              && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_WHITE, 56, 6, 40, 14) == (int)(4u * glyph_pixels("SEQ"))
+              && pixels_of(VIEW_LILAC, 96, 6, 50, 14) == (int)(4u * glyph_pixels("#1"))
+              && pixels_of(VIEW_WHITE, 232 - (int)font_text_width("1/16", 2), 6, (int)font_text_width("1/16", 2), 14) == (int)(4u * glyph_pixels("1/16"))
+              && pixels_of(VIEW_YELLOW, BOX_X(5), 232, BOX_W, 4) == BOX_W * 4);
+        for (k = 0; k < 16u; k++) {             /* a step is 13 pixels: hits on 0, 4, 8, 12, each a yellow shape that falls within its step (GATE 0) */
+            int hit = k % 4u == 0u, x = 16 + 13 * (int)k;
+            hits_drawn &= hit ? pixels_of(VIEW_YELLOW, x, 36, 3, 36) >= 30 : pixels_of(VIEW_YELLOW, x + 2, 32, 9, 40) == 0;
+            cells &= hit ? pixels_of(VIEW_WHITE, x + 1, 77, 10, 10) == 100 : pixels_of(VIEW_WHITE, x + 1, 77, 10, 10) == 0 && pixels_of(VIEW_DIM, x + 1, 77, 10, 10) == 36;
+        }
+        check("the picture: a yellow shape on each hit's step, none on the others", hits_drawn);
+        check("under it a cell for each step: white with a hit, a dim frame with none", cells);
+        check("the yellow frame on the step now (the fifth)", pixels_of(VIEW_YELLOW, 15 + 52, 75, 14, 14) == 14 * 14 - 12 * 12
+              && pixels_of(VIEW_YELLOW, 15 + 39, 75, 13, 14) == 0);
+        save(directory, "9s_seq");
+        watch();
+        view_show(&q);
+        check("the SEQ page shown again with nothing new: nothing is drawn", draws == 0);
+        q.bank_out[3] = 9000;
+        q.clock_phase += 0x10000000u;
+        watch();
+        view_show(&q);
+        check("the bank moves, the sequencer does not: nothing is drawn", draws == 0);
+        q.seq_count = 5;
+        watch();
+        view_show(&q);
+        check("the next step: the frame moves, as if drawn at once", draws > 0 && pixels_of(VIEW_YELLOW, 15 + 65, 75, 14, 14) == 14 * 14 - 12 * 12
+              && pixels_of(VIEW_YELLOW, 15 + 52, 75, 13, 14) == 0 && as_if_drawn_again(&q));
+        q.seq_knob[KICKSEQ_STEPS] = q.seq_value[KICKSEQ_STEPS] = 12;
+        q.seq_value[KICKSEQ_HITS] = 3;          /* an LFO takes HITS down: the picture is the engine's */
+        view_show(&q);
+        check("STEPS 12, HITS 3 with an LFO: hits on 0, 4, 8, a lilac dot past the loop's end", pixels_of(VIEW_WHITE, 17 + 13 * 8, 77, 10, 10) == 100
+              && pixels_of(VIEW_WHITE, 17 + 13 * 12, 77, 10, 10) == 0 && pixels_of(VIEW_LILAC, 16 + 13 * 13, 77, 13, 10) == 4 && as_if_drawn_again(&q));
+        q.seq_knob[KICKSEQ_STEPS] = q.seq_value[KICKSEQ_STEPS] = 16;
+        q.seq_value[KICKSEQ_HITS] = 4;
+        q.seq_knob[KICKSEQ_GATE] = q.seq_value[KICKSEQ_GATE] = 32;
+        view_show(&q);
+        check("GATE 2 steps: each hit's shape held at its full height over its gate", pixels_of(VIEW_YELLOW, 16 + 13, 36, 13, 36) == 13 * 36 && as_if_drawn_again(&q));
+        q.seq_knob[KICKSEQ_GATE] = q.seq_value[KICKSEQ_GATE] = 0;
+        /* the value line: what the knob turned last sets, never its place */
+        {
+            static const struct { uint8_t layer, encoder, which, value; const char *text; } line[] = {
+                { 0, PANEL_ENC_VALUES + 1u, KICKSEQ_BREAK, 70, "BREAK 55%" }, { 0, PANEL_ENC_VALUES + 2u, KICKSEQ_ROLL, 51, "ROLL 40%" },
+                { 0, PANEL_ENC_VALUES + 3u, KICKSEQ_GATE, 24, "GATE 1.5 180MS" }, { 1, PANEL_ENC_VALUES, KICKSEQ_VARY, 80, "VARY 63%" },
+                { 1, PANEL_ENC_VALUES + 1u, KICKSEQ_PROB, 100, "PROB 79%" }, { 1, PANEL_ENC_VALUES + 2u, KICKSEQ_JITTER, 25, "JITTER 12MS" },
+                { 1, PANEL_ENC_VALUES + 3u, KICKSEQ_SWING, 39, "SWING 58%" }, { 2, PANEL_ENC_VALUES, KICKSEQ_STEPS, 12, "STEPS 12" },
+                { 2, PANEL_ENC_VALUES + 1u, KICKSEQ_SHIFT, 3, "SHIFT 3" }, { 2, PANEL_ENC_VALUES + 2u, KICKSEQ_CURVE, 64, "CURVE EVEN" },
+                { 2, PANEL_ENC_VALUES + 2u, KICKSEQ_CURVE, 32, "SLOWS 50%" }, { 2, PANEL_ENC_VALUES + 2u, KICKSEQ_CURVE, 127, "SPEEDS 100%" },
+                { 2, PANEL_ENC_VALUES + 3u, KICKSEQ_SPREAD, 0, "GATES 0.0-0.0" }, { 0, PANEL_ENC_KIND, KICKSEQ_DIVISION, 3, "STEP 1/16" },
+                { 2, PANEL_ENC_KIND, KICKSEQ_DIVISION, 2, "STEP 1/8T" }, { 0, PANEL_ENC_KIND, KICKSEQ_DIVISION, 0, "STEP 1/4" },
+                { 1, PANEL_ENC_KIND, KICKSEQ_EVERY, 1, "EVERY 4 LOOPS" }, { 1, PANEL_ENC_KIND, KICKSEQ_EVERY, 3, "EVERY LOOP" },
+                { 1, PANEL_ENC_KIND, KICKSEQ_EVERY, 4, "NEW EACH LOOP" }, { 1, PANEL_ENC_MOVE, KICKSEQ_DICE, 11, "DICE 12" },
+            };
+            view_model_t t = q;
+            int all = 1;
+            for (n = 0; n < sizeof line / sizeof line[0]; n++) {
+                t = q;
+                t.seq_layer = line[n].layer;
+                t.touched = line[n].encoder;
+                t.seq_knob[line[n].which] = line[n].value;
+                view_seq_value_text(text, &t);
+                if (strcmp(text, line[n].text))
+                    printf("  SEQ value line: \"%s\", wanted \"%s\"\n", text, line[n].text);
+                all &= !strcmp(text, line[n].text);
+            }
+            check("each value line: BREAK 55%, ROLL 40%, GATE 1.5 180MS (at 125 BPM, 1/16), VARY 63%, PROB 79%, JITTER 12MS, SWING 58%, STEPS 12, SHIFT 3, CURVE EVEN, "
+                  "SLOWS 50%, SPEEDS 100%, STEP 1/16, EVERY 4 LOOPS, EVERY LOOP, NEW EACH LOOP, DICE 12", all);
+            t = q;
+            t.seq_layer = 2;
+            t.touched = PANEL_ENC_VALUES + 3u;
+            t.seq_knob[KICKSEQ_GATE] = 16;
+            t.seq_knob[KICKSEQ_SPREAD] = 127;
+            view_seq_value_text(text, &t);
+            check("SPREAD: the shortest and the longest gate it gives, in steps", same(text, "GATES 0.3-4.0"));
+            t.seq_layer = 0;
+            t.touched = PANEL_ENC_VALUES + 3u;
+            t.seq_knob[KICKSEQ_GATE] = 127;
+            t.seq_knob[KICKSEQ_DIVISION] = 0;
+            t.tempo = 10;
+            view_seq_value_text(text, &t);
+            check("GATE over 9999 ms: in seconds", same(text, "GATE 7.9 47.6S"));
+            t = q;
+            t.lfo_held = 1;
+            t.bank_lfo = 2;
+            t.amount_touched = PANEL_ENC_VALUES;
+            t.seq_amount[KICKSEQ_HITS][2] = 40;
+            view_seq_value_text(text, &t);
+            check("the LFO key held: the knob's name and the LFO's amount on it", same(text, "HITS +40"));
+        }
+        for (layer = 0; layer < PANEL_SEQ_LAYERS; layer++)      /* every value line fits the line, at the slowest and the fastest tempo, each DIVISION */
+            for (n = 0; n < 6u; n++)
+                for (value = 0; value < 256u; value++) {
+                    view_model_t t = q;
+                    t.seq_layer = (uint8_t)layer;
+                    t.touched = (uint8_t)(n < 4u ? PANEL_ENC_VALUES + n : n == 4u ? PANEL_ENC_KIND : PANEL_ENC_MOVE);
+                    t.tempo = (uint16_t)(value & 1u ? DRONE_TEMPO_LOW : DRONE_TEMPO_HIGH);
+                    for (k = 0; k < KICKSEQ_NVALUE; k++)
+                        t.seq_knob[k] = (uint8_t)(k == KICKSEQ_DIVISION ? value % KICKSEQ_DIVISIONS : value);
+                    view_seq_value_text(text, &t);
+                    widths &= font_text_width(text, 2) <= 224u && text[0];
+                }
+        check("every value line, at any value, tempo and DIVISION, fits its 224 pixels", widths);
+        for (n = 0, widths = 1; n < KICKSEQ_DIVISIONS + KICKSEQ_EVERIES; n++) {     /* the top line: SEQ at 56, the DICE at 100, what ALGORITHM holds right-aligned at 232 */
+            const char *right = n < KICKSEQ_DIVISIONS ? view_seq_division_name[n] : view_seq_every_name[n - KICKSEQ_DIVISIONS];
+            widths &= 100u + font_text_width("#128", 2) + 2u <= 232u - font_text_width(right, 2) && 56u + font_text_width("SEQ", 2) < 100u;
+        }
+        for (n = 0; n < KICKSEQ_NKNOB; n++)
+            widths &= font_text_width(view_seq_name[n], 1) <= 52u;
+        check("the top line: the widest DICE (#128) ends before the widest ALGORITHM text (EVERY 8) starts; each knob's name fits its 52 pixels", widths);
+        for (layer = 0; layer < PANEL_SEQ_LAYERS; layer++) {
+            q.seq_layer = (uint8_t)layer;
+            q.touched = PANEL_ENC_VALUES;
+            q.seq_knob[KICKSEQ_VARY] = q.seq_value[KICKSEQ_VARY] = 80;
+            q.seq_count = 3u * 16u + 13u;       /* loop 4, a variation */
+            view_show(&q);
+            check(layer == 1 ? "layer 2: EVERY 4 at the top line's right" : "layers 1 and 3: the DIVISION at the top line's right",
+                  pixels_of(VIEW_WHITE, 150, 6, 82, 14) == (int)(4u * glyph_pixels(layer == 1 ? "EVERY 4" : "1/16")) && as_if_drawn_again(&q));
+            save(directory, layer_name[layer]);
+        }
+        for (k = 0, cells = 1; k < 8u; k++) {   /* VARY 80, EVERY 4: loops 4 and 8 are variations, tall and white; loop 4 is now, in the yellow frame */
+            int x = 8 + 28 * (int)k;
+            cells &= k % 4u == 3u ? pixels_of(VIEW_WHITE, x + 2, VIEW_LINKS_Y + 5, 22, 10) == 220 : pixels_of(VIEW_DIM, x + 2, VIEW_LINKS_Y + 8, 22, 4) == 88
+                                                                                                    && pixels_of(VIEW_WHITE, x, VIEW_LINKS_Y, 26, 20) == 0;
+            cells &= (pixels_of(VIEW_YELLOW, x, VIEW_LINKS_Y + 3, 26, 14) > 0) == (k == 3u);
+        }
+        check("the eight loops: a variation tall and white, the others low and dim, the loop now in the yellow frame", cells);
+        q.seq_knob[KICKSEQ_EVERY] = q.seq_value[KICKSEQ_EVERY] = 4;
+        q.seq_layer = 1;
+        view_show(&q);
+        check("EVERY NEW: every loop a variation; NEW at the top line's right", pixels_of(VIEW_WHITE, 8, VIEW_LINKS_Y + 5, 224, 10) == 8 * 220
+              && pixels_of(VIEW_WHITE, 150, 6, 82, 14) == (int)(4u * glyph_pixels("NEW")) && as_if_drawn_again(&q));
+        q.lfo_held = 1;
+        q.bank_lfo = 2;
+        q.seq_layer = 2;
+        q.amount_touched = PANEL_ENC_VALUES + 3u;
+        q.seq_amount[KICKSEQ_SPREAD][2] = -60;
+        q.seq_knob[KICKSEQ_SPREAD] = 64;
+        q.bank_low[2] = -32767;
+        q.bank_high[2] = 32767;
+        view_show(&q);
+        save(directory, "9s_seq_lfo");
+        view_seq_value_text(text, &q);
+        check("the LFO key held: LFO 3 on the top line, its amount on SPREAD on the value line, the twelve LFOs in the loops' place, the arc in turquoise on SPREAD's dial",
+              pixels_of(VIEW_TURQUOISE, 56, 6, 60, 14) == (int)(4u * glyph_pixels("LFO 3")) && same(text, "SPREAD -60")
+              && pixels_of(VIEW_TURQUOISE, 0, VIEW_LINKS_Y, 240, 22) > 0 && pixels_of(VIEW_WHITE, 8, VIEW_LINKS_Y + 5, 224, 10) < 8 * 220
+              && !no_arc(3) && pixels_off_the_faces(VIEW_TURQUOISE, (int)VIEW_DIAL_X(3) - 25, (int)VIEW_DIAL_Y - 25, 51, 51) > 0 && as_if_drawn_again(&q));
+        watch();
+        view_show(&q);
+        check("and shown again, nothing is drawn", draws == 0);
+        q.lfo_held = 0;
+        view_show(&q);
+        check("the key let go: the loops again, as if drawn at once", pixels_of(VIEW_WHITE, 8, VIEW_LINKS_Y + 5, 224, 10) == 8 * 220 && as_if_drawn_again(&q));
+        q.page = PANEL_KICK;
+        view_show(&q);
+        q.page = PANEL_SEQ;
+        view_show(&q);
+        check("from the kick's page to the SEQ page and back: as if drawn at once", as_if_drawn_again(&q));
+    }
     {   /* ---- the preview: SELECT turned with the LFO key held, the chosen LFO's wave in small on the top line for a second, still ---- */
-        static const uint8_t page_of[4] = { PANEL_PLAY, PANEL_KICK, PANEL_BANK, PANEL_SEL };
+        static const uint8_t page_of[5] = { PANEL_PLAY, PANEL_KICK, PANEL_SEQ, PANEL_BANK, PANEL_SEL };
+        static const char *const preview_name[5] = { "11_play_preview", "9m_kick_preview", "9s_seq_preview", "10_bank_preview", "9k_sel_preview" };
         static uint16_t top_was[22][240];
         uint32_t n, p;
-        for (n = 0; n < 4u; n++) {
+        for (n = 0; n < 5u; n++) {
             view_model_t pre = bank_model();
-            int on_voice = page_of[n] == PANEL_PLAY || page_of[n] == PANEL_KICK, x = on_voice ? 136 : 192, w = 232 - x;
+            int on_voice = page_of[n] == PANEL_PLAY || page_of[n] == PANEL_KICK || page_of[n] == PANEL_SEQ, x = on_voice ? 136 : 192, w = 232 - x;
             pre.page = page_of[n];
-            pre.selected = page_of[n] == PANEL_KICK ? PANEL_KICK_OP : 0;
+            pre.selected = page_of[n] == PANEL_KICK || page_of[n] == PANEL_SEQ ? PANEL_KICK_OP : 0;
             pre.lfo_held = 1;
             pre.bank_lfo = pre.bank_source = 11;        /* the widest top line: LFO 12 > LFO 12 */
             for (p = 0; p < DRONE_BANK_NPARAM; p++)
@@ -3644,7 +3822,7 @@ int main(int argc, char **argv)
                   first_column_of(VIEW_TURQUOISE, x, 4, w, 18) == x && last_column_of(VIEW_TURQUOISE, x, 4, w, 18) == 231
                   && pixels_of(VIEW_TURQUOISE, x, 4, w, 4) > 3 && pixels_of(VIEW_TURQUOISE, x, 18, w, 4) > 3 && pixels_of(VIEW_TURQUOISE, x, 0, w, 4) == 0
                   && pixels_of(VIEW_TURQUOISE, x - 8, 4, 8, 18) == 0 && pixels_of(VIEW_LILAC, x, 4, w, 18) == 0 && bottom_drawn <= 22 && as_if_drawn_again(&pre));
-            save(directory, on_voice ? page_of[n] == PANEL_PLAY ? "11_play_preview" : "9m_kick_preview" : page_of[n] == PANEL_BANK ? "10_bank_preview" : "9k_sel_preview");
+            save(directory, preview_name[n]);
             watch();
             pre.bank_out[11] = 20000;
             pre.bank_phase += 0x30000000u;
@@ -3671,18 +3849,18 @@ int main(int argc, char **argv)
             view_show(&pre);
             check("the LFO key let go: no preview", pixels_of(VIEW_TURQUOISE, 0, 0, 240, 22) == 0 && as_if_drawn_again(&pre));
         }
-        {   /* the wave's name in the place of the preview: each name with each LFO's number, on the play page and the kick's */
+        {   /* the wave's name in the place of the preview: each name with each LFO's number, on the play page, the kick's and its sequencer's */
             view_model_t named = bank_model();
             uint32_t shape, l, clear = 1, sized = 1;
             named.lfo_held = 1;
-            for (n = 0; n < 2u; n++)
+            for (n = 0; n < 3u; n++)
                 for (shape = 0; shape < DRONE_BANK_NSHAPE; shape++)
                     for (l = 0; l < DRONE_BANK_LFOS; l++) {
                         char number[8];
                         const char *name = view_bank_shape_name[shape];
                         uint32_t room, scale;
                         named.page = page_of[n];
-                        named.selected = page_of[n] == PANEL_KICK ? PANEL_KICK_OP : 0;
+                        named.selected = page_of[n] == PANEL_KICK || page_of[n] == PANEL_SEQ ? PANEL_KICK_OP : 0;
                         named.bank_lfo = (uint8_t)l;
                         named.bank_knob[DRONE_BANK_SHAPE] = (uint8_t)shape;
                         view_show(&named);

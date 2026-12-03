@@ -22,7 +22,7 @@ int main(void)
     uint32_t block = DRONE_BLOCK_VCO, i, channel = 0;
     drone_block_controls_t chain[DRONE_SLOTS] = { { 0 } };
 
-    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 13);
+    check("it starts on the voice's page", panel.page == PANEL_VOICE && PANEL_NPATCH == 2 + DRONE_LFOS && PANEL_NPAGE == PANEL_NPATCH + 14);
     for (i = 1; i <= DRONE_LFOS; i++)           /* the patch's pages have no key: they wait for the EDIT key */
         check("a patch's LFO page for each of its LFOs", panel_page_lfo(i) == (int32_t)i - 1);
     panel.page = PANEL_FEEDBACK;
@@ -477,13 +477,13 @@ int main(void)
     /* ---- the function buttons' lights ---- */
     {
         uint32_t used = 1u << PANEL_BTN_OCT_DOWN | 1u << PANEL_BTN_OCT_UP | 1u << PANEL_BTN_FX | 1u << PANEL_BTN_SEL | 1u << PANEL_BTN_LFO
-                      | 1u << PANEL_BTN_GLO | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE | 1u << PANEL_BTN_PLAY;
-        check("the buttons' numbers: OCT- 0 and OCT+ 1 as felucca-bsp has them, FX 2, SEL 3, LFO 5, EDIT 6, GLO 7, HOME 8, SAVE 9, PLAY/STOP 12",
+                      | 1u << PANEL_BTN_GLO | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE | 1u << PANEL_BTN_PLAY | 1u << PANEL_BTN_SEQ;
+        check("the buttons' numbers: OCT- 0 and OCT+ 1 as felucca-bsp has them, FX 2, SEL 3, LFO 5, EDIT 6, GLO 7, HOME 8, SAVE 9, SEQ 11, PLAY/STOP 12",
               PANEL_BTN_OCT_DOWN == 0 && PANEL_BTN_OCT_UP == 1 && PANEL_BTN_FX == 2 && PANEL_BTN_SEL == 3 && PANEL_BTN_LFO == 5 && PANEL_BTN_GLO == 7
-              && PANEL_BTN_EDIT == 6 && PANEL_BTN_HOME == 8 && PANEL_BTN_SAVE == 9 && PANEL_BTN_PLAY == 12);
+              && PANEL_BTN_EDIT == 6 && PANEL_BTN_HOME == 8 && PANEL_BTN_SAVE == 9 && PANEL_BTN_SEQ == 11 && PANEL_BTN_PLAY == 12);
         check("SAVE's light: lit; dark after a save that failed; it flickers after a good one", panel_save_light(0, 0, 0) && panel_save_light(0, 0, 64)
               && !panel_save_light(1, 0, 0) && !panel_save_light(1, 1, 64) && panel_save_light(0, 1, 0) != panel_save_light(0, 1, 64));
-        check("on the play page: the ten buttons that have a use are lit, none blinks; the four others are dark",
+        check("on the play page: the eleven buttons that have a use are lit, SEQ too, none blinks; the three others are dark",
               panel_button_lights(PANEL_PLAY, 0, 0, 0) == used && panel_button_lights(PANEL_PLAY, 256, 0, 0) == used);
         check("on a disruptor's page FX blinks, as a layer's key: off in every other quarter of a second", panel_button_lights(PANEL_NOISE, 0, 0, 0) == used
               && panel_button_lights(PANEL_CHOP, 256, 0, 0) == (used & ~(1u << PANEL_BTN_FX)) && panel_button_lights(PANEL_RING, 512, 0, 0) == used);
@@ -494,6 +494,9 @@ int main(void)
         check("on the SEL page SEL blinks, and the other buttons that have a use stay lit", panel_button_lights(PANEL_SEL, 256, 0, 0) == (used & ~(1u << PANEL_BTN_SEL))
               && panel_button_lights(PANEL_SEL, 0, 0, 0) == used && panel_button_lights(PANEL_SEL, 256 + 512, 0, 0) == (used & ~(1u << PANEL_BTN_SEL))
               && panel_button_lights(PANEL_SEL, 256, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
+        check("on the kick's sequencer's page SEQ blinks, and the others that have a use stay lit", panel_button_lights(PANEL_SEQ, 256, 0, 0) == (used & ~(1u << PANEL_BTN_SEQ))
+              && panel_button_lights(PANEL_SEQ, 0, 0, 0) == used && panel_button_lights(PANEL_KICK, 256, 0, 0) == used
+              && panel_button_lights(PANEL_SEQ, 256, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
         check("they blink together with the layers' keys", (panel_button_lights(PANEL_BANK, 300, 0, 0) >> PANEL_BTN_LFO & 1u)
               == (panel_layer_lights(PANEL_BANK_NSET, 0, 300) & 1u));
         check("EDIT blinks while its menu is open, on any page, and the page's own button too then is lit",
@@ -504,12 +507,15 @@ int main(void)
               && panel_button_lights(PANEL_MIXER, 256, 0, 0) >> PANEL_BTN_PLAY & 1u && panel_button_lights(PANEL_BANK, 256, 0, 0) >> PANEL_BTN_PLAY & 1u
               && panel_button_lights(PANEL_PLAY, 0, 0, 1) >> PANEL_BTN_PLAY & 1u && !(panel_button_lights(PANEL_PLAY, 256, 0, 1) >> PANEL_BTN_PLAY & 1u)
               && panel_button_lights(PANEL_PLAY, 512, 0, 1) >> PANEL_BTN_PLAY & 1u && !(panel_button_lights(PANEL_BANK, 256, 0, 1) >> PANEL_BTN_PLAY & 1u));
-        check("the other lights are the same stopped or not, and the four buttons with no use stay dark",
+        check("the other lights are the same stopped or not, and the three buttons with no use stay dark",
               (panel_button_lights(PANEL_BANK, 256, 0, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_BANK, 256, 0, 1) & ~(1u << PANEL_BTN_PLAY))
               && (panel_button_lights(PANEL_MIXER, 256, 0, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_MIXER, 256, 0, 1) & ~(1u << PANEL_BTN_PLAY))
               && (panel_button_lights(PANEL_PLAY, 256, 1, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_PLAY, 256, 1, 1) & ~(1u << PANEL_BTN_PLAY))
-              && !(panel_button_lights(PANEL_PLAY, 0, 0, 0) & (1u << 4 | 1u << 10 | 1u << 11 | 1u << 13))
-              && !(panel_button_lights(PANEL_PLAY, 0, 0, 1) & (1u << 4 | 1u << 10 | 1u << 11 | 1u << 13)));
+              && !(panel_button_lights(PANEL_PLAY, 0, 0, 0) & (1u << 4 | 1u << 10 | 1u << 13))
+              && !(panel_button_lights(PANEL_PLAY, 0, 0, 1) & (1u << 4 | 1u << 10 | 1u << 13)));
+        check("ENV, ARP and REC mute all the voices and the kick; SEQ, PLAY/STOP and the buttons that have a use do not",
+              panel_mutes_all(1u << 4) && panel_mutes_all(1u << 10) && panel_mutes_all(1u << 13) && panel_mutes_all(1u << 4 | 1u << PANEL_BTN_SEQ)
+              && !panel_mutes_all(1u << PANEL_BTN_SEQ) && !panel_mutes_all(1u << PANEL_BTN_PLAY) && !panel_mutes_all(used) && !panel_mutes_all(0));
     }
     /* ---- the EDIT menu: four actions on the selected voice ---- */
     {
@@ -989,8 +995,9 @@ int main(void)
             check("the SEL page is a page of its own, after the bank's, with its name; no LFO's, no disruptor's, not of the end of the chain",
                   PANEL_SEL == PANEL_BANK + 1 && PANEL_KICK == PANEL_SEL + 1 && !strcmp(panel_page_name[PANEL_SEL], "SEL") && !panel_page_eoc(PANEL_SEL)
                   && panel_page_lfo(PANEL_SEL) < 0 && panel_page_dis(PANEL_SEL) < 0);
-            check("the kick's page is the last, with its name; no LFO's, no disruptor's, not of the end of the chain", PANEL_NPAGE == PANEL_KICK + 1
-                  && !strcmp(panel_page_name[PANEL_KICK], "KICK") && !panel_page_eoc(PANEL_KICK) && panel_page_lfo(PANEL_KICK) < 0 && panel_page_dis(PANEL_KICK) < 0);
+            check("the kick's page, then its sequencer's, the last, with their names; no LFO's, no disruptor's, not of the end of the chain", PANEL_SEQ == PANEL_KICK + 1
+                  && PANEL_NPAGE == PANEL_SEQ + 1 && !strcmp(panel_page_name[PANEL_KICK], "KICK") && !panel_page_eoc(PANEL_KICK) && panel_page_lfo(PANEL_KICK) < 0
+                  && panel_page_dis(PANEL_KICK) < 0 && !panel_page_eoc(PANEL_SEQ) && panel_page_lfo(PANEL_SEQ) < 0 && panel_page_dis(PANEL_SEQ) < 0);
             panel_sel_key(&sel);
             check("SEL pressed on the play page: the SEL page", sel.page == PANEL_SEL);
             panel_sel_key(&sel);
@@ -1264,15 +1271,15 @@ int main(void)
               && panel_layer_of_keys(1u << 0, PANEL_KICK_LAYERS) == 0 && panel_layer_of_keys(1u << 4, PANEL_KICK_LAYERS) == -1);
         for (key = 0; key < 27u; key++) {       /* white: F G A B C D E, from F at key 0: 0, 2, 4, 6, 7, 9, 11 of each 12 */
             uint32_t hitter = (0xAD5u >> (key % 12u) & 1u) && key != 0 && key != 2;
-            hits += hitter && panel_kick_hit(1u << key);
-            others += !hitter && panel_kick_hit(1u << key);
+            hits += hitter && panel_kick_hit(1u << key, PANEL_KICK_LAYERS);
+            others += !hitter && panel_kick_hit(1u << key, PANEL_KICK_LAYERS);
         }
         check("on the kick's page, the fourteen white keys that are not the layers' hit it; the layers' keys and the black keys do not",
-              hits == 14u && !others && !panel_kick_hit(0));
-        check("layer 1: CLICK, BODY, TEXTURE, RUMBLE on KNOB1 to KNOB4 and TRIG on ALGORITHM",
+              hits == 14u && !others && !panel_kick_hit(0, PANEL_KICK_LAYERS));
+        check("layer 1: CLICK, BODY, TEXTURE, RUMBLE on KNOB1 to KNOB4; ALGORITHM holds nothing (it held the TRIG: the SEQ page hits the kick now)",
               panel_kick_knob(PANEL_ENC_VALUES, 0) == DRONE_KICK_CLICK && panel_kick_knob(PANEL_ENC_VALUES + 1u, 0) == DRONE_KICK_BODY
               && panel_kick_knob(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_knob(PANEL_ENC_VALUES + 3u, 0) == DRONE_KICK_RUMBLE
-              && panel_kick_knob(PANEL_ENC_KIND, 0) == PANEL_KICK_TRIG);
+              && panel_kick_knob(PANEL_ENC_KIND, 0) < 0);
         check("layer 2: FILTER, LPQ, HPQ, DRIVE; ALGORITHM holds nothing; SELECT and PRESETS hold nothing in either",
               panel_kick_knob(PANEL_ENC_VALUES, 1) == DRONE_KICK_FILTER && panel_kick_knob(PANEL_ENC_VALUES + 1u, 1) == DRONE_KICK_LPQ
               && panel_kick_knob(PANEL_ENC_VALUES + 2u, 1) == DRONE_KICK_HPQ && panel_kick_knob(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_DRIVE
@@ -1283,12 +1290,83 @@ int main(void)
                 key &= panel_kick_banked(e, (int)n) == panel_kick_knob(e, (int)n);
             key &= panel_kick_banked(PANEL_ENC_KIND, (int)n) < 0 && panel_kick_banked(0, (int)n) < 0 && panel_kick_banked(PANEL_ENC_MOVE, (int)n) < 0;
         }
-        check("the LFO key held: each of the four knobs in each layer is its LFO's amount onto its value; TRIG takes none", key);
-        check("TRIG is a list, OFF and LFO 1 to 12, a choice a click from OFF", panel_spec_is_list(&drone_kick_trig_spec) && drone_kick_trig_spec.top == DRONE_BANK_LFOS
-              && drone_kick_trig_spec.start == DRONE_KICK_TRIG_OFF && param_turned(&drone_kick_trig_spec, DRONE_KICK_TRIG_OFF, 3) == 3
-              && param_turned(&drone_kick_trig_spec, 11, 5) == 12);
+        check("the LFO key held: each of the four knobs in each layer is its LFO's amount onto its value", key);
         check("FILTER is the DJ filter's knob: the same range and middle, so its limits, rest and padlock are the same (panel_dj_filter_turned)",
               drone_kick_spec[DRONE_KICK_FILTER].top == drone_dj_knob_spec[DRONE_DJ_KNOB_FILTER].top && drone_kick_spec[DRONE_KICK_FILTER].start == DRONE_DJ_MIDDLE);
+    }
+
+    /* ---- the kick's sequencer (the SEQ key): its page, its three layers, its keys ---- */
+    {
+        static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_HITS, KICKSEQ_BREAK, KICKSEQ_ROLL, KICKSEQ_GATE }, { KICKSEQ_VARY, KICKSEQ_PROB, KICKSEQ_JITTER, KICKSEQ_SWING },
+                                                         { KICKSEQ_STEPS, KICKSEQ_SHIFT, KICKSEQ_CURVE, KICKSEQ_SPREAD } };
+        panel_t q = { .page = PANEL_PLAY };
+        uint32_t voice = 2, n, e, key, hits = 0, others = 0, ok = 1;
+        check("the SEQ button is 11, and its page is named SEQ", PANEL_BTN_SEQ == 11 && !strcmp(panel_page_name[PANEL_SEQ], "SEQ"));
+        panel_seq_key(&q);
+        check("SEQ on the play page: the sequencer's page; the voice stays selected", q.page == PANEL_SEQ && !q.kick && voice == 2);
+        panel_seq_key(&q);
+        check("SEQ again: back to the page before", q.page == PANEL_PLAY);
+        q.page = PANEL_KICK;
+        q.kick = 1;
+        panel_seq_key(&q);
+        panel_seq_key(&q);
+        check("from the kick's page and back", q.page == PANEL_KICK && q.kick);
+        q.page = PANEL_DELAY;
+        panel_seq_key(&q);
+        check("from the end of the chain, and back to the same module", q.page == PANEL_SEQ && (panel_seq_key(&q), q.page == PANEL_DELAY));
+        q.page = PANEL_SEQ;
+        q.kick = 1;
+        panel_home_key(&q);
+        check("HOME from it: the page of the one selected (the kick's)", q.page == PANEL_KICK);
+        q.page = PANEL_SEQ;
+        panel_glo_key(&q);
+        check("GLO from it: the end of the chain", panel_in_eoc(&q));
+        q.page = PANEL_SEQ;
+        panel_fx_key(&q);
+        check("FX from it: the first disruptor", q.page == PANEL_NOISE);
+        q.page = PANEL_SEQ;
+        panel_sel_key(&q);
+        panel_sel_key(&q);
+        check("SEL from it and back", q.page == PANEL_SEQ);
+        q.page = PANEL_SEQ;
+        panel_select_op(&q, &voice, 3);
+        check("OP4 on it: voice 4 selected and the play page", !q.kick && q.page == PANEL_PLAY && voice == 3);
+        q.page = PANEL_SEQ;
+        panel_select_op(&q, &voice, PANEL_KICK_OP);
+        check("OP6 on it: the kick's page", q.kick && q.page == PANEL_KICK);
+        q.page = PANEL_SEQ;
+        check("EDIT does nothing there: its actions are a voice's", panel_edit_press(&q, 1, 0) < 0 && !q.edit_open);
+        check("three layers, on white keys 1 to 3", PANEL_SEQ_LAYERS == 3u && panel_layer_of_keys(1u << 0, PANEL_SEQ_LAYERS) == 0
+              && panel_layer_of_keys(1u << 2, PANEL_SEQ_LAYERS) == 1 && panel_layer_of_keys(1u << 4, PANEL_SEQ_LAYERS) == 2 && panel_layer_of_keys(1u << 6, PANEL_SEQ_LAYERS) == -1);
+        for (key = 0; key < 27u; key++) {
+            uint32_t hitter = (0xAD5u >> (key % 12u) & 1u) && key != 0 && key != 2 && key != 4;
+            hits += hitter && panel_kick_hit(1u << key, PANEL_SEQ_LAYERS);
+            others += !hitter && panel_kick_hit(1u << key, PANEL_SEQ_LAYERS);
+        }
+        check("the thirteen white keys that are not the layers' hit the kick by hand; the layers' keys and the black keys do not", hits == 13u && !others);
+        for (n = 0; n < PANEL_SEQ_LAYERS; n++)
+            for (e = 0; e < 4u; e++)
+                ok &= panel_seq_knob(PANEL_ENC_VALUES + e, (int)n) == knob[n][e] && panel_seq_banked(PANEL_ENC_VALUES + e, (int)n) == knob[n][e];
+        check("KNOB1 to KNOB4: HITS, BREAK, ROLL, GATE; VARY, PROB, JITTER, SWING; STEPS, SHIFT, CURVE, SPREAD; with the LFO key, the amounts onto the same", ok);
+        check("ALGORITHM: DIVISION in layers 1 and 3, EVERY in layer 2; PRESETS: the DICE; SELECT: nothing",
+              panel_seq_knob(PANEL_ENC_KIND, 0) == KICKSEQ_DIVISION && panel_seq_knob(PANEL_ENC_KIND, 1) == KICKSEQ_EVERY && panel_seq_knob(PANEL_ENC_KIND, 2) == KICKSEQ_DIVISION
+              && panel_seq_knob(PANEL_ENC_MOVE, 0) == KICKSEQ_DICE && panel_seq_knob(PANEL_ENC_MOVE, 2) == KICKSEQ_DICE && panel_seq_knob(0, 0) < 0 && panel_seq_knob(0, 1) < 0);
+        check("the LFO key held: ALGORITHM, PRESETS and SELECT take no LFO", panel_seq_banked(PANEL_ENC_KIND, 0) < 0 && panel_seq_banked(PANEL_ENC_KIND, 1) < 0
+              && panel_seq_banked(PANEL_ENC_MOVE, 0) < 0 && panel_seq_banked(0, 2) < 0);
+        for (n = 0, ok = 1; n < KICKSEQ_NVALUE; n++)
+            ok &= panel_seq_by_click(n) == (n == KICKSEQ_HITS || n == KICKSEQ_STEPS || n == KICKSEQ_SHIFT || n == KICKSEQ_DIVISION || n == KICKSEQ_EVERY || n == KICKSEQ_DICE);
+        check("HITS, STEPS, SHIFT, DIVISION, EVERY and the DICE go one a click; the nine others turn as a knob", ok);
+        check("HITS: one a click, 0 to 16, stopping at the ends", panel_seq_clicked(KICKSEQ_HITS, 0, 1) == 1 && panel_seq_clicked(KICKSEQ_HITS, 4, 3) == 7
+              && panel_seq_clicked(KICKSEQ_HITS, 15, 9) == 16 && panel_seq_clicked(KICKSEQ_HITS, 2, -5) == 0);
+        check("STEPS: 1 to 16, never 0; SHIFT 0 to 15", panel_seq_clicked(KICKSEQ_STEPS, 16, 1) == 16 && panel_seq_clicked(KICKSEQ_STEPS, 2, -1) == 1
+              && panel_seq_clicked(KICKSEQ_STEPS, 2, -9) == 1 && panel_seq_clicked(KICKSEQ_STEPS, 12, -1) == 11 && panel_seq_clicked(KICKSEQ_SHIFT, 14, 4) == 15
+              && panel_seq_clicked(KICKSEQ_SHIFT, 1, -4) == 0);
+        check("DIVISION: its six choices, EVERY its five, the DICE 0 to 127, one a click, stopping at the ends", panel_seq_clicked(KICKSEQ_DIVISION, 3, 1) == 4
+              && panel_seq_clicked(KICKSEQ_DIVISION, 3, 9) == KICKSEQ_DIVISIONS - 1u && panel_seq_clicked(KICKSEQ_EVERY, 1, -3) == 0
+              && panel_seq_clicked(KICKSEQ_EVERY, 1, 9) == KICKSEQ_EVERIES - 1u && panel_seq_clicked(KICKSEQ_DICE, 126, 1) == 127
+              && panel_seq_clicked(KICKSEQ_DICE, 127, 1) == 127 && panel_seq_clicked(KICKSEQ_DICE, 0, -1) == 0 && panel_seq_clicked(KICKSEQ_DICE, 11, 3) == 14);
+        check("a value out of its range comes back into it", panel_seq_clicked(KICKSEQ_HITS, 200, 0) == 16 && panel_seq_clicked(KICKSEQ_STEPS, 0, 0) == 1
+              && panel_seq_clicked(KICKSEQ_DICE, 250, -1) == 126);
     }
 
     check("a list or a count is a value of one a click and under 127: the style, a wave, the noise's bits, the bank's steps; not a pitch, a level, a time", panel_spec_is_list(&play_knob_spec[PLAY_STYLE])

@@ -59,6 +59,19 @@ static int duck_at_start(const store_values_t *taken)
         ok &= taken->duck[n] == drone_duck_spec[n].start;
     return ok;
 }
+/* the kick's sequencer of values taken from a record of before layout 15: each value at its power-on start (kickseq_spec), no LFO on any, and HITS
+ * `hits`: 4 when the kick had a TRIG LFO (1 .. 12), 0 when it had none (OFF, or no kick at all) */
+static int seq_from_before(const store_values_t *taken, uint32_t hits)
+{
+    uint32_t n, l;
+    int ok = taken->kick_seq[KICKSEQ_HITS] == hits && taken->kick_hit_lfo == 0;
+    for (n = 0; n < KICKSEQ_NVALUE; n++)
+        ok &= n == KICKSEQ_HITS || taken->kick_seq[n] == kickseq_spec[n].start;
+    for (n = 0; n < KICKSEQ_NKNOB; n++)
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            ok &= taken->kick_seq_amount[n][l] == 0;
+    return ok;
+}
 /* the values a save at the start makes (main.c's app_main): the five voices and their channels, the end of the chain, the disruptors, the bank, the tempo, the key and
  * the kick at their start, and a few LFO amounts */
 static void real_values(store_values_t *values)
@@ -88,6 +101,8 @@ static void real_values(store_values_t *values)
     values->kick_mixer = mixer_channel_new();
     for (i = 0; i < DRONE_DUCK_NPARAM; i++)
         values->duck[i] = drone_duck_spec[i].start;
+    for (i = 0; i < KICKSEQ_NVALUE; i++)
+        values->kick_seq[i] = kickseq_spec[i].start;
     values->muted = 0x1E;
     values->play[0].bank_amount[PLAY_BANKED_TONE][2] = 40;
     values->play[3].bank_amount[PLAY_BANKED_FREQ][0] = -15;
@@ -116,12 +131,25 @@ int main(void)
     values_in.duck[DRONE_DUCK_ATTACK] = 99;
     values_in.duck[DRONE_DUCK_DEPTH] = 64;
     values_in.muted = 0x12 | 1u << MIXER_KICK;
+    values_in.kick_seq[KICKSEQ_HITS] = 5;
+    values_in.kick_seq[KICKSEQ_GATE] = 33;
+    values_in.kick_seq[KICKSEQ_SPREAD] = 127;
+    values_in.kick_seq[KICKSEQ_DIVISION] = 2;
+    values_in.kick_seq[KICKSEQ_EVERY] = 4;
+    values_in.kick_seq[KICKSEQ_DICE] = 99;
+    values_in.kick_seq_amount[KICKSEQ_HITS][0] = 100;
+    values_in.kick_seq_amount[KICKSEQ_SPREAD][11] = -100;
+    values_in.kick_seq_amount[KICKSEQ_SWING][6] = 35;
     check("a record of this layout is sealed", store_seal(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 14", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 14u);
+    check("a sealed record is a saved one, with its count, of layout 15", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 15u);
     memset(&values_out, 0x55, sizeof values_out);
     store_values_take(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values", !memcmp(&values_in, &values_out, sizeof values_in)
           && values_out.duck_amount[0] == 127 && values_out.duck_amount[3] == 31 && values_out.duck[DRONE_DUCK_ATTACK] == 99 && values_out.duck[DRONE_DUCK_DEPTH] == 64);
+    check("and the kick's sequencer: its fifteen values and the LFOs' amounts onto its twelve knobs", values_out.kick_seq[KICKSEQ_HITS] == 5 && values_out.kick_seq[KICKSEQ_GATE] == 33
+          && values_out.kick_seq[KICKSEQ_SPREAD] == 127 && values_out.kick_seq[KICKSEQ_DIVISION] == 2 && values_out.kick_seq[KICKSEQ_EVERY] == 4
+          && values_out.kick_seq[KICKSEQ_DICE] == 99 && values_out.kick_seq_amount[KICKSEQ_HITS][0] == 100 && values_out.kick_seq_amount[KICKSEQ_SPREAD][11] == -100
+          && values_out.kick_seq_amount[KICKSEQ_SWING][6] == 35);
     check("with one saved record, it is the newest", store_newest(slots) == 0);
 
     record->values[5] ^= 1u;
@@ -646,10 +674,11 @@ int main(void)
         }
         check("a record of layout 11 is a saved one: 3656 bytes, as that firmware's store_record_t was (measured on ec7a535)",
               STORE_RECORD_V11 == 3656u && store_size(11) == 3656u && store_valid(&slots[0]) && sizeof(store_record_t) > STORE_RECORD_V11);
-        check("the kick it did not have: MODs 64, FILTER in its middle, DRIVE 0, no resonance, TRIG OFF, no LFO, its channel as a voice's at the start, not muted",
+        check("the kick it did not have: MODs 64, FILTER in its middle, DRIVE 0, no resonance, no LFO, its channel as a voice's at the start, not muted",
               start_ok && taken.kick[DRONE_KICK_FILTER] == DRONE_DJ_MIDDLE && taken.kick[DRONE_KICK_BODY] == 64 && taken.kick[DRONE_KICK_DRIVE] == 0
-              && taken.kick_trig == DRONE_KICK_TRIG_OFF && taken.kick_mixer.value[MIXER_LEVEL] == mixer_spec[MIXER_LEVEL].start
+              && taken.kick_mixer.value[MIXER_LEVEL] == mixer_spec[MIXER_LEVEL].start
               && taken.kick_mixer.value[MIXER_PAN] == MIXER_PAN_CENTRE && !taken.kick_mixer.post && !(taken.muted >> MIXER_KICK & 1u));
+        check("and its sequencer at its start, HITS 0: silent, as a kick that no LFO hit", seq_from_before(&taken, 0));
         check("a layout 11 record: the four SOURCE knobs, their amounts and the style, with the loop, its amounts, the mixer, the mutes and the key",
               taken.play[0].knob[PLAY_SOURCE1] == 3 && taken.play[1].knob[PLAY_SOURCE2] == 127 && taken.play[2].knob[PLAY_SOURCE3] == 70
               && taken.play[2].knob[PLAY_SOURCE4] == 11 && taken.play[2].knob[PLAY_STYLE] == STYLE_FORMULA
@@ -667,7 +696,7 @@ int main(void)
         old.values.kick[DRONE_KICK_CLICK] = 3;
         old.values.kick[DRONE_KICK_FILTER] = 128;
         old.values.kick[DRONE_KICK_DRIVE] = 127;
-        old.values.kick_trig = 12;
+        old.values.kick_hit_lfo = 12;
         old.values.kick_amount[DRONE_KICK_RUMBLE][11] = -100;
         old.values.kick_amount[DRONE_KICK_HPQ][0] = 55;
         old.values.kick_mixer.value[MIXER_PAN] = 10;
@@ -692,8 +721,8 @@ int main(void)
         check("a record of layout 12 is a saved one: 3768 bytes, as that firmware's store_record_t was (measured on 74d0c82)",
               sizeof old == 3768u && store_size(12) == 3768u && store_valid(&slots[1]) && store_newest(slots) == 1);
         store_values_take(&slots[1], &taken);
-        check("a layout 12 record: the kick's knobs, TRIG, amounts, channel and mute, with its three voices, their channels and all the rest as saved",
-              taken.kick[DRONE_KICK_CLICK] == 3 && taken.kick[DRONE_KICK_FILTER] == 128 && taken.kick[DRONE_KICK_DRIVE] == 127 && taken.kick_trig == 12
+        check("a layout 12 record: the kick's knobs, amounts, channel and mute, with its three voices, their channels and all the rest as saved",
+              taken.kick[DRONE_KICK_CLICK] == 3 && taken.kick[DRONE_KICK_FILTER] == 128 && taken.kick[DRONE_KICK_DRIVE] == 127
               && taken.kick_amount[DRONE_KICK_RUMBLE][11] == -100 && taken.kick_amount[DRONE_KICK_HPQ][0] == 55 && taken.kick_mixer.value[MIXER_PAN] == 10
               && taken.kick_mixer.value[MIXER_SEND_REVERB] == 120 && taken.kick_mixer.post == 1 && taken.muted == (0x01 | NEW_MUTED | 1u << MIXER_KICK)
               && taken.play[2].knob[PLAY_SOURCE4] == 11 && taken.play[0].freq == 4000 && taken.mixer[1].value[MIXER_SEND_DELAY] == 99 && taken.mixer[2].post == 1
@@ -701,6 +730,7 @@ int main(void)
               && taken.scale == DRONE_SCALE_MELODIC);
         check("and OP4 and OP5, which it did not have: each as at a start, its channel as at a start, muted", new_voices_at_start(&taken));
         check("and no duck: every amount 0, its four values at their start", duck_at_start(&taken));
+        check("and its TRIG on LFO 12: the sequencer at its start with HITS 4, four on the floor", seq_from_before(&taken, 4));
         old.values.tempo = 134;
         memcpy(&slots[1], &old, sizeof old);
         check("changed after its seal: left", !store_valid(&slots[1]));
@@ -716,6 +746,7 @@ int main(void)
         was.tempo = 141;
         was.duck_amount[1] = 90;                        /* what layout 13 held in these bytes: nothing, the padding of its values (zero); here set, so that a take that kept them shows */
         was.duck[DRONE_DUCK_HOLD] = 77;
+        was.kick_hit_lfo = 1;                           /* its kick hit by LFO 1 */
         memset(&old, 0, sizeof old);
         size = store_pack(&was, STORE_VALUES_V13, old.values, sizeof old.values);
         old.magic = STORE_MAGIC;
@@ -729,11 +760,54 @@ int main(void)
         memset(&taken, 0x55, sizeof taken);
         store_values_take(&slots[0], &taken);
         check("its values as saved: the channels, the tempo, the kick's channel, the mutes", taken.mixer[2].value[MIXER_PAN] == 17 && taken.kick_mixer.post == 1 && taken.tempo == 141
-              && taken.muted == was.muted && !memcmp(&taken, &was, offsetof(store_values_t, duck_amount)));
+              && taken.muted == was.muted && !memcmp(&taken, &was, offsetof(store_values_t, kick_hit_lfo))
+              && !memcmp(&taken.kick_amount, &was.kick_amount, offsetof(store_values_t, duck_amount) - offsetof(store_values_t, kick_amount)));
         check("and no duck: every voice's amount 0, its four values at their start", duck_at_start(&taken));
+        check("and its TRIG on LFO 1: the sequencer at its start with HITS 4", seq_from_before(&taken, 4));
         old.values[3] ^= 1u;
         memcpy(&slots[0], &old, sizeof old);
         check("changed after its seal: left", !store_valid(&slots[0]));
+    }
+    /* ---- a record of layout 14 (the duck; the kick hit by a TRIG LFO or by hand): the values packed as they were, before the sequencer's bytes. The sequencer is at its
+     * start, with HITS 4 when the kick had a TRIG LFO (1 .. 12) and HITS 0 when it had none; all else as saved ---- */
+    {
+        static store_values_t was, taken;
+        static store_record_t old;
+        static const uint8_t trig[] = { 3, 0, 12, 13 }, hits[] = { 4, 0, 4, 0 };      /* 13: no LFO, a byte that is not ours */
+        uint32_t size = 0, t;
+        int ok = 1, as_saved = 1;
+        for (t = 0; t < sizeof trig; t++) {
+            real_values(&was);
+            was.mixer[2].value[MIXER_PAN] = 17;
+            was.duck_amount[3] = 90;
+            was.duck[DRONE_DUCK_HOLD] = 77;
+            was.tempo = 141;
+            was.kick_hit_lfo = trig[t];
+            was.kick_seq[KICKSEQ_GATE] = 99;            /* what layout 14 held in these bytes: nothing (the padding of its values, then none); here set, so that a take that kept them shows */
+            was.kick_seq_amount[KICKSEQ_HITS][2] = 50;
+            memset(&old, 0, sizeof old);
+            size = store_pack(&was, STORE_VALUES_V14, old.values, sizeof old.values);
+            old.magic = STORE_MAGIC;
+            old.layout = 14;
+            old.count = 6;
+            old.check = store_crc(&old, sizeof old);
+            memset(slots, 0xFF, sizeof slots);
+            memcpy(&slots[1], &old, sizeof old);
+            ok &= size > 0 && store_size(14) == sizeof(store_record_t) && store_valid(&slots[1]) && store_newest(slots) == 1;
+            memset(&taken, 0x55, sizeof taken);
+            store_values_take(&slots[1], &taken);
+            as_saved &= taken.mixer[2].value[MIXER_PAN] == 17 && taken.duck_amount[3] == 90 && taken.duck[DRONE_DUCK_HOLD] == 77 && taken.tempo == 141
+                        && !memcmp(&taken, &was, offsetof(store_values_t, kick_hit_lfo))
+                        && !memcmp(&taken.kick_amount, &was.kick_amount, offsetof(store_values_t, kick_seq) - offsetof(store_values_t, kick_amount));
+            check(t == 0 ? "a layout 14 record with TRIG on LFO 3: the sequencer at its start, HITS 4"
+                  : t == 1 ? "with TRIG OFF: HITS 0" : t == 2 ? "with TRIG on LFO 12: HITS 4" : "with a TRIG byte past LFO 12 (not a record of ours): HITS 0",
+                  seq_from_before(&taken, hits[t]));
+        }
+        check("a record of layout 14 is a saved one, as long as this layout's", ok && STORE_VALUES_V14 == 2u * ((offsetof(store_values_t, kick_seq) + 1u) / 2u));
+        check("and all its values before the sequencer as saved: the channels, the duck, the tempo, the kick", as_saved);
+        old.values[3] ^= 1u;
+        memcpy(&slots[1], &old, sizeof old);
+        check("changed after its seal: left", !store_valid(&slots[1]));
     }
     {   /* layouts 1 and 2 did not have the mutes either */
         static store_record_v1_t old;

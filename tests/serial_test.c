@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
-/* The serial port's commands: S<voice><style>, M<hex><hex>, D<0-5><hex><hex>, H. A whole command comes out at its last character; a wrong
+/* The serial port's commands: S<voice><style>, M<hex><hex>, D<0-5><hex><hex>, Q<0-E><hex><hex>, H. A whole command comes out at its last character; a wrong
  * character cancels it and is dropped (it is never 'u' or 'r'); with no command waiting a character is plain. */
 #include <stdio.h>
 #include "serial_cmd.h"
@@ -69,6 +69,17 @@ int main(void)
           && feed("u", &a, &b) == SERIAL_PLAIN && feed("r", &a, &b) == SERIAL_PLAIN);
     check("D: a fourth digit is plain, no command waits", feed("D1", &a, &b) == SERIAL_WAIT && feed("2", &a, &b) == SERIAL_WAIT
           && feed("3", &a, &b) == SERIAL_DUCK && feed("4", &a, &b) == SERIAL_PLAIN);
+    check("Q: a sequencer value, 0 to E, and its value, 00 to 7F", feed("Q004", &a, &b) == SERIAL_SEQ && a == 0 && b == 0x04
+          && feed("QE7F", &a, &b) == SERIAL_SEQ && a == 0xE && b == 0x7F && feed("Qb10", &a, &b) == SERIAL_SEQ && a == 0xB && b == 0x10
+          && feed("Q30a", &a, &b) == SERIAL_SEQ && a == 3 && b == 0x0A);
+    check("Q: waiting after its letter, its value's number and its first digit", feed("Q", &a, &b) == SERIAL_WAIT && feed("8", &a, &b) == SERIAL_WAIT
+          && feed("0", &a, &b) == SERIAL_WAIT && feed("C", &a, &b) == SERIAL_SEQ && a == 8 && b == 0x0C);
+    check("Q: number F (past the DICE) cancels, and a value above 7F cancels at its first digit", feed("QF", &a, &b) == SERIAL_CANCEL
+          && feed("Q08", &a, &b) == SERIAL_CANCEL && feed("Q0F", &a, &b) == SERIAL_CANCEL);
+    check("Q: a wrong character cancels, and 'u' and 'r' are dropped", feed("Qx", &a, &b) == SERIAL_CANCEL && feed("Q1g", &a, &b) == SERIAL_CANCEL
+          && feed("Q12z", &a, &b) == SERIAL_CANCEL && feed("Qu", &a, &b) == SERIAL_CANCEL && feed("Q1r", &a, &b) == SERIAL_CANCEL
+          && feed("u", &a, &b) == SERIAL_PLAIN && feed("r", &a, &b) == SERIAL_PLAIN);
+    check("Q: a fourth digit is plain, no command waits", feed("Q12", &a, &b) == SERIAL_WAIT && feed("3", &a, &b) == SERIAL_SEQ && feed("4", &a, &b) == SERIAL_PLAIN);
     if (failed)
         return 1;
     printf("serial_test: ok\n");

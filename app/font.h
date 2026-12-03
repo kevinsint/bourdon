@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
-/* A 5x7 font: the digits, the capital letters and the few signs the firmware shows, and a small t with the signs of FORMULA's formulas (formula.h).
+/* A 5x7 font: the digits, the capital letters and the few signs the firmware shows (the slash for the kick sequencer's 1/16), and a small t with the signs of FORMULA's formulas (formula.h).
  * The includer gives FONT_RECT(x, y, w, h, colour). */
 #pragma once
 #include <stdint.h>
@@ -58,6 +58,7 @@ static const uint8_t font_glyphs[][8] = {
     { '^', 0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00 },
     { '|', 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 },
     { '&', 0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D },
+    { '/', 0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10 },
     { ' ', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 },
 };
 

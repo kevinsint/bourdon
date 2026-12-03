@@ -49,6 +49,7 @@ enum { KICK_CLICK, KICK_BODY, KICK_TEXTURE, KICK_RUMBLE, KICK_PARTS };
 
 typedef struct {
     uint32_t on, n;                         /* it sounds; frames since its hit */
+    uint32_t hold;                          /* the GATE: frames the body's decay waits, from kick_hold */
     uint32_t phase, step;                   /* the body's sine */
     uint32_t click_phase, click_step;       /* the click's sine */
     int32_t step_move, click_step_move;     /* each step's move a frame, to the block's end */
@@ -95,6 +96,7 @@ typedef struct {
     int32_t rumble_line[KICK_RUMBLE_ROOM], late_line[KICK_LATE_ROOM];
     int16_t delay_line[KICK_DELAY_ROOM];      /* Q13, the one long line: 16 bits */
     uint32_t fresh;                           /* 1 from rest: the first call takes its values with no glide */
+    uint32_t hold_next;                       /* the GATE of the next hit, in frames (kick_hold) */
 } kick_t;
 
 /* the device has no C library here: plain loops clear the state */
@@ -271,7 +273,7 @@ static void kick_voice_ahead(const kick_t *kick, kick_voice_t *v)
     int32_t level, click, noise, gate;
     uint32_t step, click_step;
     v->u_pitch = kick_run(v->u_pitch, kick->depth16);
-    v->u_decay = kick_run(v->u_decay, kick->decay16);
+    if (v->n >= v->hold) v->u_decay = kick_run(v->u_decay, kick->decay16);      /* the GATE: the body holds first */
     v->u_attack = kick_run(v->u_attack, kick->attack16);
     v->u_sweep = kick_run(v->u_sweep, kick->sweep16);
     v->u_click_attack = kick_run(v->u_click_attack, kick->click_attack16);
@@ -298,6 +300,8 @@ static void kick_hit(kick_t *kick)
     }
     kick_zero(v, sizeof *v);
     v->on = 1u;
+    v->hold = kick->hold_next;      /* the GATE is this hit's only */
+    kick->hold_next = 0u;
     v->phase = KICK_BODY_PHASE;
     v->seed = 22222u;
     v->grain_seed = 77777u;
@@ -621,6 +625,15 @@ static void kick_glides_end(kick_t *kick)
     kick_glide_end(&kick->rumble_reverb);
 }
 
+/* The GATE: the next hit's body holds for `frames` frames before its DECAY runs: its level stays where its ATTACK and the first block of
+ * its DECAY leave it, then it falls with its own DECAY, as with no gate but so much later; its pitch, the click and the texture's gate run
+ * as ever, and the voice lives so much longer. It is the next hit's only: a hit takes it, and the one after has none unless it is set
+ * again. 0, and after kick_rest: the kick with no gate, to the sample */
+static void kick_hold(kick_t *kick, uint32_t frames)
+{
+    kick->hold_next = frames;
+}
+
 /* `frames` samples (at most 256) of the kick, mono, WRITTEN to out: 16-bit full scale held in int32, never past -32767 .. 32767.
  * mod_q8: the four parts' MOD LEVELs now, a knob's 0 .. 127 in 1/256 of a step (0 .. KICK_MOD_TOP), after their LFOs; taken once a
  * call, and the engine glides inside so that nothing clicks. tempo: BPM, 10 .. 300. hit_at: the frame of this call (0 .. frames - 1)
@@ -655,7 +668,7 @@ static void kick_render(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t
             b += vb;
             c += vc;
             grain += vg;
-            if (v->n > kick->life) v->on = 0u;
+            if (v->n > kick->life + v->hold) v->on = 0u;
         }
         b = kick_cut3(kick->cut_y, kick->cut_x, b * 512);
         c = kick_cut3(kick->cut_y + 3, kick->cut_x + 1, c * 512);

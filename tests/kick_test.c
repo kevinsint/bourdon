@@ -550,6 +550,68 @@ static void mod_percent(void)
     check("kick_mod_percent past 127 is 100", kick_mod_percent(200u) == 100u);
 }
 
+/* the GATE (kick_hold): the body holds, then falls as with no gate, so much later; for one hit only */
+#define GATE_FRAMES 5000u
+#define GATE_WINDOW 441u        /* 10 ms */
+#define GATE_ROOM 24000u
+static int32_t gate_wave[GATE_ROOM], gate_plain[GATE_ROOM];
+static void gate_hit(kick_t *kick, const int32_t mod[KICK_PARTS], uint32_t hold, int32_t *out, uint32_t frames)
+{
+    uint32_t at = 0u;
+    kick_rest(kick);
+    if (hold) kick_hold(kick, hold);
+    while (at < frames) {
+        uint32_t n = frames - at > 256u ? 256u : frames - at;
+        kick_render(kick, mod, 120u, at == 0u ? 0 : KICK_NO_HIT, out + at, n);
+        at += n;
+    }
+}
+static double window_db(const int32_t *w, uint32_t from)
+{
+    return db_of(mean_square(w, from, from + GATE_WINDOW));
+}
+static void gate(void)
+{
+    static kick_t kick, twin;
+    int32_t body[KICK_PARTS] = { 0, 64 * 256, 0, 0 }, full[KICK_PARTS] = { KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP };
+    static int32_t out[256], twin_out[256];
+    uint32_t x[2] = { 1000u, 3000u }, k, n, call, life;
+    int32_t top = 0;
+    gate_hit(&kick, body, 0u, gate_plain, GATE_ROOM);
+    gate_hit(&kick, body, GATE_FRAMES, gate_wave, GATE_ROOM);
+    for (k = 0u; k < 2u; k++) {
+        double held = window_db(gate_wave, GATE_FRAMES + x[k]), plain = window_db(gate_plain, x[k]);
+        char what[120];
+        snprintf(what, sizeof what, "a hold of 5000 frames: the body's level at 5000 + %u is the plain hit's at %u within 1.5 dB (%.2f, %.2f)", (unsigned)x[k], (unsigned)x[k], held, plain);
+        check(what, fabs(held - plain) < 1.5);
+    }
+    check("a hold of 5000 frames: the level stays up at 4000 frames, past where the plain hit has fallen", window_db(gate_wave, 4000u) > window_db(gate_plain, 4000u) + 6.0);
+    kick_rest(&kick);      /* the hold is for one hit only: the second hit's voice is a plain hit's, to the byte, and the hold is spent */
+    kick_hold(&kick, GATE_FRAMES);
+    kick_render(&kick, body, 120u, 0, out, 256u);
+    check("a hit takes the hold: none is left for the next", kick.hold_next == 0u);
+    kick_render(&kick, body, 120u, 0, out, 256u);
+    kick_rest(&twin);
+    kick_render(&twin, body, 120u, 0, twin_out, 256u);
+    kick_render(&twin, body, 120u, 0, twin_out, 256u);
+    check("a second hit with no kick_hold is a plain hit's voice, to the byte", memcmp(&kick.voice[0], &twin.voice[0], sizeof kick.voice[0]) == 0);
+    kick_rest(&kick);      /* the voice's life: on at life + hold - 1 frames, off a little after */
+    kick_hold(&kick, 3000u);
+    kick_render(&kick, body, 120u, 0, out, 256u);
+    life = kick.life + 3000u;
+    for (n = 256u; n < life - 1u; n += 256u) kick_render(&kick, body, 120u, KICK_NO_HIT, out, life - 1u - n > 256u ? 256u : life - 1u - n);
+    check("the voice is still on at life + hold - 1 frames", kick.voice[0].on == 1u);
+    kick_render(&kick, body, 120u, KICK_NO_HIT, out, 2u);
+    check("the voice has ended at life + hold + 1 frames", kick.voice[0].on == 0u);
+    kick_rest(&kick);      /* never past 16 bits */
+    kick_hold(&kick, 100000u);
+    for (call = 0u; call < 400u; call++) {
+        kick_render(&kick, full, 120u, call == 0u ? 0 : KICK_NO_HIT, out, 256u);
+        for (n = 0u; n < 256u; n++) top = out[n] > top ? out[n] : -out[n] > top ? -out[n] : top;
+    }
+    check("a hold of 100000 frames at every MOD LEVEL 127: never past 32767", top <= 32767);
+}
+
 int main(void)
 {
     printf("sizeof(kick_t) %u bytes, rumble every %u frames, texture every %u\n", (unsigned)sizeof(kick_t), (unsigned)KICK_RUMBLE_EVERY, (unsigned)KICK_TEXTURE_EVERY);
@@ -562,6 +624,7 @@ int main(void)
     glide();
     delay_follows_tempo();
     mod_percent();
+    gate();
     rest();
     pinned();
     printf("kick_test: %s\n", failed ? "FAIL" : "ok");

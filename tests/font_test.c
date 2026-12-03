@@ -81,6 +81,10 @@ int main(void)
                 printf("FAIL: no glyph for '%c' of the formula %s\n", *c, formula_text((uint32_t)i));
                 failed = 1;
             }
+    {   /* the kick's sequencer shows a step's length as a part of a bar: 1/16, 1/8T */
+        static const uint8_t slash[7] = { 0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10 };
+        check("the slash: a line from the top right to the bottom left", font_rows('/') && !memcmp(font_rows('/'), slash, sizeof slash));
+    }
     check("an unknown character has no glyph", font_rows('~') == 0);
     check("the title at scale 2 fits the screen", font_text_width(APP_NAME " " APP_VERSION, 2) <= 240);
     check("width: 12 characters at scale 3", font_text_width("SINT_FM1_DR1", 3) == 213);

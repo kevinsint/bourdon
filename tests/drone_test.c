@@ -714,6 +714,16 @@ static drone_controls_t kicked(void)            /* no voice; the kick at its sta
     c.master = DRONE_MASTER_MAX;
     return c;
 }
+/* the kick's sequencer at its power-on values (kickseq_spec: one step a sixteenth, BREAK, ROLL, VARY, JITTER, SWING and SPREAD 0, PROB 127, so each hit is on its even
+ * cell, k * STEPS / HITS, where the clock goes over the step's start) with `hits` hits, and no LFO on it */
+static void seq_start(drone_kick_controls_t *kick, uint32_t hits)
+{
+    uint32_t n;
+    for (n = 0; n < KICKSEQ_NVALUE; n++)
+        kick->seq[n] = kickseq_spec[n].start;
+    kick->seq[KICKSEQ_HITS] = (uint8_t)hits;
+    memset(kick->seq_amount, 0, sizeof kick->seq_amount);
+}
 static int32_t kick_heard;                      /* the most of the kick in the mix, left or right, and in the two sends, in the last kick_calls */
 static int32_t kick_sent, kick_sent_reverb;
 static void kick_calls(const drone_controls_t *c, uint32_t calls)
@@ -788,16 +798,6 @@ static void kick_tests(void)
 {
     drone_controls_t c;
     uint32_t i, k, n;
-    {   /* the trigger: an LFO's output going up through 20 % of its full height since the call before, at the frame of a straight line between the two */
-        check("the TRIG LFO going up through 20 %: a hit, at the frame where the line between the two calls crosses it",
-              drone_kick_trig_at(0, 13106, 256) == 128 && drone_kick_trig_at(-32767, 32767, 256) == (6553 + 32767) * 256 / 65534
-              && drone_kick_trig_at(6552, 6553, 256) == 255 && drone_kick_trig_at(6552, 32767, 256) == 0);
-        check("no hit while it stays above 20 % (it re-arms only below), stays below, or comes down",
-              drone_kick_trig_at(6553, 32767, 256) == KICK_NO_HIT && drone_kick_trig_at(20000, 30000, 256) == KICK_NO_HIT
-              && drone_kick_trig_at(0, 6552, 256) == KICK_NO_HIT && drone_kick_trig_at(32767, 0, 256) == KICK_NO_HIT
-              && drone_kick_trig_at(6553, 0, 256) == KICK_NO_HIT);
-        check("a hit's frame is in the call, for any number of frames", drone_kick_trig_at(-32767, 6553, 1) == 0 && drone_kick_trig_at(0, 32767, 64) < 64);
-    }
     {   /* the four MOD LEVELs and the four of the second layer: their knobs moved by the bank's LFOs through their amounts, the whole range each way */
         drone_kick_controls_t kick;
         int32_t now[DRONE_BANK_LFOS] = { 0 }, value_q8[DRONE_KICK_NKNOB];
@@ -837,42 +837,6 @@ static void kick_tests(void)
         kick_from_rest(&c);
         kick_calls(&c, 20);
         check("every MOD LEVEL at 0: a hit is silent", kick_heard == 0);
-    }
-    {   /* the trigger in the engine: a GATE LFO (up a half of each cycle), up through 20 % at the frame of the line; OFF never hits */
-        int32_t was, at = KICK_NO_HIT, found = 0;
-        c = kicked();
-        for (n = 0; n < DRONE_BANK_LFOS; n++)
-            for (k = 0; k < DRONE_BANK_NPARAM; k++)
-                c.bank[n][k] = drone_bank_spec[k].start;
-        c.bank[2][DRONE_BANK_SHAPE] = DRONE_BANK_TRIANGLE;      /* LFO 3: a triangle, so the line crosses in the middle of a call */
-        c.bank[2][DRONE_BANK_RANGE] = 0;
-        c.bank[2][DRONE_BANK_RATE] = 100;
-        c.kick.trig = 3;
-        drone_init(&engine);
-        was = engine.bank.lfo[2].out;
-        for (n = 0; n < 2000u && !found; n++) {
-            drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
-            at = drone_kick_trig_at(was, engine.bank.lfo[2].out, DRONE_BLOCK_FRAMES);
-            was = engine.bank.lfo[2].out;
-            if (at > 8 && at < (int32_t)DRONE_BLOCK_FRAMES - 32) {
-                int before = 1, after = 0;
-                for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
-                    if ((int32_t)i < at)
-                        before &= engine.mix[2u * i] == 0;
-                    else
-                        after |= engine.mix[2u * i] != 0;
-                found = 1;
-                check("LFO 3 going up through 20 %: silent up to the hit's frame, a sound from it on", before && after);
-            } else if (at != KICK_NO_HIT) {
-                drone_init(&engine);            /* a hit near a call's end: try another one, from silence */
-                was = engine.bank.lfo[2].out;
-            }
-        }
-        check("the TRIG LFO crossed in the middle of a call", found);
-        c.kick.trig = DRONE_KICK_TRIG_OFF;
-        drone_init(&engine);
-        kick_calls(&c, 400);
-        check("TRIG OFF: the same LFO never hits", kick_heard == 0);
     }
     {   /* the level, the mute and the two sends reach the mix and the effects, as a voice's */
         int32_t loud, at_top;
@@ -1081,7 +1045,7 @@ static void kick_tests(void)
             same_all &= engine.kick.view.low[k] == kick_twin.kick.view.low[k] && engine.kick.view.high[k] == kick_twin.kick.view.high[k];
         check("at rest it gives the picture of the last hit, the twin's", same_all && !engine.kick.view.wanted && kick_twin.kick.view.high[0] > 0);
     }
-    {   /* muted: after its mute's fade it rests; a hit by hand or by TRIG while it rests plays nothing, draws nothing and is not kept;
+    {   /* muted: after its mute's fade it rests; a hit by hand or by the sequencer while it rests plays nothing, draws nothing and is not kept;
          * unmuted, the next hit is in full */
         int32_t step = 0, last = 0, low0, high0, point0;
         int quiet_at_rest = 1, plays = 0;
@@ -1113,8 +1077,8 @@ static void kick_tests(void)
         low0 = engine.kick.low[0];
         high0 = engine.kick.high[0];
         point0 = engine.kick.point;
-        c.kick.trig = 3;
-        for (n = 0; n < 6u * SECOND / DRONE_BLOCK_FRAMES; n++) {        /* LFO 3 goes up through 20 % many times; the hit before the mute ends */
+        seq_start(&c.kick, 16);
+        for (n = 0; n < 6u * SECOND / DRONE_BLOCK_FRAMES; n++) {        /* the sequencer hits it on every step, 96 times; the hit before the mute ends */
             if (n % 50u == 0u)
                 c.kick.hits++;
             drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
@@ -1123,9 +1087,9 @@ static void kick_tests(void)
                                  && engine.source_wave[i] == 0;
             quiet_at_rest &= engine.kick.resting == 2;
         }
-        check("muted at rest: hits by hand and by TRIG play nothing", quiet_at_rest);
+        check("muted at rest: hits by hand and by the sequencer play nothing", quiet_at_rest);
         check("and draw nothing", engine.kick.low[0] == low0 && engine.kick.high[0] == high0 && engine.kick.point == point0);
-        c.kick.trig = DRONE_KICK_TRIG_OFF;
+        c.kick.seq[KICKSEQ_HITS] = 0;
         c.kick.muted = 0;
         kick_calls(&c, 20);
         check("unmuted: no hit it had is played", kick_heard == 0 && kick_sent == 0);
@@ -1725,7 +1689,7 @@ static void duck_tests(void)
     uint32_t release = duck_frames(drone_release_ms[DUCK_RELEASE]), total = duck_calls(attack + hold + release);
     double bottom31, bottom61, db[400];
 
-    /* a. a duck of 0 on every voice, or a DEPTH of 0, or a duck before any hit: the twin's sound to the sample, with hits by hand and by TRIG */
+    /* a. a duck of 0 on every voice, or a DEPTH of 0, or a duck before any hit: the twin's sound to the sample, with hits by hand and by the sequencer */
     c = duck_start(DRONE_VOICES, 0);
     for (n = 0; n < DRONE_BANK_LFOS; n++)
         for (v = 0; v < DRONE_BANK_NPARAM; v++)
@@ -1733,11 +1697,12 @@ static void duck_tests(void)
     c.bank[2][DRONE_BANK_SHAPE] = DRONE_BANK_TRIANGLE;
     c.bank[2][DRONE_BANK_RANGE] = 0;
     c.bank[2][DRONE_BANK_RATE] = 100;
-    c.kick.trig = 3;
+    seq_start(&c.kick, 4);
+    c.kick.seq_amount[KICKSEQ_HITS][2] = 50;    /* LFO 3 moves the number of hits */
     c.kick.muted = 0;                           /* the kick sounds, and its hits are the engine's too */
     off = c;
     off.duck[DRONE_DUCK_DEPTH] = 0;
-    check("a duck of 0 on all the voices, hits by hand and by TRIG: every sample the twin's over 2400 calls", duck_all_same(&c, &off, 2400, 97));
+    check("a duck of 0 on all the voices, hits by hand and by the sequencer: every sample the twin's over 2400 calls", duck_all_same(&c, &off, 2400, 97));
     c = duck_start(DRONE_VOICES, 61);
     c.kick.muted = 0;
     off = c;
@@ -1872,7 +1837,175 @@ static void duck_tests(void)
 static drone_t stop_new;                        /* a new engine: memset to 0, then drone_init, as at power-on */
 static int32_t stop_new_out[2u * DRONE_BLOCK_FRAMES], stop_out[2u * DRONE_BLOCK_FRAMES];
 static int32_t stop_loud, stop_kick_hits;       /* the new engine's peak, and its kick's hits, in the last stop_same */
-static drone_controls_t stop_start(void)        /* five voices of five styles, the kick on a TRIG LFO, delay, reverb, a duck, a disruptor */
+/* ---- the kick's sequencer (kickseq.h) in the engine: it hits the kick on the bank's clock. These hold for the stand-in's law and the real one: the values are
+ * the ones kickseq.h promises exact cells and frames for (BREAK, ROLL, VARY, JITTER, SWING, SPREAD 0, PROB 127) ---- */
+#define SEQ_ONSETS 40u
+static uint32_t seq_onset[SEQ_ONSETS], seq_onsets;     /* the frames, from the first call, where the kick's sound starts after a silence */
+/* `calls` calls from a new engine; the kick's onsets: a sample that is not 0 after 0.1 s or more that are (its sound with TEXTURE and RUMBLE at 0 lasts about 0.25 s,
+ * with short silences in its tail) */
+#define SEQ_QUIET (SECOND / 10u)
+static void seq_calls(const drone_controls_t *c, uint32_t calls)
+{
+    uint32_t n, i, frame = 0, quiet = SEQ_QUIET;
+    drone_init(&engine);
+    seq_onsets = 0;
+    for (n = 0; n < calls; n++) {
+        drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++, frame++) {
+            if (engine.source_wave[i] && quiet >= SEQ_QUIET && seq_onsets < SEQ_ONSETS)
+                seq_onset[seq_onsets++] = frame;
+            quiet = engine.source_wave[i] ? 0 : quiet + 1u;
+        }
+    }
+}
+static drone_controls_t seq_kicked(uint32_t hits)       /* kicked(), its TEXTURE and RUMBLE at 0 (a short sound: each hit is heard alone), the sequencer with `hits` */
+{
+    drone_controls_t c = kicked();
+    c.kick.knob[DRONE_KICK_TEXTURE] = c.kick.knob[DRONE_KICK_RUMBLE] = 0;
+    seq_start(&c.kick, hits);
+    return c;
+}
+static double seq_energy(const drone_controls_t *c, uint32_t from, uint32_t to)       /* the kick's sound from frame `from` to `to` of a new engine, squared */
+{
+    double sum = 0.0;
+    uint32_t i, frame = 0;
+    drone_init(&engine);
+    while (frame < to)
+        for (drone_render(&engine, c, out, DRONE_BLOCK_FRAMES), i = 0; i < DRONE_BLOCK_FRAMES; i++, frame++)
+            if (frame >= from && frame < to)
+                sum += (double)engine.source_wave[i] * engine.source_wave[i];
+    return sum;
+}
+static void kickseq_tests(void)
+{
+    drone_controls_t c;
+    uint32_t n, k, l;
+    {   /* the twelve knobs with the bank's LFOs through their amounts, the whole range each way, within each knob's ends; the three choices as they are */
+        drone_kick_controls_t kick;
+        int32_t now[DRONE_BANK_LFOS] = { 0 };
+        uint8_t value[KICKSEQ_NVALUE];
+        int ok = 1;
+        memset(&kick, 0, sizeof kick);
+        seq_start(&kick, 4);
+        drone_kickseq_values(&kick, now, value);
+        for (k = 0; k < KICKSEQ_NVALUE; k++)
+            ok &= value[k] == kick.seq[k];
+        check("the sequencer with no amount: each value its knob's", ok);
+        kick.seq_amount[KICKSEQ_HITS][1] = 100;
+        kick.seq_amount[KICKSEQ_GATE][1] = -50;
+        kick.seq_amount[KICKSEQ_STEPS][5] = -100;
+        kick.seq[KICKSEQ_GATE] = 64;
+        now[1] = 32767;
+        now[5] = 32767;
+        drone_kickseq_values(&kick, now, value);
+        check("an amount of 100 at the LFO's top: HITS at its top, 16; -50: GATE 64 half its range (63.5) down, to 1", value[KICKSEQ_HITS] == 16 && value[KICKSEQ_GATE] == 1
+              && value[KICKSEQ_BREAK] == 0 && value[KICKSEQ_PROB] == 127);
+        check("STEPS taken all the way down by an LFO stays 1: the loop has a step", value[KICKSEQ_STEPS] == 1);
+        now[1] = 16384;
+        drone_kickseq_values(&kick, now, value);
+        check("at half the LFO's height: half the way, to the nearest whole value", value[KICKSEQ_HITS] == 4 + 8 && value[KICKSEQ_GATE] == 64 - 32);
+        kick.seq[KICKSEQ_HITS] = 200;
+        kick.seq[KICKSEQ_DIVISION] = 50;
+        kick.seq[KICKSEQ_DICE] = 255;
+        drone_kickseq_values(&kick, now, value);
+        check("a knob out of its range is kept in it, the choices too", value[KICKSEQ_HITS] == 16 && value[KICKSEQ_DIVISION] == KICKSEQ_DIVISIONS - 1u
+              && value[KICKSEQ_DICE] == 127);
+    }
+    {   /* four on the floor: from a new engine, a hit at the first frame, then on each beat */
+        uint32_t step = 60u * 1622u + ((60u * 133u) >> 8);     /* drone_clock_step at 60 BPM: the clock's move a frame, 2^32 a beat */
+        int on_beats = 1;
+        c = seq_kicked(4);
+        seq_calls(&c, 4u * SECOND / DRONE_BLOCK_FRAMES + 40u);
+        for (n = 1; n < 5u; n++) {                      /* the clock goes over beat n at this frame */
+            uint32_t beat = (uint32_t)((((uint64_t)n << 32) + step - 1u) / step);
+            on_beats &= n < seq_onsets && (seq_onset[n] > beat ? seq_onset[n] - beat : beat - seq_onset[n]) <= 2u;
+        }
+        check("HITS 4 of 16, a step a sixteenth, at 60 BPM, from a new engine: a hit at the first frame", seq_onsets > 0 && seq_onset[0] == 0);
+        check("... then one on each beat, within 2 frames of the clock's, and no other", on_beats && seq_onsets == 5u);
+        c = seq_kicked(0);
+        seq_calls(&c, 4u * SECOND / DRONE_BLOCK_FRAMES);
+        check("HITS 0: the kick is silent", seq_onsets == 0);
+    }
+    {   /* GATE 0: the kick as kick.h makes a hit with no gate, as a hit by hand, to the bit (FILTER in its middle and DRIVE 0 leave it as it is) */
+        static kick_t twin;
+        int32_t value_q8[DRONE_KICK_NKNOB], wave[DRONE_BLOCK_FRAMES], no_bank[DRONE_BANK_LFOS] = { 0 };
+        int same_all = 1;
+        c = kicked();
+        seq_start(&c.kick, 4);
+        drone_init(&engine);
+        kick_rest(&twin);
+        drone_kick_values(&c.kick, no_bank, value_q8);
+        for (n = 0; n < 160u; n++) {             /* the next hit is a beat later, at 60 BPM: 172 calls */
+            drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+            kick_render(&twin, value_q8, DRONE_TEMPO_START, n ? KICK_NO_HIT : 0, wave, DRONE_BLOCK_FRAMES);
+            same_all &= !memcmp(wave, engine.source_wave, sizeof wave);
+        }
+        check("the sequencer's first hit with GATE 0: the kick's own hit at the first frame, to the bit", same_all);
+    }
+    {   /* the GATE: the body holds (kick_hold), so 300 ms after the hit there is more of it */
+        double held, plain_gate;
+        c = kicked();
+        seq_start(&c.kick, 1);
+        plain_gate = seq_energy(&c, SECOND * 3u / 10u, SECOND * 6u / 10u);
+        c.kick.seq[KICKSEQ_GATE] = 64;          /* 4 steps of 250 ms */
+        held = seq_energy(&c, SECOND * 3u / 10u, SECOND * 6u / 10u);
+        printf("kick sequencer: 300 to 600 ms after the hit, GATE 0 %.3g, GATE 64 %.3g\n", plain_gate, held);
+        check("GATE 64: more of the body 300 ms after the hit than with GATE 0", held > plain_gate * 2.0);
+    }
+    {   /* an LFO onto HITS: a steady one (LEVEL 0, OFFSET at its top: its output all the way up) with an amount of 100 takes HITS 1 to 16, all 8 steps of a loop of 8
+         * eighths (half a second each: each hit is heard alone) */
+        c = seq_kicked(1);
+        c.kick.seq[KICKSEQ_STEPS] = 8;
+        c.kick.seq[KICKSEQ_DIVISION] = 1;
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            for (k = 0; k < DRONE_BANK_NPARAM; k++)
+                c.bank[l][k] = drone_bank_spec[k].start;
+        c.bank[0][DRONE_BANK_LEVEL] = 0;
+        c.bank[0][DRONE_BANK_OFFSET] = drone_bank_spec[DRONE_BANK_OFFSET].top;
+        seq_calls(&c, 4u * SECOND / DRONE_BLOCK_FRAMES - 2u);         /* one loop: 8 eighths at 60 BPM */
+        k = seq_onsets;
+        c.kick.seq_amount[KICKSEQ_HITS][0] = 100;
+        seq_calls(&c, 4u * SECOND / DRONE_BLOCK_FRAMES - 2u);
+        check("HITS 1 in a loop of 8 eighths: 1 hit in it; an LFO's amount onto HITS at its top: a hit on each of the 8", k == 1u && seq_onsets == 8u);
+    }
+    {   /* what the main loop reads: the step it is in and the fifteen values as the engine has them, when asked; in STOP at its start, step 0 and the knobs */
+        c = seq_kicked(4);
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            for (k = 0; k < DRONE_BANK_NPARAM; k++)
+                c.bank[l][k] = drone_bank_spec[k].start;
+        c.bank[0][DRONE_BANK_LEVEL] = 0;
+        c.bank[0][DRONE_BANK_OFFSET] = drone_bank_spec[DRONE_BANK_OFFSET].top;
+        c.kick.seq_amount[KICKSEQ_HITS][0] = 50;
+        drone_init(&engine);
+        for (n = 0; n < 2u * SECOND / DRONE_BLOCK_FRAMES; n++)        /* 2 s: 8 sixteenths */
+            drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        drone_kickseq_ask(&engine.kick.seq_view);
+        check("asked: the sequencer's view is not there before the next call", engine.kick.seq_view.wanted);
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        check("the next call gives it: the step it is in (the 9th sixteenth of 2 s), and HITS with its LFO (4 + 8)", !engine.kick.seq_view.wanted
+              && engine.kick.seq_view.count == engine.kick.seq.count && engine.kick.seq_view.count == 8u && engine.kick.seq_view.value[KICKSEQ_HITS] == 12
+              && engine.kick.seq_view.value[KICKSEQ_PROB] == 127 && engine.kick.seq_view.value[KICKSEQ_STEPS] == 16);
+        c.stopped = 1;
+        for (n = 0; n < 8u; n++)                /* the fade, two calls of 0, the reset */
+            drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        drone_kickseq_ask(&engine.kick.seq_view);
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        check("in STOP at its start: step 0, and the values as the knobs are, with no LFO", engine.stop.state == DRONE_STOP_CLEAN && !engine.kick.seq_view.wanted
+              && engine.kick.seq_view.count == 0 && engine.kick.seq_view.value[KICKSEQ_HITS] == 4);
+        c.stopped = 0;
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        check("PLAY: the sequencer on its first step again", engine.kick.seq.count == 0);
+    }
+    {   /* a muted kick's hits still duck the voices: the sequencer runs muted or not */
+        c = duck_start(0, 61);
+        seq_start(&c.kick, 4);
+        duck_twins(&c, 6);
+        check("a muted kick hit by its sequencer ducks the voices from the first beat, and plays nothing", duck_db_mix < -10.0 && engine.kick.resting == 2
+              && engine.kick.out.heard_q16 == 0);
+    }
+}
+
+static drone_controls_t stop_start(void)        /* five voices of five styles, the kick on its sequencer with an LFO on it, delay, reverb, a duck, a disruptor */
 {
     static const uint8_t style[DRONE_VOICES] = { DRONE_SAW, DRONE_STRING, DRONE_RUNGLER, DRONE_METAL, DRONE_FORMULA };
     drone_controls_t c = duck_start(DRONE_VOICES, 40);
@@ -1892,17 +2025,19 @@ static drone_controls_t stop_start(void)        /* five voices of five styles, t
     c.bank[2][DRONE_BANK_SHAPE] = DRONE_BANK_TRIANGLE;
     c.bank[2][DRONE_BANK_RANGE] = 0;
     c.bank[2][DRONE_BANK_RATE] = 100;
-    c.kick.trig = 3;
+    seq_start(&c.kick, 4);
+    c.kick.seq[KICKSEQ_GATE] = 24;
+    c.kick.seq_amount[KICKSEQ_HITS][2] = 50;
     c.kick.muted = 0;
     c.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
     c.voice[0].dis[DRONE_DIS_NOISE] = 64;
     return c;
 }
-static drone_controls_t stop_kick_only(void)    /* no voice: only the kick, hit by hand, no TRIG */
+static drone_controls_t stop_kick_only(void)    /* no voice: only the kick, hit by hand, its sequencer silent (HITS 0) */
 {
     drone_controls_t c = ends_start();
     c.kick.muted = 0;
-    c.kick.trig = DRONE_KICK_TRIG_OFF;
+    seq_start(&c.kick, 0);
     return c;
 }
 static void stop_dirty(const drone_controls_t *c, uint32_t calls)      /* the engine under test plays: from a new start, not yet stopped */
@@ -1933,19 +2068,18 @@ static int32_t stop_peak_of(const int32_t *sound, uint32_t frames)
 static int stop_same(const drone_controls_t *c, uint32_t calls, uint32_t frames)
 {
     int same = 1;
-    int32_t was = 0;
-    uint32_t n, l;
+    uint32_t n, l, point_was;
     memset(&stop_new, 0, sizeof stop_new);
     drone_init(&stop_new);
     stop_loud = stop_kick_hits = 0;
+    point_was = stop_new.kick.point;
     for (n = 0; n < calls; n++) {
         drone_render(&engine, c, stop_out, frames);
         drone_render(&stop_new, c, stop_new_out, frames);
         same &= !memcmp(stop_out, stop_new_out, 2u * frames * sizeof stop_out[0]);
         stop_loud = stop_peak_of(stop_new_out, frames) > stop_loud ? stop_peak_of(stop_new_out, frames) : stop_loud;
-        if (c->kick.trig != DRONE_KICK_TRIG_OFF)
-            stop_kick_hits += drone_kick_trig_at(was, stop_new.bank.lfo[c->kick.trig - 1u].out, frames) != KICK_NO_HIT;
-        was = c->kick.trig != DRONE_KICK_TRIG_OFF ? stop_new.bank.lfo[c->kick.trig - 1u].out : 0;
+        stop_kick_hits += !stop_new.kick.point && point_was;       /* a hit starts the kick's picture again, at its first point */
+        point_was = stop_new.kick.point;
     }
     for (l = 0; l < DRONE_BANK_LFOS; l++)
         same &= engine.bank.lfo[l].phase == stop_new.bank.lfo[l].phase && engine.bank.lfo[l].out == stop_new.bank.lfo[l].out;
@@ -2015,7 +2149,7 @@ static void stop_tests(void)
     stop_dirty(&c, 400);
     stop_calls(&stopped, 40, DRONE_BLOCK_FRAMES);
     same = stop_same(&c, 3u * 172u, DRONE_BLOCK_FRAMES);
-    check("PLAY after STOP: every sample and the bank are a new engine's over 3 seconds, five styles, kick on a TRIG LFO, delay, reverb, duck", same);
+    check("PLAY after STOP: every sample and the bank are a new engine's over 3 seconds, five styles, kick on its sequencer with an LFO, delay, reverb, duck", same);
     check("... and the new engine sounds, and its kick is hit (so the restart's is)", stop_loud > 100000 && stop_kick_hits >= 1);
 
     /* d. a hit by hand during STOP does not sound at PLAY */
@@ -4479,9 +4613,9 @@ int main(void)
         check("bank values, amounts and a tempo out of their range: every output in its range, every value taken in its range", ok);
         printf("drone_test: the controls are %u bytes, the bank %u\n", (unsigned)sizeof(drone_controls_t), (unsigned)sizeof(drone_bank_t));
         /* the interrupt copies them into a static of its own (main.c: not on its stack), so the bound is what that copy costs each call, not
-         * the stack's room: 4.7 KB with the kick's group, 6.0 KB with five voices (OP4 and OP5 add 656 bytes each) */
-        check("the controls, copied each call into a place of the interrupt's own (not on its stack), stay below 6100 bytes",
-              sizeof(drone_controls_t) < 6100u);
+         * the stack's room: 4.7 KB with the kick's group, 6.0 KB with five voices (OP4 and OP5 add 656 bytes each), 6.2 KB with the kick's sequencer (158 bytes) */
+        check("the controls, copied each call into a place of the interrupt's own (not on its stack), stay below 6300 bytes",
+              sizeof(drone_controls_t) < 6300u);
         {   /* the cables onto the MORE layer's values: PHASE, SLEW, PAD and RAND, each kept in its knob's range */
             uint8_t knob[DRONE_BANK_NPARAM], value[DRONE_BANK_NPARAM];
             int8_t amount[DRONE_BANK_NCABLED][DRONE_BANK_LFOS];
@@ -6325,6 +6459,7 @@ int main(void)
     kick_tests();
     ends_rest_tests();
     duck_tests();
+    kickseq_tests();
     stop_tests();
     puts(failed ? "drone_test: FAILED" : "drone_test: ok");
     return failed;
