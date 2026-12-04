@@ -13,7 +13,7 @@
  * GRIT is its POINT, SPEED is the bow's speed, and nine more that no other style has: BOUNCE,
  * RING and BRIGHT, in the second and the third layer, and in a fourth layer STRUCTURE. They are the engine's string values, the knob's value as it is (drone.h: DRONE_STRING_...).
  * The fourth layer also has FEEDBACK, and a fifth the rest of the string's loop: COMB, COMB FREQ, CUTOFF and RESONANCE (drone.h: DRONE_LOOP_...), the knob's value as it is.
- * The loop takes a sound back: the string's own (SOURCE SELF) goes back into the bow's speed; another voice's, OP1 to OP4 (`bow_source`, on the fourth layer's ALGORITHM) pushes the string. A BOW takes one of the
+ * The loop takes a sound back: the string's own (SOURCE SELF) goes back into the bow's speed; another voice's, OP1 to OP4 (`bow_source`, on its ALGORITHM) pushes the string. A BOW takes one of the
  * two, never both. FEEDBACK is how much, for both.
  * SYMPA and TUNE (the two sympathetic strings) have no knob since the loop came, and the engine has no such strings any more (drone.h: their places stay).
  * LINK and OWN, the voices' link, have no knob since layout 16: the link stays only as a BOW's SOURCE.)

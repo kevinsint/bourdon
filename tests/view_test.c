@@ -1203,7 +1203,7 @@ int main(int argc, char **argv)
     m.selected = 0;
     m.bow_source = 0;
     view_show(&m);
-    {   /* OP5 is the BOW always: five layers, its top line says BOW, and ALGORITHM holds nothing in its first layer (no STYLE name, no value); OP1 to OP4 have the STYLE there, with 3 layers
+    {   /* OP5 is the BOW always: five layers, its top line says BOW, and ALGORITHM is its SOURCE in each (no STYLE name); OP1 to OP4 have the STYLE there, with 3 layers
          * (a RUNGLER, METAL or FORMULA 4), and no BOW's layers or knobs */
         view_model_t op5 = m, op1 = m;
         uint32_t layer, ok = 1, squares = 1;
@@ -1219,8 +1219,8 @@ int main(int argc, char **argv)
             ok &= pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60 && as_if_drawn_again(&op5);          /* BOW at the left of the top line */
             for (k = 0; k < 5u; k++)
                 squares &= pixels_of(k == layer ? VIEW_YELLOW : VIEW_LILAC, 4, 117 + 8 * (int)k, 5, 5) == (k == layer ? 25 : 16);
-            if (layer == 0u)
-                ok &= pixels_of(VIEW_WHITE, 8, 172, 224, 14) == 0 && pixels_of(VIEW_LILAC, 232 - 46, 172, 46, 14) == 0;       /* ALGORITHM was turned last, and holds nothing */
+            view_play_value_text(text, &op5, panel_play_knob(op5.touched, op5.layer, PANEL_PLAY_BOW));
+            ok &= same(text, "SOURCE OP1") && pixels_of(VIEW_WHITE, 8, 172, 224, 14) > 60;       /* ALGORITHM was turned last */
             if (layer == 3u) {
                 op5.touched = PANEL_ENC_VALUES + 1;
                 view_show(&op5);
@@ -1230,7 +1230,7 @@ int main(int argc, char **argv)
             }
             save(directory, layer == 0u ? "9a0_play_op5_bow_layer1" : layer == 3u ? "9a3_play_op5_bow_layer4" : layer == 4u ? "9a4_play_op5_bow_layer5" : layer == 1u ? "9a1_play_op5_bow_layer2" : "9a2_play_op5_bow_layer3");
         }
-        check("OP5, the BOW, on its five layers: BOW in the top line, five squares with the one in hand yellow, ALGORITHM in the first layer holds nothing (a blank value line), SOURCE OP1 in the fourth", ok && squares);
+        check("OP5, the BOW, on its five layers: BOW in the top line, five squares with the one in hand yellow, ALGORITHM is the SOURCE in each, SOURCE OP1 on the value line, and at its right in the fourth", ok && squares);
         {
             static const uint8_t kinds[2] = { STYLE_FLOOR, STYLE_RUNGLER };
             uint32_t st;
@@ -1252,7 +1252,7 @@ int main(int argc, char **argv)
         }
         view_show(&m);
     }
-    {   /* ALGORITHM is the STYLE in the first layer: it has no dial, so the value line shows the style its knob is on */
+    {   /* ALGORITHM is the STYLE in every layer: it has no dial, so the value line shows the style its knob is on */
         view_model_t styled = m;
         styled.knob[PLAY_STYLE] = STYLE_GROWL;
         styled.knob[PLAY_SPEED] = 127;
@@ -1270,8 +1270,14 @@ int main(int argc, char **argv)
               && as_if_drawn_again(&styled));
         styled.layer = 1;
         view_show(&styled);
-        check("the second layer after that: ALGORITHM holds no knob there, the value line is empty", pixels_of(VIEW_WHITE, 8, 172, 120, 14) == 0
-              && as_if_drawn_again(&styled));
+        check("the second layer after that: the STYLE's name stays on the value line", pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60 && as_if_drawn_again(&styled));
+        styled.knob[PLAY_STYLE] = STYLE_GROWL;
+        view_show(&styled);
+        view_play_value_text(text, &styled, panel_play_knob(styled.touched, styled.layer, 0));
+        check("ALGORITHM turned in the second layer: the new STYLE's name", same(text, "GROWL") && as_if_drawn_again(&styled));
+        styled.layer = 2;
+        view_show(&styled);
+        check("and in the third, with its wide value line", pixels_of(VIEW_WHITE, 8, 172, 120, 14) > 60 && as_if_drawn_again(&styled));
         view_show(&m);
     }
     {   /* a BOW voice: its dials are PRESS, SPEED, POINT; RING and BOUNCE in the second layer, BRIGHT in the third; each shows what it sets, not its place */

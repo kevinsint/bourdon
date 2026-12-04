@@ -25,7 +25,7 @@
  *   - OCT- was the shift key until V0.35 (SELECT chose a block, PRESETS moved it, the encoders had their second
  *     values). It is the snap key now: held, a knob's click takes its value to the next of its places (its bottom,
  *     middle, value at power-on, top). The second sets are layers, on the leftmost white keys: the play page's three
- *     (white keys 1 to 3; OP5, the BOW, has a fourth and a fifth, keys 4 and 5, and on its fourth ALGORITHM is its SOURCE, what its loop takes: its string's own sound (SELF), which goes back into the bow's speed, or another voice's, OP1 to OP4, which pushes the string; a RUNGLER, METAL or FORMULA voice a fourth), the bank's page's four (white keys 1 to 4). No key opens a patch's page, so its second set has none
+ *     (white keys 1 to 3; OP5, the BOW, has a fourth and a fifth, keys 4 and 5, and its ALGORITHM is its SOURCE, what its loop takes: its string's own sound (SELF), which goes back into the bow's speed, or another voice's, OP1 to OP4, which pushes the string; a RUNGLER, METAL or FORMULA voice a fourth), the bank's page's four (white keys 1 to 4). No key opens a patch's page, so its second set has none
  *   - OCT+ moves the pitch of the oscillator under the cursor an octave up; with OCT- held, an octave down
  *   - the LFO key, pressed and let go, opens the bank's page (V0.32): the twelve LFOs for the whole instrument and
  *     the clock's tempo, white keys 1 to 4 the layer, the set of an LFO's values the right encoders hold; again, it
@@ -452,20 +452,19 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
                              oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE);
 }
 
-/* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing); ALGORITHM is its STYLE on OP1 to OP4, one of nine (no BOW), a
- * style a click, and OCT- does not snap it; on OP5, the BOW, it holds nothing (OP5 is a BOW always). In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
- * KNOB3 its GAIN (its level, the mixer's); KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style; ALGORITHM holds nothing. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
- * BOW's BRIGHT, and nothing on another style; ALGORITHM holds nothing. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string), and ALGORITHM
- * its SOURCE: SELF or one of OP1 to OP4, a click a stop (panel_bow_source_turned), turned by plain clicks, with no snap; and a fifth,
+/* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing); ALGORITHM is, in every layer, its STYLE on OP1 to OP4, one of nine (no BOW), a
+ * style a click, and OCT- does not snap it; on OP5, the BOW, its SOURCE: SELF or one of OP1 to OP4, a click a stop (panel_bow_source_turned), with no snap. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
+ * KNOB3 its GAIN (its level, the mixer's); KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
+ * BOW's BRIGHT, and nothing on another style. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string); and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click. OCT- held (`snap`): a knob snaps.
- * SELECT has been taken before this (controls_show: it chooses the voice here), and ALGORITHM where it has no value: its clicks are dropped. A turn of LOW or HIGH that opens the band puts POSITION at its start */
+ * SELECT has been taken before this (controls_show: it chooses the voice here). A turn of LOW or HIGH that opens the band puts POSITION at its start */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
     play_voice_t *play = &play_voice[v];
     uint32_t i, freq = play->freq, zones;
     int changed = 0;
     uint32_t band_low = play->knob[PLAY_LOW], band_high = play->knob[PLAY_HIGH];
-    for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* ALGORITHM in the first layer: a knob as the others. PRESETS too: it has no knob, its clicks are dropped */
+    for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* from ALGORITHM on. PRESETS too: it has no knob, its clicks are dropped */
         int32_t knob = panel_play_knob(i, layer, panel_play_kind(style_now(play))), clicks;
         if (knob == PANEL_PLAY_FREQ) {
             uint32_t to = freq_turned(freq, i, snap, oct_up);
@@ -524,7 +523,7 @@ static int32_t lfo_select_take(void)
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, and the STYLE on ALGORITHM, but OP5's, the BOW's: it has no amount onto its STYLE; in the second layer the FREQ, the
  * GAIN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
- * 100. An encoder with no amount (ALGORITHM in the second layer, the BOW's STYLE and SOURCE): its clicks are dropped, or they would come after
+ * 100. An encoder with no amount (the BOW's SOURCE): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)
 {
