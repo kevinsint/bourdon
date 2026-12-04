@@ -240,9 +240,7 @@ _Static_assert(VIEW_ENCODERS == FM1_NENC, "the screen knows each encoder");
 static uint32_t selected_voice;                 /* the encoders are this voice's parameters */
 static uint8_t patch_place[DRONE_VOICES];       /* where the cursor is in each patch's chain */
 static uint8_t patch_lfo;                       /* the LFO the cables turned are of: the one whose page was open last */
-static int8_t scope_picture[2][DRONE_SCOPE_POINTS];     /* the feedback page's scope: the last picture the engine took, as the screen wants it */
-static uint32_t scope_asked_at;                 /* ms */
-#define SCOPE_EVERY_MS 100u
+#define PICTURE_EVERY_MS 100u
 static uint32_t bank_lfo;                       /* the bank's LFO on its page, and the one the LFO key's amounts are of on the play page */
 static uint32_t bank_source;                    /* the LFO key held on the bank's page: the LFO whose amounts the knobs are */
 static uint8_t amount_touched = PANEL_ENC_VALUES;       /* the encoder turned last for an amount, with the LFO key held */
@@ -257,10 +255,8 @@ static uint32_t dj_rest_ms(uint32_t now_ms)
 {
     return dj_turned_ms ? now_ms - dj_turned_ms : PANEL_DJ_REST_MS;
 }
-static int8_t kick_picture[2][DRONE_KICK_POINTS];       /* the kick's page: its last hit, as the engine gave it last, as the screen wants it */
 static uint8_t seq_value[KICKSEQ_NVALUE];       /* the SEQ page: the sequencer's values as the engine gave them last, with the bank's LFOs, */
 static uint32_t seq_count;                      /* and the step it was in */
-static uint32_t kick_asked_at;                  /* ms */
 static uint32_t bent_at, cut_at;                /* ms: the engine's mix_bent and out_cut seen last; 0: not since the start */
 #define MIX_LIGHT_MS 300u                       /* the mixer's SAT and CLIP lights stay on this long after it */
 static uint32_t band_turned_at;                 /* ms: a band knob's last click (panel_band_graph); 0: none since the start */
@@ -604,7 +600,7 @@ static void sel_controls(int snap, int held)
     }
 }
 
-/* the bank's picture: take the one the engine has made, and ask for the next, as for the scope. The key lights follow
+/* the bank's picture: take the one the engine has made, and ask for the next. The key lights follow
  * it at once; the screen takes it ten times a second, so that it draws no more often. The bank's LFOs move a voice's
  * STYLE here, not in the engine, as a style is a whole patch: a voice that the bank takes to another style gets
  * that style's patch */
@@ -623,7 +619,7 @@ static void bank_take(uint32_t now_ms)
         if (style_now(&play_voice[v]) != style)
             play_apply(v);
     }
-    if (now_ms - bank_shown_at >= SCOPE_EVERY_MS) {
+    if (now_ms - bank_shown_at >= PICTURE_EVERY_MS) {
         bank_shown = bank_now;
         bank_shown_at = now_ms;
     }
@@ -999,25 +995,6 @@ static void controls_show(uint32_t now_ms)
         model.fb[i] = voice->fb[i];
     for (i = 0; i < DRONE_LFOS; i++)
         model.fb_amount[i] = voice->fb_amount[i];
-    if (panel.page == PANEL_FEEDBACK || panel.page == PANEL_PLAY) {     /* the scope: take the picture that is ready, and ask for the next */
-        drone_scope_t *scope = &drone_engine.scope;
-        int out = panel.page == PANEL_PLAY;     /* there: the voice's sound, not its feedback */
-        int ours = scope->voice == selected_voice && scope->out == out;         /* the picture, or the one asked, is of this voice and page */
-        for (i = 0; i < DRONE_SCOPE_POINTS && ours && !scope->wanted; i++) {
-            scope_picture[0][i] = (int8_t)((scope->in[i] * 28) >> 15);
-            scope_picture[1][i] = (int8_t)((scope->back[i] * 28) >> 15);
-        }
-        /* another voice is selected now: ask at once, or a picture asked of a silent voice stops this one's for good */
-        if (!ours || (!scope->wanted && now_ms - scope_asked_at >= SCOPE_EVERY_MS)) {
-            drone_scope_ask(scope, selected_voice, out);
-            scope_asked_at = now_ms;
-        } else if (scope->wanted && now_ms - scope_asked_at >= 5u * SCOPE_EVERY_MS) {  /* none comes: the voice is silent */
-            for (i = 0; i < 2u * DRONE_SCOPE_POINTS; i++)
-                scope_picture[i / DRONE_SCOPE_POINTS][i % DRONE_SCOPE_POINTS] = 0;
-        }
-        for (i = 0; i < 2u * DRONE_SCOPE_POINTS; i++)
-            model.scope[i / DRONE_SCOPE_POINTS][i % DRONE_SCOPE_POINTS] = scope_picture[i / DRONE_SCOPE_POINTS][i % DRONE_SCOPE_POINTS];
-    }
     model.place = patch_place[selected_voice];
     model.lfo_held = (uint8_t)lfo_down;
     model.lfo_current = patch_lfo;
@@ -1058,20 +1035,6 @@ static void controls_show(uint32_t now_ms)
         for (i = 0; i < MIXER_NVALUE; i++)
             model.mixer[v][i] = channel->value[i];
     }
-    if (panel.page == PANEL_KICK) {             /* the kick's last hit: take the picture that is ready, and ask for the next, as for the scope; the render gives it each call it is asked */
-        drone_kick_view_t *view = &drone_engine.kick.view;
-        if (!view->wanted && now_ms - kick_asked_at >= SCOPE_EVERY_MS) {
-            __asm__ volatile("" ::: "memory");  /* read the picture after `wanted`: the render wrote it before it cleared that */
-            for (i = 0; i < DRONE_KICK_POINTS; i++) {
-                kick_picture[0][i] = (int8_t)((view->low[i] * 28) >> 15);
-                kick_picture[1][i] = (int8_t)((view->high[i] * 28) >> 15);
-            }
-            drone_kick_ask(view);
-            kick_asked_at = now_ms;
-        }
-    }
-    for (i = 0; i < 2u * DRONE_KICK_POINTS; i++)
-        model.kick_picture[i / DRONE_KICK_POINTS][i % DRONE_KICK_POINTS] = kick_picture[i / DRONE_KICK_POINTS][i % DRONE_KICK_POINTS];
     for (i = 0; i < DRONE_KICK_NKNOB; i++)
         model.kick_knob[i] = drone_controls.kick.knob[i];
     for (i = 0; i < DRONE_KICK_NKNOB * DRONE_BANK_LFOS; i++)

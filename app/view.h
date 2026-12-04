@@ -14,6 +14,9 @@
  * cables to the two other LFOs. The feedback cable is a violet line over the row, from the output of its first block
  * back to the input of its second one, with arrows that show its direction, and has a page with its four values.
  *
+ * The play page and the kick's have a scene in the sound's place: a still picture for each voice type (scenes.h), drawn when the page opens or the type changes. The band's
+ * graph, a BOW's loop and the kick's two cuts take its place while they are in hand.
+ *
  * The end of the chain (the GLO key) has the same frame, with EOC in the voice's place: its row is what the voices'
  * sends go through, the delay then the reverb, then the compressor where the voices themselves (DRY) join them, then
  * OUT. Below the row: the open effect, large, with its four values.
@@ -79,8 +82,6 @@ typedef struct {                        /* all that the screen shows */
     int8_t lfo_amount[DRONE_LFOS][DRONE_LFO_NCABLED][DRONE_LFOS];
     uint8_t fb[DRONE_FB_NPARAM];
     int8_t fb_amount[DRONE_LFOS];
-    int8_t scope[2][DRONE_SCOPE_POINTS];        /* the feedback's page: the sound down the chain, the sound from the cable; -28 .. 28.
-                                                 * The play page: the first one is the voice's sound */
     uint8_t style;                      /* the play page: the selected voice's style, its frequency and its knobs */
     uint8_t layer;                      /* and the layer in hand: 1, the knobs' second set (FREQ, RING, GAIN, BOUNCE); 2, the band; a BOW's 3 and 4, its loop; a RUNGLER's, METAL's or
                                          * FORMULA's 3, its source's four values */
@@ -121,12 +122,10 @@ typedef struct {                        /* all that the screen shows */
     uint8_t edit_open;                  /* EDIT's menu is open, over the page */
     uint8_t edit_choice;                /* its action chosen: PANEL_EDIT_... */
     uint8_t edit_voice;                 /* the voice it acts on: its title */
-    /* the kick's page (OP6): its eight knobs (drone_kick_spec), the bank's amounts onto them, its layer in hand, and the
-     * picture of its last hit (drone_kick_view_t's, as the scope's: each point's lowest and highest, -28 .. 28). `touched` is the encoder turned last */
+    /* the kick's page (OP6): its eight knobs (drone_kick_spec), the bank's amounts onto them and its layer in hand. `touched` is the encoder turned last */
     uint8_t kick_knob[DRONE_KICK_NKNOB];
     int8_t kick_amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];
     uint8_t kick_layer;
-    int8_t kick_picture[2][DRONE_KICK_POINTS];
     /* the kick's sequencer's page (SEQ): its fifteen values as the knobs set them and as the engine has them now (with the bank's LFOs: drone_kickseq_view_t), the
      * bank's amounts onto its twelve knobs, the step it is in (counted from PLAY) and its layer in hand. `touched` is the encoder turned last */
     uint8_t seq_knob[KICKSEQ_NVALUE];
@@ -317,6 +316,7 @@ static void view_text(uint32_t x, uint32_t y, uint32_t w, uint32_t scale, const 
  * One byte a pixel: an ink. */
 enum { VIEW_INK_NIGHT, VIEW_INK_WHITE, VIEW_INK_LILAC, VIEW_INK_DIM, VIEW_INK_YELLOW, VIEW_INK_TURQUOISE, VIEW_INK_VIOLET };
 static const uint16_t view_ink[] = { VIEW_NIGHT, VIEW_WHITE, VIEW_LILAC, VIEW_DIM, VIEW_YELLOW, VIEW_TURQUOISE, VIEW_VIOLET };
+#include "scenes.h"                     /* in these inks */
 #define VIEW_CANVAS_W 226              /* the bank's rows have a frame a pixel each side of the 224 */
 #define VIEW_CANVAS_H 64
 static uint8_t view_canvas[VIEW_CANVAS_W * VIEW_CANVAS_H];
@@ -366,6 +366,16 @@ static void view_canvas_send_part(uint32_t x, uint32_t y, int32_t from, int32_t 
 static void view_canvas_send(uint32_t x, uint32_t y)
 {
     view_canvas_send_part(x, y, 0, view_canvas_w);
+}
+/* a voice type's scene in the sound's place: the still picture that says which type it is (a style, or SCENE_KICK) */
+static void view_scene(uint32_t which)
+{
+    const scene_t *scene = &scene_list[which < SCENE_NSCENE ? which : 0u];
+    uint32_t i;
+    view_canvas_start(SCENE_W, SCENE_H, 0, VIEW_INK_NIGHT);
+    for (i = 0; i < SCENE_W * SCENE_H; i++)
+        view_canvas[i / SCENE_W * VIEW_CANVAS_W + i % SCENE_W] = scene->ink[scene->pixels[i / 4u] >> i % 4u * 2u & 3u];
+    view_canvas_send(8, 30);
 }
 
 #define VIEW_VOICES_Y 212u              /* the voices' boxes, and the kick's: they and the gaps of 4 between them fill 8 .. 232 */
@@ -737,19 +747,8 @@ static void view_fb_cable(const view_model_t *m, const view_model_t *shown, int 
     FONT_RECT(from_x < to_x ? middle - 2u : middle + 1u, VIEW_CELL_Y - 12u, 2, 6, VIEW_VIOLET);
 }
 
-/* the feedback's page, below the row. At the left the scope: the sound that comes down the chain to where the
- * cable goes back in (white) and the sound the cable brings (violet), over 9.4 ms; the time is right when the two go
- * up and down together. At the right its four values, a row for each right encoder; with the LFO key held, the
+/* the feedback's page, below the row. At the right its four values, a row for each right encoder; with the LFO key held, the
  * LFO's cable to its level in place of the level */
-static void view_scope_line(const int8_t *points, uint8_t ink)
-{
-    int32_t i, before = 31 - drone_limited(points[0], 28);
-    for (i = 0; i < (int32_t)DRONE_SCOPE_POINTS; i++) {
-        int32_t y = 31 - drone_limited(points[i], 28);
-        view_canvas_rect(4 + i, y < before ? y : before, 1, (y < before ? before - y : y - before) + 2, ink);
-        before = y;
-    }
-}
 static void view_place_fb(const view_model_t *m, const view_model_t *shown, int all)
 {
     char text[DRONE_FB_NPARAM][16], *to;
@@ -758,15 +757,6 @@ static void view_place_fb(const view_model_t *m, const view_model_t *shown, int 
     view_fb_t fb = view_fb(m);
     if (all)
         font_draw_text(8, VIEW_PLACE_Y + 8u, 2, "FEEDBACK", VIEW_VIOLET);
-    if (all || !view_same(m->scope, shown->scope, sizeof m->scope)) {
-        int32_t x;
-        view_canvas_start(112, 62, 1, VIEW_INK_DIM);
-        for (x = 4; x < 108; x += 4)
-            view_canvas_rect(x, 31, 2, 1, VIEW_INK_DIM);
-        view_scope_line(m->scope[0], VIEW_INK_WHITE);
-        view_scope_line(m->scope[1], VIEW_INK_VIOLET);
-        view_canvas_send(8, VIEW_PLACE_Y + 30u);
-    }
     if (!all && view_same(m->fb, shown->fb, sizeof m->fb) && view_same(m->fb_amount, shown->fb_amount, sizeof m->fb_amount)
         && m->touched == shown->touched && m->lfo_held == shown->lfo_held && m->lfo_current == shown->lfo_current)
         return;
@@ -2766,17 +2756,8 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
             view_loop_graph(m);
     } else if (graph && (all || !was_graph || view_band_new(m, shown))) {
         view_band_graph(m);
-    } else if (!graph && (all || was_graph || was_loop || !view_same(m->scope[0], shown->scope[0], sizeof m->scope[0]))) {
-        int32_t i, before = 31 - drone_limited(m->scope[0][0], 28);
-        view_canvas_start(224, 62, 1, VIEW_INK_DIM);
-        for (i = 8; i < 216; i += 8)
-            view_canvas_rect(i, 31, 4, 1, VIEW_INK_DIM);
-        for (i = 0; i < (int32_t)DRONE_SCOPE_POINTS; i++) {
-            int32_t y = 31 - drone_limited(m->scope[0][i], 28);
-            view_canvas_rect(8 + 2 * i, y < before ? y : before, 2, (y < before ? before - y : y - before) + 2, VIEW_INK_YELLOW);
-            before = y;
-        }
-        view_canvas_send(8, 30);
+    } else if (!graph && (all || was_graph || was_loop || m->style != shown->style)) {
+        view_scene(m->style);
     }
     if (all || m->layer != shown->layer || panel_play_layers(kind) != panel_play_layers(was_kind))      /* a BOW has five layers, the others three */
         view_layers(panel_play_layers(kind), m->layer);
@@ -2827,8 +2808,8 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
 
 /* ---- the kick's page (OP6) ----
  * As the play page: OP6 KICK in the top line, and SEQ at its right in lilac, where its hits are set (the SEQ key); the picture; a dial for each right encoder with its name, the layers' squares
- * at their left, the marks of the LFOs with an amount on each; the value line, the whole width. Layer 1's picture is the last hit, 0.75 s of the kick's lowest and
- * highest (drone_kick_view_t); layer 2's the curve of both cuts, as the DJ filter page draws it. The LFO
+ * at their left, the marks of the LFOs with an amount on each; the value line, the whole width. Layer 1's picture is the kick's scene
+ * (view_scene); layer 2's the curve of both cuts, as the DJ filter page draws it. The LFO
  * key held: in turquoise the range the current LFO moves each value over, its amount on the value line, and the row of the twelve LFOs in the place over the voices' boxes */
 static const char *const view_kick_name[DRONE_KICK_NKNOB] = {
     [DRONE_KICK_CLICK] = "CLICK", [DRONE_KICK_BODY] = "BODY", [DRONE_KICK_TEXTURE] = "TEXTURE",
@@ -2898,29 +2879,23 @@ static int view_kick_picture_new(const view_model_t *m, const view_model_t *show
     uint8_t dj_res[DRONE_DJ_CUTS], res_was[DRONE_DJ_CUTS];
     if (view_kick_layer(m) != view_kick_layer(shown))
         return 1;
-    if (!view_kick_layer(m))
-        return !view_same(m->kick_picture, shown->kick_picture, sizeof m->kick_picture);
+    if (!view_kick_layer(m))                    /* the scene is still */
+        return 0;
     view_kick_cuts(m, dj_cut, dj_res);
     view_kick_cuts(shown, cut_was, res_was);
     return !view_same(dj_cut, cut_was, sizeof dj_cut) || !view_same(dj_res, res_was, sizeof dj_res);
 }
 static void view_kick_picture(const view_model_t *m)
 {
-    int32_t i;
-    view_canvas_start(224, 62, 1, VIEW_INK_DIM);
-    if (view_kick_layer(m)) {                   /* the curve of both cuts: flat at HP 0 with LP open */
-        uint16_t dj_cut[DRONE_DJ_CUTS];
-        uint8_t dj_res[DRONE_DJ_CUTS];
-        view_kick_cuts(m, dj_cut, dj_res);
-        view_cuts_curve(8, 8, 208, 46, dj_cut, dj_res, VIEW_INK_YELLOW, 1);
-    } else {                                    /* the last hit: a bar from each point's lowest to its highest, two pixels wide, as the scope's */
-        for (i = 8; i < 216; i += 8)
-            view_canvas_rect(i, 31, 4, 1, VIEW_INK_DIM);
-        for (i = 0; i < (int32_t)DRONE_KICK_POINTS; i++) {
-            int32_t high = 31 - drone_limited(m->kick_picture[1][i], 28), low = 31 - drone_limited(m->kick_picture[0][i], 28);
-            view_canvas_rect(8 + 2 * i, high, 2, (low > high ? low - high : 0) + 2, VIEW_INK_YELLOW);
-        }
+    uint16_t dj_cut[DRONE_DJ_CUTS];
+    uint8_t dj_res[DRONE_DJ_CUTS];
+    if (!view_kick_layer(m)) {
+        view_scene(SCENE_KICK);
+        return;
     }
+    view_canvas_start(224, 62, 1, VIEW_INK_DIM);        /* the curve of both cuts: flat at HP 0 with LP open */
+    view_kick_cuts(m, dj_cut, dj_res);
+    view_cuts_curve(8, 8, 208, 46, dj_cut, dj_res, VIEW_INK_YELLOW, 1);
     view_canvas_send(8, 30);
 }
 static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
@@ -3395,7 +3370,8 @@ static int view_dis_on(const view_model_t *m, uint32_t dis)     /* a voice that 
     return on != 0;
 }
 
-/* the picture: 104 points, two pixels each, as the play page's */
+/* the picture: 104 points, two pixels each */
+#define VIEW_DIS_POINTS 104
 static void view_dis_picture(uint32_t dis, const uint8_t *value, uint8_t ink)
 {
     uint32_t seed = 12345u, left = 0, phase = 0;
@@ -3403,7 +3379,7 @@ static void view_dis_picture(uint32_t dis, const uint8_t *value, uint8_t ink)
     view_canvas_start(224, 62, 1, VIEW_INK_DIM);
     for (i = 8; i < 216; i += 8)
         view_canvas_rect(i, 31, 4, 1, VIEW_INK_DIM);
-    for (i = 0; i < (int32_t)DRONE_SCOPE_POINTS; i++) {
+    for (i = 0; i < VIEW_DIS_POINTS; i++) {
         if (dis == DRONE_DIS_NOISE) {
             uint32_t down = 127u - (value[DRONE_NOISE_RATE] & 127u);
             if (!left) {

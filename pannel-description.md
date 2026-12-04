@@ -61,6 +61,7 @@ KNOB2 3, KNOB3 4, KNOB4 5, PRESETS 6.
 From V0.20 the instrument is played, not built. There are five voices, OP1 to OP5 (three, OP1 to OP3, until store layout 13). OP1 to OP4 each have a style: a patch
 made in advance (`app/style.h`: FLOOR, REED, GLASS, GROWL, TIDE, PULSE, RUNG, METAL, FORM). OP5 is the BOW always (`DRONE_STRING_VOICE` in `app/drone.h`: the engine plays a string only there), and no other voice is: the rule is `style_allowed` in `app/style.h`, and every place that makes or changes a style keeps it (the STYLE knob, an LFO's push, RANDOM VOICE, the serial port's `S`, the start, the saved values). `STYLE_BOW` keeps its number, 6, in the list, so that a saved style keeps its meaning; the STYLE knob goes over the nine others (`style_turned`), a click a stop, and OCT- does not snap it. At power-on OP1 to OP4 are FLOOR, REED, GLASS, GROWL, and OP5 is the BOW with its start values. The serial port's `S<voice 1-5><style 0-9>` (a test command, `serial_command` in `app/main.c`) sets a voice's style as the knob does, but it does nothing for voice 5 and nothing for style 6 (BOW) on voices 1 to 4 (`style_settable`), and the status line still answers. There are no notes: a voice's frequency is
 free, in steps of 1/128 of a semitone, and the screen shows it in Hz.
+Over the dials, on the play page and on layer 1 of the kick's page, is a scene: a still picture of 224 x 62 pixels in four colours for each voice type, with no frame and no name (the top line has it) (`view_scene` in `app/view.h`; the data is `app/scenes.h`, 3476 bytes each in the flash, made by `tools/scenes.py` from the pictures in `tools/scenes/`). It is drawn when the page opens or the voice's type changes, by the knob, by an LFO or by another OP, and not again. Until then the place had the voice's sound as a scope, and the kick's last hit, drawn up to ten times a second; the engine makes neither picture any more.
 On each page with four dials the name of what a knob holds is under its dial, in four letters at most (FDBK for FEEDBACK: the list of the words is `app/labels.h`), 14 pixels high in a
 narrow font (`font_tall_glyphs` in `app/font.h`, `view_dial_name` in `app/view.h`), white for the knob turned last. The value line has the full name of the knob turned last (not for STRUCT, "2ND X2.52", and the few others that say what they set in place of their name).
 
@@ -126,7 +127,7 @@ A RUNG, METAL or FORM voice (RUNGLER, METAL and FORMULA in the code: the names h
 | KNOB4 (encoder 5) | XOR (the page's TONE: TONE is layer 1's name): the sound, from A's triangle (0 %) to the exclusive-or of A's and B's squares (100 %). The screen: "XOR 50%" | HIT: soft (0 %, a grain of 4 ms) to hard (100 %, a click). The screen: "HIT 50%" | LOOP: how many steps of t before it starts again, 256 to 4194304 by octaves, or ENDLESS (120 and up), a click each. The screen: "LOOP 65536", "LOOP ENDLESS" |
 | ALGORITHM (encoder 1) | STYLE, as in layer 1. The value line has the whole width | the same | the same |
 
-Each of the four takes an LFO (the LFO key held, the same knob): the value line says the name and the amount, "RATE +38", "SHAPE +38", "FORM +38". The sound's place keeps the scope. The four are saved with SAVE (store layout 11); a record of layout 10 or older is loaded with them at their power-on values and no LFO on them.
+Each of the four takes an LFO (the LFO key held, the same knob): the value line says the name and the amount, "RATE +38", "SHAPE +38", "FORM +38". The sound's place keeps the scene. The four are saved with SAVE (store layout 11); a record of layout 10 or older is loaded with them at their power-on values and no LFO on them.
 
 SYMPA and TUNE are still the eighth and the ninth value of the string in the engine (`DRONE_STRING_TUNE` and `DRONE_STRING_SYMPA`, two sympathetic strings with no bow, `drone_sympa_frame`), but no knob holds them: `style_patch` gives the engine SYMPA 0 and no LFO on it, so the strings do no work, and a save of layout 8 or 9 is loaded with SYMPA 0 and TUNE 64 and no amount on them.
 
@@ -430,11 +431,10 @@ On an LFO page (V0.14): KNOB1 is the SPEED and KNOB2 the DEPTH, which all the LF
 there, KNOB1 and KNOB2 are the cables from this LFO to the speed and the depth of the first other LFO, KNOB3 and KNOB4
 to the second other LFO (from LFO 2: LFO 1, then LFO 3).
 
-On the FEEDBACK page (V0.14, the time and the scope from V0.15, the names and the cable over the row from V0.18): KNOB1 is OUTPUT, the place of the block the sound is taken
+On the FEEDBACK page (V0.14, the time from V0.15, the names and the cable over the row from V0.18): KNOB1 is OUTPUT, the place of the block the sound is taken
 after, KNOB2 is INPUT, the place of the block it goes back in before (arrows on the cable show the direction), KNOB3 the LEVEL (0: none, 64: as loud as it came, 127: twice),
 KNOB4 the TIME, 0.36 to 6.14 ms: 4 frames a click (0.09 ms), 1 frame with OCT- (0.02 ms). With the LFO key held, KNOB3 is
-the cable from the LFO to the level. The scope at the left shows 9.4 ms of the sound that comes down the chain (white) and
-of the sound the cable brings back (violet), ten times a second.
+the cable from the LFO to the level. (Its scope is gone with the play page's.)
 
 The FX block (V0.16) is a small reverb of the voice's own, in the chain: four short delay lines, one sound and not left
 and right. The first FX block of a patch has it, another FX block lets the sound through (its name shows NO REVERB).

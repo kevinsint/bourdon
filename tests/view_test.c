@@ -448,6 +448,24 @@ static int as_if_drawn_again(const view_model_t *m)    /* the screen, drawn bit 
     return !memcmp(screen_drawn, screen, sizeof screen);
 }
 /* the same, but for the bank picture's past: drawn bit by bit, it stays as it was; drawn at once, from the values now */
+static int scene_shown(uint32_t which)          /* the sound's place, 224 x 62, has that scene, each pixel of it, with no frame */
+{
+    int i, j, ok = SCENE_W == 224 && SCENE_H == 62;
+    for (j = 0; j < SCENE_H; j++)
+        for (i = 0; i < SCENE_W; i++) {
+            const scene_t *scene = &scene_list[which];
+            int at = j * SCENE_W + i;
+            ok &= screen[30 + j][8 + i] == view_ink[scene->ink[scene->pixels[at / 4] >> at % 4 * 2 & 3]];
+        }
+    return ok;
+}
+static void cover_the_scene(void)               /* a colour that is in no palette on the sound's place: what is drawn there after this is seen */
+{
+    int i, j;
+    for (j = 30; j < 92; j++)
+        for (i = 8; i < 232; i++)
+            screen[j][i] = SENTINEL;
+}
 static int as_if_drawn_again_but_the_past(const view_model_t *m)
 {
     int y, same = 1;
@@ -886,16 +904,6 @@ int main(int argc, char **argv)
     check("its two ends have their names: the output of a block, the input of a block",
           last_column_of(VIEW_LILAC, 128, 104, 104, 14) == 128 + 93 && last_column_of(VIEW_LILAC, 128, 122, 104, 14) == 128 + 81);
     check("its values are at the right, the time in milliseconds", pixels_of(VIEW_WHITE, 128, 140, 104, 14) > 40 && pixels_of(VIEW_LILAC, 128, 158, 104, 14) > 40);
-    check("no picture yet: the scope has two flat lines", pixels_of(VIEW_VIOLET, 8, 102, 112, 62) > 100 && pixels_of(VIEW_VIOLET, 8, 102, 112, 20) == 0);
-    for (i = 0; i < DRONE_SCOPE_POINTS; i++) {  /* the sound down the chain goes up, the sound from the cable goes down */
-        m.scope[0][i] = (int8_t)(i < 52 ? 25 : -25);
-        m.scope[1][i] = (int8_t)(i < 52 ? -12 : 12);
-    }
-    watch();
-    view_show(&m);
-    check("a picture: the two sounds in the scope, each in its colour, and nothing else is drawn",
-          pixels_of(VIEW_WHITE, 12, 104, 50, 10) > 40 && pixels_of(VIEW_VIOLET, 12, 142, 50, 10) > 40 && pixels_of(VIEW_VIOLET, 12, 104, 50, 20) == 0
-          && top_drawn >= 102 && bottom_drawn <= 164);
     save(directory, "21_patch_feedback");
     m.fb[DRONE_FB_TIME] = 237;
     view_show(&m);
@@ -979,7 +987,6 @@ int main(int argc, char **argv)
         m.lfo_amount[(r >> 2) % DRONE_LFOS][r >> 9 & 1u][(r >> 12) % DRONE_LFOS] = (int8_t)(r >> 14);
         m.fb[(r >> 4) % DRONE_FB_NPARAM] = (uint8_t)(r >> 8);
         m.fb_amount[(r >> 6) % DRONE_LFOS] = (int8_t)(r >> 16 & 3u ? 0 : r >> 20);
-        m.scope[r >> 3 & 1u][(r >> 5) % DRONE_SCOPE_POINTS] = (int8_t)(r >> 11);
         m.bank_lfo = (uint8_t)(r >> 22 & 15u);
         m.amount_touched = (uint8_t)(r >> 25 & 7u);
         m.tempo = (uint16_t)(r >> 9);
@@ -1241,8 +1248,7 @@ int main(int argc, char **argv)
     view_show(&m);
     check("the play page: the voice in its white box, its style and its frequency in the top line",
           pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60 && pixels_of(VIEW_LILAC, 140, 4, 92, 18) > 60);
-    check("the voice's sound has a picture across the screen, a flat line when there is none",
-          pixels_of(VIEW_YELLOW, 8, 30, 224, 62) > 300 && pixels_of(VIEW_YELLOW, 8, 30, 224, 20) == 0);
+    check("the voice type's scene is across the screen", scene_shown(m.style));
     check("a knob in its middle: its line straight up; no LFO on it: no arc, no dot", near(knob_line(0), 96) && no_arc(0)
           && ring_dot(0) == -1 && contour_of(0) > 0);
     check("KNOB4 holds nothing in the first layer: no dial, no name; nothing at the right of the value line, and no link drawn between the voices",
@@ -1269,12 +1275,37 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     check("another frequency: only the top line is drawn again", draws > 0 && bottom_drawn <= 23);
-    for (i = 0; i < DRONE_SCOPE_POINTS; i++)
-        m.scope[0][i] = (int8_t)(i % 26u < 13u ? 25 : -25);
-    watch();
-    view_show(&m);
-    check("a sound: its picture goes up and down, and only the picture is drawn again",
-          pixels_of(VIEW_YELLOW, 8, 30, 224, 20) > 100 && pixels_of(VIEW_YELLOW, 8, 72, 224, 20) > 100 && top_drawn >= 30 && bottom_drawn <= 92);
+    {   /* the scene: each voice type has its own in the sound's place, drawn once; only another style draws it again */
+        view_model_t type = m;
+        uint32_t other, st;
+        int same_all = 1, still = 1, pink = 0;
+        for (st = 0; st < STYLE_NSTYLE; st++) {
+            type.style = (uint8_t)st;
+            view_show(&type);
+            same_all &= scene_shown(st) && as_if_drawn_again(&type);
+            pink |= pixels_of(VIEW_PINK, 8, 30, 224, 62);
+            for (other = 0; other < SCENE_NSCENE; other++)
+                same_all &= other == st || !scene_shown(other);
+            type.knob[PLAY_TONE] = (uint8_t)(type.knob[PLAY_TONE] ^ 8u);
+            type.freq += 7;
+            type.lfo_held = 1;
+            cover_the_scene();
+            view_show(&type);
+            type.lfo_held = 0;
+            type.layer = 1;
+            view_show(&type);
+            type.layer = 0;
+            view_show(&type);
+            still &= pixels_of(SENTINEL, 8, 30, 224, 62) == 224 * 62;
+        }
+        check("each style has its scene in the sound's place, and no other's", same_all);
+        check("a knob, the FREQ, the LFO key, another layer: the scene stays, not a pixel of its place is drawn", still);
+        check("no scene has the pink of a muted voice", !pink);
+        type.style = 255;
+        view_show(&type);
+        check("a style that is not in the list: the first one's scene", scene_shown(STYLE_FLOOR));
+        view_show(&m);
+    }
     /* no link between the voices: whichever voice is selected, nothing is drawn between the boxes and at the right of the value line */
     for (i = 0; i < DRONE_VOICES; i++) {
         m.selected = (uint8_t)i;
@@ -1634,8 +1665,6 @@ int main(int argc, char **argv)
             bow.knob[PLAY_CUTOFF] = 60;         /* 520 Hz */
             bow.knob[PLAY_RESONANCE] = 31;      /* 3 dB */
             bow.touched = PANEL_ENC_VALUES + 1;
-            for (k = 0; k < DRONE_SCOPE_POINTS; k++)
-                bow.scope[0][k] = (int8_t)(k % 20u);
             view_show(&bow);
             view_play_value_text(text, &bow, PLAY_COMB_FREQ);
             check("BOW, the fifth layer: five squares, the fifth yellow; four dials, C.FREQ's name in white; the value line COMB FREQ 260 HZ",
@@ -1646,7 +1675,7 @@ int main(int argc, char **argv)
             check("its dials' names: COMB, C.FREQ, CUTOFF, RESO; the fourth layer's FEEDBACK", same(view_play_name(PLAY_COMB, PANEL_PLAY_BOW, STYLE_BOW), "COMB")
                   && same(view_play_name(PLAY_COMB_FREQ, PANEL_PLAY_BOW, STYLE_BOW), "C.FREQ") && same(view_play_name(PLAY_CUTOFF, PANEL_PLAY_BOW, STYLE_BOW), "CUTOFF")
                   && same(view_play_name(PLAY_RESONANCE, PANEL_PLAY_BOW, STYLE_BOW), "RESO") && same(view_play_name(PLAY_FEEDBACK, PANEL_PLAY_BOW, STYLE_BOW), "FEEDBACK"));
-            check("the picture in the sound's place: the loop's curve in yellow, and no sound's line (its scope is not drawn)",
+            check("the picture in the sound's place: the loop's curve in yellow, in the scene's place",
                   pixels_of(VIEW_YELLOW, 9, 31, 222, 60) > 222 && pixels_of(VIEW_DIM, 9, 31, 222, 60) > 20);
             check("the comb's teeth stand above the 0 dB line (at 26 in the picture) below the cut, and the low-pass takes the top down to the bottom",
                   first_column_of(VIEW_YELLOW, 9, 31, 222, 16) >= 0 && first_column_of(VIEW_YELLOW, 9, 31, 222, 16) < 120
@@ -1658,10 +1687,6 @@ int main(int argc, char **argv)
             watch();
             view_show(&bow);
             check("nothing changed: nothing drawn again", draws == 0);
-            bow.scope[0][3] = 25;
-            watch();
-            view_show(&bow);
-            check("the sound changes: the picture is not drawn again (it is not the sound's)", draws == 0);
             {   /* each of the four, and the FREQ, changes the picture, and only what changed is drawn */
                 static const uint8_t knob[4] = { PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE };
                 static const uint8_t to[4] = { 127, 70, 90, 127 };
@@ -1711,7 +1736,7 @@ int main(int argc, char **argv)
             bow.bank_amount[PLAY_BANKED_CUTOFF][2] = 0;
             bow.layer = 3;
             view_show(&bow);
-            check("from the fifth layer to the fourth: the sound's picture again, as if drawn from the start", pixels_of(VIEW_YELLOW, 9, 31, 222, 60) > 0 && as_if_drawn_again(&bow));
+            check("from the fifth layer to the fourth: the BOW's scene again, as if drawn from the start", scene_shown(STYLE_BOW) && as_if_drawn_again(&bow));
             bow.layer = 4;
             bow.style = STYLE_REED;             /* main.c has the first layer in hand then; the page must not keep the picture */
             bow.layer = 0;
@@ -1808,7 +1833,7 @@ int main(int argc, char **argv)
             if (f == 12u)
                 save(directory, "30f_play_formula_form_long");
         }
-        {   /* the screens of the three: four squares, the fourth in hand; four dials with the source's names; the scope in the sound's place */
+        {   /* the screens of the three: four squares, the fourth in hand; four dials with the source's names; the scene in the sound's place */
             static const uint8_t styles[3] = { STYLE_RUNGLER, STYLE_METAL, STYLE_FORMULA };
             static const char *const layer4[3] = { "30a_play_rungler_layer4", "30b_play_metal_layer4", "30c_play_formula_layer4" };
             static const char *const layer1[3] = { "30g_play_rungler_layer1", "30h_play_metal_layer1", "30i_play_formula_layer1" };
@@ -1819,8 +1844,6 @@ int main(int argc, char **argv)
                 src.style = styles[st];
                 for (k = 0; k < DRONE_SOURCE_NCTL; k++)
                     src.knob[PLAY_SOURCE1 + k] = (uint8_t)play_knob_spec[PLAY_SOURCE1 + k].start;
-                for (k = 0; k < DRONE_SCOPE_POINTS; k++)
-                    src.scope[0][k] = (int8_t)((k * 7u + st * 5u) % 40u) - 20;
                 src.layer = 0;
                 src.touched = PANEL_ENC_VALUES;
                 view_show(&src);
@@ -1840,7 +1863,7 @@ int main(int argc, char **argv)
                       pixels_of(VIEW_YELLOW, 4, 141, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 117, 5, 5) == 16 && knob_line(0) >= 0 && knob_line(1) >= 0
                       && knob_line(2) >= 0 && knob_line(3) >= 0 && near(knob_line(in_hand[st]), 100 * 192 / 127)
                       && pixels_of(VIEW_WHITE, 8 + 56 * (int)in_hand[st], 150, 52, 14) > 3 && pixels_of(VIEW_LILAC, 8 + 56 * (int)((in_hand[st] + 1u) % 4u), 150, 52, 14) > 3
-                      && !no_arc(in_hand[st]) && pixels_of(VIEW_WHITE, 8, 174, 224, 14) > 30 && pixels_of(VIEW_YELLOW, 9, 31, 222, 60) > 0 && pixels_of(VIEW_LILAC, 232 - 46, 174, 46, 14) == 0
+                      && !no_arc(in_hand[st]) && pixels_of(VIEW_WHITE, 8, 174, 224, 14) > 30 && scene_shown(styles[st]) && pixels_of(VIEW_LILAC, 232 - 46, 174, 46, 14) == 0
                       && as_if_drawn_again(&src));
                 save(directory, layer4[st]);
                 src.lfo_held = 1;
@@ -2043,23 +2066,16 @@ int main(int argc, char **argv)
         {   /* a band knob turned: the band's graph in the sound's place, for a second (main.c's clock) */
             view_model_t graph = band;
             int cut;
-            for (i = 0; i < DRONE_SCOPE_POINTS; i++)
-                graph.scope[0][i] = 20;         /* the sound: a flat line high in the scope, at y 30 + 31 - 20 */
             view_show(&graph);
-            check("the sound before: its line", pixels_of(VIEW_YELLOW, 16, 41, 40, 2) == 80);
+            check("the scene before", scene_shown(graph.style));
             graph.band_graph = 1;
             graph.knob[PLAY_HIGH] = 64;         /* the high cut near 650 Hz */
             graph.touched = PANEL_ENC_VALUES + 3;
             view_show(&graph);
             cut = first_column_of(VIEW_YELLOW, 9, 60, 222, 2);  /* where the curve is 24 dB down: four poles, an octave past the cut */
-            check("HIGH turned: the band's graph where the sound was: flat at the top at the left, down past the cut at the right",
-                  pixels_of(VIEW_YELLOW, 16, 41, 40, 2) == 0 && pixels_of(VIEW_YELLOW, 9, 36, 32, 2) == 64
+            check("HIGH turned: the band's graph where the scene was: flat at the top at the left, down past the cut at the right",
+                  !scene_shown(graph.style) && pixels_of(VIEW_YELLOW, 9, 36, 32, 2) == 64
                   && pixels_of(VIEW_YELLOW, 220, 36, 10, 30) == 0 && cut > 138 && cut < 150 && as_if_drawn_again(&graph));
-            graph.scope[0][3] = -20;
-            watch();
-            view_show(&graph);
-            check("the sound changes under it: the graph stays, nothing is drawn", draws == 0);
-            graph.scope[0][3] = 20;
             graph.knob[PLAY_HIGH] = 96;         /* 32 steps up: 2.5 octaves, 56 pixels */
             view_show(&graph);
             check("HIGH up: the cut goes right with it", first_column_of(VIEW_YELLOW, 9, 60, 222, 2) - cut > 50
@@ -2094,12 +2110,11 @@ int main(int argc, char **argv)
             graph.bank_amount[PLAY_BANKED_HIGH][2] = 0;
             graph.band_graph = 0;
             view_show(&graph);
-            check("the second after the last turn gone: the sound is back", pixels_of(VIEW_YELLOW, 16, 41, 40, 2) == 80
-                  && pixels_of(VIEW_YELLOW, 9, 60, 20, 30) == 0 && as_if_drawn_again(&graph));
+            check("the second after the last turn gone: the scene is back", scene_shown(graph.style) && as_if_drawn_again(&graph));
             graph.band_graph = 1;
             graph.layer = 1;
             view_show(&graph);
-            check("on another layer: no band's graph", pixels_of(VIEW_YELLOW, 9, 60, 20, 30) == 0 && as_if_drawn_again(&graph));
+            check("on another layer: no band's graph", scene_shown(graph.style) && as_if_drawn_again(&graph));
             view_show(&band);
         }
         band.bank_amount[PLAY_BANKED_HIGH][2] = -30;
@@ -2488,8 +2503,6 @@ int main(int argc, char **argv)
         for (p = 0; p < PLAY_NKNOB; p++)
             m.knob[p] = (uint8_t)(r >> ((p + 9u) % 32u));     /* 24 knobs: the shift goes round below 32 */
         m.bow_source = (uint8_t)(r >> 2);
-        for (p = 0; p < DRONE_SCOPE_POINTS; p++)
-            m.scope[0][p] = (int8_t)(r >> (p % 24u));
         view_show(&m);
     }
     check("the play page with any values: nothing drawn outside the screen", !outside);
@@ -3520,7 +3533,8 @@ int main(int argc, char **argv)
           && arc_is(2, VIEW_TURQUOISE, 58, 135) && near(ring_dot(2), 97) && pixels_of(VIEW_TURQUOISE, 7 + 7 * 19, 190, 19, 1) == 19);
     m.lfo_held = 0;
     view_show(&m);
-    check("the key let go: the page as before, no turquoise left", pixels_off_the_faces(VIEW_TURQUOISE, 0, 0, 240, 240) == 0 && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60
+    check("the key let go: the page as before, no turquoise left but the scene's own", scene_shown(m.style) && pixels_off_the_faces(VIEW_TURQUOISE, 0, 0, 240, 30) == 0
+          && pixels_off_the_faces(VIEW_TURQUOISE, 0, 92, 240, 148) == 0 && pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60
           && pixels_of(VIEW_NIGHT, 0, 190, 240, 22) == 240 * 22 && near(ring_dot(0), 174) && arc_is(0, VIEW_YELLOW, 20, 174));
     swing(&m, 2, 1, 100, 0);
     watch();
@@ -3796,10 +3810,6 @@ int main(int argc, char **argv)
         for (n = 0; n < DRONE_KICK_NKNOB; n++)
             k.kick_knob[n] = drone_kick_spec[n].start;
         k.touched = PANEL_ENC_VALUES + 1u;
-        for (n = 0; n < DRONE_KICK_POINTS; n++) {      /* a hit that dies away */
-            k.kick_picture[1][n] = (int8_t)(28 * (int32_t)(DRONE_KICK_POINTS - n) / (int32_t)DRONE_KICK_POINTS);
-            k.kick_picture[0][n] = (int8_t)-k.kick_picture[1][n];
-        }
         view_reset();
         view_show(&k);
         view_kick_value_text(text, &k);
@@ -3812,8 +3822,19 @@ int main(int argc, char **argv)
         watch();
         view_show(&k);
         check("the kick's page shown again with nothing new: nothing is drawn", draws == 0);
+        check("its first layer has the kick's scene", scene_shown(SCENE_KICK));
+        k.kick_knob[DRONE_KICK_BODY] ^= 16u;
+        cover_the_scene();
+        view_show(&k);
+        check("a knob turned: the scene stays, not a pixel of its place is drawn", pixels_of(SENTINEL, 8, 30, 224, 62) == 224 * 62);
         k.kick_layer = 1;
         k.touched = PANEL_ENC_VALUES;
+        view_show(&k);
+        check("its second layer has the cuts' curve there, all of the place drawn", !scene_shown(SCENE_KICK) && pixels_of(SENTINEL, 8, 30, 224, 62) == 0);
+        k.kick_layer = 0;
+        view_show(&k);
+        check("back on the first: the scene", scene_shown(SCENE_KICK));
+        k.kick_layer = 1;
         view_show(&k);
         watch();
         view_show(&k);

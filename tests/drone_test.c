@@ -1173,42 +1173,6 @@ static void kick_tests(void)
         printf("kick: DRIVE stepped 0 to 127 and back: the biggest step at a call's border %d, inside a call %d\n", (int)jump, (int)inside);
         check("DRIVE stepped: no step at a call's border is bigger than inside a call", jump <= inside && jump > 0);
     }
-    {   /* the picture of the last hit: 104 points of the kick's lowest and highest, one every 320 frames from the hit, taken when asked */
-        int32_t low[DRONE_KICK_POINTS], high[DRONE_KICK_POINTS];
-        uint32_t frame = 0;
-        int same_all = 1, any = 0;
-        c = kicked();
-        drone_init(&engine);
-        for (k = 0; k < DRONE_KICK_POINTS; k++)
-            low[k] = high[k] = 0;
-        kick_calls(&c, 3);
-        c.kick.hits++;
-        for (n = 0; frame < DRONE_KICK_POINTS * DRONE_KICK_EVERY; n++) {
-            drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
-            for (i = 0; i < DRONE_BLOCK_FRAMES && frame < DRONE_KICK_POINTS * DRONE_KICK_EVERY; i++, frame++) {
-                int32_t s = engine.source_wave[i];
-                k = frame / DRONE_KICK_EVERY;
-                low[k] = s < low[k] ? s : low[k];
-                high[k] = s > high[k] ? s : high[k];
-            }
-        }
-        drone_kick_ask(&engine.kick.view);
-        check("asked: the picture is not there before the next call", engine.kick.view.wanted);
-        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
-        check("the next call gives it", !engine.kick.view.wanted);
-        for (k = 0; k < DRONE_KICK_POINTS; k++) {
-            same_all &= engine.kick.view.low[k] == low[k] && engine.kick.view.high[k] == high[k];
-            any |= high[k] > 0 && low[k] < 0;
-        }
-        check("each point the lowest and the highest of its 320 frames, from the hit", same_all && any);
-        c.kick.hits++;
-        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
-        drone_kick_ask(&engine.kick.view);
-        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
-        for (k = 2, n = 1; k < DRONE_KICK_POINTS; k++)
-            n &= engine.kick.view.low[k] == 0 && engine.kick.view.high[k] == 0;
-        check("a new hit: the picture starts again, the points it has not reached at nothing", n);
-    }
     {   /* a silent kick rests: never hit, from the first call; after a hit, only once its last tail is over */
         c = kicked();
         drone_init(&engine);
@@ -1303,23 +1267,9 @@ static void kick_tests(void)
         kick_calls(&c, 1);
         check("a hit in the call it would rest in: it runs, and sounds", !engine.kick.resting && kick_heard > 0);
     }
-    {   /* the picture keeps the last hit while the kick rests silent */
-        int same_all = 1;
-        c = kicked();
-        kick_twins(&c, 2);
-        c.kick.hits++;
-        kick_twin_calls(&c, 8u * SECOND / DRONE_BLOCK_FRAMES);
-        check("the picture: it rests", engine.kick.resting == 1);
-        drone_kick_ask(&engine.kick.view);
-        drone_kick_ask(&kick_twin.kick.view);
-        kick_twin_calls(&c, 1);
-        for (k = 0; k < DRONE_KICK_POINTS; k++)
-            same_all &= engine.kick.view.low[k] == kick_twin.kick.view.low[k] && engine.kick.view.high[k] == kick_twin.kick.view.high[k];
-        check("at rest it gives the picture of the last hit, the twin's", same_all && !engine.kick.view.wanted && kick_twin.kick.view.high[0] > 0);
-    }
-    {   /* muted: after its mute's fade it rests; a hit by hand or by the sequencer while it rests plays nothing, draws nothing and is not kept;
+    {   /* muted: after its mute's fade it rests; a hit by hand or by the sequencer while it rests plays nothing and is not kept;
          * unmuted, the next hit is in full */
-        int32_t step = 0, last = 0, low0, high0, point0;
+        int32_t step = 0, last = 0;
         int quiet_at_rest = 1, plays = 0;
         c = kicked();
         for (n = 0; n < DRONE_BANK_LFOS; n++)
@@ -1346,9 +1296,6 @@ static void kick_tests(void)
         check("muted: it rests after its mute's fade", engine.kick.resting == 2 && engine.kick.out.heard_q16 == 0);
         check("the fade is over before it rests: the last frame before it was 0 in the mix", last == 0);
         printf("kick: the largest step of the mix while its mute fades: %d\n", step);
-        low0 = engine.kick.low[0];
-        high0 = engine.kick.high[0];
-        point0 = engine.kick.point;
         seq_start(&c.kick, 16);
         for (n = 0; n < 6u * SECOND / DRONE_BLOCK_FRAMES; n++) {        /* the sequencer hits it on every step, 96 times; the hit before the mute ends */
             if (n % 50u == 0u)
@@ -1360,7 +1307,6 @@ static void kick_tests(void)
             quiet_at_rest &= engine.kick.resting == 2;
         }
         check("muted at rest: hits by hand and by the sequencer play nothing", quiet_at_rest);
-        check("and draw nothing", engine.kick.low[0] == low0 && engine.kick.high[0] == high0 && engine.kick.point == point0);
         c.kick.seq[KICKSEQ_HITS] = 0;
         c.kick.muted = 0;
         kick_calls(&c, 20);
@@ -2588,18 +2534,18 @@ static int32_t stop_peak_of(const int32_t *sound, uint32_t frames)
 static int stop_same(const drone_controls_t *c, uint32_t calls, uint32_t frames)
 {
     int same = 1;
-    uint32_t n, l, point_was;
+    uint32_t n, l, voice_n_was;
     memset(&stop_new, 0, sizeof stop_new);
     drone_init(&stop_new);
     stop_loud = stop_kick_hits = 0;
-    point_was = stop_new.kick.point;
+    voice_n_was = stop_new.kick.kick.voice.n;
     for (n = 0; n < calls; n++) {
         drone_render(&engine, c, stop_out, frames);
         drone_render(&stop_new, c, stop_new_out, frames);
         same &= !memcmp(stop_out, stop_new_out, 2u * frames * sizeof stop_out[0]);
         stop_loud = stop_peak_of(stop_new_out, frames) > stop_loud ? stop_peak_of(stop_new_out, frames) : stop_loud;
-        stop_kick_hits += !stop_new.kick.point && point_was;       /* a hit starts the kick's picture again, at its first point */
-        point_was = stop_new.kick.point;
+        stop_kick_hits += stop_new.kick.kick.voice.n < voice_n_was || (stop_new.kick.kick.voice.n && !voice_n_was);       /* a hit starts the kick's voice again, at 0 frames */
+        voice_n_was = stop_new.kick.kick.voice.n;
     }
     for (l = 0; l < DRONE_BANK_LFOS; l++)
         same &= engine.bank.lfo[l].phase == stop_new.bank.lfo[l].phase && engine.bank.lfo[l].out == stop_new.bank.lfo[l].out;
@@ -2728,20 +2674,19 @@ static void stop_tests(void)
         check("... and PLAY is a new engine's sound to the sample with the same call size", stop_same(&c, 2u * SECOND / frames, frames));
     }
 
-    /* g. while it is stopped the bank's picture is the bank at its start with the knobs as they are now (the LFO page draws its wave from it), the kick's
-     * is flat, and PLAY is still a new start */
+    /* g. while it is stopped the bank's picture is the bank at its start with the knobs as they are now (the LFO page draws its wave from it), PLAY
+     * is still a new start */
     stop_dirty(&c, 300);
     stop_calls(&stopped, 8, DRONE_BLOCK_FRAMES);
     stopped.bank[2][DRONE_BANK_RATE] = 37;      /* a knob turned in STOP */
     for (n = 0, zero_all = 1; n < 10u; n++) {
-        engine.bank.view.wanted = engine.kick.view.wanted = 1;
+        engine.bank.view.wanted = 1;
         stop_calls(&stopped, 1, DRONE_BLOCK_FRAMES);
-        zero_all &= !engine.bank.view.wanted && !engine.kick.view.wanted;
+        zero_all &= !engine.bank.view.wanted;
     }
-    check("STOP: the bank's and the kick's pictures are answered, not left waiting", zero_all);
+    check("STOP: the bank's picture is answered, not left waiting", zero_all);
     check("STOP: the bank's picture has each LFO's values as the knobs are now, not 0", engine.bank.view.value[2][DRONE_BANK_RATE] == 37
           && engine.bank.view.value[2][DRONE_BANK_SHAPE] == DRONE_BANK_TRIANGLE && engine.bank.view.value[0][DRONE_BANK_RATE] == c.bank[0][DRONE_BANK_RATE]);
-    check("... and the kick's is flat", engine.kick.view.low[0] == 0 && engine.kick.view.high[DRONE_KICK_POINTS - 1u] == 0);
     on = stopped;
     on.stopped = 0;
     check("... and PLAY after these pictures is a new engine's sound to the sample, its bank the same", stop_same(&on, 172, DRONE_BLOCK_FRAMES));
@@ -3885,60 +3830,6 @@ int main(void)
     render(&c, SECOND);
     check("half a cycle late: the note is weaker than with no feedback", part_at(SECOND, f3) < 0.8 * low);
 
-    /* the scope: the two sounds where the cable goes back in */
-    c.voice[0].fb[DRONE_FB_TIME] = 237;
-    drone_init(&engine);
-    render(&c, SECOND / 2);
-    check("no picture is taken when none is wanted", engine.scope.at == 0 && !engine.scope.wanted);
-    engine.scope.voice = 0;
-    engine.scope.wanted = 1;
-    render(&c, SECOND / 4);
-    check("a picture wanted: it is taken, and that is said", !engine.scope.wanted);
-    check("it starts where the sound comes up through zero", engine.scope.in[0] >= 0 && engine.scope.in[0] < 400 && engine.scope.in[8] > engine.scope.in[0]);
-    for (x = 0, i = 0; i < DRONE_SCOPE_POINTS; i++)
-        x += (engine.scope.in[i] > 0) == (engine.scope.back[i] > 0);
-    check("the time a cycle of the note: what comes back goes up and down with what comes down the chain", x > (int32_t)DRONE_SCOPE_POINTS * 85 / 100);
-    memcpy(kept, engine.scope.in, sizeof engine.scope.in);
-    engine.scope.wanted = 1;
-    render(&c, SECOND / 4);
-    for (x = 0, i = 0; i < DRONE_SCOPE_POINTS; i++)
-        x += abs(engine.scope.in[i] - ((int16_t *)kept)[i]) < 600;
-    check("the next picture of the same sound is nearly the same", x > (int32_t)DRONE_SCOPE_POINTS * 85 / 100);
-    c.voice[0].fb[DRONE_FB_TIME] = 110;
-    render(&c, SECOND / 2);
-    engine.scope.wanted = 1;
-    render(&c, SECOND / 4);
-    for (x = 0, i = 0; i < DRONE_SCOPE_POINTS; i++)
-        x += (engine.scope.in[i] > 0) == (engine.scope.back[i] > 0);
-    /* not all of the time: this loop takes from the note and adds to its octave, so what comes back has much of that */
-    check("half a cycle late: more of the time it goes down where the other goes up", !engine.scope.wanted && x < (int32_t)DRONE_SCOPE_POINTS * 45 / 100);
-    c.voice[0].fb[DRONE_FB_LEVEL] = 0;
-    engine.scope.wanted = 1;
-    render(&c, SECOND / 4);
-    for (x = 0, i = 0; i < DRONE_SCOPE_POINTS; i++)
-        x += engine.scope.back[i] != 0;
-    check("no feedback: the picture has the sound down the chain, and nothing from the cable", !engine.scope.wanted && x == 0 && engine.scope.in[20] != 0);
-    engine.scope.out = 1;                       /* the play page's picture: the voice's sound after its chain */
-    engine.scope.wanted = 1;
-    render(&c, SECOND / 4);
-    for (x = 0, i = 0; i < DRONE_SCOPE_POINTS; i++)
-        x += engine.scope.back[i] != 0;
-    check("the scope at the voice's end: its sound, and nothing from the cable", !engine.scope.wanted && x == 0 && engine.scope.in[20] != 0);
-    c.voice[0].fb[DRONE_FB_LEVEL] = 32;
-    engine.scope.wanted = 1;
-    render(&c, SECOND / 4);
-    for (x = 0, i = 0; i < DRONE_SCOPE_POINTS; i++)
-        x += engine.scope.back[i] != 0;
-    check("with the feedback on it is still the voice's end: nothing from the cable in the picture", !engine.scope.wanted && x == 0 && engine.scope.in[20] != 0);
-    c.voice[0].fb[DRONE_FB_LEVEL] = 0;
-    engine.scope.out = 0;
-    engine.scope.voice = 1;
-    engine.scope.wanted = 1;
-    render(&c, SECOND / 4);
-    check("a picture wanted of a voice that is silent: none comes", engine.scope.wanted);
-    engine.scope.wanted = 0;
-    c.voice[0].fb[DRONE_FB_LEVEL] = 32;
-
     c.voice[0].block[0].type = DRONE_BLOCK_VCA; /* no oscillator: only the loop, at twice round */
     c.voice[0].block[1].param[DRONE_VCA_LEVEL] = 127;
     c.voice[0].fb[DRONE_FB_FROM] = 2;
@@ -4015,11 +3906,8 @@ int main(void)
             for (p = 0; p < DRONE_SLOTS; p++)
                 c.voice[DRONE_STRING_VOICE].block[p] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_SQUARE, .param = { 40, 64 } };
         c.voice[DRONE_STRING_VOICE].on = (r >> 29) != 0;
-        engine.scope.voice = DRONE_STRING_VOICE;
-        engine.scope.wanted = 1;
         render(&c, DRONE_BLOCK_FRAMES);
     }
-    engine.scope.wanted = 0;
     check("a patch's output is always in the 24-bit range", range_ok);
     stereo_same = 1;
 
@@ -4415,26 +4303,6 @@ int main(void)
         render(&mixed, SECOND / 2);
         check("before the level: the echoes are heard", peak(SECOND / 2) > 100000);
         check("the mixer keeps every sample in its range", range_ok);
-    }
-
-    /* ---- a picture asked of a silent voice must not stop the next voice's picture (V0.22 lost the wave that way) ---- */
-    {
-        drone_controls_t two = plain();
-        two.voice[0].on = 1;
-        drone_init(&engine);
-        drone_scope_ask(&engine.scope, 1, 1);
-        render(&two, SECOND / 4);
-        check("a picture asked of a silent voice: none comes", engine.scope.wanted && engine.scope.voice == 1);
-        drone_scope_ask(&engine.scope, 0, 1);   /* the one who plays selects the voice that sounds */
-        render(&two, SECOND / 4);
-        check("then asked of the voice that sounds: it comes", !engine.scope.wanted && engine.scope.voice == 0 && engine.scope.out
-              && engine.scope.in[20] != 0);
-        engine.scope.in[20] = 0;
-        render(&two, SECOND / 4);
-        check("no picture is taken when none is asked", engine.scope.in[20] == 0);
-        drone_scope_ask(&engine.scope, 0, 0);
-        check("asked for the feedback's page: the picture is of the cable again", engine.scope.wanted && !engine.scope.out);
-        engine.scope.wanted = 0;
     }
 
     source_tests();
@@ -7105,14 +6973,14 @@ int main(void)
                     first.block[0] = one.block[1];
                     first.block[1].type = DRONE_BLOCK_NONE;
                     for (call = 0; call < 10u; call++)
-                        drone_chain(v, 0, &first, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                        drone_chain(v, 0, &first, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                 }
                 rungler_rest(&rungler);
                 metal_rest(&metal);
                 formula_rest(&formula);
                 for (call = 0, ok = 1, peak = 0; call < 40u; call++) {
                     memset(wave, 0, sizeof wave);
-                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                     if (w == 0u)
                         rungler_render(&rungler, step, value, want, DRONE_BLOCK_FRAMES);
                     else if (w == 1u)
@@ -7135,10 +7003,10 @@ int main(void)
                 memset(&one, 0, sizeof one);
                 one.block[0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = wave_of[w], .param = { 42, 64 } };
                 for (call = 0; call < 20u; call++)
-                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                 drone_voice_rest(v, 0);
                 memset(wave, 0, sizeof wave);
-                drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
                 rungler_rest(&rungler);
                 metal_rest(&metal);
                 formula_rest(&formula);
