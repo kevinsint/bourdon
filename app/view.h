@@ -1248,7 +1248,7 @@ static void view_freq_text(char *to, uint32_t freq)     /* "92.5 HZ"; from 1 kHz
     view_put(to, " HZ");
 }
 
-/* a pitch that is one of the seven notes of the global key (drone_scale_notes), in any octave */
+/* a pitch that is one of the seven notes of the global key (drone_scale_notes), in any octave; every pitch is with SCALE OFF */
 static int view_pitch_in_key(const view_model_t *m, uint32_t pitch)
 {
     const drone_key_t key = { m->key_root, m->key_scale, m->key_mode };
@@ -1258,7 +1258,7 @@ static int view_pitch_in_key(const view_model_t *m, uint32_t pitch)
     for (n = 0; n < 7u; n++)
         if ((uint32_t)note[n] % 12u == pitch % 12u)
             return 1;
-    return 0;
+    return key.scale >= DRONE_NSCALE;
 }
 /* a frequency that is on a note: the note's name, "A4" (pitch 69, 440 Hz); 0 when it is between two notes */
 static int view_freq_note_text(char *to, uint32_t freq)
@@ -3513,12 +3513,12 @@ static const char *const view_mode_name[7] = { "IONIAN", "DORIAN", "PHRYGIAN", "
  * value past its list's end is the end. Nothing for the tempo */
 static void view_sel_list_text(char *to, const view_model_t *m, uint32_t knob)
 {
-    uint32_t scale = m->key_scale < DRONE_NSCALE ? m->key_scale : DRONE_NSCALE - 1u, mode = m->key_mode < 1u ? 1u : m->key_mode > 7u ? 7u : m->key_mode;
+    uint32_t scale = m->key_scale, mode = m->key_mode < 1u ? 1u : m->key_mode > 7u ? 7u : m->key_mode;
     *to = 0;
     if (knob == PANEL_SEL_ROOT)
         view_put(to, view_root_name[m->key_root < 12u ? m->key_root : 11u]);
     else if (knob == PANEL_SEL_SCALE)
-        view_put(to, view_scale_name[scale]);
+        view_put(to, scale < DRONE_NSCALE ? view_scale_name[scale] : "OFF");
     else if (knob == PANEL_SEL_MODE && scale == DRONE_SCALE_MAJOR)
         view_put(to, view_mode_name[mode - 1u]);
     else if (knob == PANEL_SEL_MODE)
@@ -3539,21 +3539,25 @@ static void view_sel_value_text(char *to, const view_model_t *m)
 /* a column's dial: the tempo's place in its range, a list's place in its list (ROOT, SCALE, MODE); the LFO key held: the tempo's is the turquoise one */
 static view_dial_t view_sel_dial(const view_model_t *m, uint32_t n)
 {
-    uint32_t scale = m->key_scale < DRONE_NSCALE ? m->key_scale : DRONE_NSCALE - 1u, mode = m->key_mode < 1u ? 1u : m->key_mode > 7u ? 7u : m->key_mode;
+    uint32_t mode = m->key_mode < 1u ? 1u : m->key_mode > 7u ? 7u : m->key_mode;
     if (n == PANEL_SEL_TEMPO)
         return view_dial_of(((int32_t)view_tempo(m) - (int32_t)DRONE_TEMPO_LOW) * 256, 0, DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW, m->lfo_held ? VIEW_TURQUOISE : VIEW_YELLOW);
-    return view_dial_of((int32_t)(n == PANEL_SEL_ROOT ? (m->key_root < 12u ? m->key_root : 11u) : n == PANEL_SEL_SCALE ? scale : mode - 1u) * 256, 0,
-                        n == PANEL_SEL_ROOT ? 11u : n == PANEL_SEL_SCALE ? DRONE_NSCALE - 1u : 6u, VIEW_YELLOW);
+    return view_dial_of((int32_t)(n == PANEL_SEL_ROOT ? (m->key_root < 12u ? m->key_root : 11u) : n == PANEL_SEL_SCALE ? panel_scale_place(m->key_scale) : mode - 1u) * 256, 0,
+                        n == PANEL_SEL_ROOT ? 11u : n == PANEL_SEL_SCALE ? DRONE_NSCALE : 6u, VIEW_YELLOW);
 }
 static int view_sel_bright(const view_model_t *m, uint32_t n)     /* the name of the knob turned last is the white one; the LFO key held: the tempo's */
 {
     return m->lfo_held ? n == PANEL_SEL_TEMPO : m->touched == PANEL_ENC_VALUES + n;
 }
-/* the large lines above the dials, so that the tempo and the key are read at a glance: "120 BPM", "G HARM MIN", "MODE 3" (on MAJOR the mode's name) */
+/* the large lines above the dials, so that the tempo and the key are read at a glance: "120 BPM", "G HARM MIN", "MODE 3" (on MAJOR the mode's name); "SCALE OFF" alone with no scale */
 static void view_sel_lines(char line[3][16], const view_model_t *m)
 {
     char *end;
     view_put(view_put_number(line[0], view_tempo(m)), " BPM");
+    if (m->key_scale >= DRONE_NSCALE) {
+        view_put(line[1], "SCALE OFF");
+        return;
+    }
     end = view_put(line[1], view_root_name[m->key_root < 12u ? m->key_root : 11u]);
     view_sel_list_text(view_put(end, " "), m, PANEL_SEL_SCALE);
     view_sel_list_text(view_put(line[2], "MODE "), m, PANEL_SEL_MODE);

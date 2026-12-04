@@ -10,11 +10,11 @@
  *     (0 HITS .. E the DICE, kept in its range), P is a press of PLAY/STOP. V<hh> changes nothing: it gives part hh of the values as SAVE would keep them
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
- *   - a press of the voice's key selects it, on every page (in the mixer its channel too); a muted voice rests, except while the BOW (OP5) that is heard takes it as its SOURCE
+ *   - a press of the voice's key selects it, on every page (in the end of the chain the mixer opens on its channel); a muted voice rests, except while the BOW (OP5) that is heard takes it as its SOURCE
  *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
- *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks slowly while its voice is muted
+ *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks while its voice is muted
  *   - ENV, ARP and REC mute all the voices and the kick (panel_mutes_all); the other buttons have a use; the MASTER knob is the level
- *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP5 on the play page, selects it and opens its page; its white keys hit it, or its
+ *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP5 on the play page, selects it and opens its page (in the end of the chain the mixer on its channel); its white keys hit it, or its
  *     sequencer (kickseq.h): the SEQ key opens its page, twelve knobs on three layers that make its loop, and again goes back; OCT- and OP6 mute it; its channel is
  *     the mixer's sixth strip
  *   - SAVE writes all the values the player sets into the flash, and a start reads them back (store.h); EDIT opens a menu
@@ -711,20 +711,15 @@ static void seq_controls(int snap, int held)
     }
 }
 
-/* the mixer, the end of the chain's first module: SELECT's stops choose a channel (panel_eoc_select; it is the
- * selected voice then, or the kick), the right encoders are the channel's
+/* the mixer, the end of the chain's first module: the OP keys open a channel (panel_select_op; it is the
+ * selected voice then, or the kick), SELECT's stop is the one with none (panel_eoc_select), the right encoders are the channel's
  * values or, with none selected, the voices' levels and the kick's; OCT+ changes the selected channel's sends from PRE to POST.
  * OCT- held (`snap`) is the DUCK's key (T-007): the levels of the voices are their DUCKs then, turned by the level's steps and never snapped (panel_mixer_value);
  * the kick's level and the other knobs snap as ever */
 static void mixer_controls(int snap, int oct_up)
 {
     uint32_t i;
-    if (mixer_selected == MIXER_KICK + 1u) {            /* SELECT's stops choose the channel: panel_eoc_select */
-        panel.kick = 1;
-    } else if (mixer_selected) {
-        selected_voice = mixer_selected - 1u;
-        panel.kick = 0;
-    }
+    mixer_selected = panel_mixer_channel(&panel, selected_voice, mixer_selected);
     if (oct_up && mixer_selected) {
         strip_channel(mixer_selected - 1u)->post ^= 1u;
         strip_apply(mixer_selected - 1u);
@@ -753,7 +748,7 @@ static void mixer_controls(int snap, int oct_up)
  * made for that long, so a save can be heard. */
 #define STORE_ERR_VERIFY (-7)                   /* after the flash driver's own errors (FL_ERR_...): what was read back is not what was written */
 #define STORE_ERR_FULL (-8)                     /* the values do not pack into a slot (store_seal): nothing is written */
-#define SAVED_LIGHT_MS 1000u
+#define SAVED_LIGHT_MS 2000u                    /* two beats at 60 BPM: SAVE's light has one blink in it at the least, at any tempo (panel_blink_ms) */
 static uint8_t update_allowed;                  /* the flash part is one the flash driver is known to work with */
 static store_record_t store_record[STORE_SLOTS];        /* in RAM, as the flash driver wants: at a start the two slots; at a save
                                                          * the record to write, and what is read back */
@@ -819,7 +814,7 @@ static void values_move(store_values_t *values, int give)
         return;
     }
     drone_controls.key.root = (uint8_t)(values->root < 11u ? values->root : 11u);      /* they index tables: a flash that is not ours cannot take them out of their lists */
-    drone_controls.key.scale = (uint8_t)(values->scale < DRONE_NSCALE ? values->scale : DRONE_NSCALE - 1u);
+    drone_controls.key.scale = (uint8_t)(values->scale < DRONE_NSCALE ? values->scale : DRONE_SCALE_OFF);
     drone_controls.key.mode = (uint8_t)(values->mode < 1u ? 1u : values->mode > 7u ? 7u : values->mode);
     mixer_muted = values->muted;                /* before play_apply below: it puts a voice's mute into the engine */
     drone_controls.tempo = values->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : values->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : values->tempo;
@@ -884,13 +879,14 @@ static void screen_draw(void)                   /* the whole screen again, after
 /* the time the lights blink on (panel_blink_ms), from the engine's clock as the last render left it */
 static uint32_t blink_now(uint32_t now_ms)
 {
+    static panel_blink_t blink;
     const volatile drone_bank_t *bank = &drone_engine.bank;
     uint32_t beats, clock_phase;
     do {                                        /* the two of one render: the audio interrupt can come between the reads */
         beats = bank->beats;
         clock_phase = bank->clock_phase;
     } while (beats != bank->beats);
-    return panel_blink_ms(beats, clock_phase, drone_controls.tempo, transport_stopped, now_ms);
+    return panel_blink_ms(&blink, beats, clock_phase, drone_controls.tempo, transport_stopped, now_ms);
 }
 
 /* the main loop: the keys, buttons and encoders into the engine's controls, and all of it shown (view.h) */
@@ -920,13 +916,10 @@ static void controls_show(uint32_t now_ms)
     loop_ms = now_ms;
     for (i = 0; i < FM1_NENC; i++)
         turned |= fm1_in.enc_steps[i] != 0;
-    if (op >= 0) {                              /* an OP key selects its voice (on the mixer's page its channel too; from the kick's page the play page), OP6 the kick and its page */
-        panel_select_op(&panel, &selected_voice, (uint32_t)op);
-        if (panel.page == PANEL_MIXER)
-            mixer_selected = selected_voice + 1u;
-    }
+    if (op >= 0)                                /* an OP key selects its voice, OP6 the kick; in the end of the chain the mixer opens on its channel */
+        panel_select_op(&panel, &selected_voice, &mixer_selected, (uint32_t)op);
     mutes_set(muted);
-    keys_on |= panel_op_lights(mixer_muted, blink_ms);          /* always on; a muted voice's blinks slowly, the kick's too */
+    keys_on |= panel_op_lights(mixer_muted, blink_ms);          /* always on; a muted voice's blinks, the kick's too */
     model.voices_heard = (uint8_t)(~mixer_muted & (MIXER_ALL_MUTED | MIXER_KICK_MUTED));
     /* the LFO key let go with nothing turned while it was down: the bank's page, or back; with OCT- held, a press of it starts assign mode (and a press in it ends it) */
     panel_lfo_button(&panel, (int)(pressed >> BTN_LFO & 1u), (int)(released >> BTN_LFO & 1u), lfo_down && turned, (int)snap);
@@ -959,7 +952,7 @@ static void controls_show(uint32_t now_ms)
     if ((panel.page == PANEL_PLAY || panel.page == PANEL_KICK) && !lfo_down && !panel.edit_open) {
         uint32_t now_op = panel.kick ? PANEL_KICK_OP : selected_voice, to_op = panel_voice_select(now_op, fm1_enc_take(ENC_SELECT));
         if (to_op != now_op)
-            panel_select_op(&panel, &selected_voice, to_op);
+            panel_select_op(&panel, &selected_voice, &mixer_selected, to_op);
     }
     if (panel.page == PANEL_KICK && kick_layer >= 0)
         panel.kick_layer = (uint8_t)kick_layer;
@@ -1029,7 +1022,7 @@ static void controls_show(uint32_t now_ms)
     model.place = patch_place[selected_voice];
     model.lfo_held = (uint8_t)lfo_down;
     model.lfo_current = patch_lfo;
-    if (panel_in_eoc(&panel))                   /* SELECT: the mixer, each of its channels, the delay, the reverb, the DJ filter, the compressor */
+    if (panel_in_eoc(&panel))                   /* SELECT: the mixer, the duck, the delay, the reverb, the DJ filter, the compressor */
         panel_eoc_select(&panel, &mixer_selected, fm1_enc_take(ENC_SELECT));
     for (i = 0; i < FM1_NENC && panel_in_eoc(&panel); i++) {
         /* the encoder's parameter on the open effect's page, and where its value is; the left encoders have none */
@@ -1172,10 +1165,10 @@ static void controls_show(uint32_t now_ms)
     view_show(&model);
 
     buttons |= panel_button_lights(panel.page, blink_ms, panel.edit_open, transport_stopped);         /* a button held is lit; the ones with a use too, the open page's blinking */
-    if (!panel_save_light(store_error, saved_at && now_ms - saved_at < SAVED_LIGHT_MS, now_ms))
+    if (!panel_save_light(store_error, saved_at && now_ms - saved_at < SAVED_LIGHT_MS, blink_ms))
         buttons &= ~(1u << BTN_SAVE);           /* SAVE's says how the last save went */
     if (!panel_latch_light(panel.lfo_latched, blink_ms))
-        buttons &= ~(1u << BTN_LFO);            /* LFO's blinks fast in assign mode, on every page */
+        buttons &= ~(1u << BTN_LFO);            /* LFO's blinks in assign mode, on every page */
     if (panel.page == PANEL_BANK && !lfo_key)   /* the layers' keys (they work in assign mode, not while the key is down); the one in hand's blinks */
         keys_on |= panel_layer_lights(PANEL_BANK_NSET, panel.bank_set, blink_ms);
     if (panel.page == PANEL_PLAY)

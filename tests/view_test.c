@@ -1141,6 +1141,12 @@ int main(int argc, char **argv)
     view_reset();
     view_show(&m);
     check("the MODE counts: C major's mode 4 (C lydian) has F#", pixels_of(VIEW_WHITE, 180, 4, 52, 18) > 40 && pixels_of(VIEW_LILAC, 140, 4, 92, 18) == 0);
+    m.key_scale = DRONE_SCALE_OFF;
+    m.key_mode = 1;
+    view_reset();
+    view_show(&m);
+    check("SCALE OFF: every note's name is white, F#2 in C too", pixels_of(VIEW_WHITE, 180, 4, 52, 18) > 40 && pixels_of(VIEW_LILAC, 140, 4, 92, 18) == 0);
+    m.key_scale = DRONE_SCALE_MAJOR;
     m.key_mode = 0;
     check("a pitch is in the key by its note alone, in any octave: C major has C, E and B, and no C# or A#",
           view_pitch_in_key(&m, 0) && view_pitch_in_key(&m, 64) && view_pitch_in_key(&m, 71) && !view_pitch_in_key(&m, 61) && !view_pitch_in_key(&m, 70));
@@ -3556,7 +3562,7 @@ int main(int argc, char **argv)
     {
         static const char *const roots[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
         static const char *const modes[7] = { "IONIAN", "DORIAN", "PHRYGIAN", "LYDIAN", "MIXOLYD", "AEOLIAN", "LOCRIAN" };
-        static const char *const scales[3] = { "MAJOR", "HARM MIN", "MELO MIN" };
+        static const char *const scales[4] = { "MAJOR", "HARM MIN", "MELO MIN", "OFF" };
         view_model_t sel = bank_model(), before;
         uint32_t k, n, fits = 1, same_texts = 1;
         char want[32];
@@ -3575,13 +3581,13 @@ int main(int argc, char **argv)
         }
         check("ROOT: C, C#, D, D#, E, F, F#, G, G#, A, A#, B", same_texts);
         sel.touched = PANEL_ENC_VALUES + 2;
-        for (k = 0, same_texts = 1; k < 3u; k++) {
+        for (k = 0, same_texts = 1; k < 4u; k++) {
             sel.key_scale = (uint8_t)k;
             view_sel_value_text(text, &sel);
             view_put(view_put(want, "SCALE "), scales[k]);
             same_texts &= same(text, want);
         }
-        check("SCALE: MAJOR, HARM MIN, MELO MIN", same_texts);
+        check("SCALE: MAJOR, HARM MIN, MELO MIN, and OFF", same_texts && DRONE_SCALE_OFF == 3);
         sel.touched = PANEL_ENC_VALUES + 3;
         sel.key_scale = DRONE_SCALE_MAJOR;
         for (k = 1, same_texts = 1; k <= 7u; k++) {
@@ -3630,11 +3636,18 @@ int main(int argc, char **argv)
               && pixels_of(VIEW_WHITE, 56, 4, 176, 18) > 100 && pixels_of(VIEW_WHITE, 8, 4, 44, 18) == 0);
         check("KNOB1 is the TEMPO, a dial: its line 110 of 290 up, no arc, its BPM under it in lilac; the marks of the LFOs that have an amount on it", near(knob_line(0), 73) && no_arc(0)
               && pixels_of(VIEW_LILAC, 8, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 13 + 4 * 5, 163, 3, 5) == 15 && pixels_of(VIEW_LILAC, 13 + 4 * 4, 163, 3, 5) == 0);
-        check("KNOB2, KNOB3 and KNOB4 are dials too, each at its list's place (G: 7 of 11; HARM MIN: 1 of 2; mode 3: 2 of 6), the name of the one turned last in white (ROOT)",
-              contour_of(0) && contour_of(1) && contour_of(2) && contour_of(3) && near(knob_line(1), 192 * 7 / 11) && near(knob_line(2), 96) && near(knob_line(3), 192 * 2 / 6)
+        check("KNOB2, KNOB3 and KNOB4 are dials too, each at its list's place (G: 7 of 11; HARM MIN: 2 of 3, after OFF and MAJOR; mode 3: 2 of 6), the name of the one turned last in white (ROOT)",
+              contour_of(0) && contour_of(1) && contour_of(2) && contour_of(3) && near(knob_line(1), 192 * 7 / 11) && near(knob_line(2), 192 * 2 / 3) && near(knob_line(3), 192 * 2 / 6)
               && pixels_of(VIEW_WHITE, 66, 150, 52, 7) > 15 && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 15 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 15);
         check("above the dials, the tempo and the key in large: 120 BPM in white, G HARM MIN and MODE 3 in lilac",
               pixels_of(VIEW_WHITE, 8, 30, 224, 21) > 150 && pixels_of(VIEW_LILAC, 8, 58, 224, 14) > 100 && pixels_of(VIEW_LILAC, 8, 80, 224, 14) > 60);
+        before = sel;
+        before.key_scale = DRONE_SCALE_OFF;
+        view_show(&before);
+        check("SCALE OFF: SCALE OFF in the key's place and no MODE under it; its dial at the start", pixels_of(VIEW_LILAC, 8, 58, 224, 14) > 60 && pixels_of(VIEW_LILAC, 8, 80, 224, 14) == 0
+              && near(knob_line(2), 0) && as_if_drawn_again(&before));
+        view_show(&sel);
+        check("and back on HARM MIN: the key and the MODE again", pixels_of(VIEW_LILAC, 8, 80, 224, 14) > 60 && as_if_drawn_again(&sel));
         watch();
         view_show(&sel);
         check("the SEL page shown again with nothing new: nothing is drawn (no flicker)", draws == 0);

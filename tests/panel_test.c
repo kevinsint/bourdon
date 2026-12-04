@@ -30,41 +30,29 @@ int main(void)
     panel_glo_key(&panel);                      /* the GLO key: the end of the chain, the mixer its first module */
     check("the GLO key: the end of the chain, on the mixer, its first module", panel.page == PANEL_MIXER && panel_in_eoc(&panel)
           && panel_page_eoc(PANEL_MIXER) && panel_page_lfo(PANEL_MIXER) < 0);
+    channel = 3;                                /* an OP key's: SELECT's stops are the modules, it skips the mixer's channels */
+    panel_eoc_select(&panel, &channel, 0);
+    check("no click: the channel stays", panel.page == PANEL_MIXER && channel == 3);
     panel_eoc_select(&panel, &channel, 1);
-    check("SELECT: the mixer's first channel", panel.page == PANEL_MIXER && channel == 1);
-    panel_eoc_select(&panel, &channel, 2);
-    check("then its third", panel.page == PANEL_MIXER && channel == 3);
-    panel_eoc_select(&panel, &channel, 1);
-    check("then OP4's", panel.page == PANEL_MIXER && channel == 4);
-    panel_eoc_select(&panel, &channel, 1);
-    check("then OP5's", panel.page == PANEL_MIXER && channel == 5);
-    panel_eoc_select(&panel, &channel, 1);
-    check("then the kick's, the sixth strip", panel.page == PANEL_MIXER && channel == MIXER_KICK + 1u && MIXER_KICK == PANEL_CHANNELS - 1u);
-    panel_eoc_select(&panel, &channel, 1);
-    check("then the duck's page; the mixer's channel stays", panel.page == PANEL_DUCK && channel == MIXER_KICK + 1u && panel_in_eoc(&panel) && panel_page_eoc(PANEL_DUCK)
+    check("SELECT from a channel of the mixer: the next module, the duck's", panel.page == PANEL_DUCK && panel_in_eoc(&panel) && panel_page_eoc(PANEL_DUCK)
           && panel_page_lfo(PANEL_DUCK) < 0 && !strcmp(panel_page_name[PANEL_DUCK], "DUCK") && PANEL_DUCK + 1 == PANEL_DELAY);
-    panel_eoc_select(&panel, &channel, 1);
-    check("then the delay", panel.page == PANEL_DELAY && channel == MIXER_KICK + 1u && panel_in_eoc(&panel));
+    panel_eoc_select(&panel, &channel, -1);
+    check("and back: the mixer with no channel, a click away", panel.page == PANEL_MIXER && channel == 0);
+    channel = MIXER_KICK + 1u;
+    panel_eoc_select(&panel, &channel, -1);
+    check("a click back on a channel: the mixer with none", panel.page == PANEL_MIXER && channel == 0 && MIXER_KICK == PANEL_CHANNELS - 1u);
+    panel_eoc_select(&panel, &channel, 2);
+    check("two on: the delay", panel.page == PANEL_DELAY && panel_in_eoc(&panel));
     panel_eoc_select(&panel, &channel, 1);
     check("the reverb", panel.page == PANEL_REVERB);
     panel_eoc_select(&panel, &channel, 1);
-    check("the DJ filter, after the effects and before the compressor", panel.page == PANEL_FILTER && panel_in_eoc(&panel) && PANEL_EOC_STOPS == DRONE_VOICES + 7u);
-    panel_eoc_select(&panel, &channel, 5);
-    check("then the compressor, and it stops there", panel.page == PANEL_COMP);
-    panel_eoc_select(&panel, &channel, -5);
-    check("back five: the mixer on the kick's channel", panel.page == PANEL_MIXER && channel == MIXER_KICK + 1u);
-    panel_eoc_select(&panel, &channel, -1);
-    check("and one more: OP5's", panel.page == PANEL_MIXER && channel == 5);
-    panel_eoc_select(&panel, &channel, -9);
-    check("SELECT stops at the mixer with no channel", panel.page == PANEL_MIXER && channel == 0);
-    panel_eoc_select(&panel, &channel, 9);
-    check("nine on: the reverb (MIX, MIX OP1 to OP5, OP6, DUCK, DLY, REV)", panel.page == PANEL_REVERB && channel == 0 && PANEL_EOC_STOPS == 12u);
+    check("the DJ filter, after the effects and before the compressor", panel.page == PANEL_FILTER && panel_in_eoc(&panel) && PANEL_EOC_STOPS == 6u);
     panel_eoc_select(&panel, &channel, 100);
-    check("a long turn on stops at the compressor, the twelfth stop", panel.page == PANEL_COMP);
+    check("then the compressor, the sixth stop, and it stops there", panel.page == PANEL_COMP);
     panel_eoc_select(&panel, &channel, -100);
     check("a long turn back stops at the mixer with no channel, the first", panel.page == PANEL_MIXER && channel == 0);
-    panel_eoc_select(&panel, &channel, 7);
-    check("seven on from there: the duck's page, the mixer's channel as it was", panel.page == PANEL_DUCK && channel == 0);
+    panel_eoc_select(&panel, &channel, 1);
+    check("one on from there: the duck's page", panel.page == PANEL_DUCK && channel == 0);
     panel_glo_key(&panel);
     check("GLO from the duck's page: the play page", panel.page == PANEL_PLAY);
     panel_glo_key(&panel);
@@ -385,7 +373,7 @@ int main(void)
               && panel_layer_of_keys(1u << 6 | 1u << 7 | 1u << 1, panel_play_layers(0)) < 0 && panel_layer_of_keys(0, panel_play_layers(0)) < 0
               && panel_layer_of_keys(1u << 2 | 1u << 0, panel_play_layers(0)) == 0);
         check("their lights: the three keys; the layer in hand's blinks", panel_layer_lights(panel_play_layers(0), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4)
-              && panel_layer_lights(panel_play_layers(0), 0, 256) == (1u << 2 | 1u << 4) && panel_layer_lights(panel_play_layers(0), 2, 256) == (1u << 0 | 1u << 2)
+              && panel_layer_lights(panel_play_layers(0), 0, 1000) == (1u << 2 | 1u << 4) && panel_layer_lights(panel_play_layers(0), 2, 1000) == (1u << 0 | 1u << 2)
               && panel_layer_lights(panel_play_layers(0), 1, 512) == (1u << 0 | 1u << 2 | 1u << 4));
         check("a BOW has a fourth and a fifth layer, on white keys 4 and 5 (keys 6 and 7), lit with the others; any other voice has three",
               panel_play_layers(PANEL_PLAY_BOW) == 5 && panel_play_layers(0) == 3 && PANEL_LAYER_KEYS == 5 && panel_layer_key[4] == 7
@@ -393,8 +381,8 @@ int main(void)
               && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_BOW)) == 4 && panel_layer_of_keys(1u << 7, panel_play_layers(0)) < 0
               && panel_layer_of_keys(1u << 7, PANEL_BANK_NSET) < 0
               && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 7)
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 3, 256) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 7)
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 4, 256) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6)
+              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 3, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 7)
+              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 4, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6)
               && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 4, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 7)
               && panel_layer_lights(PANEL_BANK_NSET, 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6));
         check("a voice that stops being a BOW while its fourth or fifth layer is in hand shows the first; layers 1 to 3 are kept; a BOW keeps its fourth and fifth",
@@ -417,7 +405,7 @@ int main(void)
                   panel_play_layers(PANEL_PLAY_SOURCE) == 4 && panel_play_layers(PANEL_PLAY_BOW) == 5
                   && panel_play_layers(0) == 3 && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_SOURCE)) == 3
                   && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_SOURCE)) < 0
-                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 3, 256) == (1u << 0 | 1u << 2 | 1u << 4)
+                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 3, 1000) == (1u << 0 | 1u << 2 | 1u << 4)
                   && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6));
             check("its layer in hand: the fourth is kept, a fifth (from a BOW) goes back to the first",
                   panel_play_layer_in(3, PANEL_PLAY_SOURCE) == 3 && panel_play_layer_in(4, PANEL_PLAY_SOURCE) == 0 && panel_play_layer_in(2, PANEL_PLAY_SOURCE) == 2);
@@ -495,36 +483,37 @@ int main(void)
         check("the buttons' numbers: OCT- 0 and OCT+ 1 as felucca-bsp has them, FX 2, SEL 3, LFO 5, EDIT 6, GLO 7, HOME 8, SAVE 9, SEQ 11, PLAY/STOP 12",
               PANEL_BTN_OCT_DOWN == 0 && PANEL_BTN_OCT_UP == 1 && PANEL_BTN_FX == 2 && PANEL_BTN_SEL == 3 && PANEL_BTN_LFO == 5 && PANEL_BTN_GLO == 7
               && PANEL_BTN_EDIT == 6 && PANEL_BTN_HOME == 8 && PANEL_BTN_SAVE == 9 && PANEL_BTN_SEQ == 11 && PANEL_BTN_PLAY == 12);
-        check("SAVE's light: lit; dark after a save that failed; it flickers after a good one", panel_save_light(0, 0, 0) && panel_save_light(0, 0, 64)
-              && !panel_save_light(1, 0, 0) && !panel_save_light(1, 1, 64) && panel_save_light(0, 1, 0) != panel_save_light(0, 1, 64));
+        check("SAVE's light: lit; dark after a save that failed; after a good one it blinks as the others", panel_save_light(0, 0, 0) && panel_save_light(0, 0, 1000)
+              && !panel_save_light(1, 0, 0) && !panel_save_light(1, 1, 64) && panel_save_light(0, 1, 0) && panel_save_light(0, 1, 895) && !panel_save_light(0, 1, 896)
+              && !panel_save_light(0, 1, 1023));
         check("on the play page: the eleven buttons that have a use are lit, SEQ too, none blinks; the three others are dark",
-              panel_button_lights(PANEL_PLAY, 0, 0, 0) == used && panel_button_lights(PANEL_PLAY, 256, 0, 0) == used);
-        check("on a disruptor's page FX blinks, as a layer's key: off in every other quarter of a second", panel_button_lights(PANEL_NOISE, 0, 0, 0) == used
-              && panel_button_lights(PANEL_CHOP, 256, 0, 0) == (used & ~(1u << PANEL_BTN_FX)) && panel_button_lights(PANEL_RING, 512, 0, 0) == used);
-        check("on the bank's page LFO blinks", panel_button_lights(PANEL_BANK, 256, 0, 0) == (used & ~(1u << PANEL_BTN_LFO))
+              panel_button_lights(PANEL_PLAY, 0, 0, 0) == used && panel_button_lights(PANEL_PLAY, 1000, 0, 0) == used);
+        check("on a disruptor's page FX blinks, as a muted OP's key: off for the last quarter of every second beat", panel_button_lights(PANEL_NOISE, 0, 0, 0) == used
+              && panel_button_lights(PANEL_CHOP, 1000, 0, 0) == (used & ~(1u << PANEL_BTN_FX)) && panel_button_lights(PANEL_RING, 512, 0, 0) == used);
+        check("on the bank's page LFO blinks", panel_button_lights(PANEL_BANK, 1000, 0, 0) == (used & ~(1u << PANEL_BTN_LFO))
               && panel_button_lights(PANEL_BANK, 0, 0, 0) == used);
-        check("in the mixer and the end of the chain GLO blinks", panel_button_lights(PANEL_MIXER, 256, 0, 0) == (used & ~(1u << PANEL_BTN_GLO))
-              && panel_button_lights(PANEL_DELAY, 256 + 1024, 0, 0) == (used & ~(1u << PANEL_BTN_GLO)) && panel_button_lights(PANEL_COMP, 256, 0, 0) == (used & ~(1u << PANEL_BTN_GLO)));
-        check("on the SEL page SEL blinks, and the other buttons that have a use stay lit", panel_button_lights(PANEL_SEL, 256, 0, 0) == (used & ~(1u << PANEL_BTN_SEL))
-              && panel_button_lights(PANEL_SEL, 0, 0, 0) == used && panel_button_lights(PANEL_SEL, 256 + 512, 0, 0) == (used & ~(1u << PANEL_BTN_SEL))
-              && panel_button_lights(PANEL_SEL, 256, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
-        check("on the kick's sequencer's page SEQ blinks, and the others that have a use stay lit", panel_button_lights(PANEL_SEQ, 256, 0, 0) == (used & ~(1u << PANEL_BTN_SEQ))
-              && panel_button_lights(PANEL_SEQ, 0, 0, 0) == used && panel_button_lights(PANEL_KICK, 256, 0, 0) == used
-              && panel_button_lights(PANEL_SEQ, 256, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
-        check("they blink together with the layers' keys", (panel_button_lights(PANEL_BANK, 300, 0, 0) >> PANEL_BTN_LFO & 1u)
-              == (panel_layer_lights(PANEL_BANK_NSET, 0, 300) & 1u));
+        check("in the mixer and the end of the chain GLO blinks", panel_button_lights(PANEL_MIXER, 1000, 0, 0) == (used & ~(1u << PANEL_BTN_GLO))
+              && panel_button_lights(PANEL_DELAY, 1000 + 1024, 0, 0) == (used & ~(1u << PANEL_BTN_GLO)) && panel_button_lights(PANEL_COMP, 1000, 0, 0) == (used & ~(1u << PANEL_BTN_GLO)));
+        check("on the SEL page SEL blinks, and the other buttons that have a use stay lit", panel_button_lights(PANEL_SEL, 1000, 0, 0) == (used & ~(1u << PANEL_BTN_SEL))
+              && panel_button_lights(PANEL_SEL, 0, 0, 0) == used && panel_button_lights(PANEL_SEL, 896, 0, 0) == (used & ~(1u << PANEL_BTN_SEL))
+              && panel_button_lights(PANEL_SEL, 1000, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
+        check("on the kick's sequencer's page SEQ blinks, and the others that have a use stay lit", panel_button_lights(PANEL_SEQ, 1000, 0, 0) == (used & ~(1u << PANEL_BTN_SEQ))
+              && panel_button_lights(PANEL_SEQ, 0, 0, 0) == used && panel_button_lights(PANEL_KICK, 1000, 0, 0) == used
+              && panel_button_lights(PANEL_SEQ, 1000, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
+        check("they blink together with the layers' keys", (panel_button_lights(PANEL_BANK, 1000, 0, 0) >> PANEL_BTN_LFO & 1u)
+              == (panel_layer_lights(PANEL_BANK_NSET, 0, 1000) & 1u));
         check("EDIT blinks while its menu is open, on any page, and the page's own button too then is lit",
-              panel_button_lights(PANEL_PLAY, 256, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)) && panel_button_lights(PANEL_PLAY, 0, 1, 0) == used
-              && panel_button_lights(PANEL_MIXER, 256, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
-        check("PLAY/STOP: lit while it plays, on every page, and while it is stopped it blinks as the open page's button: lit at 0, dark at 256, lit at 512",
-              panel_button_lights(PANEL_PLAY, 0, 0, 0) >> PANEL_BTN_PLAY & 1u && panel_button_lights(PANEL_PLAY, 256, 0, 0) >> PANEL_BTN_PLAY & 1u
-              && panel_button_lights(PANEL_MIXER, 256, 0, 0) >> PANEL_BTN_PLAY & 1u && panel_button_lights(PANEL_BANK, 256, 0, 0) >> PANEL_BTN_PLAY & 1u
-              && panel_button_lights(PANEL_PLAY, 0, 0, 1) >> PANEL_BTN_PLAY & 1u && !(panel_button_lights(PANEL_PLAY, 256, 0, 1) >> PANEL_BTN_PLAY & 1u)
-              && panel_button_lights(PANEL_PLAY, 512, 0, 1) >> PANEL_BTN_PLAY & 1u && !(panel_button_lights(PANEL_BANK, 256, 0, 1) >> PANEL_BTN_PLAY & 1u));
+              panel_button_lights(PANEL_PLAY, 1000, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)) && panel_button_lights(PANEL_PLAY, 0, 1, 0) == used
+              && panel_button_lights(PANEL_MIXER, 1000, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
+        check("PLAY/STOP: lit while it plays, on every page, and while it is stopped it blinks as the open page's button: lit at 0, dark at 1000, lit at 512",
+              panel_button_lights(PANEL_PLAY, 0, 0, 0) >> PANEL_BTN_PLAY & 1u && panel_button_lights(PANEL_PLAY, 1000, 0, 0) >> PANEL_BTN_PLAY & 1u
+              && panel_button_lights(PANEL_MIXER, 1000, 0, 0) >> PANEL_BTN_PLAY & 1u && panel_button_lights(PANEL_BANK, 1000, 0, 0) >> PANEL_BTN_PLAY & 1u
+              && panel_button_lights(PANEL_PLAY, 0, 0, 1) >> PANEL_BTN_PLAY & 1u && !(panel_button_lights(PANEL_PLAY, 1000, 0, 1) >> PANEL_BTN_PLAY & 1u)
+              && panel_button_lights(PANEL_PLAY, 512, 0, 1) >> PANEL_BTN_PLAY & 1u && !(panel_button_lights(PANEL_BANK, 1000, 0, 1) >> PANEL_BTN_PLAY & 1u));
         check("the other lights are the same stopped or not, and the three buttons with no use stay dark",
-              (panel_button_lights(PANEL_BANK, 256, 0, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_BANK, 256, 0, 1) & ~(1u << PANEL_BTN_PLAY))
-              && (panel_button_lights(PANEL_MIXER, 256, 0, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_MIXER, 256, 0, 1) & ~(1u << PANEL_BTN_PLAY))
-              && (panel_button_lights(PANEL_PLAY, 256, 1, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_PLAY, 256, 1, 1) & ~(1u << PANEL_BTN_PLAY))
+              (panel_button_lights(PANEL_BANK, 1000, 0, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_BANK, 1000, 0, 1) & ~(1u << PANEL_BTN_PLAY))
+              && (panel_button_lights(PANEL_MIXER, 1000, 0, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_MIXER, 1000, 0, 1) & ~(1u << PANEL_BTN_PLAY))
+              && (panel_button_lights(PANEL_PLAY, 1000, 1, 0) & ~(1u << PANEL_BTN_PLAY)) == (panel_button_lights(PANEL_PLAY, 1000, 1, 1) & ~(1u << PANEL_BTN_PLAY))
               && !(panel_button_lights(PANEL_PLAY, 0, 0, 0) & (1u << 4 | 1u << 10 | 1u << 13))
               && !(panel_button_lights(PANEL_PLAY, 0, 0, 1) & (1u << 4 | 1u << 10 | 1u << 13)));
         check("ENV, ARP and REC mute all the voices and the kick; SEQ, PLAY/STOP and the buttons that have a use do not",
@@ -843,14 +832,14 @@ int main(void)
         check("two of them at once: the one on the left", panel_layer_of_keys(1u << 4 | 1u << 2, PANEL_BANK_NSET) == PANEL_BANK_STEPS);
         {
             uint32_t sets = 1u << 0 | 1u << 2 | 1u << 4 | 1u << 6;
-            check("their lights: the four keys; the layer in hand's blinks, off in every other quarter of a second",
-                  panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_WAVE, 0) == sets && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_WAVE, 255) == sets
-                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_WAVE, 256) == (sets & ~(1u << 0))
-                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_STEPS, 511) == (sets & ~(1u << 2))
-                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_LOOP, 256 + 512) == (sets & ~(1u << 4))
-                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_MORE, 256) == (sets & ~(1u << 6))
+            check("their lights: the four keys; the layer in hand's blinks as a muted OP's: off for the last quarter of every second beat",
+                  panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_WAVE, 0) == sets && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_WAVE, 895) == sets
+                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_WAVE, 1000) == (sets & ~(1u << 0))
+                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_STEPS, 1023) == (sets & ~(1u << 2))
+                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_LOOP, 896) == (sets & ~(1u << 4))
+                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_MORE, 1000) == (sets & ~(1u << 6))
                   && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_LOOP, 1024) == sets
-                  && panel_layer_lights(PANEL_BANK_NSET, 9, 256) == (sets & ~(1u << 0)) && !(panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_LOOP, 0) & keys));
+                  && panel_layer_lights(PANEL_BANK_NSET, 9, 1000) == (sets & ~(1u << 0)) && !(panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_LOOP, 0) & keys));
         }
         {
             uint32_t shown = 4, source = 9;
@@ -1098,11 +1087,15 @@ int main(void)
             panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, 1, 1);
             check("ROOT: down 4 from B is G sharp; the snap key does not change a list: one a click", c.key.root == 8);
             panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 1, 0);
-            check("SCALE: MAJOR, HARMONIC MINOR, MELODIC MINOR, one a click", c.key.scale == DRONE_SCALE_HARMONIC);
+            check("SCALE: OFF, MAJOR, HARMONIC MINOR, MELODIC MINOR, one a click", c.key.scale == DRONE_SCALE_HARMONIC);
             panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 5, 0);
             check("and it stops at the last", c.key.scale == DRONE_SCALE_MELODIC && DRONE_NSCALE == 3);
             panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, -9, 0);
-            check("and at the first", c.key.scale == DRONE_SCALE_MAJOR);
+            check("and at the first, OFF", c.key.scale == DRONE_SCALE_OFF);
+            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 1, 0);
+            check("a click up from OFF: MAJOR; the ROOT and the MODE were not touched", c.key.scale == DRONE_SCALE_MAJOR && c.key.root == 8 && c.key.mode == 1);
+            check("the places of the list: OFF the first, so that the numbers of the scales (and the saves) are as they were",
+                  panel_scale_place(DRONE_SCALE_OFF) == 0 && panel_scale_place(DRONE_SCALE_MAJOR) == 1 && panel_scale_place(DRONE_SCALE_MELODIC) == 3 && DRONE_SCALE_MAJOR == 0);
             panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 2, 0);
             check("MODE: 1 to 7, one a click, from 1", c.key.mode == 3);
             panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 20, 0);
@@ -1116,7 +1109,7 @@ int main(void)
             panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, 0, 0);
             panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 0, 0);
             panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 0, 0);
-            check("values out of their range (a flash that was not written by this firmware) come back into it", c.key.root == 11 && c.key.scale == DRONE_SCALE_MELODIC && c.key.mode == 7);
+            check("values out of their range (a flash that was not written by this firmware) come back into it", c.key.root == 11 && c.key.scale == DRONE_SCALE_OFF && c.key.mode == 7);
         }
         check("the LFO key held on the play page: KNOB1 to KNOB3 are the amounts onto TONE, SPEED, GRIT, KNOB4 holds nothing; ALGORITHM onto the STYLE, as it holds the STYLE; PRESETS onto the FREQ",
               panel_banked(PANEL_ENC_VALUES, 0, 0) == PLAY_BANKED_TONE && panel_banked(PANEL_ENC_VALUES + 1, 0, 0) == PLAY_BANKED_SPEED
@@ -1191,19 +1184,35 @@ int main(void)
               && panel_op_lights(0x18u, 1000) == (all & ~(1u << 8 | 1u << 10))
               && panel_op_lights(MIXER_KICK_MUTED, 1000) == (all & ~(1u << PANEL_KICK_KEY)) && panel_op_lights(MIXER_KICK_MUTED, 100) == all);
     }
-    {   /* the time the lights blink on: the clock's beats while the instrument plays, the milliseconds while it is stopped */
-        const uint32_t half = 0x80000000u, quarter = 0x40000000u, last = 0xFFFFFFFFu;
-        check("a beat is one blink, 512 of its time: a light in hand is on from the beat to its middle, and off to the next beat",
-              panel_blink_ms(0, 0, 120, 0, 77777) == 0 && panel_blink_ms(0, half, 120, 0, 77777) == 256 && panel_blink_ms(0, last, 120, 0, 77777) == 511
-              && panel_blink_ms(1, 0, 120, 0, 77777) == 512 && panel_blink_ms(7, quarter, 120, 0, 77777) == 7 * 512 + 128
-              && (panel_layer_lights(1, 0, panel_blink_ms(3, half - 1u, 120, 0, 5)) & 1u) && !(panel_layer_lights(1, 0, panel_blink_ms(3, half, 120, 0, 5)) & 1u)
-              && (panel_layer_lights(1, 0, panel_blink_ms(4, 0, 120, 0, 5)) & 1u));
-        check("the same at 60 and at 300 BPM; slower, the blinks are on the half, the quarter and the eighth of a beat, so that a blink is never longer than a second",
-              panel_blink_ms(5, half, 60, 0, 0) == 5 * 512 + 256 && panel_blink_ms(5, half, 300, 0, 0) == 5 * 512 + 256
-              && panel_blink_ms(5, half, 59, 0, 0) == 11 * 512 && panel_blink_ms(5, half, 30, 0, 0) == 11 * 512
-              && panel_blink_ms(5, half, 29, 0, 0) == 22 * 512 && panel_blink_ms(5, half, 15, 0, 0) == 22 * 512
-              && panel_blink_ms(5, half, 14, 0, 0) == 44 * 512 && panel_blink_ms(5, half, 10, 0, 0) == 44 * 512);
-        check("stopped, the clock stands still: the time is the milliseconds", panel_blink_ms(9, half, 120, 1, 1234) == 1234 && panel_blink_ms(0, 0, 10, 1, 256) == 256);
+    {   /* the time the lights blink on: the clock's beats while the instrument plays; while it is stopped it goes on at the tempo */
+        const uint32_t quarter = 0x40000000u, half = 0x80000000u, last = 0xFFFFFFFFu;
+        panel_blink_t blink = { 0, 0 };
+        uint32_t ms, n, was, dark = 0, every = 1;
+        check("a beat is 512 of its time, and a light is off for the last quarter of every second beat: lit on the beat",
+              panel_blink_ms(&blink, 0, 0, 120, 0, 77777) == 0 && panel_blink_ms(&blink, 0, half, 120, 0, 77777) == 256 && panel_blink_ms(&blink, 0, last, 120, 0, 77777) == 511
+              && panel_blink_ms(&blink, 1, 0, 120, 0, 77777) == 512 && panel_blink_ms(&blink, 7, quarter, 120, 0, 77777) == 7 * 512 + 128
+              && !panel_blink_dark(panel_blink_ms(&blink, 3, half, 120, 0, 5)) && panel_blink_dark(panel_blink_ms(&blink, 3, half + quarter, 120, 0, 5))
+              && panel_blink_dark(panel_blink_ms(&blink, 3, last, 120, 0, 5)) && !panel_blink_dark(panel_blink_ms(&blink, 4, 0, 120, 0, 5))
+              && !panel_blink_dark(panel_blink_ms(&blink, 4, last, 120, 0, 5)));
+        check("the same at 60 and at 300 BPM; slower, the blinks are on the half, the quarter and the eighth of a beat",
+              panel_blink_ms(&blink, 5, half, 60, 0, 0) == 5 * 512 + 256 && panel_blink_ms(&blink, 5, half, 300, 0, 0) == 5 * 512 + 256
+              && panel_blink_ms(&blink, 5, half, 59, 0, 0) == 11 * 512 && panel_blink_ms(&blink, 5, half, 30, 0, 0) == 11 * 512
+              && panel_blink_ms(&blink, 5, half, 29, 0, 0) == 22 * 512 && panel_blink_ms(&blink, 5, half, 15, 0, 0) == 22 * 512
+              && panel_blink_ms(&blink, 5, half, 14, 0, 0) == 44 * 512 && panel_blink_ms(&blink, 5, half, 10, 0, 0) == 44 * 512);
+        was = panel_blink_ms(&blink, 1, half, 120, 0, 1000);
+        check("STOP: the clock stands still at 0, and the lights go on from where they were", panel_blink_ms(&blink, 0, 0, 120, 1, 1000) == was);
+        for (ms = 1001; ms <= 61000; ms++) {    /* a minute at 120 BPM, a turn of the loop a ms: 120 beats, 60 dark moments of an eighth of a second */
+            n = panel_blink_ms(&blink, 0, 0, 120, 1, ms);
+            every &= n - was <= 2u;
+            dark += panel_blink_dark(n);
+            was = n;
+        }
+        check("stopped, they go at the tempo, with no jump: 60 blinks in a minute at 120 BPM, a quarter of a beat each", every && dark > 7450 && dark < 7550
+              && was > (512 + 256 + 120 * 512) - 40u && was < (512 + 256 + 120 * 512) + 40u);
+        n = panel_blink_ms(&blink, 0, 0, 240, 1, 61000);
+        check("a new TEMPO while stopped: no jump, the next milliseconds go faster", n == was && panel_blink_ms(&blink, 0, 0, 240, 1, 61250) - was >= 511u
+              && panel_blink_ms(&blink, 0, 0, 240, 1, 61250) - was <= 513u);
+        check("PLAY: on the clock again, from its first beat", panel_blink_ms(&blink, 0, 0, 240, 0, 61300) == 0);
     }
     check("the band's graph: from a band knob's turn to a second after it; never before one is turned",
           !panel_band_graph(0, 0) && !panel_band_graph(0, 500) && panel_band_graph(1, 1) && panel_band_graph(5000, 5999)
@@ -1280,8 +1289,8 @@ int main(void)
         check("a press and a release in one turn of the loop latch it too, with no page", assign.lfo_latched && assign.page == PANEL_BANK);
         panel_lfo_button(&assign, 1, 1, 0, 0);
         check("and end it so", !assign.lfo_latched && assign.page == PANEL_BANK);
-        check("its light blinks fast: off every other 128 ms while latched", panel_latch_light(1, 0) && !panel_latch_light(1, 128) && panel_latch_light(1, 256)
-              && panel_latch_light(1, 383) && !panel_latch_light(1, 384) && panel_latch_light(0, 128));
+        check("its light blinks as the others while latched, and is lit if not", panel_latch_light(1, 0) && panel_latch_light(1, 895) && !panel_latch_light(1, 896)
+              && !panel_latch_light(1, 1023) && panel_latch_light(1, 1024) && panel_latch_light(0, 1000));
     }
 
     /* ---- SELECT on the play page chooses the voice ---- */
@@ -1294,9 +1303,10 @@ int main(void)
     /* ---- the kick (OP6): selected, its page and its keys ---- */
     {
         panel_t k = { .page = PANEL_PLAY };
-        uint32_t voice = 1, n, key, hits = 0, others = 0;
-        panel_select_op(&k, &voice, PANEL_KICK_OP);
-        check("OP6 (or SELECT past OP3): the kick is selected and its page opens; the voice the voices' pages act on stays", k.kick && k.page == PANEL_KICK && voice == 1);
+        uint32_t voice = 1, strip = 2, n, key, hits = 0, others = 0, page, op;
+        panel_select_op(&k, &voice, &strip, PANEL_KICK_OP);
+        check("OP6 (or SELECT past OP3): the kick is selected and its page opens; the voice the voices' pages act on stays, and the mixer's channel",
+              k.kick && k.page == PANEL_KICK && voice == 1 && strip == 2);
         panel_home_key(&k);
         check("HOME with the kick selected: its page", k.page == PANEL_KICK);
         k.page = PANEL_DELAY;
@@ -1308,13 +1318,33 @@ int main(void)
         k.page = PANEL_RING;
         panel_fx_key(&k);
         check("FX after the last disruptor: the kick's page", k.page == PANEL_KICK);
-        panel_select_op(&k, &voice, 0);
-        check("OP1 on the kick's page: voice 1 selected and the play page", !k.kick && k.page == PANEL_PLAY && voice == 0);
-        k.page = PANEL_MIXER;
-        panel_select_op(&k, &voice, 2);
-        check("OP3 on another page: the voice, the page stays", !k.kick && k.page == PANEL_MIXER && voice == 2);
-        panel_select_op(&k, &voice, PANEL_KICK_OP);
-        check("OP6 from any page: the kick's page", k.kick && k.page == PANEL_KICK && voice == 2);
+        panel_select_op(&k, &voice, &strip, 0);
+        check("OP1 on the kick's page: voice 1 selected and the play page", !k.kick && k.page == PANEL_PLAY && voice == 0 && strip == 2);
+        k.page = PANEL_BANK;
+        panel_select_op(&k, &voice, &strip, 2);
+        check("OP3 on another page: the voice, the page stays", !k.kick && k.page == PANEL_BANK && voice == 2 && strip == 2);
+        panel_select_op(&k, &voice, &strip, PANEL_KICK_OP);
+        check("OP6 on another page: the kick's page", k.kick && k.page == PANEL_KICK && voice == 2 && strip == 2);
+        /* in the end of the chain (GLO) an OP key, OP6 too, is its channel in the mixer, from each of its modules */
+        for (page = 0; page < PANEL_NPAGE; page++) {
+            for (op = 0; op <= PANEL_KICK_OP && panel_page_eoc(page); op++) {
+                k = (panel_t){ .page = (uint8_t)page, .kick = op != PANEL_KICK_OP };
+                voice = 1;
+                strip = 0;
+                panel_select_op(&k, &voice, &strip, op);
+                check("an OP key in the end of the chain: the mixer, on its channel", k.page == PANEL_MIXER && strip == op + 1u);
+                check("and it is the one selected: the kick, or the voice", k.kick == (op == PANEL_KICK_OP) && voice == (op == PANEL_KICK_OP ? 1u : op));
+            }
+        }
+        panel_glo_key(&k);
+        check("GLO after OP6 in the mixer: the kick's page", k.page == PANEL_KICK);
+        panel_glo_key(&k);
+        check("and GLO again: the mixer, on the kick's channel", k.page == PANEL_MIXER && strip == MIXER_KICK + 1u && panel_mixer_channel(&k, voice, strip) == MIXER_KICK + 1u);
+        k.kick = 0;                             /* another OP selected on another page: the mixer comes back on its channel, and never takes the selection back to the old one */
+        check("the mixer opened again on a channel: the selected OP's", panel_mixer_channel(&k, 2, strip) == 3u && panel_mixer_channel(&k, 0, 5) == 1u);
+        check("with no channel it stays with none", panel_mixer_channel(&k, 2, 0) == 0u);
+        k.kick = 1;
+        check("with none and the kick selected too", panel_mixer_channel(&k, 2, 0) == 0u);
         panel_home_key(&k);
         k.kick = 0;
         panel_home_key(&k);
@@ -1358,7 +1388,7 @@ int main(void)
         static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_HITS, KICKSEQ_BREAK, KICKSEQ_ROLL, KICKSEQ_GATE }, { KICKSEQ_VARY, KICKSEQ_PROB, KICKSEQ_JITTER, KICKSEQ_SWING },
                                                          { KICKSEQ_STEPS, KICKSEQ_SHIFT, KICKSEQ_CURVE, KICKSEQ_SPREAD } };
         panel_t q = { .page = PANEL_PLAY };
-        uint32_t voice = 2, n, e, key, hits = 0, others = 0, ok = 1;
+        uint32_t voice = 2, strip = 0, n, e, key, hits = 0, others = 0, ok = 1;
         check("the SEQ button is 11, and its page is named SEQ", PANEL_BTN_SEQ == 11 && !strcmp(panel_page_name[PANEL_SEQ], "SEQ"));
         panel_seq_key(&q);
         check("SEQ on the play page: the sequencer's page; the voice stays selected", q.page == PANEL_SEQ && !q.kick && voice == 2);
@@ -1387,10 +1417,10 @@ int main(void)
         panel_sel_key(&q);
         check("SEL from it and back", q.page == PANEL_SEQ);
         q.page = PANEL_SEQ;
-        panel_select_op(&q, &voice, 3);
+        panel_select_op(&q, &voice, &strip, 3);
         check("OP4 on it: voice 4 selected and the play page", !q.kick && q.page == PANEL_PLAY && voice == 3);
         q.page = PANEL_SEQ;
-        panel_select_op(&q, &voice, PANEL_KICK_OP);
+        panel_select_op(&q, &voice, &strip, PANEL_KICK_OP);
         check("OP6 on it: the kick's page", q.kick && q.page == PANEL_KICK);
         q.page = PANEL_SEQ;
         check("EDIT does nothing there: its actions are a voice's", panel_edit_press(&q, 1, 0) < 0 && !q.edit_open);

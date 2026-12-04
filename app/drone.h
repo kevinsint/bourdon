@@ -205,8 +205,8 @@ _Static_assert(DRONE_BLOCK_FRAMES <= METAL_MOST_FRAMES, "METAL renders a whole c
 #define DRONE_COMB_LINE 2208u           /* the comb's line: its longest delay (20 Hz, 2205.9 frames) and a frame to read between two, in 32 bits (8.6 KB) */
 #define DRONE_COMB_GAIN_TOP 30802       /* COMB 127: g 0.94 of 32768, peaks of 1 / (1 - g), 24 dB */
 #define DRONE_LOOP_RANGE 16384          /* what comes back moves the bow's speed at most this much each way: twice its top speed */
-/* the global scale, which the FREQ's note names are white in (view.h): ROOT 0 .. 11 (C .. B), the SCALE and the MODE 1 .. 7 (which note of the scale is its first). A key that is all zeros is C major, mode 1 */
-enum { DRONE_SCALE_MAJOR, DRONE_SCALE_HARMONIC, DRONE_SCALE_MELODIC, DRONE_NSCALE };
+/* the global scale, which the FREQ's note names are white in (view.h): ROOT 0 .. 11 (C .. B), the SCALE (OFF: no scale, every name is white) and the MODE 1 .. 7 (which note of the scale is its first). A key that is all zeros is C major, mode 1 */
+enum { DRONE_SCALE_MAJOR, DRONE_SCALE_HARMONIC, DRONE_SCALE_MELODIC, DRONE_NSCALE, DRONE_SCALE_OFF = DRONE_NSCALE };
 typedef struct { uint8_t root, scale, mode; } drone_key_t;
 _Static_assert((DRONE_STRING_MAX >> 8) * 2u / 5u + 3u <= DRONE_STRING_BRIDGE && (DRONE_STRING_MAX >> 8) + 2u <= DRONE_STRING_NECK,
                "the bridge's line holds 0.40 of the longest period, the neck's line all of it, each with two frames to read between");

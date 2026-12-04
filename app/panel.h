@@ -12,7 +12,7 @@
  * again goes back to the patch.
  * The FX key opens the disruptors (drone.h), each a page: the noise, the pulse (CHOP), the sine (RING), then the
  * play page again.
- * The kick (OP6, drone.h's KICK) has a page of its own (PANEL_KICK): OP6, or SELECT past OP5 on the play page, selects it and opens it. While it is
+ * The kick (OP6, drone.h's KICK) has a page of its own (PANEL_KICK): OP6, or SELECT past OP5 on the play page, selects it and opens it. In the end of the chain an OP key, OP6 too, opens the mixer on its channel. While it is
  * selected, HOME, GLO and FX go back to its page, as they go back to the play page for a voice (panel_home_page).
  * The SEQ key opens the kick's sequencer (PANEL_SEQ: twelve knobs on three layers make its loop, kickseq.h); pressed again it goes back to the page before, as SEL does.
  *
@@ -116,17 +116,26 @@ static int panel_lfo_on(const panel_t *panel, int key_down)
 {
     return key_down || panel->lfo_latched;
 }
-/* the time the lights blink on: 512 a blink, and a blink is a beat, so that they all go with the tempo (a light that blinks comes on with the beat).
- * `beats` and `clock_phase` are the bank's clock's (2^32 a beat). Under 60 BPM a blink is a half, a quarter or an eighth of a beat: never longer than a
- * second. `stopped`: the clock stands still, and the time is the milliseconds */
-static uint32_t panel_blink_ms(uint32_t beats, uint32_t clock_phase, uint32_t tempo, int stopped, uint32_t now_ms)
+/* ---- the lights that blink ----
+ * One clock and one blink for all of them: a light that blinks is dark for the last quarter of every second beat (panel_blink_dark), as a muted OP's, whatever it says.
+ * The clock is 512 a beat, the bank's while the instrument plays (`beats` and `clock_phase`, 2^32 a beat); in STOP (`stopped`) that one stands still, and the lights go on
+ * from where they were at the TEMPO, by the milliseconds. Under 60 BPM a blink is on two halves, quarters or eighths of a beat: it never comes less than every two seconds */
+typedef struct { uint32_t at_q16, ms; } panel_blink_t;  /* the clock as the last call left it (it goes round after 128 beats), and when that was */
+static uint32_t panel_blink_ms(panel_blink_t *blink, uint32_t beats, uint32_t clock_phase, uint32_t tempo, int stopped, uint32_t now_ms)
 {
-    return stopped ? now_ms : ((beats << 9) + (clock_phase >> 23)) << (tempo >= 60u ? 0 : tempo >= 30u ? 1 : tempo >= 15u ? 2 : 3);
+    blink->at_q16 = stopped ? blink->at_q16 + (now_ms - blink->ms) * tempo * 559u       /* 512 * 65536 / 60000 */
+                            : (beats << 25) + (clock_phase >> 7);
+    blink->ms = now_ms;
+    return (blink->at_q16 >> 16) << (tempo >= 60u ? 0 : tempo >= 30u ? 1 : tempo >= 15u ? 2 : 3);
 }
-/* the LFO button's light while it is latched: two blinks in one of the others' (off in the second and the last quarter of `blink_ms`'s 512); lit as the others if not */
+static int panel_blink_dark(uint32_t blink_ms)
+{
+    return blink_ms % 1024u >= 896u;
+}
+/* the LFO button's light: in assign mode (`latched`) it blinks; lit as the others if not */
 static int panel_latch_light(int latched, uint32_t blink_ms)
 {
-    return !latched || !(blink_ms >> 7 & 1u);
+    return !latched || !panel_blink_dark(blink_ms);
 }
 static void panel_sel_key(panel_t *panel)       /* the SEL key: the SEL page, and from it back to the page before */
 {
@@ -170,24 +179,19 @@ static void panel_fx_key(panel_t *panel)        /* the FX key: the first disrupt
 {
     panel->page = (uint8_t)(panel_page_dis(panel->page) < 0 ? PANEL_NOISE : panel->page == PANEL_RING ? panel_home_page(panel) : panel->page + 1u);
 }
-/* SELECT in the end of the chain: a stop for the mixer with no channel, one for each of its channels (`channel`: 0
- * none, 1 .. the voices', then the kick's, MIXER_KICK + 1: its strip is the sixth), then the duck, the delay, the reverb, the DJ filter, the compressor; it stops at the ends.
- * Leaving the mixer keeps its channel */
-#define PANEL_EOC_STOPS (DRONE_VOICES + 7u)
+/* SELECT in the end of the chain: a stop for each module, the mixer, the duck, the delay, the reverb, the DJ filter, the compressor; it stops at the ends. It skips the
+ * mixer's channels (`channel`: 0 none, 1 .. the voices', then the kick's, MIXER_KICK + 1: its strip is the sixth), which the OP keys open (panel_select_op): its stop there
+ * is the mixer with none, so a click back on a channel is the way to it */
+#define PANEL_EOC_STOPS (PANEL_COMP - PANEL_DUCK + 2u)
 static void panel_eoc_select(panel_t *panel, uint32_t *channel, int32_t clicks)
 {
     int32_t stop;
     if (!panel_in_eoc(panel) || !clicks)
         return;
-    stop = panel->page != PANEL_MIXER ? (int32_t)(DRONE_VOICES + 2u + panel->page - PANEL_DUCK)
-         : (int32_t)(*channel == MIXER_KICK + 1u ? DRONE_VOICES + 1u : *channel <= DRONE_VOICES ? *channel : 0u);
-    stop = param_turned(&(param_spec_t){ PANEL_EOC_STOPS - 1u, 1, 0 }, stop, clicks);
-    if (stop <= (int32_t)DRONE_VOICES + 1) {
-        panel->page = PANEL_MIXER;
-        *channel = stop == (int32_t)DRONE_VOICES + 1 ? MIXER_KICK + 1u : (uint32_t)stop;
-    } else {
-        panel->page = (uint8_t)(PANEL_DUCK + (uint32_t)stop - DRONE_VOICES - 2u);
-    }
+    stop = param_turned(&(param_spec_t){ PANEL_EOC_STOPS - 1u, 1, 0 }, panel->page == PANEL_MIXER ? 0 : panel->page - PANEL_DUCK + 1, clicks);
+    panel->page = (uint8_t)(stop ? PANEL_DUCK + stop - 1 : PANEL_MIXER);
+    if (!stop)
+        *channel = 0;
 }
 
 /* call every turn of the main loop with `held` (the choice goes on: the shift key is down) and the SELECT encoder's
@@ -461,7 +465,7 @@ _Static_assert(MIXER_KICK == PANEL_CHANNELS - 1u, "the kick's channel is OP6's, 
  * keys, the ones the panel labels OP1 to OP5 (F sharp, G sharp, A sharp, C sharp, D sharp; OP4's 8 and OP5's 10 are "assumed": pannel-description.md). A press selects its voice. With OCT- held
  * (the shift key) it changes the voice's mute, on every page, and selects nothing: the one way to mute a voice (until
  * V0.40 the white key at the left of each OP key did it in the end of the chain). Its light is always on; a muted
- * voice's blinks: off for the last quarter of every second blink (panel_blink_ms) */
+ * voice's blinks (panel_blink_dark) */
 static const uint8_t panel_op_key[] = { 1, 3, 5, 8, 10 };
 _Static_assert(sizeof panel_op_key == DRONE_VOICES, "a key for each voice");
 /* OP6 (F sharp, key 13, "assumed": pannel-description.md) is the kick's key: it selects it, and with OCT- held changes its mute, as an OP key does a
@@ -484,24 +488,27 @@ static int32_t panel_op_selects(uint32_t notes, int shift)     /* the voice a pr
 }
 static uint32_t panel_op_lights(uint32_t muted, uint32_t blink_ms)       /* `muted`: bit n, voice n is muted; bit MIXER_KICK, the kick */
 {
-    uint32_t v, lit = 0, off = blink_ms % 1024u >= 896u;
+    uint32_t v, lit = 0, off = (uint32_t)panel_blink_dark(blink_ms);
     for (v = 0; v < DRONE_VOICES; v++)
         lit |= (uint32_t)!(off && muted >> v & 1u) << panel_op_key[v];
     return lit | (uint32_t)!(off && muted & MIXER_KICK_MUTED) << PANEL_KICK_KEY;
 }
-/* an OP key's press, or SELECT's stop (`op`: a voice, or PANEL_KICK_OP): the kick opens its page; a voice is the one the voices' pages act on (`voice`),
- * and from the kick's page or its sequencer's it opens the play page. On any other page the page stays, as before the kick */
-static void panel_select_op(panel_t *panel, uint32_t *voice, uint32_t op)
+/* an OP key's press, or SELECT's stop on the play page (`op`: a voice, or PANEL_KICK_OP): the one selected is the kick, or the voice that the voices' pages act on
+ * (`voice`). In the end of the chain, on any of its modules, the mixer opens on its channel (`channel`, as panel_eoc_select has it). On the other pages the kick opens
+ * its page; a voice opens the play page from the kick's page or its sequencer's, and leaves any other as it is */
+static void panel_select_op(panel_t *panel, uint32_t *voice, uint32_t *channel, uint32_t op)
 {
-    if (op >= PANEL_KICK_OP) {
-        panel->kick = 1;
+    panel->kick = op >= PANEL_KICK_OP;
+    if (!panel->kick)
+        *voice = op;
+    if (panel_in_eoc(panel)) {
+        panel->page = PANEL_MIXER;
+        *channel = op + 1u;             /* the kick's too: PANEL_KICK_OP is MIXER_KICK */
+    } else if (panel->kick) {
         panel->page = PANEL_KICK;
-        return;
-    }
-    *voice = op;
-    panel->kick = 0;
-    if (panel->page == PANEL_KICK || panel->page == PANEL_SEQ)
+    } else if (panel->page == PANEL_KICK || panel->page == PANEL_SEQ) {
         panel->page = PANEL_PLAY;
+    }
 }
 
 /* SELECT on the play page and the kick's, with the LFO key not held and EDIT's menu closed: OP1 to OP5, then the kick (PANEL_KICK_OP), a click each, as the OP keys
@@ -542,13 +549,13 @@ static int panel_mutes_all(uint32_t pressed)
     return (pressed & ~PANEL_BTNS_USED) != 0;
 }
 
-/* their lights: the layers' keys are lit, and the one in hand's blinks, off in the second half of each blink (panel_blink_ms) */
+/* their lights: the layers' keys are lit, and the one in hand's blinks (panel_blink_dark) */
 static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t blink_ms)
 {
     uint32_t l, lit = 0;
     in_hand = in_hand < layers ? in_hand : 0;
     for (l = 0; l < layers && l < PANEL_LAYER_KEYS; l++)
-        lit |= (uint32_t)(l != in_hand || !(blink_ms >> 8 & 1u)) << panel_layer_key[l];
+        lit |= (uint32_t)(l != in_hand || !panel_blink_dark(blink_ms)) << panel_layer_key[l];
     return lit;
 }
 /* the function buttons' lights: each button that has a use is lit, and the one of the open page blinks with the
@@ -561,9 +568,9 @@ static uint32_t panel_button_lights(uint32_t page, uint32_t blink_ms, int edit_o
     uint32_t lit = PANEL_BTNS_USED;
     int32_t open = edit_open ? PANEL_BTN_EDIT : panel_page_dis(page) >= 0 ? PANEL_BTN_FX : page == PANEL_BANK ? PANEL_BTN_LFO
                  : page == PANEL_SEL ? PANEL_BTN_SEL : page == PANEL_SEQ ? PANEL_BTN_SEQ : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
-    if (stopped && blink_ms >> 8 & 1u)
+    if (stopped && panel_blink_dark(blink_ms))
         lit &= ~(1u << PANEL_BTN_PLAY);
-    return open >= 0 && blink_ms >> 8 & 1u ? lit & ~(1u << open) : lit;
+    return open >= 0 && panel_blink_dark(blink_ms) ? lit & ~(1u << open) : lit;
 }
 
 /* ---- EDIT's menu ----
@@ -616,10 +623,10 @@ static int panel_op_pressed(uint32_t notes)     /* an OP key is pressed, OP6 too
     return (int)pressed;
 }
 /* SAVE's own light says how the last save went: dark after one that failed (`failed`: the values are not in the
- * flash), a fast flicker for a moment after a good one (`just_saved`), lit as the others if not */
-static int panel_save_light(int failed, int just_saved, uint32_t now_ms)
+ * flash), it blinks for a moment after a good one (`just_saved`), lit as the others if not */
+static int panel_save_light(int failed, int just_saved, uint32_t blink_ms)
 {
-    return !failed && (!just_saved || !(now_ms >> 6 & 1u));
+    return !failed && (!just_saved || !panel_blink_dark(blink_ms));
 }
 
 /* the play page's third layer: the band's graph in the sound's place from a turn of LOW, POSITION or HIGH (at
@@ -707,14 +714,19 @@ static uint32_t panel_play_layer_in(uint32_t layer, int kind)
 }
 
 /* ---- the mixer: the end of the chain's first module ----
- * The end of the chain's first module. SELECT's stops there are its channels: 0 none, then 1 .. for each voice
- * (panel_eoc_select), and the kick's (OP6's strip). With none, KNOB1 to KNOB4 are the levels of OP1 to OP4 (OP5's and the kick's are set with their channel). With a channel, the four right encoders
+ * Its channels: 0 none (SELECT's stop, panel_eoc_select), then 1 .. for each voice, and the kick's (OP6's strip), which the OP keys open (panel_select_op). With none, KNOB1 to KNOB4 are the levels of OP1 to OP4 (OP5's and the kick's are set with their channel). With a channel, the four right encoders
  * are its level, its send 1, its send 2 and its pan, and OCT+ changes its sends from PRE to POST and back. */
 
 /* the value (MIXER_...) each of the four right encoders holds, not in the order of mixer_channel_t's values: that is
  * the saved record's. The panel, main.c and the screen all go by this table */
 static const uint8_t panel_mixer_knob[4] = { MIXER_LEVEL, MIXER_SEND_DELAY, MIXER_SEND_REVERB, MIXER_PAN };
 _Static_assert(sizeof panel_mixer_knob == MIXER_NVALUE, "a knob for each value of a channel");
+
+/* the mixer's channel when its page opens or is open: none stays none, and a channel is the selected OP's, also when it was selected on another page */
+static uint32_t panel_mixer_channel(const panel_t *panel, uint32_t voice, uint32_t channel)
+{
+    return channel ? (panel->kick ? PANEL_KICK_OP : voice) + 1u : 0u;
+}
 
 /* the value an encoder holds on the mixer's page: whose channel (`strip`: a voice, 0 .., or MIXER_KICK) and which of its values; 0: the encoder has none.
  * With no channel, the four are the first four voices' levels. With `duck_held` (OCT- held in the mixer) the levels are the voices' DUCKs (MIXER_DUCK) in their place:
@@ -888,13 +900,18 @@ static void panel_bank_apply(volatile drone_controls_t *c, uint32_t lfo, uint32_
 
 /* ---- the SEL page ----
  * KNOB1 is the clock's TEMPO (what PRESETS held on the bank's page until now: 10 .. 300 BPM, 1 BPM a click, with the snap key to the next ten), KNOB2 the global key's ROOT (C to B),
- * KNOB3 its SCALE (MAJOR, HARMONIC MINOR, MELODIC MINOR) and KNOB4 its MODE (1 to 7: the step of the scale that the way up from the ROOT starts at; ROOT C, MAJOR, MODE 2 is C dorian). The lists go a click at a time and stop at their ends,
+ * KNOB3 its SCALE (OFF: no key, all the note names are white and the ROOT and the MODE do nothing; MAJOR, HARMONIC MINOR, MELODIC MINOR) and KNOB4 its MODE (1 to 7: the step of the scale that the way up from the ROOT starts at; ROOT C, MAJOR, MODE 2 is C dorian). The lists go a click at a time and stop at their ends,
  * with the snap key or not. The LFO key held (`held`): SELECT chooses the source LFO and KNOB1 is its amount onto the tempo; the key takes no LFO. SELECT, ALGORITHM and PRESETS
  * hold nothing there. The page also shows the version and the processor's load (view.h) */
 enum { PANEL_SEL_TEMPO, PANEL_SEL_ROOT, PANEL_SEL_SCALE, PANEL_SEL_MODE, PANEL_SEL_NKNOB };
 static const param_spec_t panel_sel_spec[PANEL_SEL_NKNOB] = {       /* the lists' (the MODE counts from 0 here: its value less 1) */
-    [PANEL_SEL_ROOT] = { 11, 1, 0 }, [PANEL_SEL_SCALE] = { DRONE_NSCALE - 1, 1, DRONE_SCALE_MAJOR }, [PANEL_SEL_MODE] = { 6, 1, 0 },
+    [PANEL_SEL_ROOT] = { 11, 1, 0 }, [PANEL_SEL_SCALE] = { DRONE_NSCALE, 1, 1 }, [PANEL_SEL_MODE] = { 6, 1, 0 },
 };
+/* the SCALE's place in its list: OFF, then the scales (DRONE_SCALE_...) */
+static uint32_t panel_scale_place(uint32_t scale)
+{
+    return scale < DRONE_NSCALE ? scale + 1u : 0u;
+}
 static int32_t panel_sel_knob(uint32_t encoder, int held)       /* PANEL_SEL_...: what an encoder holds on the SEL page, or -1 */
 {
     uint32_t n = encoder - PANEL_ENC_VALUES;
@@ -908,9 +925,10 @@ static void panel_sel_apply(volatile drone_controls_t *c, uint32_t source, uint3
         panel_bank_apply(c, 0, source, (panel_bank_holds_t){ (uint8_t)(held ? PANEL_HOLDS_TEMPO_AMOUNT : PANEL_HOLDS_TEMPO), 0 }, steps, snap);
     else if (knob == PANEL_SEL_ROOT)
         c->key.root = (uint8_t)param_turned(&panel_sel_spec[PANEL_SEL_ROOT], c->key.root, steps);
-    else if (knob == PANEL_SEL_SCALE)
-        c->key.scale = (uint8_t)param_turned(&panel_sel_spec[PANEL_SEL_SCALE], c->key.scale, steps);
-    else if (knob == PANEL_SEL_MODE)
+    else if (knob == PANEL_SEL_SCALE) {
+        uint32_t place = (uint32_t)param_turned(&panel_sel_spec[PANEL_SEL_SCALE], (int32_t)panel_scale_place(c->key.scale), steps);
+        c->key.scale = (uint8_t)(place ? place - 1u : DRONE_SCALE_OFF);
+    } else if (knob == PANEL_SEL_MODE)
         c->key.mode = (uint8_t)(1 + param_turned(&panel_sel_spec[PANEL_SEL_MODE], (c->key.mode ? c->key.mode : 1) - 1, steps));
 }
 
