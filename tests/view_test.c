@@ -1811,8 +1811,8 @@ int main(int argc, char **argv)
     m.mixer[0][MIXER_LEVEL] = 96;
     m.mixer[1][MIXER_LEVEL] = 20;
     view_show(&m);
-    check("KNOB3 is the GAIN: the selected voice's level in the mixer, 96 of 127, its name under the dial; no LFO on it: no arc, twelve low marks",
-          near(knob_line(2), 145) && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 15 && no_arc(2) && ring_dot(2) == -1
+    check("KNOB3 is the GAIN: the selected voice's level in the mixer, 96 of 188 (the dial goes to +24 dB), its name under the dial; no LFO on it: no arc, twelve low marks",
+          near(knob_line(2), 98) && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 15 && no_arc(2) && ring_dot(2) == -1
           && pixels_of(VIEW_LILAC, 125, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 125, 166, 48, 2) == 12 * 6 && as_if_drawn_again(&m));
     check("KNOB2 and KNOB4 hold nothing there: no marks under them", pixels_of(VIEW_FAINT, 69, 163, 48, 5) == 0 && pixels_of(VIEW_FAINT, 181, 163, 48, 5) == 0);
     {   /* an LFO's amount onto the GAIN */
@@ -1838,15 +1838,51 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     view_play_value_text(text, &m, PANEL_PLAY_GAIN);
-    check("the level all up: its line at the end, GAIN 0, and only the dials and the value are drawn again", near(knob_line(2), 192)
+    check("the level at 0 dB (127): its line at 127 of 188 places, GAIN 0, and only the dials and the value are drawn again", near(knob_line(2), 130)
           && same(text, "GAIN 0") && draws > 0 && top_drawn >= DIALS_TOP && bottom_drawn <= 186 && as_if_drawn_again(&m));
+    m.mixer[0][MIXER_LEVEL] = 158;
+    view_show(&m);
+    view_play_value_text(text, &m, PANEL_PLAY_GAIN);
+    check("12 dB over 0 dB (158): GAIN +12 on the line, the line past 0 dB", same(text, "GAIN +12") && near(knob_line(2), 161) && as_if_drawn_again(&m));
+    m.mixer[0][MIXER_LEVEL] = 188;
+    view_show(&m);
+    view_play_value_text(text, &m, PANEL_PLAY_GAIN);
+    check("all up (188): GAIN +24, the line at the end of the dial", same(text, "GAIN +24") && near(knob_line(2), 192) && as_if_drawn_again(&m));
+    m.mixer[0][MIXER_LEVEL] = 255;                /* a byte over the fader's top is held to it */
+    view_show(&m);
+    view_play_value_text(text, &m, PANEL_PLAY_GAIN);
+    check("a byte over 188 is drawn as 188", same(text, "GAIN +24") && near(knob_line(2), 192) && as_if_drawn_again(&m));
+    {   /* what an LFO does to the GAIN: 127 places each way for an amount of 100, up to 0 dB (drone_fader_room), over it no further than the knob */
+        view_model_t gained = m;
+        uint32_t l;
+        for (l = 0; l < DRONE_BANK_LFOS; l++) {
+            gained.bank_low[l] = -32767;
+            gained.bank_high[l] = 32767;
+        }
+        gained.bank_amount[PLAY_BANKED_GAIN][3] = 100;
+        gained.mixer[0][MIXER_LEVEL] = 100;
+        view_show(&gained);
+        check("the GAIN at 100 with an LFO of 100: the arc from the bottom up to 0 dB (127: 130 on the dial), not to the end", arc_is(2, VIEW_YELLOW, 0, 130) && as_if_drawn_again(&gained));
+        gained.mixer[0][MIXER_LEVEL] = 150;
+        view_show(&gained);
+        check("the GAIN at 150: down 127 places (23), up no further than the knob (150: 153 on the dial)", arc_is(2, VIEW_YELLOW, 23, 153) && as_if_drawn_again(&gained));
+        gained.mixer[0][MIXER_LEVEL] = 188;
+        view_show(&gained);
+        check("the GAIN at 188: up nowhere (the arc ends at the knob, at the end of the dial), down to 61", arc_is(2, VIEW_YELLOW, 62, 192) && as_if_drawn_again(&gained));
+        gained.mixer[0][MIXER_LEVEL] = 20;
+        gained.bank_amount[PLAY_BANKED_GAIN][3] = 20;
+        view_show(&gained);
+        check("the GAIN at 20 with an amount of 20: 25 places each way, as ever, 0 to 45 (up to 0 dB is far)", arc_is(2, VIEW_YELLOW, 0, 46) && as_if_drawn_again(&gained));
+    }
+    m.mixer[0][MIXER_LEVEL] = 127;
+    view_show(&m);
     m.mixer[0][MIXER_LEVEL] = 0;
     view_show(&m);
     view_play_value_text(text, &m, PANEL_PLAY_GAIN);
     check("at the bottom: OFF", near(knob_line(2), 0) && same(text, "GAIN OFF"));
     m.selected = 1;
     view_show(&m);
-    check("another voice selected: its own level", near(knob_line(2), 30) && as_if_drawn_again(&m));
+    check("another voice selected: its own level", near(knob_line(2), 20) && as_if_drawn_again(&m));
     m.selected = 0;
     m.mixer[0][MIXER_LEVEL] = 96;
     m.touched = PANEL_ENC_VALUES;
@@ -2092,6 +2128,14 @@ int main(int argc, char **argv)
     check("the fader at the top: 0 dB", same(text, "0"));
     view_level_text(text, 96);
     check("at its start: 12 dB down", same(text, "-12"));
+    view_level_text(text, 128);
+    check("a place over 0 dB is still 0 (rounded, as the places under it)", same(text, "0"));
+    view_level_text(text, 130);
+    check("+1 dB from the third place over", same(text, "+1"));
+    view_level_text(text, 158);
+    check("+12 dB", same(text, "+12"));
+    view_level_text(text, 188);
+    check("the fader at its top: +24 dB", same(text, "+24"));
     view_level_text(text, 0);
     check("at the bottom: off", same(text, "OFF"));
     m = plain();
@@ -2123,6 +2167,46 @@ int main(int argc, char **argv)
     check("no voices' boxes of the other pages under them", pixels_of(VIEW_NIGHT, 0, 230, 240, 8) == 240 * 8);
     check("no channel selected: the levels of OP1 to OP4 in the row below the strips, OP4 over the last", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
           && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30 && pixels_of(VIEW_LILAC, 182, 166, 56, 7) == (int)glyph_pixels("OP4"));
+    {   /* the faders above 0 dB: one scale of 188 places for all six strips, a mark at 0 dB (place 127), a voice's handle goes up to +24 dB, the kick's stops at the mark */
+        view_model_t up = m;
+        int mark_ok = 1, c;
+        up.mixer[0][MIXER_LEVEL] = 127;
+        up.mixer[1][MIXER_LEVEL] = 0;
+        up.mixer[MIXER_KICK][MIXER_LEVEL] = 127;
+        up.mixer[4][MIXER_LEVEL] = 188;         /* OP5, muted: pink */
+        up.channel = 5;                         /* OP5 selected: its values in the row */
+        view_show(&up);
+        for (c = 0; c < (int)PANEL_CHANNELS; c++)
+            mark_ok &= pixels_of(VIEW_LILAC, (int)VIEW_STRIP_X((uint32_t)c) + 1, 111, 4, 1) == 4;
+        check("a small mark at 0 dB on each of the six strips, at the same height", mark_ok);
+        check("OP1 at 0 dB and the kick at its top (0 dB) have their handle on the mark; OP5 at +24 dB at the top of the line; OP2 at the bottom",
+              pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(0) + 5, 109, 13, 5) == 65 && pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(MIXER_KICK) + 5, 109, 13, 5) == 65
+              && pixels_of(VIEW_PINK, (int)VIEW_STRIP_X(4) + 5, 92, 13, 5) == 65 && pixels_of(VIEW_PINK, (int)VIEW_STRIP_X(4) + 5, 109, 13, 5) == 0
+              && pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(1) + 5, 144, 13, 5) == 0 && as_if_drawn_again(&up));
+        view_mixer_text(text, &up, 4, MIXER_LEVEL);
+        check("OP5's LEVEL in the row: +24", same(text, "+24") && pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30);
+        view_mixer_text(text, &up, 0, MIXER_LEVEL);
+        check("OP1's: 0", same(text, "0"));
+        view_mixer_text(text, &up, MIXER_KICK, MIXER_LEVEL);
+        check("the kick's: 0 at its top (127)", same(text, "0"));
+        up.mixer[MIXER_KICK][MIXER_LEVEL] = 96;
+        view_mixer_text(text, &up, MIXER_KICK, MIXER_LEVEL);
+        check("and -12 at 96, as ever", same(text, "-12"));
+        up.mixer[4][MIXER_LEVEL] = 255;         /* held to the fader's top, not wrapped by a mask */
+        view_show(&up);
+        view_mixer_text(text, &up, 4, MIXER_LEVEL);
+        check("a byte over 188 is drawn at the top of the line, +24", same(text, "+24") && pixels_of(VIEW_PINK, (int)VIEW_STRIP_X(4) + 5, 92, 13, 5) == 65 && as_if_drawn_again(&up));
+        up.mixer[4][MIXER_LEVEL] = 188;
+        up.duck_amount[4] = 31;
+        view_show(&up);
+        check("a DUCK on OP5 at +24 dB hangs from its handle on the same scale: from y 97, 9 pixels (as at 96: the scale is the fader's, not the voice's)",
+              pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(4), 76, 34, 21) == 0 && pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(4), 97, 34, 9) == 3 * 9 + 2 * 6
+              && pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(4), 106, 34, 56) == 0 && as_if_drawn_again(&up));
+        up.duck_amount[4] = 0;
+        view_show(&up);
+        save(directory, "11_mixer_up");
+        view_show(&m);
+    }
     save(directory, "10_mixer");
     watch();
     view_show(&m);
@@ -2221,11 +2305,12 @@ int main(int argc, char **argv)
     i = (uint32_t)(top_drawn >= 76 && bottom_drawn <= 191);
     {
         int a = pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 76, 34, 86), b = pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 86);
-        /* the fader's handle at level 96 has its foot at 110; the line's end is at 148 (VIEW_STRIP_Y + 16 + 56) */
-        check("a bar on a strip from the fader's handle down: 31 reaches 13 pixels, 127 is cut at the fader's bottom; none above the handle, none below the line",
-              a > 3 * 13 - 1 && a < 3 * 13 + 14 && b > 3 * 37 && b < 3 * 38 + 14 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 76, 34, 34) == 0
-              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 34) == 0 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 148, 34, 14) == 0
-              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 110, 34, 13) > 20 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(0), 76, 34, 86) == 0
+        /* the line's pixels are of the fader's 188 places (a voice's 24 dB above 0 dB too): the handle at level 96 has its foot at 123; the line's end is at 148 (VIEW_STRIP_Y + 16 + 56) */
+        check("a bar on a strip from the fader's handle down, on the scale of 188 places: 31 reaches 9 pixels (a bar of 3 with a cap of 9 over two rows), 127 is cut at the fader's bottom (25 pixels);"
+              " none above the handle, none below the line",
+              a == 3 * 9 + 2 * 6 && b == 3 * 25 + 2 * 6 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 76, 34, 47) == 0
+              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 47) == 0 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 148, 34, 14) == 0
+              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 123, 34, 13) > 20 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(0), 76, 34, 86) == 0
               && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(3), 76, 34, 86) == 0 && as_if_drawn_again(&m));
     }
     check("only the strips and the row of values are drawn again", i);
@@ -3633,7 +3718,7 @@ int main(int argc, char **argv)
         check("its second layer: shown again, nothing is drawn", draws == 0 && as_if_drawn_again(&k));
         k.lfo_held = 1;
         k.amount_touched = PANEL_ENC_VALUES + 3u;
-        k.kick_amount[DRONE_KICK_DRIVE][2] = 40;
+        k.kick_amount[DRONE_KICK_LPQ][2] = 40;
         k.bank_lfo = 2;
         view_show(&k);
         watch();
@@ -3641,66 +3726,63 @@ int main(int argc, char **argv)
         check("the LFO key held: shown again, nothing is drawn", draws == 0 && as_if_drawn_again(&k));
     }
 
-    {   /* the kick has three knobs on its first layer: KNOB4 of it holds nothing, as the play page's does */
+    {   /* the kick has four knobs on each layer: layer 1 CLICK, BODY, TEXTURE, DRIVE; layer 2 HP, LP, HPQ, LPQ. None is empty: each has a dial, a name and its marks */
         view_model_t k = plain();
         uint32_t n;
-        int empty_ok;
+        int names_ok = 1, marks_ok;
         k.page = PANEL_KICK;
         k.selected = PANEL_KICK_OP;
         k.voices_heard = 7 | 1u << MIXER_KICK;
         for (n = 0; n < DRONE_KICK_NKNOB; n++)
             k.kick_knob[n] = drone_kick_spec[n].start;
-        k.kick_amount[DRONE_KICK_DRIVE][2] = 40;        /* the amounts of the knob that sits at KNOB4 of layer 2 and of the one at KNOB3 of layer 1 */
+        k.kick_amount[DRONE_KICK_DRIVE][2] = 40;        /* the amounts of the knob at KNOB4 of layer 1, and of the one at KNOB3 of it */
         k.kick_amount[DRONE_KICK_TEXTURE][5] = -30;
-        k.kick_layer = 1;
-        k.touched = PANEL_ENC_VALUES + 3u;              /* DRIVE turned last, on the second layer */
+        k.kick_amount[DRONE_KICK_LPQ][3] = 10;          /* and of the knob at KNOB4 of layer 2 */
+        k.touched = PANEL_ENC_VALUES + 3u;              /* DRIVE turned last, on the first layer */
         view_reset();
         view_show(&k);
         view_kick_value_text(text, &k);
-        check("layer 2: DRIVE at KNOB4, its dial drawn (a knob's line), its name in white and DRIVE 0% on the value line", knob_line(3) != -1 && same(text, "DRIVE 0%")
-              && pixels_of(VIEW_WHITE, 178, 150, 52, 7) > 20 && as_if_drawn_again(&k));
-        save(directory, "9m_kick_layer2");
-        k.kick_layer = 0;
+        for (n = 0; n < 4u; n++)
+            names_ok &= knob_line(n) != -1 && pixels_of(n == 3u ? VIEW_WHITE : VIEW_LILAC, 10 + 56 * (int)n, 150, 52, 7) > 20;
+        check("layer 1: CLICK, BODY, TEXTURE and DRIVE named under their dials, the turned one's (KNOB4, DRIVE) in white, DRIVE 0% on the value line",
+              names_ok && same(text, "DRIVE 0%") && as_if_drawn_again(&k));
+        marks_ok = pixels_of(VIEW_NIGHT, 181, VIEW_MARKS_Y - 5, 47, 5) < 47 * 5;
+        check("DRIVE's amount on LFO 3 is a mark under its dial; TEXTURE's under its own", marks_ok && pixels_of(VIEW_NIGHT, 125, VIEW_MARKS_Y - 5, 47, 5) < 47 * 5);
+        save(directory, "9m_kick_layer1");
+        k.kick_knob[DRONE_KICK_DRIVE] = 127;
         view_show(&k);
         view_kick_value_text(text, &k);
-        empty_ok = knob_line(3) == -1 && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0
-                   && pixels_of(VIEW_NIGHT, 181, VIEW_MARKS_Y - 5, 47, 5) == 47 * 5;
-        check("layer 1 after it, touched still at KNOB4: its dial is empty, no name, no marks, and the value line is blank", empty_ok && same(text, "")
-              && pixels_of(VIEW_WHITE, 8, 172, 224, 14) == 0 && as_if_drawn_again(&k));
-        check("layer 1: CLICK, BODY and TEXTURE named under their dials, the fourth none", pixels_of(VIEW_LILAC, 10, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 20
-              && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) == 0);
+        check("DRIVE turned to its end: DRIVE 100%, the dial at its end", same(text, "DRIVE 100%") && near(knob_line(3), 192) && as_if_drawn_again(&k));
         k.touched = PANEL_ENC_VALUES + 2u;
         view_show(&k);
         view_kick_value_text(text, &k);
         check("TEXTURE turned last: TEXTURE 50% on the value line", same(text, "TEXTURE 50%") && as_if_drawn_again(&k));
-        save(directory, "9m_kick_layer1");
         k.lfo_held = 1;
         k.bank_lfo = 5;
-        k.amount_touched = PANEL_ENC_VALUES + 3u;
-        view_show(&k);
-        view_kick_value_text(text, &k);
-        empty_ok = knob_line(3) == -1 && pixels_of(VIEW_NIGHT, 181, VIEW_MARKS_Y - 5, 47, 5) == 47 * 5 && pixels_of(VIEW_TURQUOISE, 178, 150, 52, 7) == 0
-                   && pixels_of(VIEW_WHITE, 178, 150, 52, 7) == 0;
-        check("the LFO key held, an amount turned last at KNOB4 of layer 1: nothing to show, its dial empty, no marks, a blank line", empty_ok && same(text, "")
-              && pixels_of(VIEW_WHITE, 8, 172, 224, 14) == 0 && as_if_drawn_again(&k));
         k.amount_touched = PANEL_ENC_VALUES + 2u;
         view_show(&k);
         view_kick_value_text(text, &k);
-        check("the LFO key held, TEXTURE's amount turned: TEXTURE -30 on the line, KNOB4 still empty", same(text, "TEXTURE -30") && knob_line(3) == -1 && as_if_drawn_again(&k));
+        check("the LFO key held, TEXTURE's amount turned: TEXTURE -30 on the line", same(text, "TEXTURE -30") && as_if_drawn_again(&k));
         save(directory, "9m_kick_layer1_lfo");
-        k.kick_layer = 1;
-        k.amount_touched = PANEL_ENC_VALUES + 3u;
         k.bank_lfo = 2;
+        k.amount_touched = PANEL_ENC_VALUES + 3u;
         view_show(&k);
         view_kick_value_text(text, &k);
-        check("the LFO key held, layer 2: DRIVE's amount, DRIVE +40 on the line, its dial drawn again", same(text, "DRIVE +40") && knob_line(3) != -1 && as_if_drawn_again(&k));
-        k.kick_layer = 0;
+        check("the LFO key held, DRIVE's amount at KNOB4 of layer 1: DRIVE +40 on the line, its dial drawn", same(text, "DRIVE +40") && knob_line(3) != -1 && as_if_drawn_again(&k));
+        k.kick_layer = 1;
+        k.bank_lfo = 3;
         view_show(&k);
-        check("and back to layer 1: KNOB4 empty again, none of DRIVE's marks left", knob_line(3) == -1 && pixels_of(VIEW_NIGHT, 181, VIEW_MARKS_Y - 5, 47, 5) == 47 * 5
-              && as_if_drawn_again(&k));
+        view_kick_value_text(text, &k);
+        check("layer 2: KNOB4 is LPQ: LPQ +10 on the line, its dial drawn, and none of DRIVE's marks left", same(text, "LPQ +10") && knob_line(3) != -1
+              && pixels_of(VIEW_NIGHT, 181, VIEW_MARKS_Y - 5, 47, 5) < 47 * 5 && as_if_drawn_again(&k));
+        k.lfo_held = 0;
+        k.touched = PANEL_ENC_VALUES + 3u;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("and without the key, LPQ -3DB (no resonance)", same(text, "LPQ -3DB") && as_if_drawn_again(&k));
     }
 
-    {   /* the kick's second layer: HP, nothing, HPQ, DRIVE; the picture is the high-pass's curve alone (as the DJ filter page's right half), no padlock */
+    {   /* the kick's second layer: HP, LP, HPQ, LPQ; the picture is the curve of both cuts (as the DJ filter page's), no padlock */
         view_model_t k = plain();
         uint32_t n;
         int flat_ok, bends_ok, down_ok;
@@ -3711,17 +3793,17 @@ int main(int argc, char **argv)
         for (n = 0; n < DRONE_KICK_NKNOB; n++)
             k.kick_knob[n] = drone_kick_spec[n].start;
         k.kick_amount[DRONE_KICK_HP][4] = 20;
-        k.kick_amount[DRONE_KICK_DRIVE][4] = -60;
+        k.kick_amount[DRONE_KICK_LP][4] = 20;
         k.touched = PANEL_ENC_VALUES;
         view_reset();
         view_show(&k);
         view_kick_value_text(text, &k);
         flat_ok = pixels_of(VIEW_YELLOW, 16, 38, 208, 20) == 2 * 208 && pixels_of(VIEW_YELLOW, 16, 58, 208, 26) == 0;     /* a line, two pixels thick, a quarter of the way down */
-        check("layer 2, HP at 0: HP OFF on the line, KNOB1 at its start, its curve a flat line, no padlock", same(text, "HP OFF") && near(knob_line(0), 0) && flat_ok
+        check("layer 2, HP at 0 and LP open: HP OFF on the line, KNOB1 at its start, its curve a flat line, no padlock", same(text, "HP OFF") && near(knob_line(0), 0) && flat_ok
               && pixels_of(VIEW_WHITE, 12, 34, 9, 11) == 0 && as_if_drawn_again(&k));
-        check("its names: HP, none at KNOB2 (no dial, no name, no marks), HPQ and DRIVE", pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 10 && knob_line(1) == -1
-              && pixels_of(VIEW_LILAC, 66, 150, 52, 7) == 0 && pixels_of(VIEW_WHITE, 66, 150, 52, 7) == 0 && pixels_of(VIEW_NIGHT, 69, VIEW_MARKS_Y - 5, 47, 5) == 47 * 5
-              && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 20 && knob_line(2) != -1 && knob_line(3) != -1);
+        check("its names: HP, LP, HPQ, LPQ, each with its dial; LP at its end (open)", pixels_of(VIEW_WHITE, 10, 150, 52, 7) > 10 && pixels_of(VIEW_LILAC, 66, 150, 52, 7) > 10
+              && pixels_of(VIEW_LILAC, 122, 150, 52, 7) > 20 && pixels_of(VIEW_LILAC, 178, 150, 52, 7) > 20 && knob_line(1) != -1 && near(knob_line(1), 192)
+              && knob_line(2) != -1 && knob_line(3) != -1);
         save(directory, "9m_kick_hp_off");
         k.kick_knob[DRONE_KICK_HP] = 33;
         view_show(&k);
@@ -3734,6 +3816,58 @@ int main(int argc, char **argv)
         view_show(&k);
         view_kick_value_text(text, &k);
         check("HP at 127: 20 kHz, the knob at its end", same(text, "HP 20 KHZ") && near(knob_line(0), 192) && as_if_drawn_again(&k));
+        k.kick_knob[DRONE_KICK_HP] = 0;
+        k.touched = PANEL_ENC_VALUES + 1u;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("LP open (127): LP OFF on the line, the curve flat", same(text, "LP OFF") && flat_ok && pixels_of(VIEW_YELLOW, 16, 38, 208, 20) == 2 * 208 && as_if_drawn_again(&k));
+        k.kick_knob[DRONE_KICK_LP] = 126;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("LP one place from open: not OFF, its frequency in Hz (as HP's), the curve bends down at the right edge", !strncmp(text, "LP ", 3) && strcmp(text, "LP OFF") && same(text, "LP 19 KHZ")
+              && as_if_drawn_again(&k));
+        k.kick_knob[DRONE_KICK_LP] = 33;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        bends_ok = pixels_of(VIEW_YELLOW, 190, 58, 34, 26) > 0 && pixels_of(VIEW_YELLOW, 16, 38, 40, 20) > 0;        /* it falls to the right and is level at the left */
+        check("LP turned to 33: the cut in Hz on the line (the same law as HP's), the knob a quarter of the way, the curve down at the right", same(text, "LP 120 HZ") && near(knob_line(1), 50)
+              && bends_ok && as_if_drawn_again(&k));
+        save(directory, "9m_kick_lp");
+        k.kick_knob[DRONE_KICK_LP] = 0;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("LP at 0: 20 Hz, the knob at its start", same(text, "LP 20 HZ") && near(knob_line(1), 0) && as_if_drawn_again(&k));
+        {   /* near LP's open end the engine takes less of LPQ: the curve shows that, the line says the knob's own value */
+            uint16_t cut[DRONE_DJ_CUTS];
+            uint8_t res[DRONE_DJ_CUTS];
+            k.kick_knob[DRONE_KICK_LPQ] = 100;
+            k.kick_knob[DRONE_KICK_LP] = 127;
+            view_kick_cuts(&k, cut, res);
+            check("LPQ with LP open: none of it in the curve (0); a quarter of the way in (LP 121: 6 of 24 steps) a quarter of it (25); 24 steps in, all of it",
+                  res[DRONE_DJ_LOW] == 0);
+            k.kick_knob[DRONE_KICK_LP] = 121;
+            view_kick_cuts(&k, cut, res);
+            check("LP 121: LPQ 25 in the curve", res[DRONE_DJ_LOW] == 25);
+            k.kick_knob[DRONE_KICK_LP] = 103;
+            view_kick_cuts(&k, cut, res);
+            check("LP 103: all of LPQ, 100", res[DRONE_DJ_LOW] == 100);
+            k.touched = PANEL_ENC_VALUES + 3u;
+            k.kick_knob[DRONE_KICK_LP] = 127;
+            view_kick_value_text(text, &k);
+            check("the value line has the knob's own LPQ even with LP OFF", same(text, "LPQ 16DB"));
+            k.kick_knob[DRONE_KICK_LPQ] = 0;
+        }
+        k.kick_knob[DRONE_KICK_HP] = 40;
+        k.kick_knob[DRONE_KICK_LP] = 90;
+        k.touched = PANEL_ENC_VALUES + 3u;
+        k.kick_knob[DRONE_KICK_LPQ] = 127;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        down_ok = same(text, "LPQ 22DB");
+        k.kick_knob[DRONE_KICK_LPQ] = 0;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("LPQ: the DJ filter's text, its peak in dB", down_ok && same(text, "LPQ -3DB") && as_if_drawn_again(&k));
         k.touched = PANEL_ENC_VALUES + 2u;
         k.kick_knob[DRONE_KICK_HPQ] = 127;
         view_show(&k);
@@ -3743,7 +3877,6 @@ int main(int argc, char **argv)
         view_show(&k);
         view_kick_value_text(text, &k);
         check("HPQ: the DJ filter's text, its peak in dB", down_ok && same(text, "HPQ -3DB") && as_if_drawn_again(&k));
-        k.kick_knob[DRONE_KICK_HP] = 40;
         for (n = 0; n < DRONE_BANK_LFOS; n++) {        /* every LFO swings its whole range, and is in the middle of it now */
             k.bank_low[n] = -32767;
             k.bank_high[n] = 32767;
@@ -3754,14 +3887,18 @@ int main(int argc, char **argv)
         view_show(&k);
         view_kick_value_text(text, &k);
         check("the LFO key held: HP +20 on the line, its range in turquoise over the 0 to 127 travel (40 +- 25), the dot and the curve follow", same(text, "HP +20")
-              && arc_is(0, VIEW_TURQUOISE, 22, 99) && near(knob_line(0), 60) && knob_line(1) == -1 && pixels_of(VIEW_WHITE, 12, 34, 9, 11) == 0 && as_if_drawn_again(&k));
+              && arc_is(0, VIEW_TURQUOISE, 22, 99) && near(knob_line(0), 60) && pixels_of(VIEW_WHITE, 12, 34, 9, 11) == 0 && as_if_drawn_again(&k));
         save(directory, "9m_kick_hp_lfo");
         k.amount_touched = PANEL_ENC_VALUES + 1u;
         view_show(&k);
         view_kick_value_text(text, &k);
-        check("the LFO key held, an amount turned at KNOB2: nothing to show, a blank line, its dial empty", same(text, "") && knob_line(1) == -1 && as_if_drawn_again(&k));
+        check("the LFO key held, LP's amount turned at KNOB2: LP +20, its range over the travel (90 +- 25), its dial drawn", same(text, "LP +20") && arc_is(1, VIEW_TURQUOISE, 98, 174)
+              && knob_line(1) != -1 && as_if_drawn_again(&k));
+        k.amount_touched = 0;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("the LFO key held, an encoder that holds no value (ALGORITHM's amount): nothing to show, a blank line", same(text, "") && as_if_drawn_again(&k));
     }
-
 
     {   /* the kick's sequencer's page (SEQ): the loop that plays, its knobs, the eight loops */
         view_model_t q = plain();
@@ -3794,6 +3931,8 @@ int main(int argc, char **argv)
         check("under it a cell for each step: white with a hit, a dim frame with none", cells);
         check("the yellow frame on the step now (the fifth)", pixels_of(VIEW_YELLOW, 15 + 52, 75, 14, 14) == 14 * 14 - 12 * 12
               && pixels_of(VIEW_YELLOW, 15 + 39, 75, 13, 14) == 0);
+        check("VARY at 0 (its knob and every LFO's amount): every loop is the same, so the row of the eight loops is not drawn: the band is night",
+              pixels_of(VIEW_NIGHT, 0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y) == 240 * (int)(VIEW_VOICES_Y - VIEW_LINKS_Y));
         save(directory, "9s_seq");
         watch();
         view_show(&q);
@@ -3932,6 +4071,35 @@ int main(int argc, char **argv)
         q.lfo_held = 0;
         view_show(&q);
         check("the key let go: the loops again, as if drawn at once", pixels_of(VIEW_WHITE, 8, VIEW_LINKS_Y + 5, 224, 10) == 8 * 220 && as_if_drawn_again(&q));
+        q.seq_knob[KICKSEQ_VARY] = q.seq_value[KICKSEQ_VARY] = 0;
+        watch();
+        view_show(&q);
+        check("VARY back to 0: the row goes at once, the band is night, as if drawn at once", pixels_of(VIEW_NIGHT, 0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y) == 240 * (int)(VIEW_VOICES_Y - VIEW_LINKS_Y)
+              && bottom_drawn >= (int)VIEW_LINKS_Y && as_if_drawn_again(&q));
+        q.seq_count += 16u;                     /* the next loop, and a step on: the picture moves, the band is not touched */
+        watch();
+        view_show(&q);
+        check("with the row hidden, a new loop draws nothing in its place", draws > 0 && bottom_drawn < (int)VIEW_LINKS_Y && as_if_drawn_again(&q));
+        q.seq_knob[KICKSEQ_VARY] = q.seq_value[KICKSEQ_VARY] = 80;
+        watch();
+        view_show(&q);
+        check("VARY turned up: the row comes at once", bottom_drawn >= (int)VIEW_LINKS_Y && pixels_of(VIEW_WHITE, 8, VIEW_LINKS_Y + 5, 224, 10) == 8 * 220 && as_if_drawn_again(&q));
+        q.seq_knob[KICKSEQ_VARY] = q.seq_value[KICKSEQ_VARY] = 0;
+        q.seq_amount[KICKSEQ_VARY][4] = 30;     /* the knob at 0, an LFO with an amount on it: VARY can be above 0 (the engine's value is 0 until the LFO moves it) */
+        view_show(&q);
+        check("VARY 0 but an LFO has an amount on it: the row is drawn (every loop low and dim while the value is 0)", pixels_of(VIEW_DIM, 8, VIEW_LINKS_Y + 8, 224, 4) == 8 * 88
+              && pixels_of(VIEW_WHITE, 8, VIEW_LINKS_Y, 224, 22) == 0 && as_if_drawn_again(&q));
+        q.seq_amount[KICKSEQ_VARY][4] = 0;
+        watch();
+        view_show(&q);
+        check("and the amount taken off: the row goes at once", pixels_of(VIEW_NIGHT, 0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y) == 240 * (int)(VIEW_VOICES_Y - VIEW_LINKS_Y)
+              && bottom_drawn >= (int)VIEW_LINKS_Y && as_if_drawn_again(&q));
+        q.lfo_held = 1;
+        view_show(&q);
+        q.lfo_held = 0;
+        view_show(&q);
+        check("the LFO key held and let go with the row hidden: the band is night again, not left with the twelve LFOs", pixels_of(VIEW_NIGHT, 0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y)
+              == 240 * (int)(VIEW_VOICES_Y - VIEW_LINKS_Y) && as_if_drawn_again(&q));
         q.page = PANEL_KICK;
         view_show(&q);
         q.page = PANEL_SEQ;

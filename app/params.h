@@ -21,22 +21,27 @@ static int32_t param_turned(const param_spec_t *spec, int32_t value, int32_t cli
     return value < 0 ? 0 : value > spec->top ? spec->top : value;
 }
 
-/* the value after an encoder's clicks with the snap key held: each click takes it to the next of its places that
- * way: its bottom, its middle, its value at power-on and its top */
-static int32_t param_snapped(const param_spec_t *spec, int32_t value, int32_t clicks)
+/* the value after an encoder's clicks with the snap key held: each click takes it to the next of its `count` places that way (`place`, ascending; the first is
+ * the bottom, the last the top). At most `count` clicks do anything */
+static int32_t param_snapped_among(const int32_t *place, int32_t count, int32_t value, int32_t clicks)
 {
-    const int32_t place[4] = { 0, (spec->top + 1) / 2, spec->start, spec->top };
     int32_t i, to;
-    clicks = clicks > 4 ? 4 : clicks < -4 ? -4 : clicks;        /* four places: no more clicks do anything */
-    value = value < 0 ? 0 : value > spec->top ? spec->top : value;
+    clicks = clicks > count ? count : clicks < -count ? -count : clicks;
+    value = value < place[0] ? place[0] : value > place[count - 1] ? place[count - 1] : value;
     for (; clicks; clicks -= clicks > 0 ? 1 : -1) {
-        to = clicks > 0 ? spec->top : 0;
-        for (i = 0; i < 4; i++)
+        to = clicks > 0 ? place[count - 1] : place[0];
+        for (i = 0; i < count; i++)
             if (clicks > 0 ? place[i] > value && place[i] < to : place[i] < value && place[i] > to)
                 to = place[i];
         value = to;
     }
     return value;
+}
+/* the same with the places of a plain knob: its bottom, its middle, its value at power-on and its top */
+static int32_t param_snapped(const param_spec_t *spec, int32_t value, int32_t clicks)
+{
+    const int32_t place[4] = { 0, (spec->top + 1) / 2, spec->start, spec->top };
+    return param_snapped_among(place, 4, value, clicks);
 }
 /* the same for a value whose places are every `every`: -100, -50, 0, 50, 100. The caller keeps it in its range */
 static int32_t param_snapped_every(int32_t value, int32_t clicks, int32_t every)

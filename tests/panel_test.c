@@ -634,6 +634,22 @@ int main(void)
               && mixer_turned(MIXER_SEND_DELAY, 0, 1, 1) == 32 && mixer_turned(MIXER_SEND_DELAY, 32, 1, 1) == 64);
         check("the fader in dB: 0 at the top, 12 down at its start, 50 down one step from the bottom", mixer_level_db(127) == 0
               && mixer_level_db(96) == 12 && mixer_level_db(1) == 50);
+        check("the fader above 0 dB: 0.39 dB a place to +24 at its top; a place or two over is still 0", DRONE_FADER_UNITY == 127u && DRONE_FADER_TOP == 188u
+              && mixer_level_up_db(127) == 0 && mixer_level_up_db(128) == 0 && mixer_level_up_db(140) == 5 && mixer_level_up_db(188) == 24 && mixer_level_up_db(255) == 24 && mixer_level_up_db(96) == 0);
+        check("a voice's level turns from 0 to 188 with its knob's steps, and stops at the ends", mixer_fader_turned(96, 8, 0) == 104 && mixer_fader_turned(130, 100, 0) == 188
+              && mixer_fader_turned(150, -1, 0) == 149 && mixer_fader_turned(2, -4, 0) == 0 && mixer_fader_turned(188, 1, 0) == 188 && mixer_fader_turned(200, -1, 0) == 187);
+        check("a turn that goes over 0 dB stops on it, from either side and from any place, and the next turn goes on",
+              mixer_fader_turned(100, 40, 0) == 127 && mixer_fader_turned(126, 1, 0) == 127 && mixer_fader_turned(0, 188, 0) == 127 && mixer_fader_turned(127, 4, 0) == 131
+              && mixer_fader_turned(140, -40, 0) == 127 && mixer_fader_turned(128, -1, 0) == 127 && mixer_fader_turned(188, -188, 0) == 127 && mixer_fader_turned(127, -4, 0) == 123
+              && mixer_fader_turned(100, 27, 0) == 127 && mixer_fader_turned(127, 61, 0) == 188);
+        check("with the snap key a voice's level goes by its places: 0, 64, 96 (its start), 0 dB and 188",
+              mixer_fader_turned(0, 1, 1) == 64 && mixer_fader_turned(64, 1, 1) == 96 && mixer_fader_turned(96, 1, 1) == 127 && mixer_fader_turned(127, 1, 1) == 188
+              && mixer_fader_turned(188, 1, 1) == 188 && mixer_fader_turned(188, -1, 1) == 127 && mixer_fader_turned(127, -1, 1) == 96 && mixer_fader_turned(96, -1, 1) == 64
+              && mixer_fader_turned(64, -1, 1) == 0 && mixer_fader_turned(70, 1, 1) == 96 && mixer_fader_turned(130, 1, 1) == 188 && mixer_fader_turned(130, -1, 1) == 127
+              && mixer_fader_turned(0, 2, 1) == 96 && mixer_fader_turned(0, 9, 1) == 188);
+        check("the kick's level and a DUCK stay 0 to 127: its turn stops there, and snaps to 0, 64, 96, 127",
+              mixer_level_turned(MIXER_KICK, 120, 20, 0) == 127 && mixer_level_turned(MIXER_KICK, 96, 1, 1) == 127 && mixer_level_turned(MIXER_KICK, 127, 1, 1) == 127
+              && mixer_level_turned(MIXER_KICK, 127, -1, 1) == 96 && mixer_level_turned(0, 127, 20, 0) == 147 && mixer_level_turned(0, 96, 1, 1) == 127 && mixer_level_turned(0, 127, 1, 1) == 188);
 
         check("no channel selected: KNOB1 to KNOB4 are the levels of OP1 to OP4 (OP5's and the kick's are set with their channel)",
               panel_mixer_value(0, PANEL_ENC_VALUES, 0, &voice, &value) && voice == 0 && value == MIXER_LEVEL
@@ -688,6 +704,13 @@ int main(void)
         check("mixer_apply gives the voice its DUCK amount; the rest as ever", patch.duck == 77 && patch.param[DRONE_LEVEL] == 96 && !patch.muted);
         mixer_apply(&channel, 0, 0, &patch);
         check("and 0 is OFF", patch.duck == 0);
+        channel.value[MIXER_LEVEL] = 160;
+        mixer_apply(&channel, 0, 0, &patch);
+        check("a level above 0 dB goes into the voice as it is (no mask of 127)", patch.param[DRONE_LEVEL] == 160);
+        channel.value[MIXER_LEVEL] = 255;
+        mixer_apply(&channel, 0, 0, &patch);
+        check("a byte over 188 is held to 188 (a record of another build)", patch.param[DRONE_LEVEL] == 188);
+        channel.value[MIXER_LEVEL] = 96;
         check("the left encoders hold no value of the mixer", !panel_mixer_value(1, 0, 0, &voice, &value) && !panel_mixer_value(1, PANEL_ENC_KIND, 0, &voice, &value)
               && !panel_mixer_value(1, PANEL_ENC_MOVE, 0, &voice, &value));
     }
@@ -1305,26 +1328,29 @@ int main(void)
         }
         check("on the kick's page, the fourteen white keys that are not the layers' hit it; the layers' keys and the black keys do not",
               hits == 14u && !others && !panel_kick_hit(0, PANEL_KICK_LAYERS));
-        check("layer 1: CLICK, BODY, TEXTURE on KNOB1 to KNOB3, nothing on KNOB4; ALGORITHM holds nothing (it held the TRIG: the SEQ page hits the kick now)",
+        check("layer 1: CLICK, BODY, TEXTURE, DRIVE on KNOB1 to KNOB4; ALGORITHM holds nothing (it held the TRIG: the SEQ page hits the kick now)",
               panel_kick_knob(PANEL_ENC_VALUES, 0) == DRONE_KICK_CLICK && panel_kick_knob(PANEL_ENC_VALUES + 1u, 0) == DRONE_KICK_BODY
-              && panel_kick_knob(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_knob(PANEL_ENC_VALUES + 3u, 0) == -1
+              && panel_kick_knob(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_knob(PANEL_ENC_VALUES + 3u, 0) == DRONE_KICK_DRIVE
               && panel_kick_knob(PANEL_ENC_KIND, 0) < 0);
-        check("layer 2: HP on KNOB1, nothing on KNOB2, HPQ and DRIVE on KNOB3 and KNOB4; ALGORITHM holds nothing; SELECT and PRESETS hold nothing in either",
-              panel_kick_knob(PANEL_ENC_VALUES, 1) == DRONE_KICK_HP && panel_kick_knob(PANEL_ENC_VALUES + 1u, 1) == -1
-              && panel_kick_knob(PANEL_ENC_VALUES + 2u, 1) == DRONE_KICK_HPQ && panel_kick_knob(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_DRIVE
+        check("layer 2: HP, LP, HPQ, LPQ on KNOB1 to KNOB4; ALGORITHM holds nothing; SELECT and PRESETS hold nothing in either",
+              panel_kick_knob(PANEL_ENC_VALUES, 1) == DRONE_KICK_HP && panel_kick_knob(PANEL_ENC_VALUES + 1u, 1) == DRONE_KICK_LP
+              && panel_kick_knob(PANEL_ENC_VALUES + 2u, 1) == DRONE_KICK_HPQ && panel_kick_knob(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_LPQ
               && panel_kick_knob(PANEL_ENC_KIND, 1) < 0 && panel_kick_knob(0, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 1) < 0);
+        check("a knob is its layer times four and its place: the eight of the enum, each on one encoder",
+              DRONE_KICK_NKNOB == 8u && DRONE_KICK_DRIVE == 3 && DRONE_KICK_HP == 4);
         for (n = 0, key = 1; n < 2u; n++) {
             uint32_t e;
             for (e = PANEL_ENC_VALUES; e < PANEL_ENC_VALUES + 4u; e++)
-                key &= panel_kick_banked(e, (int)n) == panel_kick_knob(e, (int)n);
+                key &= panel_kick_banked(e, (int)n) == panel_kick_knob(e, (int)n) && panel_kick_banked(e, (int)n) == (int32_t)(4u * n + e - PANEL_ENC_VALUES);
             key &= panel_kick_banked(PANEL_ENC_KIND, (int)n) < 0 && panel_kick_banked(0, (int)n) < 0 && panel_kick_banked(PANEL_ENC_MOVE, (int)n) < 0;
         }
-        check("the LFO key held: each knob in each layer is its LFO's amount onto its value; KNOB4 of layer 1 and KNOB2 of layer 2 hold nothing, held or not", key
-              && panel_kick_banked(PANEL_ENC_VALUES + 3u, 0) == -1 && panel_kick_banked(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_DRIVE
-              && panel_kick_banked(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_banked(PANEL_ENC_VALUES + 1u, 1) == -1
-              && panel_kick_banked(PANEL_ENC_VALUES, 1) == DRONE_KICK_HP && panel_kick_banked(PANEL_ENC_VALUES + 2u, 1) == DRONE_KICK_HPQ);
-        check("HP turns as any play knob, 0 to 127 from 0 (no middle, no rest, no padlock): its spec is an ordinary one",
-              drone_kick_spec[DRONE_KICK_HP].top == 127u && drone_kick_spec[DRONE_KICK_HP].start == 0u && DRONE_KICK_NKNOB == 6u);
+        check("the LFO key held: each knob in each layer is its LFO's amount onto its value, all eight; ALGORITHM and the left encoders hold nothing, held or not", key
+              && panel_kick_banked(PANEL_ENC_VALUES + 3u, 0) == DRONE_KICK_DRIVE && panel_kick_banked(PANEL_ENC_VALUES + 1u, 1) == DRONE_KICK_LP
+              && panel_kick_banked(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_LPQ);
+        check("HP turns as any play knob, 0 to 127 from 0; LP the same from 127 (open): both ordinary specs, no padlock",
+              drone_kick_spec[DRONE_KICK_HP].top == 127u && drone_kick_spec[DRONE_KICK_HP].start == 0u
+              && drone_kick_spec[DRONE_KICK_LP].top == 127u && drone_kick_spec[DRONE_KICK_LP].start == 127u
+              && drone_kick_spec[DRONE_KICK_HPQ].start == 0u && drone_kick_spec[DRONE_KICK_LPQ].start == 0u);
     }
 
     /* ---- the kick's sequencer (the SEQ key): its page, its three layers, its keys ---- */

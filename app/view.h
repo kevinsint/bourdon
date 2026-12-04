@@ -28,7 +28,7 @@
  * The LFO key held, on any page that gives LFOs: SELECT turned shows the wave of the LFO it chose on the top line for a second, still.
  *
  * The kick's sequencer's page (the SEQ key) has OP6 in the voice's place, SEQ, the DICE and what ALGORITHM holds; below, the loop that plays now, each hit with its gate,
- * a cell for each step and the step now; four dials, the value line, and the eight loops (the variations tall).
+ * a cell for each step and the step now; four dials, the value line, and the eight loops (the variations tall) when VARY can be above 0: its knob is, or an LFO has an amount onto it; else the band is empty.
  *
  * The SEL page has SEL in the voice's place, then the version and the processor's load. Below: the tempo and the key in large (120 BPM, G HARM MIN, MODE 3), then four dials,
  * TEMPO, ROOT, SCALE and MODE (a list's dial is its place in the list), each with its name under it; the value line is the one turned last. The LFO key held: the path from the source LFO to
@@ -87,7 +87,7 @@ typedef struct {                        /* all that the screen shows */
     uint16_t freq;
     uint8_t knob[PLAY_NKNOB];
     uint8_t bow_source;                 /* the selected voice's SOURCE (play_voice_t's): a BOW's fourth layer shows it, SELF or a voice, OP1 .. OP5 */
-    uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK) */
+    uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK). A voice's level goes to DRONE_FADER_TOP, the kick's to 127 */
     uint8_t post[PANEL_CHANNELS];       /* its sends are taken after its level */
     uint8_t channel;                    /* the channel selected there: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
     uint8_t duck_amount[PANEL_CHANNELS];        /* each voice's DUCK, 0 OFF .. 127 (drone_duck_db): a turquoise bar on its strip. The kick's (MIXER_KICK) is 0, and never drawn */
@@ -120,7 +120,7 @@ typedef struct {                        /* all that the screen shows */
     uint8_t edit_open;                  /* EDIT's menu is open, over the page */
     uint8_t edit_choice;                /* its action chosen: PANEL_EDIT_... */
     uint8_t edit_voice;                 /* the voice it acts on: its title */
-    /* the kick's page (OP6): its six knobs (drone_kick_spec), the bank's amounts onto them, its layer in hand, and the
+    /* the kick's page (OP6): its eight knobs (drone_kick_spec), the bank's amounts onto them, its layer in hand, and the
      * picture of its last hit (drone_kick_view_t's, as the scope's: each point's lowest and highest, -28 .. 28). `touched` is the encoder turned last */
     uint8_t kick_knob[DRONE_KICK_NKNOB];
     int8_t kick_amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];
@@ -2259,10 +2259,12 @@ static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_CUTOFF] = "CUTOFF", [PLAY_BANKED_RESONANCE] = "RESONANCE",
 };
 static const char *const view_bow_banked_name[PLAY_NBANKED] = { [PLAY_BANKED_TONE] = "PRESS", [PLAY_BANKED_GRIT] = "POINT" };
-static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "0" at the top, "-12", "OFF" at the bottom */
+static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "OFF" at the bottom, "-12", "0" at 0 dB, "+12" up to "+24" (rounded: a place or two over 0 dB is "0") */
 {
     if (!level)
         view_put(to, "OFF");
+    else if (level > DRONE_FADER_UNITY)
+        view_put_number(view_put(to, mixer_level_up_db(level) ? "+" : ""), mixer_level_up_db(level));
     else
         view_put_number(view_put(to, mixer_level_db(level) ? "-" : ""), mixer_level_db(level));
 }
@@ -2274,14 +2276,14 @@ static const char *view_play_name(int32_t knob, int kind, uint32_t style)  /* wh
 }
 static uint32_t view_play_gain(const view_model_t *m)   /* the selected voice's level: its channel's in the mixer */
 {
-    return m->mixer[m->selected % DRONE_VOICES][MIXER_LEVEL] & 127u;
+    return mixer_fader_held(m->mixer[m->selected % DRONE_VOICES][MIXER_LEVEL]);
 }
 static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
 {
     int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, kind), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, kind);
     int32_t value = knob == PANEL_PLAY_FREQ ? (int32_t)m->freq * 256 : knob == PANEL_PLAY_GAIN ? (int32_t)view_play_gain(m) * 256
                   : knob < 0 ? 0 : (m->knob[knob] & 127) * 256;
-    uint32_t top = knob == PANEL_PLAY_FREQ ? PLAY_FREQ_TOP : knob >= 0 && knob < PLAY_NKNOB ? play_knob_spec[knob].top : 127u;
+    uint32_t top = knob == PANEL_PLAY_FREQ ? PLAY_FREQ_TOP : knob == PANEL_PLAY_GAIN ? DRONE_FADER_TOP : knob >= 0 && knob < PLAY_NKNOB ? play_knob_spec[knob].top : 127u;
     view_dial_t none = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_YELLOW };
     view_moved_t moved;
     if (knob < 0)
@@ -2290,13 +2292,18 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
         return view_dial_of(value, 0, top, VIEW_YELLOW);
     /* the range the LFOs move it over; the LFO key held: in turquoise, the range the current LFO alone moves it over.
      * A knob: as if it went its whole range each way (127). The FREQ: an octave each
-     * way, in 1/256 of a semitone, and its dial is in 1/128 of one */
-    moved = view_moved(m, m->bank_amount[banked], knob == PANEL_PLAY_FREQ ? drone_banked_reach[DRONE_BANKED_PITCH] : (int32_t)top,
+     * way, in 1/256 of a semitone, and its dial is in 1/128 of one. The GAIN: 127 places each way as well, but not over what drone_fader_room allows: 0 dB, or its knob when that is higher */
+    moved = view_moved(m, m->bank_amount[banked], knob == PANEL_PLAY_FREQ ? drone_banked_reach[DRONE_BANKED_PITCH] : knob == PANEL_PLAY_GAIN ? (int32_t)DRONE_FADER_UNITY : (int32_t)top,
                        m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
     if (knob == PANEL_PLAY_FREQ) {
         moved.low *= 128;
         moved.high *= 128;
         moved.now *= 128;
+    } else if (knob == PANEL_PLAY_GAIN) {
+        int32_t room = (int32_t)drone_fader_room(view_play_gain(m)) * 256 - value;
+        moved.low = moved.low > room ? room : moved.low;
+        moved.high = moved.high > room ? room : moved.high;
+        moved.now = moved.now > room ? room : moved.now;
     }
     return view_dial_of(value, &moved, top, m->lfo_held ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
@@ -2802,29 +2809,34 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
 /* ---- the kick's page (OP6) ----
  * As the play page: OP6 KICK in the top line, and SEQ at its right in lilac, where its hits are set (the SEQ key); the picture; a dial for each right encoder with its name, the layers' squares
  * at their left, the marks of the LFOs with an amount on each; the value line, the whole width. Layer 1's picture is the last hit, 0.75 s of the kick's lowest and
- * highest (drone_kick_view_t); layer 2's the high-pass's curve, as the DJ filter page draws its right half. The LFO
+ * highest (drone_kick_view_t); layer 2's the curve of both cuts, as the DJ filter page draws it. The LFO
  * key held: in turquoise the range the current LFO moves each value over, its amount on the value line, and the row of the twelve LFOs in the place over the voices' boxes */
 static const char *const view_kick_name[DRONE_KICK_NKNOB] = {
     [DRONE_KICK_CLICK] = "CLICK", [DRONE_KICK_BODY] = "BODY", [DRONE_KICK_TEXTURE] = "TEXTURE",
-    [DRONE_KICK_HP] = "HP", [DRONE_KICK_HPQ] = "HPQ", [DRONE_KICK_DRIVE] = "DRIVE",
+    [DRONE_KICK_DRIVE] = "DRIVE", [DRONE_KICK_HP] = "HP", [DRONE_KICK_LP] = "LP", [DRONE_KICK_HPQ] = "HPQ", [DRONE_KICK_LPQ] = "LPQ",
 };
 static uint32_t view_kick_layer(const view_model_t *m)
 {
     return m->kick_layer < PANEL_KICK_LAYERS ? m->kick_layer : 0u;
 }
-static void view_kick_cuts(const view_model_t *m, uint16_t *dj_cut, uint8_t *dj_res)   /* its HP and HPQ as the DJ filter's cuts: no low-pass */
+static uint32_t view_kick_held(const view_model_t *m, uint32_t knob)    /* a knob's value, within its range */
 {
-    dj_cut[DRONE_DJ_HIGH] = (uint16_t)((m->kick_knob[DRONE_KICK_HP] > drone_kick_spec[DRONE_KICK_HP].top ? drone_kick_spec[DRONE_KICK_HP].top : m->kick_knob[DRONE_KICK_HP]) * 256u);
-    dj_cut[DRONE_DJ_LOW] = 0;
-    dj_res[DRONE_DJ_HIGH] = m->kick_knob[DRONE_KICK_HPQ] & 127u;
-    dj_res[DRONE_DJ_LOW] = 0;
+    return m->kick_knob[knob] > drone_kick_spec[knob].top ? drone_kick_spec[knob].top : m->kick_knob[knob];
 }
-/* the value line: what the knob turned last sets, "BODY 50%" (kick.h's own percent), "HP 120 HZ" or "HP OFF", "HPQ 3DB" (the DJ filter's), "DRIVE 40%"; the LFO key held: that knob's name and the current LFO's amount on it, "BODY +65" */
+static void view_kick_cuts(const view_model_t *m, uint16_t *dj_cut, uint8_t *dj_res)   /* its HP, LP and their resonances as the DJ filter's cuts: LP 127 is no cut; LPQ as the engine takes it */
+{
+    dj_cut[DRONE_DJ_HIGH] = (uint16_t)(view_kick_held(m, DRONE_KICK_HP) * 256u);
+    dj_cut[DRONE_DJ_LOW] = (uint16_t)((drone_kick_spec[DRONE_KICK_LP].top - view_kick_held(m, DRONE_KICK_LP)) * 256u);
+    dj_res[DRONE_DJ_HIGH] = m->kick_knob[DRONE_KICK_HPQ] & 127u;
+    dj_res[DRONE_DJ_LOW] = (uint8_t)drone_kick_lpq(m->kick_knob[DRONE_KICK_LPQ] & 127u, view_kick_held(m, DRONE_KICK_LP) * 256, view_kick_held(m, DRONE_KICK_LP) * 256);   /* the engine takes less of LPQ near LP's open end: the curve shows what is heard */
+}
+/* the value line: what the knob turned last sets, "BODY 50%" (kick.h's own percent), "DRIVE 40%", "HP 120 HZ" or "HP OFF", "LP 8 KHZ" or "LP OFF", "HPQ 3DB" and "LPQ 3DB" (the DJ filter's); the LFO key held: that knob's name and the current LFO's amount on it, "BODY +65" */
 static void view_kick_value_text(char *to, const view_model_t *m)
 {
     int32_t knob = panel_kick_knob(m->lfo_held ? m->amount_touched : m->touched, (int)view_kick_layer(m));
     uint16_t dj_cut[DRONE_DJ_CUTS];
     uint8_t dj_res[DRONE_DJ_CUTS];
+    uint8_t dj[DRONE_DJ_NKNOB] = { 0 };        /* a knob set that holds only a resonance, for the DJ filter's text */
     *to = 0;
     if (knob < 0)
         return;
@@ -2842,23 +2854,24 @@ static void view_kick_value_text(char *to, const view_model_t *m)
             view_hz_unit_text(view_put(to, "HP "), view_place_hz(dj_cut[DRONE_DJ_HIGH]));
         else
             view_put(to, "HP OFF");
-    } else {                                    /* HPQ: the DJ filter's text, from a knob set that holds only it */
-        uint8_t dj[DRONE_DJ_NKNOB] = { 0 };
+    } else if (knob == DRONE_KICK_LP) {
+        if (dj_cut[DRONE_DJ_LOW])
+            view_hz_unit_text(view_put(to, "LP "), view_place_hz(DRONE_BAND_TOP - dj_cut[DRONE_DJ_LOW]));
+        else
+            view_put(to, "LP OFF");
+    } else if (knob == DRONE_KICK_HPQ) {
         dj[DRONE_DJ_KNOB_HIGH_RES] = dj_res[DRONE_DJ_HIGH];
         view_dj_text(to, dj, DRONE_DJ_KNOB_HIGH_RES);
+    } else {
+        dj[DRONE_DJ_KNOB_LOW_RES] = m->kick_knob[DRONE_KICK_LPQ] & 127u;      /* the knob's own value, not the curve's */
+        view_dj_text(to, dj, DRONE_DJ_KNOB_LOW_RES);
     }
 }
 static view_dial_t view_kick_dial(const view_model_t *m, uint32_t n)
 {
-    int32_t knob = panel_kick_knob(PANEL_ENC_VALUES + n, (int)view_kick_layer(m));
-    uint32_t top;
-    view_moved_t moved;
-    view_dial_t none = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_YELLOW };     /* the play page's empty knob */
-    if (knob < 0)
-        return none;
-    top = drone_kick_spec[knob].top;
-    moved = view_moved(m, m->kick_amount[knob], (int32_t)top, m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
-    return view_dial_of((int32_t)(m->kick_knob[knob] > top ? top : m->kick_knob[knob]) * 256, &moved, top, m->lfo_held ? VIEW_TURQUOISE : VIEW_YELLOW);
+    uint32_t knob = (uint32_t)panel_kick_knob(PANEL_ENC_VALUES + n, (int)view_kick_layer(m)), top = drone_kick_spec[knob].top;
+    view_moved_t moved = view_moved(m, m->kick_amount[knob], (int32_t)top, m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
+    return view_dial_of((int32_t)view_kick_held(m, knob) * 256, &moved, top, m->lfo_held ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
 static int view_kick_picture_new(const view_model_t *m, const view_model_t *shown)
 {
@@ -2876,7 +2889,7 @@ static void view_kick_picture(const view_model_t *m)
 {
     int32_t i;
     view_canvas_start(224, 62, 1, VIEW_INK_DIM);
-    if (view_kick_layer(m)) {                   /* the high-pass's curve: flat at HP 0 */
+    if (view_kick_layer(m)) {                   /* the curve of both cuts: flat at HP 0 with LP open */
         uint16_t dj_cut[DRONE_DJ_CUTS];
         uint8_t dj_res[DRONE_DJ_CUTS];
         view_kick_cuts(m, dj_cut, dj_res);
@@ -2902,13 +2915,13 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
     if (layer_new)
         view_layers(PANEL_KICK_LAYERS, layer);
     for (n = 0; n < 4u; n++) {
-        int32_t knob = panel_kick_knob(PANEL_ENC_VALUES + n, (int)layer);
+        uint32_t knob = (uint32_t)panel_kick_knob(PANEL_ENC_VALUES + n, (int)layer);
         view_dial_t now = view_kick_dial(m, n), before = view_kick_dial(shown, n);
-        const char *name = knob < 0 ? "" : view_kick_name[knob];     /* an empty knob: no name, no dot, no marks */
-        int bright = knob >= 0 && (held ? m->amount_touched == PANEL_ENC_VALUES + n : m->touched == PANEL_ENC_VALUES + n);
-        int bright_was = knob >= 0 && (shown->lfo_held ? shown->amount_touched == PANEL_ENC_VALUES + n : shown->touched == PANEL_ENC_VALUES + n);
+        const char *name = view_kick_name[knob];
+        int bright = held ? m->amount_touched == PANEL_ENC_VALUES + n : m->touched == PANEL_ENC_VALUES + n;
+        int bright_was = shown->lfo_held ? shown->amount_touched == PANEL_ENC_VALUES + n : shown->touched == PANEL_ENC_VALUES + n;
         if (amounts_new)
-            view_marks(n, knob < 0 ? 0 : m->kick_amount[knob], held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
+            view_marks(n, m->kick_amount[knob], held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
         if (!held_new && !layer_new && bright == bright_was && view_same(&now, &before, sizeof now))
             continue;
         view_dial(n, &now);
@@ -2933,7 +2946,7 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
  * the picture; four dials with their names, the layers' squares, the LFOs' marks; the value line; then the eight loops in the place over the voices' boxes. The picture is the loop
  * that plays now, as the engine has its values (with the bank's LFOs) and as kickseq.h makes it: each hit a yellow shape that stays up for its gate and then falls, cut at
  * the next hit (a dark line before it, so that a roll's hits are seen), a step 13 pixels; under it a cell for each step (white: a hit; a dim frame: none; a lilac dot:
- * past STEPS) and the yellow frame on the step now. The eight loops: a variation tall and white, the others low and dim, the loop now in the yellow frame. The LFO key
+ * past STEPS) and the yellow frame on the step now. The eight loops, only when VARY can be above 0 (its knob is, or an LFO has an amount onto it; else the band stays night): a variation tall and white, the others low and dim, the loop now in the yellow frame. The LFO key
  * held: the LFO on the top line, the arcs and marks in turquoise, its amount on the value line, the twelve LFOs in the loops' place */
 static const char *const view_seq_name[KICKSEQ_NKNOB] = {
     [KICKSEQ_HITS] = "HITS", [KICKSEQ_BREAK] = "BREAK", [KICKSEQ_ROLL] = "ROLL", [KICKSEQ_GATE] = "GATE", [KICKSEQ_VARY] = "VARY", [KICKSEQ_PROB] = "PROB",
@@ -3091,11 +3104,23 @@ static void view_seq_picture(const view_model_t *m)
     }
     view_canvas_send(8, 30);
 }
-/* the eight loops, in the band over the voices' boxes: a variation (kickseq_varies) tall and white, the others low and dim; the loop now (its place in the eight) in the yellow frame */
+/* VARY can be above 0: its knob is, or an LFO has an amount onto it (the engine's value moves with the LFO, so it does not say: the row would come and go with it) */
+static int view_seq_can_vary(const view_model_t *m)
+{
+    uint32_t l;
+    int can = m->seq_knob[KICKSEQ_VARY] > 0;
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        can |= m->seq_amount[KICKSEQ_VARY][l] != 0;
+    return can;
+}
+/* the eight loops, in the band over the voices' boxes, when VARY can be above 0 (view_seq_can_vary; with none, every loop is the same and the band stays night): a variation
+ * (kickseq_varies) tall and white, the others low and dim; the loop now (its place in the eight) in the yellow frame */
 static void view_seq_loops(const view_model_t *m)
 {
     uint32_t i, now = view_seq_loop(m) % KICKSEQ_LOOPS;
     FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
+    if (!view_seq_can_vary(m))
+        return;
     for (i = 0; i < KICKSEQ_LOOPS; i++) {
         uint32_t x = 8u + 28u * i;
         if (kickseq_varies(m->seq_value, i))
@@ -3109,6 +3134,10 @@ static void view_seq_loops(const view_model_t *m)
 static int view_seq_loops_new(const view_model_t *m, const view_model_t *shown)
 {
     uint32_t i;
+    if (view_seq_can_vary(m) != view_seq_can_vary(shown))
+        return 1;
+    if (!view_seq_can_vary(m))                  /* night before and now: nothing to draw */
+        return 0;
     for (i = 0; i < KICKSEQ_LOOPS; i++)
         if (kickseq_varies(m->seq_value, i) != kickseq_varies(shown->seq_value, i))
             return 1;
@@ -3171,6 +3200,11 @@ static void view_pan_text(char *to, uint32_t pan)       /* "L 64" .. "0" .. "R 6
         view_put_number(view_put(to, pan < MIXER_PAN_CENTRE ? "L " : "R "), pan < MIXER_PAN_CENTRE ? MIXER_PAN_CENTRE - pan : pan - MIXER_PAN_CENTRE);
 }
 
+/* the fader's line: a place of the level (a voice's 0 .. DRONE_FADER_TOP, the kick's 0 .. 127) in pixels up from its foot, on one scale for all six strips, so the kick's handle stops at the mark of 0 dB */
+static uint32_t view_strip_rise(uint32_t place, uint32_t line)
+{
+    return place * (line - 4u) / DRONE_FADER_TOP;
+}
 static void view_strip(const view_model_t *m, uint32_t c)
 {
     uint32_t x = VIEW_STRIP_X(c), on = m->channel == c + 1u, send, line = VIEW_STRIP_H - 30u;
@@ -3183,10 +3217,12 @@ static void view_strip(const view_model_t *m, uint32_t c)
         FONT_RECT(x + 4u, VIEW_STRIP_Y + 7u, VIEW_STRIP_W - 8u, 1, VIEW_LILAC);                 /* the pan: a line, left to right */
         FONT_RECT(x + 4u + pan * (VIEW_STRIP_W - 12u) / mixer_spec[MIXER_PAN].top, VIEW_STRIP_Y + 4u, 4, 7, ink);
         FONT_RECT(x + 11u, VIEW_STRIP_Y + 16u, 1, line, VIEW_LILAC);                            /* the level: a fader, up is louder */
-        FONT_RECT(x + 5u, VIEW_STRIP_Y + 12u + line - (value[MIXER_LEVEL] & 127u) * (line - 4u) / 127u, 13, 5, ink);
-        if (c < DRONE_VOICES && (m->duck_amount[c] & 127u)) {   /* how far a hit of the kick pulls it down: from the handle's foot, as long as the fader would move for that many places, cut at the line's end */
-            int32_t top = (int32_t)(VIEW_STRIP_Y + 17u + line - (value[MIXER_LEVEL] & 127u) * (line - 4u) / 127u), end = (int32_t)(VIEW_STRIP_Y + 16u + line);
-            int32_t tall = (int32_t)(1u + ((m->duck_amount[c] & 127u) - 1u) * (line - 4u) / 127u);
+        uint32_t level = c == MIXER_KICK ? value[MIXER_LEVEL] & 127u : mixer_fader_held(value[MIXER_LEVEL]);
+        FONT_RECT(x + 1u, VIEW_STRIP_Y + 14u + line - view_strip_rise(DRONE_FADER_UNITY, line), 4, 1, VIEW_LILAC);             /* the mark of 0 dB: above it, a voice has up to 24 dB more */
+        FONT_RECT(x + 5u, VIEW_STRIP_Y + 12u + line - view_strip_rise(level, line), 13, 5, ink);
+        if (c < DRONE_VOICES && (m->duck_amount[c] & 127u)) {   /* how far a hit of the kick pulls it down: from the handle's foot, as long as the fader would move for that many places (on the same scale), cut at the line's end */
+            int32_t top = (int32_t)(VIEW_STRIP_Y + 17u + line - view_strip_rise(level, line)), end = (int32_t)(VIEW_STRIP_Y + 16u + line);
+            int32_t tall = (int32_t)(1u + view_strip_rise((m->duck_amount[c] & 127u) - 1u, line));
             tall = top + tall > end ? end - top : tall;
             if (tall > 0) {
                 int32_t cap = tall > 1 ? 2 : 1;
@@ -3230,7 +3266,7 @@ static void view_mixer_text(char *to, const view_model_t *m, uint32_t voice, uin
     if (value == MIXER_PAN)
         view_pan_text(to, at > mixer_spec[MIXER_PAN].top ? mixer_spec[MIXER_PAN].top : at);
     else if (value == MIXER_LEVEL)
-        view_level_text(to, at & 127u);
+        view_level_text(to, voice == MIXER_KICK ? at & 127u : mixer_fader_held(at));
     else
         view_gain_text(to, at & 127u);          /* a send is a linear gain, not the fader's curve */
 }

@@ -817,6 +817,38 @@ static void kick_twins(const drone_controls_t *c, uint32_t awake)
 #define KICK_GAP_PLAIN 4
 #define KICK_GAP_SHAPED 60
 
+static void kick_second(const drone_controls_t *c)     /* a second of the kick's own sound into mono[] */
+{
+    uint32_t n, i;
+    for (n = 0; n * DRONE_BLOCK_FRAMES < SECOND; n++) {
+        drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
+            mono[n * DRONE_BLOCK_FRAMES + i] = engine.source_wave[i];
+    }
+}
+static double kick_part(double hz)              /* how much of it is at this frequency: all of the kick is in the second, so there is nothing to fade (part_at) */
+{
+    double re = 0, im = 0;
+    uint32_t i;
+    for (i = 0; i < SECOND; i++) {
+        re += mono[i] * cos(2.0 * M_PI * hz * i / RATE);
+        im += mono[i] * sin(2.0 * M_PI * hz * i / RATE);
+    }
+    return sqrt(re * re + im * im);
+}
+static double kick_over_10k(double x)           /* what a sound has over 10 kHz, a frame at a time: two filters of two poles */
+{
+    static double state[2][2];
+    const double g = tan(M_PI * 10000.0 / RATE), k = 1.414;
+    uint32_t n;
+    for (n = 0; n < 2u; n++) {
+        double high = (x - (k + g) * state[n][0] - state[n][1]) / (1.0 + k * g + g * g), band = g * high + state[n][0];
+        state[n][0] = band + g * high;
+        state[n][1] += 2.0 * g * band;
+        x = high;
+    }
+    return fabs(x);
+}
 static void kick_tests(void)
 {
     drone_controls_t c;
@@ -914,6 +946,7 @@ static void kick_tests(void)
         int32_t no_bank[DRONE_BANK_LFOS] = { 0 };
         int same_all = 1;
         c = kicked();
+        c.kick.knob[DRONE_KICK_LPQ] = 127;
         kick_from_rest(&c);
         kick_rest(&twin);
         drone_kick_values(&c.kick, no_bank, value_q8);
@@ -923,7 +956,7 @@ static void kick_tests(void)
             kick_render(&twin, value_q8, n ? KICK_NO_HIT : 0, wave, DRONE_BLOCK_FRAMES);
             same_all &= !memcmp(wave, engine.source_wave, sizeof wave);
         }
-        check("HP 0, DRIVE 0: the kick as its engine makes it, to the bit", same_all);
+        check("HP 0, LP 127 (its LPQ is then nothing), DRIVE 0: the kick as its engine makes it, to the bit", same_all);
         for (n = 0; n < 2u; n++) {              /* a high-pass, DRIVE: each a sound of its own, within a full sample */
             int32_t differs = 0, ok = 1;
             c = kicked();
@@ -1017,6 +1050,110 @@ static void kick_tests(void)
         printf("kick: HP in and out under a held body: the sharpest corner %d, with HP still %d and %d\n", (int)corner, (int)corner_still[0], (int)corner_still[1]);
         check("HP comes in and goes out with no jump", corner > 0 && corner <= (corner_still[0] > corner_still[1] ? corner_still[0] : corner_still[1]) + 16);
     }
+    {   /* LP: 127 is none. Lower, it takes the highs and leaves the lows; LPQ makes a peak at the cut, all of it at 5 kHz and lower */
+        double open_low, open_high, peak_at[2][2];
+        static const uint8_t place[2] = { 40, 101 };
+        c = kicked();
+        c.kick.knob[DRONE_KICK_CLICK] = c.kick.knob[DRONE_KICK_TEXTURE] = 40;     /* under the top's knee, whose bend has highs of its own */
+        kick_from_rest(&c);
+        kick_second(&c);
+        open_low = kick_part(60);
+        open_high = kick_part(4000);
+        c.kick.knob[DRONE_KICK_LP] = 60;        /* 522 Hz */
+        kick_from_rest(&c);
+        kick_second(&c);
+        printf("kick: LP at 522 Hz: its 4 kHz %.1f dB, its 60 Hz %.2f dB\n", 20.0 * log10(kick_part(4000) / open_high), 20.0 * log10(kick_part(60) / open_low));
+        check("LP at 522 Hz: the kick's 4 kHz far down, its 60 Hz as it was", kick_part(4000) < open_high / 300 && fabs(kick_part(60) / open_low - 1.0) < 0.05);
+        for (n = 0; n < 2u; n++)
+            for (k = 0; k < 2u; k++) {
+                c = kicked();                   /* quiet: a peak of 22 dB stays under the top's knee */
+                c.kick.knob[DRONE_KICK_CLICK] = c.kick.knob[DRONE_KICK_TEXTURE] = n ? 40 : 0;
+                c.kick.knob[DRONE_KICK_BODY] = 12;
+                c.kick.knob[DRONE_KICK_LP] = place[n];
+                c.kick.knob[DRONE_KICK_LPQ] = k ? 127 : 0;
+                kick_from_rest(&c);
+                kick_second(&c);
+                peak_at[n][k] = kick_part(20.0 * pow(1000.0, place[n] / 127.0));
+            }
+        for (n = 0; n < 2u; n++) {              /* LPQ 0 is 3 dB down at the cut, 127 is 22 dB up */
+            printf("kick: LP %u, LPQ 127 against 0 at the cut: %.1f dB\n", place[n], 20.0 * log10(peak_at[n][1] / peak_at[n][0]));
+            check("LPQ all up: a peak of 22 dB at the cut, 25 over LPQ 0", fabs(20.0 * log10(peak_at[n][1] / peak_at[n][0]) - 25.0) < 1.0);
+        }
+    }
+    {   /* LP between 127 and lower and back, as an LFO takes it, under a held body: it comes in and goes out with no jump, with and without its resonance */
+        uint32_t way, resonance;
+        for (resonance = 0; resonance < 2u; resonance++)
+            for (i = 0; i < 2u; i++) {          /* to 126 and to 100 */
+                int32_t before = 0, before2 = 0, corner[3] = { 0, 0, 0 };
+                for (way = 0; way < 3u; way++) {
+                    c = kicked();
+                    c.kick.knob[DRONE_KICK_CLICK] = c.kick.knob[DRONE_KICK_TEXTURE] = 0;
+                    c.kick.knob[DRONE_KICK_BODY] = 127;
+                    c.kick.knob[DRONE_KICK_LPQ] = resonance ? 127 : 0;
+                    c.kick.seq[KICKSEQ_GATE] = 127;
+                    kick_from_rest(&c);
+                    for (n = 0; n < 600u; n++) {
+                        c.kick.knob[DRONE_KICK_LP] = way == 0u || (way == 2u && !(n / 40u & 1u)) ? 127 : i ? 100 : 126;
+                        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+                        for (k = 0; k < DRONE_BLOCK_FRAMES; k++) {
+                            int32_t now = engine.source_wave[k];
+                            if (n > 3u)
+                                corner[way] = abs(now - 2 * before + before2) > corner[way] ? abs(now - 2 * before + before2) : corner[way];
+                            before2 = before;
+                            before = now;
+                        }
+                    }
+                }
+                printf("kick: LP 127 to %u and back, LPQ %u: the sharpest corner %d, with LP still %d and %d\n", i ? 100 : 126, resonance ? 127 : 0, (int)corner[2], (int)corner[0], (int)corner[1]);
+                check("LP comes in and goes out with no jump", corner[0] > 0 && corner[2] <= (corner[0] > corner[1] ? corner[0] : corner[1]) + 32);
+            }
+    }
+    {   /* the pop of 2026-12-03: a low-pass near its open end with LPQ all up and an LFO on it rang at 20 kHz at each hit. Hits in a row, DRIVE up: LP and its
+         * resonance add no step and little over 10 kHz to what the kick has with LP at 127 */
+        int32_t open_step = 0, worst_step = 0;
+        double open_high = 0, worst_high = 0;
+        uint32_t q;
+        for (n = 0; n < 1u + 3u * 4u; n++) {    /* LP open, then three places near it by four LPQs */
+            int32_t before = 0, step = 0;
+            double high = 0;
+            q = n ? (n - 1u) % 4u * 42u : 0;
+            c = kicked();
+            for (i = 0; i < DRONE_BANK_LFOS; i++)
+                for (k = 0; k < DRONE_BANK_NPARAM; k++)
+                    c.bank[i][k] = drone_bank_spec[k].start;
+            c.bank[3][DRONE_BANK_RATE] = 80;
+            c.bank[3][DRONE_BANK_RANGE] = 1;
+            c.tempo = 120;
+            c.kick.knob[DRONE_KICK_CLICK] = 0;
+            c.kick.knob[DRONE_KICK_BODY] = 115;
+            c.kick.knob[DRONE_KICK_TEXTURE] = 26;
+            c.kick.knob[DRONE_KICK_DRIVE] = 127;
+            c.kick.knob[DRONE_KICK_LP] = n ? (uint8_t)(127u - (n - 1u) / 4u * 8u) : 127;
+            c.kick.knob[DRONE_KICK_LPQ] = (uint8_t)(q > 127u ? 127u : q);
+            c.kick.bank_amount[DRONE_KICK_LP][3] = n ? 8 : 0;
+            seq_start(&c.kick, 15);
+            drone_init(&engine);
+            for (i = 0; i < 4u * 172u; i++) {
+                drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+                for (k = 0; k < DRONE_BLOCK_FRAMES; k++) {
+                    int32_t now = engine.source_wave[k];
+                    double over = kick_over_10k(now);
+                    step = abs(now - before) > step ? abs(now - before) : step;
+                    high = over > high && i ? over : high;
+                    before = now;
+                }
+            }
+            if (!n) {
+                open_step = step;
+                open_high = high;
+            }
+            worst_step = step > worst_step ? step : worst_step;
+            worst_high = high > worst_high ? high : worst_high;
+        }
+        printf("kick: an LFO on LP near its open end, LPQ 0 to 127: the biggest step %d, over 10 kHz %.0f; with LP open %d and %.0f\n",
+               (int)worst_step, worst_high, (int)open_step, open_high);
+        check("no pop: the biggest step no more than twice LP open's, what is over 10 kHz no more than 3 dB up", worst_step <= 2 * open_step && worst_high < open_high * 1.41);
+    }
     {   /* DRIVE moved between two calls, all the way, as an LFO with a step moves it: the sound goes to its new DRIVE over the call, with no jump at the calls' border */
         int32_t before = 0, jump = 0, inside = 0;
         c = kicked();
@@ -1093,12 +1230,12 @@ static void kick_tests(void)
         kick_twin_calls(&c, 200);
         check("at rest: silent in the mix and the sends", kick_gap == 0);
     }
-    {   /* an HP that rings on after the engine's end (a short kick, 21 Hz, its resonance at the top): the rest waits for it, and comes */
+    for (k = 0; k < 2u; k++) {  /* an HP or an LP that rings on after the engine's end (a short kick, 21 Hz, its resonance at the top): the rest waits for it, and comes */
         int32_t left = 0;
         c = kicked();
         c.kick.knob[DRONE_KICK_TEXTURE] = 0;
-        c.kick.knob[DRONE_KICK_HP] = 1;
-        c.kick.knob[DRONE_KICK_HPQ] = 127;
+        c.kick.knob[k ? DRONE_KICK_LP : DRONE_KICK_HP] = 1;
+        c.kick.knob[k ? DRONE_KICK_LPQ : DRONE_KICK_HPQ] = 127;
         drone_init(&engine);
         drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
         c.kick.hits++;
@@ -1106,14 +1243,20 @@ static void kick_tests(void)
             drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
             if (engine.kick.resting)
                 break;
-            for (i = 0, left = 0; i < DRONE_BLOCK_FRAMES; i++)      /* its sound after HP and DRIVE in the last call before the rest */
+            for (i = 0, left = 0; i < DRONE_BLOCK_FRAMES; i++)      /* its sound after HP, LP and DRIVE in the last call before the rest */
                 left = engine.source_wave[i] > left ? engine.source_wave[i] : -engine.source_wave[i] > left ? -engine.source_wave[i] : left;
         }
-        check("a kick whose HP rings rests too, within 5 s", engine.kick.resting == 1);
+        check(k ? "a kick whose LP rings rests too, within 5 s" : "a kick whose HP rings rests too, within 5 s", engine.kick.resting == 1);
         check("it rests when no more is left of the ringing than the filter's rounding (36 of 32767)", left <= 36);
-        printf("kick: a rest with its HP at 21 Hz, all resonance, cuts off %d of 32767\n", (int)left);
+        printf("kick: a rest with its %s at 21 Hz, all resonance, cuts off %d of 32767\n", k ? "LP" : "HP", (int)left);
+        for (i = 0, n = 1; i < 4u; i++)
+            n &= engine.kick.filter.state[0][k][i] == 0;
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
+            n &= engine.mix[2u * i] == 0;
+        check("and nothing of it is left after", n);
     }
-    {   /* a hit after a rest, against the same hit with no rest: plain, then with the texture at its top, HP and DRIVE up */
+    {   /* a hit after a rest, against the same hit with no rest: plain, then with the texture at its top, HP, LP and DRIVE up */
         for (k = 0; k < 2u; k++) {
             int32_t gap_hit;
             c = kicked();
@@ -1121,6 +1264,7 @@ static void kick_tests(void)
             if (k) {
                 c.kick.knob[DRONE_KICK_TEXTURE] = 127;
                 c.kick.knob[DRONE_KICK_HP] = 30;
+                c.kick.knob[DRONE_KICK_LP] = 90;
                 c.kick.knob[DRONE_KICK_DRIVE] = 127;
             }
             kick_twins(&c, 2);
@@ -1131,8 +1275,10 @@ static void kick_tests(void)
             check(k ? "shaped: it rests after a hit" : "plain: it rests after a hit", kick_rested && kick_exact);
             c.kick.pan = 30;                    /* its channel and its filter move while it rests: they glide on as the twin's */
             c.kick.level = 110;
-            if (k)
+            if (k) {
                 c.kick.knob[DRONE_KICK_HP] = 60;
+                c.kick.knob[DRONE_KICK_LP] = 80;
+            }
             kick_twin_calls(&c, 3);
             kick_gap = 0;
             c.kick.hits++;
@@ -2006,6 +2152,232 @@ static void seq_calls(const drone_controls_t *c, uint32_t calls)
         }
     }
 }
+/* ---- a voice's GAIN over 0 dB (DRONE_FADER_UNITY .. DRONE_FADER_TOP, `level_log`), and its LOW at 0 and near it ---- */
+static drone_controls_t gained(uint32_t volume, uint32_t gain)     /* plain()'s saw, its own volume in the chain, then a GAIN */
+{
+    drone_controls_t c = plain();
+    c.voice[0].on = 1;
+    c.voice[0].level_log = 1;
+    c.voice[0].block[AMP].param[0] = (uint8_t)volume;
+    c.voice[0].param[DRONE_LEVEL] = (uint8_t)gain;
+    c.voice[0].send = c.voice[0].send_reverb = 127;
+    return c;
+}
+static int32_t gain_top;                        /* the most of the mix in the last gain_run */
+static double gain_mix, gain_send, gain_reverb; /* the root mean squares of the mix and of the two sends in it */
+static void gain_run(const drone_controls_t *c, uint32_t calls)
+{
+    uint32_t n, i;
+    gain_top = 0;
+    gain_mix = gain_send = gain_reverb = 0;
+    for (n = 0; n < calls; n++) {
+        drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+            gain_top = abs(engine.mix[2u * i]) > gain_top ? abs(engine.mix[2u * i]) : gain_top;
+            gain_mix += (double)engine.mix[2u * i] * engine.mix[2u * i];
+            gain_send += (double)engine.send[i] * engine.send[i];
+            gain_reverb += (double)engine.send_reverb[i] * engine.send_reverb[i];
+        }
+    }
+    gain_mix = sqrt(gain_mix / (calls * DRONE_BLOCK_FRAMES));
+    gain_send = sqrt(gain_send / (calls * DRONE_BLOCK_FRAMES));
+    gain_reverb = sqrt(gain_reverb / (calls * DRONE_BLOCK_FRAMES));
+}
+static void gain_from_rest(const drone_controls_t *c)   /* its fade over, then a second */
+{
+    drone_init(&engine);
+    gain_run(c, 10);
+    gain_run(c, 172);
+}
+static drone_controls_t deep(void)              /* a soft wave of 41 Hz at about a full sample: its own corners are small, so that a jump shows */
+{
+    drone_controls_t c = gained(127, 127);
+    c.voice[0].block[OSC] = block_of(DRONE_BLOCK_VCO, DRONE_TRIANGLE, 28, 64, 0);
+    c.voice[0].block[FILTER].param[DRONE_VCF_CUTOFF] = 70;
+    c.voice[0].send = c.voice[0].send_reverb = 0;
+    return c;
+}
+/* the sharpest corner (second difference) of the mix over a call, from the samples before it */
+static int32_t corner_before, corner_before2;
+static int32_t corner_call(const drone_controls_t *c)
+{
+    int32_t corner = 0;
+    uint32_t i;
+    drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+    for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+        int32_t now = engine.mix[2u * i], bend = abs(now - 2 * corner_before + corner_before2);
+        corner = bend > corner ? bend : corner;
+        corner_before2 = corner_before;
+        corner_before = now;
+    }
+    return corner;
+}
+static void gain_tests(void)
+{
+    drone_controls_t c, off;
+    uint32_t n, k, hash;
+    double unity, send, reverb;
+    int32_t corner, still;
+
+    c = gained(1, 127);                         /* a quiet voice (42 dB under a full sample): the bend at its boost is under 0.1 dB */
+    gain_from_rest(&c);
+    unity = gain_mix;
+    send = gain_send;
+    reverb = gain_reverb;
+    for (n = 0; n < 4u; n++) {
+        static const uint8_t place[4] = { 157, 158, DRONE_FADER_TOP, 255 };
+        static const double db[4] = { 11.81, 12.20, 24.0, 24.0 };
+        c.voice[0].param[DRONE_LEVEL] = place[n];
+        c.voice[0].post = 0;
+        gain_from_rest(&c);
+        printf("GAIN %u: %.2f dB over 0 dB, the voice at %d of 32767\n", place[n], 20.0 * log10(gain_mix / unity), (int)gain_top);
+        check("a GAIN over 0 dB: 0.39 dB a place, 24 dB at its top and no more", fabs(20.0 * log10(gain_mix / unity) - db[n]) < 0.3);
+        check("PRE: its two sends take nothing of the GAIN", gain_send == send && gain_reverb == reverb);
+        c.voice[0].post = 1;
+        gain_from_rest(&c);
+        check("POST: they follow it", fabs(20.0 * log10(gain_send / send) - db[n]) < 0.35 && fabs(20.0 * log10(gain_reverb / reverb) - db[n]) < 0.35);
+    }
+
+    /* every GAIN up to 0 dB, with an LFO on it, sounds as it did before there was more: the hash is 1fbba4f's */
+    c = gained(127, 0);
+    c.voice[0].out_amount[DRONE_OUT_LEVEL][0] = 40;
+    c.voice[0].lfo[0][DRONE_LFO_SPEED] = 110;
+    drone_init(&engine);
+    for (n = 0, hash = 2166136261u; n <= 127u; n++) {
+        c.voice[0].param[DRONE_LEVEL] = (uint8_t)n;
+        c.voice[0].post = n & 1u;
+        hash = heard(&c, 4, DRONE_BLOCK_FRAMES, hash);
+    }
+    check_pinned("GAIN 0 to 127, with an LFO on it", hash, 0x79DE3F1Du);
+
+    c = gained(127, 127);                       /* a voice at a full sample: never above it in the mix, at any GAIN and on the way there */
+    c.voice[0].block[OSC].kind = DRONE_SQUARE;
+    drone_init(&engine);
+    for (n = 127, k = 0; n <= DRONE_FADER_TOP; n++) {
+        c.voice[0].param[DRONE_LEVEL] = (uint8_t)n;
+        gain_run(&c, 4);
+        k = (uint32_t)gain_top > k ? (uint32_t)gain_top : k;
+    }
+    printf("GAIN: a full-level voice, GAIN 127 to %u: the mix at %u at most\n", DRONE_FADER_TOP, k);
+    check("a full-level voice stays within a full sample at any GAIN", k <= 32767u && k > 30000u);
+
+    c = deep();                                 /* through 0 dB and back, a click of the knob a few calls: no corner that the sound does not have at a GAIN that stays */
+    for (n = 0, still = 0; n < 2u; n++) {
+        c.voice[0].param[DRONE_LEVEL] = n ? 151 : 127;
+        drone_init(&engine);
+        for (k = 0; k < 172u; k++) {
+            corner = corner_call(&c);
+            still = k > 20u && corner > still ? corner : still;
+        }
+    }
+    drone_init(&engine);
+    for (n = 0, corner = 0; n < 400u; n++) {
+        static const uint8_t place[8] = { 119, 123, 127, 131, 135, 131, 127, 123 };
+        c.voice[0].param[DRONE_LEVEL] = place[n / 2u % 8u];
+        k = (uint32_t)corner_call(&c);
+        corner = n > 20u && (int32_t)k > corner ? (int32_t)k : corner;
+    }
+    printf("GAIN through 0 dB and back by the knob: the sharpest corner %d, with a GAIN that stays %d\n", (int)corner, (int)still);
+    check("GAIN through 0 dB, up and down: no jump", corner <= still + 48);
+    c.voice[0].param[DRONE_LEVEL] = 135;        /* the same by an LFO: 135 and down from there, at 2 Hz */
+    c.voice[0].out_amount[DRONE_OUT_LEVEL][0] = 20;
+    c.voice[0].lfo[0][DRONE_LFO_SPEED] = 100;
+    drone_init(&engine);
+    for (n = 0, corner = 0; n < 600u; n++) {
+        k = (uint32_t)corner_call(&c);
+        corner = n > 20u && (int32_t)k > corner ? (int32_t)k : corner;
+    }
+    printf("GAIN through 0 dB and back by an LFO: the sharpest corner %d\n", (int)corner);
+    check("GAIN through 0 dB by an LFO: no jump", corner <= still + 48);
+
+    for (n = 0; n < 5u; n++) {                  /* an LFO at its top, all its amount on the level: to 0 dB, and over it only as far as the knob is */
+        static const uint8_t place[5] = { 1, 100, 127, 150, DRONE_FADER_TOP };
+        static int32_t moved[2u * DRONE_BLOCK_FRAMES];
+        int same = 1;
+        off = gained(127, drone_fader_room(place[n]));
+        c = gained(127, place[n]);
+        c.voice[0].lfo[0][DRONE_LFO_WAVE] = DRONE_LFO_SQUARE;       /* up for 31 s */
+        c.voice[0].out_amount[DRONE_OUT_LEVEL][0] = 100;
+        c.voice[0].bank_amount[DRONE_BANKED_LEVEL][0] = 100;
+        c.bank[0][DRONE_BANK_OFFSET] = 2 * DRONE_BANK_OFFSET_ZERO;  /* a full output all the time */
+        drone_init(&engine);
+        drone_init(&twin);
+        for (k = 0; k < 40u; k++) {
+            drone_render(&engine, &c, moved, DRONE_BLOCK_FRAMES);
+            drone_render(&twin, &off, out, DRONE_BLOCK_FRAMES);
+            if (place[n] > 1u)                  /* from 1 it goes to 127 but for a 1/256 */
+                same &= !memcmp(moved, out, sizeof moved);
+        }
+        check("an LFO takes a GAIN up to 0 dB, and over it no further than the knob's place", same);
+    }
+    c = gained(127, DRONE_FADER_TOP);
+    off = gained(127, 127);
+    c.voice[0].level_log = off.voice[0].level_log = 0;
+    check("a linear level has nothing over 127", duck_all_same(&c, &off, 40, 100000));
+
+    c = gained(1, 158);                         /* the mute and the duck at a boost, as at 0 dB */
+    drone_init(&engine);
+    gain_run(&c, 20);
+    unity = gain_mix;
+    c.voice[0].muted = 1;
+    gain_run(&c, 20);
+    gain_run(&c, 10);
+    check("muted at a boost: silent in the mix", gain_top == 0);
+    c.voice[0].muted = 0;
+    gain_run(&c, 20);
+    gain_run(&c, 20);
+    check("and back", fabs(gain_mix / unity - 1.0) < 0.05);
+    for (n = 0; n < 2u; n++) {
+        double down[2];
+        c = duck_start(0, 31);
+        c.voice[0].level_log = 1;
+        c.voice[0].param[DRONE_LEVEL] = 158;
+        c.voice[0].post = (uint8_t)n;
+        duck_twins(&c, 100);
+        c.kick.hits++;
+        for (k = 0; k < duck_calls(duck_frames(drone_duck_attack_ms(DUCK_BOTTOM_ATTACK))) + 2u; k++)
+            duck_step(&c);
+        down[0] = duck_db_mix;
+        down[1] = duck_db_send;
+        check("ducked at a boost: 12 dB down, in the mix and in its sends, PRE or POST", fabs(down[0] + 12.2) < 0.4 && fabs(down[1] + 12.2) < 0.4);
+    }
+}
+
+/* ---- a voice's LOW at 0 and near it: it is not there at 0, and cuts at 20 Hz from 0 up, which a deep sound shows ---- */
+static void band_low_tests(void)
+{
+    uint32_t high, way, n, hash;
+    for (high = 0; high < 2u; high++)           /* with no HIGH, and with one: the two cuts' filters are in turn */
+        for (n = 0; n < 3u; n++) {
+            static const uint8_t place[3] = { 1, 4, 30 };
+            int32_t corner[3] = { 0, 0, 0 };
+            for (way = 0; way < 3u; way++) {    /* LOW still at 0, still at its place, then in and out */
+                drone_controls_t c = deep();
+                uint32_t call;
+                c.voice[0].band_high_less = high ? 20 : 0;
+                drone_init(&engine);
+                for (call = 0; call < 600u; call++) {
+                    int32_t now;
+                    c.voice[0].band_low = way == 2u ? call / 37u & 1u ? place[n] : 0 : way ? place[n] : 0;
+                    now = corner_call(&c);
+                    corner[way] = call > 40u && now > corner[way] ? now : corner[way];
+                }
+            }
+            printf("LOW 0 to %u and back, %s: the sharpest corner %d, with LOW still %d and %d\n", place[n], high ? "HIGH 107" : "no HIGH", (int)corner[2], (int)corner[0], (int)corner[1]);
+            /* the cut sound can be a full sample off the sound: over a call that is 128 a frame, where the call's line starts and where it ends */
+            check("a voice's LOW comes in and goes out with no jump", corner[0] > 0 && corner[2] <= (corner[0] > corner[1] ? corner[0] : corner[1]) + 160);
+        }
+    for (n = 0, hash = 2166136261u; n < 4u; n++) {      /* a LOW that stays at a whole step sounds as it did before: the hash is 1fbba4f's */
+        static const uint8_t low[4] = { 0, 1, 40, 70 }, high_less[4] = { 30, 0, 30, 50 };
+        drone_controls_t c = gained(127, 127);
+        c.voice[0].band_low = low[n];
+        c.voice[0].band_high_less = high_less[n];
+        drone_init(&engine);
+        hash = heard(&c, 100, DRONE_BLOCK_FRAMES, hash);
+    }
+    check_pinned("LOW that stays at a step, with HIGH", hash, 0x64D890EDu);
+}
+
 static drone_controls_t seq_kicked(uint32_t hits)       /* kicked(), its TEXTURE at 0 (a short sound: each hit is heard alone), the sequencer with `hits` */
 {
     drone_controls_t c = kicked();
@@ -6750,6 +7122,8 @@ int main(void)
     kick_tests();
     ends_rest_tests();
     duck_tests();
+    gain_tests();
+    band_low_tests();
     kickseq_tests();
     stop_tests();
     bank_kept_tests();

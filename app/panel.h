@@ -67,7 +67,7 @@ typedef struct {
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
     uint8_t kick;                   /* the kick is selected (OP6): its page is the one HOME, GLO and FX go back to. The voices' pages still act on the voice
                                      * selected last */
-    uint8_t kick_layer;             /* the kick's page's layer: 0 its three parts, 1 HP, HPQ, DRIVE */
+    uint8_t kick_layer;             /* the kick's page's layer: 0 CLICK, BODY, TEXTURE, DRIVE; 1 HP, LP, HPQ, LPQ */
     uint8_t seq_layer;              /* the SEQ page's layer: 0 HITS, BREAK, ROLL, GATE; 1 VARY, PROB, JITTER, SWING; 2 STEPS, SHIFT, CURVE, SPREAD */
 } panel_t;
 static uint32_t panel_home_page(const panel_t *panel)   /* the page of the one selected: the kick's, or the play page */
@@ -946,15 +946,15 @@ static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])
 }
 
 /* ---- the kick's page (OP6) ----
- * Two layers, on white keys 1 and 2: the first KNOB1 to KNOB3 the three parts' MOD LEVELs, CLICK, BODY, TEXTURE, and KNOB4 nothing (free); the second HP (a high-pass, 0 none, 127 at 20 kHz), nothing on KNOB2 (free), HPQ and DRIVE. ALGORITHM holds nothing (it held the TRIG, the bank's LFO that hit it, until the SEQ page). The
+ * Two layers, on white keys 1 and 2: the first KNOB1 to KNOB4 the three parts' MOD LEVELs, CLICK, BODY, TEXTURE, and DRIVE; the second HP (a high-pass, 0 none, 127 at 20 kHz), LP (a low-pass, 127 none, 0 at 20 Hz), HPQ and LPQ (their resonances): the knobs are in the order of the DRONE_KICK_ enum, a layer's four after the other's. ALGORITHM holds nothing (it held the TRIG, the bank's LFO that hit it, until the SEQ page). The
  * other white keys hit it by hand. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the knobs that hold a value are its amounts onto it, in both
- * layers; an empty knob takes none. EDIT does nothing there, PRESETS holds nothing */
+ * layers. EDIT does nothing there, PRESETS holds nothing */
 #define PANEL_KICK_LAYERS 2u
-static int32_t panel_kick_knob(uint32_t encoder, int layer)    /* DRONE_KICK_..., or -1: none */
+_Static_assert(DRONE_KICK_NKNOB == 4u * PANEL_KICK_LAYERS, "four knobs a layer, in the order of the enum");
+static int32_t panel_kick_knob(uint32_t encoder, int layer)    /* DRONE_KICK_..., or -1: none (ALGORITHM, PRESETS) */
 {
-    static const int8_t knob[PANEL_KICK_LAYERS][4] = { { DRONE_KICK_CLICK, DRONE_KICK_BODY, DRONE_KICK_TEXTURE, -1 }, { DRONE_KICK_HP, -1, DRONE_KICK_HPQ, DRONE_KICK_DRIVE } };
     uint32_t n = encoder - PANEL_ENC_VALUES;
-    return encoder < PANEL_ENC_VALUES || n >= 4u ? -1 : knob[layer > 0][n];
+    return encoder < PANEL_ENC_VALUES || n >= 4u ? -1 : (int32_t)((layer > 0 ? 1u : 0u) * 4u + n);
 }
 static int32_t panel_kick_banked(uint32_t encoder, int layer)  /* the LFO key held: the value an encoder's amount is onto (DRONE_KICK_...), or -1 */
 {

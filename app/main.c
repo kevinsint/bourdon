@@ -485,7 +485,7 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
         }
         if (knob == PANEL_PLAY_GAIN) {          /* the voice's level: its channel's in the mixer, the same value */
             uint8_t *level = &mixer_channels[v].value[MIXER_LEVEL];
-            *level = (uint8_t)mixer_turned(MIXER_LEVEL, *level, snap ? clicks : enc_steps(i, clicks, mixer_spec[MIXER_LEVEL].per_click), snap);
+            *level = (uint8_t)mixer_fader_turned(*level, snap ? clicks : enc_steps(i, clicks, mixer_spec[MIXER_LEVEL].per_click), snap);
             touched[PANEL_PLAY] = (uint8_t)i;
             changed = 1;
             continue;
@@ -661,9 +661,9 @@ static void dis_controls(uint32_t v, uint32_t dis, int snap)
         play_apply(v);
 }
 
-/* the kick's page: in its first layer KNOB1 to KNOB3 its three parts' MOD LEVELs and KNOB4 nothing; in its second HP (a high-pass), nothing, HPQ and DRIVE; OCT- held (`snap`):
+/* the kick's page: in its first layer KNOB1 to KNOB4 its three parts' MOD LEVELs and DRIVE; in its second HP, LP, HPQ and LPQ; OCT- held (`snap`):
  * a knob snaps. The LFO key held or latched (`held`): SELECT chooses the bank's LFO, the four knobs are
- * its amounts onto what they hold (as any amount, 5 a click). ALGORITHM, PRESETS and layer 1's KNOB4 hold nothing: their clicks are taken and dropped. SELECT not held has been taken before
+ * its amounts onto what they hold (as any amount, 5 a click). ALGORITHM and PRESETS hold nothing: their clicks are taken and dropped. SELECT not held has been taken before
  * this (controls_show: it chooses the voice or the kick here) */
 static void kick_controls(int snap, int held)
 {
@@ -732,7 +732,7 @@ static void mixer_controls(int snap, int oct_up)
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* ALGORITHM and PRESETS too: they hold nothing, their clicks are dropped */
         uint32_t strip, value;
         int held = panel_mixer_value(mixer_selected, i, snap, &strip, &value);
-        int32_t clicks = fm1_enc_take(i);
+        int32_t clicks = fm1_enc_take(i), steps;
         mixer_channel_t *channel;
         if (!clicks || !held)
             continue;
@@ -742,7 +742,8 @@ static void mixer_controls(int snap, int oct_up)
             continue;
         }
         channel = strip_channel(strip);
-        channel->value[value] = (uint8_t)mixer_turned(value, channel->value[value], snap ? clicks : enc_steps(i, clicks, mixer_spec[value % MIXER_NVALUE].per_click), snap);
+        steps = snap ? clicks : enc_steps(i, clicks, mixer_spec[value % MIXER_NVALUE].per_click);
+        channel->value[value] = (uint8_t)(value == MIXER_LEVEL ? mixer_level_turned(strip, channel->value[value], steps, snap) : mixer_turned(value, channel->value[value], steps, snap));
         strip_apply(strip);
     }
 }
@@ -798,7 +799,7 @@ static void values_move(store_values_t *values, int give)
     STORE_BOTH_WAYS(values->bank, drone_controls.bank);
     STORE_BOTH_WAYS(values->bank_amount, drone_controls.bank_amount);
     STORE_BOTH_WAYS(values->tempo_amount, drone_controls.tempo_amount);
-    if (give)                                   /* the record has a place more than the kick has knobs: the map (store_kick_save, store_kick_load) */
+    if (give)                                   /* the record has its own order of places: the map (store_kick_save, store_kick_load) */
         store_kick_load(values, drone_controls.kick.knob, &drone_controls.kick.bank_amount[0][0]);
     else
         store_kick_save(values, drone_controls.kick.knob, &drone_controls.kick.bank_amount[0][0]);
