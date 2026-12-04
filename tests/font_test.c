@@ -107,6 +107,30 @@ int main(void)
     memset(grid, 0, sizeof grid);
     font_draw_text(0, 0, 1, "~", 1);
     check("an unknown character draws a full block", lit() == 35);
+
+    /* the tall font, for the names under the dials */
+    {
+        const char *letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ12345. ";
+        int all = 1, inside = 1, filled = 1, differ = 1;
+        const char *d;
+        for (c = letters; *c; c++) {
+            const font_tall_glyph_t *g = font_tall_glyph(*c);
+            unsigned used = 0, rows = 0;
+            all &= g->c == *c;
+            for (j = 0; j < (int)FONT_TALL_H; j++) {
+                used |= g->row[j];
+                rows += g->row[j] != 0;
+            }
+            inside &= g->w >= 4 && g->w <= 10 && !(used & 0x8000u) && !(used & (0xFFFFu >> (g->w - 1)));        /* the first column and the last are the spacing */
+            filled &= *c == ' ' ? !used : *c == '.' ? rows == 2u : used >> 14 & 1u && used >> (17 - g->w) & 1u && g->row[0] && g->row[FONT_TALL_H - 1u];      /* no other empty column or row at its edges */
+            for (d = letters; d < c; d++)
+                differ &= memcmp(g->row, font_tall_glyph(*d)->row, sizeof g->row) != 0;
+        }
+        check("the tall font has the letters, 1 to 5 (OP5), the dot and the space", all);
+        check("each has its spacing in it, an empty column before and one after, and fills the 2 to 8 pixels between them, 14 high; no two are the same", inside && filled && differ);
+        check("a character it does not have is a full block, so a missing glyph shows", font_tall_glyph('~')->w == 8 && font_tall_glyph('~')->row[0] == 0x7E00 && font_tall_glyph('~')->row[13] == 0x7E00);
+        check("widths: the sum of its characters', each with its spacing; nothing is 0", font_tall_width("I") == 4 && font_tall_width("HI") == 12 && font_tall_width("FDBK") == 31 && font_tall_width("") == 0);
+    }
     puts(failed ? "font_test: FAILED" : "font_test: ok");
     return failed;
 }

@@ -42,6 +42,7 @@
 #include <stdint.h>
 #include "app_id.h"
 #include "drone.h"
+#include "labels.h"
 #include "panel.h"
 
 /* the palette NIGHT, as RGB565: the ground, the values and the text, the names, the frames, the faint marks; pink (muted, cut, a fault, a load over 80 %), yellow (in hand),
@@ -1215,8 +1216,9 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
 #define VIEW_LINKS_Y 190u               /* the band over the voices' boxes: 22 high, down to them */
 #define VIEW_DIAL_X(n) (36u + (n) * 56u)
 #define VIEW_DIAL_Y 132u               /* the dials' centre: as big as four fit across, with a gap */
-#define VIEW_DIAL_NAME_Y 150u          /* their names, in the open bottom of their rings */
-#define VIEW_DIAL_VALUE_Y 172u         /* the line under them: the name and the value turned last */
+#define VIEW_DIAL_NAME_Y 150u          /* their names, from the open bottom of their rings down: 14 high (font.h's tall font) */
+#define VIEW_DIAL_NAME_W 40u            /* a name's place, round its dial's centre: any four letters fit (10 pixels each at most, with their spacing) */
+#define VIEW_DIAL_VALUE_Y 174u         /* the line under them: the name and the value turned last */
 #define VIEW_DIAL_VALUE_W 130u         /* its width: "BOUNCE 100%" and "BOUNCE -100" (130 px) fit */
 #define VIEW_SOURCE_W 46u               /* a BOW's SOURCE at the right of the value line, right-aligned to 232: SELF is the widest, 46 px at the large size */
 static const char *const view_knob_name[PLAY_NKNOB] = {
@@ -1279,8 +1281,9 @@ static int view_freq_note_text(char *to, uint32_t freq)
  * The sizes are in 1/16 of a pixel. */
 #define VIEW_DIAL_STEPS 192u
 #define VIEW_NO_DOT 0xFFu               /* a dial without a dot, or a knob without its line */
-#define VIEW_DIAL_HALF 25               /* the block: 51 x 51 pixels round the dial's centre */
+#define VIEW_DIAL_HALF 25               /* the block: 51 pixels wide, the dial's centre in its middle */
 #define VIEW_DIAL_SIZE (2u * VIEW_DIAL_HALF + 1u)
+#define VIEW_DIAL_ROWS (VIEW_DIAL_HALF + (int32_t)(VIEW_DIAL_NAME_Y - VIEW_DIAL_Y))    /* of it, down to the name: what is below is the name's, so a dial that moves does not wipe it */
 #define VIEW_RING_R 336                 /* 21 pixels: the dot and its glow end in the block */
 #define VIEW_RING_LINE 12               /* half its line: the contour */
 #define VIEW_RING_ARC 28                /* half the lit arc */
@@ -1292,7 +1295,7 @@ static int view_freq_note_text(char *to, uint32_t freq)
 #define VIEW_KNOB_LINE 18               /* half the line */
 #define VIEW_TURN 4096                  /* an angle: 1/4096 of a turn, clockwise from straight down */
 typedef struct { uint8_t knob, from, to, dot; uint16_t ink; } view_dial_t;     /* from > to: no arc */
-typedef uint16_t view_dial_block_t[VIEW_DIAL_SIZE * VIEW_DIAL_SIZE];
+typedef uint16_t view_dial_block_t[VIEW_DIAL_SIZE * VIEW_DIAL_ROWS];
 
 static uint32_t view_root(uint32_t n)           /* the whole square root */
 {
@@ -1369,7 +1372,7 @@ static void view_ring(view_dial_block_t block, uint32_t knob, uint32_t from, uin
         dot_x = -view_sin(angle) * VIEW_RING_R / 4096;
         dot_y = view_sin(angle + VIEW_TURN / 4u) * VIEW_RING_R / 4096;
     }
-    for (j = 0; j < (int32_t)VIEW_DIAL_SIZE; j++)
+    for (j = 0; j < VIEW_DIAL_ROWS; j++)
         for (i = 0; i < (int32_t)VIEW_DIAL_SIZE; i++) {
             int32_t x = (i - VIEW_DIAL_HALF) * 16, y = (j - VIEW_DIAL_HALF) * 16, r = (int32_t)view_root((uint32_t)(x * x + y * y));
             int32_t off = r > VIEW_RING_R ? r - VIEW_RING_R : VIEW_RING_R - r;
@@ -1406,7 +1409,7 @@ static void view_knob(view_dial_block_t block, uint32_t knob, uint32_t at)
         line_x = -view_sin(angle);
         line_y = view_sin(angle + VIEW_TURN / 4u);
     }
-    for (j = 0; j < (int32_t)VIEW_DIAL_SIZE; j++)
+    for (j = 0; j < VIEW_DIAL_ROWS; j++)
         for (i = 0; i < (int32_t)VIEW_DIAL_SIZE; i++) {
             int32_t x = (i - VIEW_DIAL_HALF) * 16, y = (j - VIEW_DIAL_HALF) * 16, r = (int32_t)view_root((uint32_t)(x * x + y * y));
             uint16_t *pixel = &block[j * (int32_t)VIEW_DIAL_SIZE + i];
@@ -1433,11 +1436,30 @@ static void view_dial(uint32_t n, const view_dial_t *d)     /* the dial of the k
 {
     static view_dial_block_t block;
     uint32_t k;
-    for (k = 0; k < VIEW_DIAL_SIZE * VIEW_DIAL_SIZE; k++)
+    for (k = 0; k < VIEW_DIAL_SIZE * VIEW_DIAL_ROWS; k++)
         block[k] = VIEW_NIGHT;
     view_knob(block, n, d->knob);
     view_ring(block, n, d->from, d->to, d->dot, d->ink);
-    VIEW_BLIT(VIEW_DIAL_X(n) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_SIZE, block);
+    VIEW_BLIT(VIEW_DIAL_X(n) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, (uint32_t)VIEW_DIAL_ROWS, block);
+}
+/* its name under it, as its short word (labels.h), in the tall font: white for the knob turned last, lilac for the others. A block of pixels too, sent at once;
+ * a word wider than its place is not drawn */
+static void view_dial_name(uint32_t n, const char *name, int bright)
+{
+    static uint16_t block[VIEW_DIAL_NAME_W * FONT_TALL_H];
+    const char *word = label_of(name);
+    uint32_t w = font_tall_width(word), at = VIEW_DIAL_NAME_W / 2u - w / 2u, k, row, col;
+    for (k = 0; k < VIEW_DIAL_NAME_W * FONT_TALL_H; k++)
+        block[k] = VIEW_NIGHT;
+    for (; w <= VIEW_DIAL_NAME_W && *word; word++) {
+        const font_tall_glyph_t *glyph = font_tall_glyph(*word);
+        for (row = 0; row < FONT_TALL_H; row++)
+            for (col = 0; col < glyph->w; col++)
+                if (glyph->row[row] >> (15u - col) & 1u)
+                    block[row * VIEW_DIAL_NAME_W + at + col] = bright ? VIEW_WHITE : VIEW_LILAC;
+        at += glyph->w;
+    }
+    VIEW_BLIT(VIEW_DIAL_X(n) - VIEW_DIAL_NAME_W / 2u, VIEW_DIAL_NAME_Y, VIEW_DIAL_NAME_W, FONT_TALL_H, block);
 }
 /* a dial's position for a value in 1/256 of a step, 0 .. top * 256 */
 static uint8_t view_dial_at(int32_t value_q8, uint32_t top)
@@ -2001,7 +2023,7 @@ static void view_bank_value_line(const view_model_t *m, const view_model_t *show
 /* ---- the dials ---- */
 /* under a dial, twelve marks: the LFOs with an amount (`amount`, one for each) on its value; `turquoise`: the one in turquoise,
  * or DRONE_BANK_LFOS: none. `amount` 0: the value takes no LFO, no marks */
-#define VIEW_MARKS_Y 168u               /* their bottom: between the dials' names and the play page's value line */
+#define VIEW_MARKS_Y 171u               /* their bottom: between the dials' names and the play page's value line */
 /* a page's layers, at the left of the dials: a square for each, the first at the top as the layers' keys go from
  * the left, and the one in hand in yellow. No names: a page with fewer layers has its squares at the same places, and the
  * places of the layers it has not are cleared (a voice that stops being a BOW leaves its fourth and fifth) */
@@ -2087,9 +2109,7 @@ static void view_bank_dials(const view_model_t *m, const view_model_t *shown, in
         if (!all && view_same(&now, &before, sizeof now))
             continue;
         view_dial(n, &now.dial);
-        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
-        font_draw_text(VIEW_DIAL_X(n) - font_text_width(view_bank_param_name[now.param], 1) / 2u, VIEW_DIAL_NAME_Y, 1,
-                       view_bank_param_name[now.param], now.bright ? VIEW_WHITE : VIEW_LILAC);
+        view_dial_name(n, view_bank_param_name[now.param], now.bright);
     }
 }
 
@@ -2772,8 +2792,7 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
             && m->amount_touched == shown->amount_touched && view_same(&now, &before, sizeof now))
             continue;
         view_dial(n, &now);
-        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
-        font_draw_text(VIEW_DIAL_X(n) - font_text_width(name, 1) / 2u, VIEW_DIAL_NAME_Y, 1, name, bright ? VIEW_WHITE : VIEW_LILAC);
+        view_dial_name(n, name, bright);
     }
     line_new = all || held_new || m->layer != shown->layer || m->touched != shown->touched || kind != was_kind || m->style != shown->style
             || value_new || view_bow_voice(m) != view_bow_voice(shown) || (held && (amounts_new || m->amount_touched != shown->amount_touched));    /* FEEDBACK's line says the voice's law */
@@ -2925,8 +2944,7 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
         if (!held_new && !layer_new && bright == bright_was && view_same(&now, &before, sizeof now))
             continue;
         view_dial(n, &now);
-        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
-        font_draw_text(VIEW_DIAL_X(n) - font_text_width(name, 1) / 2u, VIEW_DIAL_NAME_Y, 1, name, bright ? VIEW_WHITE : VIEW_LILAC);
+        view_dial_name(n, name, bright);
     }
     view_kick_value_text(text, m);
     view_kick_value_text(was, shown);
@@ -3163,8 +3181,7 @@ static void view_seq(const view_model_t *m, const view_model_t *shown, int all)
         if (!held_new && !layer_new && bright == bright_was && view_same(&now, &before, sizeof now))
             continue;
         view_dial(n, &now);
-        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
-        font_draw_text(VIEW_DIAL_X(n) - font_text_width(view_seq_name[which], 1) / 2u, VIEW_DIAL_NAME_Y, 1, view_seq_name[which], bright ? VIEW_WHITE : VIEW_LILAC);
+        view_dial_name(n, view_seq_name[which], bright);
     }
     view_seq_value_text(text, m);
     view_seq_value_text(was, shown);
@@ -3437,7 +3454,7 @@ static void view_dis(const view_model_t *m, const view_model_t *shown, int all, 
     for (n = 0; n < 4u; n++) {
         const param_spec_t *spec = panel_dis_spec(dis, PANEL_ENC_VALUES + n);
         uint32_t now = n < DRONE_DIS_NPARAM ? value[n] : send[selected] & 127u;
-        const char *knob = n < DRONE_DIS_NPARAM ? panel_dis_knob_name[dis][n] : to_voice;
+        const char *knob = n < DRONE_DIS_NPARAM ? panel_dis_knob_name[dis][n] : to_voice + 3;     /* under the dial OP1, on the value line TO OP1 */
         if (!values_new && !sends_new && m->touched == shown->touched)
             continue;
         now = now > spec->top ? spec->top : now;
@@ -3445,8 +3462,7 @@ static void view_dis(const view_model_t *m, const view_model_t *shown, int all, 
             view_dial_t dial = view_dial_of((int32_t)now * 256, 0, spec->top, VIEW_YELLOW);
             view_dial(n, &dial);
         }
-        FONT_RECT(VIEW_DIAL_X(n) - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
-        font_draw_text(VIEW_DIAL_X(n) - font_text_width(knob, 1) / 2u, VIEW_DIAL_NAME_Y, 1, knob, n == touched ? VIEW_WHITE : VIEW_LILAC);
+        view_dial_name(n, knob, n == touched);
     }
     if (values_new || sends_new || m->touched != shown->touched) {
         char text[24];
@@ -3589,16 +3605,12 @@ static void view_sel(const view_model_t *m, const view_model_t *shown, int all)
             view_text(8, n ? 36u + n * 22u : 30u, 224, n ? 2 : 3, line[n], n ? VIEW_LILAC : VIEW_WHITE, 0);     /* 30, 58 and 80: above the dials' rings */
     for (n = 0; n < PANEL_SEL_NKNOB; n++) {
         view_dial_t now = view_sel_dial(m, n), before = view_sel_dial(shown, n);
-        uint32_t x = VIEW_DIAL_X(n);
-        int dial_new = held_new || !view_same(&now, &before, sizeof now);
         if (n == PANEL_SEL_TEMPO && (held_new || !view_same(m->tempo_amount, shown->tempo_amount, sizeof m->tempo_amount) || view_bank_source(m) != view_bank_source(shown)))
             view_marks(n, m->tempo_amount, held ? view_bank_source(m) : DRONE_BANK_LFOS);
-        if (dial_new)
+        if (held_new || !view_same(&now, &before, sizeof now))
             view_dial(n, &now);
-        if (dial_new || view_sel_bright(m, n) != view_sel_bright(shown, n)) {   /* the name is in the ring's open bottom: a new dial takes it */
-            FONT_RECT(x - 26u, VIEW_DIAL_NAME_Y, 52, 7, VIEW_NIGHT);
-            font_draw_text(x - font_text_width(view_sel_name[n], 1) / 2u, VIEW_DIAL_NAME_Y, 1, view_sel_name[n], view_sel_bright(m, n) ? VIEW_WHITE : VIEW_LILAC);
-        }
+        if (held_new || view_sel_bright(m, n) != view_sel_bright(shown, n))
+            view_dial_name(n, view_sel_name[n], view_sel_bright(m, n));
     }
     view_sel_value_text(text, m);
     view_sel_value_text(was, shown);
