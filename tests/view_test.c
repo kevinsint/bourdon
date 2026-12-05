@@ -1623,7 +1623,7 @@ int main(int argc, char **argv)
         bow.layer = 2;
         bow.touched = PANEL_ENC_VALUES + 2;
         view_show(&bow);
-        check("BOW, the third layer: KNOB3 is BRIGHT, a dial with its line, its name in white; LOW, POSITION and HIGH as ever, and the wide value line, BRIGHT 3.6K",
+        check("BOW, the third layer: KNOB3 is BRIGHT, a dial with its line, its name in white; HP, POSITION and LP as ever, and the wide value line, BRIGHT 3.6K",
               knob_line(2) >= 0 && near(knob_line(2), (int)(bow.knob[PLAY_BRIGHT] * VIEW_DIAL_STEPS / 127)) && pixels_of(VIEW_WHITE, 122, 150, 52, 14) > 20
               && pixels_of(VIEW_LILAC, 8, 150, 52, 14) > 20 && pixels_of(VIEW_LILAC, 66, 150, 52, 14) > 20 && as_if_drawn_again(&bow));
         save(directory, "9e_play_bow_bright");
@@ -2122,14 +2122,14 @@ int main(int argc, char **argv)
     {   /* the third layer: the band at the end of the voice (V0.40) */
         view_model_t band = m;
         band.layer = 2;
-        band.knob[PLAY_LOW] = 0;
+        band.knob[PLAY_HP] = 0;
         band.knob[PLAY_POS] = PLAY_KNOB_MIDDLE;
-        band.knob[PLAY_HIGH] = 127;
+        band.knob[PLAY_LP] = 127;
         band.touched = PANEL_ENC_VALUES + 1;
         view_show(&band);
         check("the third layer in hand: the third square is the yellow one", pixels_of(VIEW_YELLOW, 4, 133, 5, 5) == 25
               && pixels_of(VIEW_YELLOW, 4, 117, 5, 13) == 0 && pixels_of(VIEW_LILAC, 4, 117, 5, 13) == 2 * 16);
-        check("the band open: LOW at the start, POSITION in the middle, HIGH at the end; KNOB3 has no knob", near(knob_line(0), 0)
+        check("the band open: HP at the start, POSITION in the middle, LP at the end; KNOB3 has no knob", near(knob_line(0), 0)
               && near(knob_line(1), 96) && knob_line(2) == -1 && near(knob_line(3), 192) && as_if_drawn_again(&band));
         check("their names under the dials, POSITION in white and in its own dial's room; twelve marks under each, none under KNOB3",
               pixels_of(VIEW_LILAC, 10, 150, 52, 14) > 5 && pixels_of(VIEW_WHITE, 66, 150, 52, 14) > 20 && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == 0
@@ -2138,26 +2138,26 @@ int main(int argc, char **argv)
         view_play_value_text(text, &band, PLAY_POS);
         check("the value line: what the knob sets, not its place. The band open: POSITION OFF-OFF, large; the link's kind is not at its right: the line has its whole width",
               same(text, "POSITION OFF-OFF") && pixels_of(VIEW_WHITE, 8, 174, 140, 14) > 150 && pixels_of(VIEW_LILAC, 136, 174, 96, 14) == 0);
-        view_play_value_text(text, &band, PLAY_LOW);
-        check("LOW with no cut: OFF", same(text, "LOW OFF"));
-        view_play_value_text(text, &band, PLAY_HIGH);
-        check("HIGH with no cut: OFF", same(text, "HIGH OFF"));
-        band.knob[PLAY_LOW] = 40;                   /* 20 Hz * 1000^(40 / 127): 176 Hz */
-        band.knob[PLAY_HIGH] = 95;                  /* 3.5 kHz */
-        view_play_value_text(text, &band, PLAY_LOW);
-        check("LOW: the low cut's frequency", same(text, "LOW 180 HZ"));
-        view_play_value_text(text, &band, PLAY_HIGH);
-        check("HIGH: the high cut's", same(text, "HIGH 3.5 KHZ"));
+        view_play_value_text(text, &band, PLAY_HP);
+        check("HP with no cut: OFF", same(text, "HP OFF"));
+        view_play_value_text(text, &band, PLAY_LP);
+        check("LP with no cut: OFF", same(text, "LP OFF"));
+        band.knob[PLAY_HP] = 40;                   /* 20 Hz * 1000^(40 / 127): 176 Hz */
+        band.knob[PLAY_LP] = 95;                  /* 3.5 kHz */
+        view_play_value_text(text, &band, PLAY_HP);
+        check("HP: the low cut's frequency", same(text, "HP 180 HZ"));
+        view_play_value_text(text, &band, PLAY_LP);
+        check("LP: the high cut's", same(text, "LP 3.5 KHZ"));
         view_play_value_text(text, &band, PLAY_POS);
         check("POSITION: the band it puts them at", same(text, "POSITION 180-3.5K"));
         band.knob[PLAY_POS] = PLAY_KNOB_MIDDLE + 20;
-        band.knob[PLAY_HIGH] = 110;
+        band.knob[PLAY_LP] = 110;
         view_play_value_text(text, &band, PLAY_POS);
         view_show(&band);
         check("POSITION up: the low cut higher, the high cut past the top and gone; its longest line fits", same(text, "POSITION 520-OFF") && font_text_width("POSITION 1.2K-12K", 2) <= 224u
               && pixels_of(VIEW_WHITE, 140, 174, 12, 14) > 5 && as_if_drawn_again(&band));
-        band.knob[PLAY_LOW] = 0;
-        band.knob[PLAY_HIGH] = 127;
+        band.knob[PLAY_HP] = 0;
+        band.knob[PLAY_LP] = 127;
         band.knob[PLAY_POS] = PLAY_KNOB_MIDDLE;
         view_show(&band);
         save(directory, "9_play_band");
@@ -2167,37 +2167,37 @@ int main(int argc, char **argv)
             view_show(&graph);
             check("the scene before", scene_shown(graph.style));
             graph.band_graph = 1;
-            graph.knob[PLAY_HIGH] = 64;         /* the high cut near 650 Hz */
+            graph.knob[PLAY_LP] = 64;         /* the high cut near 650 Hz */
             graph.touched = PANEL_ENC_VALUES + 3;
             view_show(&graph);
             cut = first_column_of(VIEW_YELLOW, 9, 60, 222, 2);  /* where the curve is 24 dB down: four poles, an octave past the cut */
-            check("HIGH turned: the band's graph where the scene was: flat at the top at the left, down past the cut at the right",
+            check("LP turned: the band's graph where the scene was: flat at the top at the left, down past the cut at the right",
                   !scene_shown(graph.style) && pixels_of(VIEW_YELLOW, 9, 36, 32, 2) == 64
                   && pixels_of(VIEW_YELLOW, 220, 36, 10, 30) == 0 && cut > 138 && cut < 150 && as_if_drawn_again(&graph));
-            graph.knob[PLAY_HIGH] = 96;         /* 32 steps up: 2.5 octaves, 56 pixels */
+            graph.knob[PLAY_LP] = 96;         /* 32 steps up: 2.5 octaves, 56 pixels */
             view_show(&graph);
-            check("HIGH up: the cut goes right with it", first_column_of(VIEW_YELLOW, 9, 60, 222, 2) - cut > 50
+            check("LP up: the cut goes right with it", first_column_of(VIEW_YELLOW, 9, 60, 222, 2) - cut > 50
                   && first_column_of(VIEW_YELLOW, 9, 60, 222, 2) - cut < 62 && as_if_drawn_again(&graph));
-            graph.knob[PLAY_HIGH] = 127;
-            graph.knob[PLAY_POS] = 96;          /* LOW at 0, moved 32 steps: a low cut near 100 Hz; HIGH moved past the top: none */
+            graph.knob[PLAY_LP] = 127;
+            graph.knob[PLAY_POS] = 96;          /* HP at 0, moved 32 steps: a low cut near 100 Hz; LP moved past the top: none */
             view_show(&graph);
-            check("POSITION up with LOW at 0: the low cut is there, the high cut is not", pixels_of(VIEW_YELLOW, 9, 36, 20, 2) == 0
+            check("POSITION up with HP at 0: the low cut is there, the high cut is not", pixels_of(VIEW_YELLOW, 9, 36, 20, 2) == 0
                   && pixels_of(VIEW_YELLOW, 9, 60, 20, 30) > 0 && pixels_of(VIEW_YELLOW, 200, 36, 30, 2) == 60 && as_if_drawn_again(&graph));
-            graph.knob[PLAY_LOW] = 40;
+            graph.knob[PLAY_HP] = 40;
             graph.knob[PLAY_POS] = PLAY_KNOB_MIDDLE;
-            graph.knob[PLAY_HIGH] = 90;         /* a band: about 170 Hz to 3 kHz */
+            graph.knob[PLAY_LP] = 90;         /* a band: about 170 Hz to 3 kHz */
             view_show(&graph);
             check("a band: down at both sides, at the top in the middle", pixels_of(VIEW_YELLOW, 9, 60, 20, 30) > 0
                   && pixels_of(VIEW_YELLOW, 210, 60, 20, 30) > 0 && pixels_of(VIEW_YELLOW, 110, 36, 20, 2) == 40 && as_if_drawn_again(&graph));
             save(directory, "9_play_band_graph");
-            graph.knob[PLAY_LOW] = 0;
-            graph.knob[PLAY_HIGH] = 96;
+            graph.knob[PLAY_HP] = 0;
+            graph.knob[PLAY_LP] = 96;
             view_show(&graph);
             cut = first_column_of(VIEW_YELLOW, 9, 60, 222, 2);
-            graph.bank_amount[PLAY_BANKED_HIGH][2] = -50;
-            graph.bank_out[2] = 16384;          /* half its way up: HIGH 32 steps down, where 64 has it */
+            graph.bank_amount[PLAY_BANKED_LP][2] = -50;
+            graph.bank_out[2] = 16384;          /* half its way up: LP 32 steps down, where 64 has it */
             view_show(&graph);
-            check("an LFO on HIGH: the curve in yellow where the knob has the cut, in lilac where the LFO has it now",
+            check("an LFO on LP: the curve in yellow where the knob has the cut, in lilac where the LFO has it now",
                   first_column_of(VIEW_LILAC, 9, 60, 222, 2) < cut - 50 && first_column_of(VIEW_YELLOW, 9, 60, 222, 2) == cut
                   && as_if_drawn_again(&graph));
             save(directory, "9_play_band_graph_lfo");
@@ -2205,7 +2205,7 @@ int main(int argc, char **argv)
             view_show(&graph);
             check("the LFO at its middle: the lilac curve is under the knob's, not seen", first_column_of(VIEW_YELLOW, 9, 60, 222, 2) == cut
                   && pixels_of(VIEW_LILAC, 9, 36, 222, 60) == 0 && as_if_drawn_again(&graph));
-            graph.bank_amount[PLAY_BANKED_HIGH][2] = 0;
+            graph.bank_amount[PLAY_BANKED_LP][2] = 0;
             graph.band_graph = 0;
             view_show(&graph);
             check("the second after the last turn gone: the scene is back", scene_shown(graph.style) && as_if_drawn_again(&graph));
@@ -2215,12 +2215,12 @@ int main(int argc, char **argv)
             check("on another layer: no band's graph", scene_shown(graph.style) && as_if_drawn_again(&graph));
             view_show(&band);
         }
-        band.bank_amount[PLAY_BANKED_HIGH][2] = -30;
+        band.bank_amount[PLAY_BANKED_LP][2] = -30;
         band.bank_lfo = 2;
         band.amount_touched = PANEL_ENC_VALUES + 3;
         view_show(&band);
         view_amount_line_text(text, &band);
-        check("an LFO onto HIGH: HIGH -30, its mark under HIGH's dial", same(text, "HIGH -30") && pixels_of(VIEW_LILAC, 181 + 2 * 4, 166, 3, 5) == 15
+        check("an LFO onto LP: LP -30, its mark under LP's dial", same(text, "LP -30") && pixels_of(VIEW_LILAC, 181 + 2 * 4, 166, 3, 5) == 15
               && as_if_drawn_again(&band));
         view_show(&m);
         check("back to the second layer: nothing at the right of the value line", pixels_of(VIEW_NIGHT, 138, 174, 94, 14) == 94 * 14 && as_if_drawn_again(&m));

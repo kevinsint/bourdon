@@ -219,10 +219,10 @@ typedef struct {
     uint8_t old_kind;
     int8_t style_push;
     uint16_t freq;
-    uint8_t knob[PLAY_HIGH + 1];
+    uint8_t knob[PLAY_LP + 1];
     uint8_t dis[DRONE_DISRUPTORS];
     uint8_t dis_to[DRONE_DISRUPTORS];
-    int8_t bank_amount[PLAY_BANKED_HIGH + 1][DRONE_BANK_LFOS];
+    int8_t bank_amount[PLAY_BANKED_LP + 1][DRONE_BANK_LFOS];
 } store_play_v4_t;
 typedef struct {                               /* layouts 2 to 4's values: store_values_t with those voices */
     store_play_v4_t play[STORE_V12_VOICES];

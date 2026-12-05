@@ -223,7 +223,7 @@ enum { DRONE_DJ_KNOB_FILTER, DRONE_DJ_KNOB_LOW_RES, DRONE_DJ_KNOB_HIGH_RES, DRON
 #define DRONE_BENT_FROM 24576           /* three quarters of a full sample: from there drone_soft takes more than 8 % off the voices' sum */
 /* a cut comes in over the first step of its way: at 1/256 of a step a low cut already cuts at 20 Hz, where at 0 it is not there, so a deep sound would jump when it goes out
  * (and a high cut at 20 kHz puts the sound a part of a frame later). Nearer its end than this it is so much of the cut sound and the rest of the sound as it came
- * (drone_cut_piece): a voice's LOW, the two cuts of the kick, and the low cut of the DJ filter at the end of the chain */
+ * (drone_cut_piece): a voice's HP and LP, the two cuts of the kick, and the two of the DJ filter at the end of the chain */
 #define DRONE_DJ_WET 256
 #define DRONE_DJ_TOP (1 << 18)          /* what comes out of it stops here: what the compressor takes at most */
 enum { DRONE_DIS_NOISE, DRONE_DIS_CHOP, DRONE_DIS_RING, DRONE_DISRUPTORS };
@@ -257,7 +257,7 @@ enum { DRONE_BANK_USE_HEIGHT = 1, DRONE_BANK_USE_CHANCE = 3, DRONE_BANK_USE_ORDE
 #define DRONE_TEMPO_START 60u
 #define DRONE_BANK_ROUTES 3u            /* a voice's cables from the bank to values of its patch */
 /* what of a voice the bank moves: its pitch (all its oscillators), its LFOs' depth and speed, its level,
- * its band's LOW, POSITION and HIGH, its string's nine values
+ * its band's HP, POSITION and LP, its string's nine values
  * (DRONE_BANKED_STRING + DRONE_STRING_...), its string's own loop's five (DRONE_BANKED_LOOP + DRONE_LOOP_...), its source's four (DRONE_BANKED_SOURCE + n),
  * then its routes */
 enum { DRONE_BANKED_PITCH, DRONE_BANKED_LFO_DEPTH, DRONE_BANKED_LFO_SPEED, DRONE_BANKED_LEVEL,
@@ -2107,12 +2107,12 @@ static int32_t drone_banked_q8(const drone_voice_controls_t *controls, const int
     return low == high ? moved : moved < low ? low : moved > high ? high : moved;
 }
 
-/* ---- the band at the end of every voice (V0.40): a low cut (LOW) and a high cut (HIGH), each of four poles (24 dB an
+/* ---- the band at the end of every voice (V0.40): a low cut (HP) and a high cut (LP), each of four poles (24 dB an
  * octave): two state-variable filters of two poles with the trapezoid's integrators, which stay stable up to the top,
  * one after the other, together a Butterworth's: flat, no peak, 3 dB down at the cut; POSITION
- * moves the two together. The band's width is HIGH less LOW. A cut at its end (LOW 0, HIGH 127) is not there; with both, the voice goes through as it was, to the bit.
- * LOW comes in and goes out over a call (DRONE_DJ_WET).
- * LOW goes no higher than HIGH. Their places glide along the call, 32 frames a step ---- */
+ * moves the two together. The band's width is LP less HP. A cut at its end (HP 0, LP 127) is not there; with both, the voice goes through as it was, to the bit.
+ * Each comes in and goes out over a call (DRONE_DJ_WET); LP's filters then start with the states of a sound that stands where the sound is, as the DJ filter's.
+ * HP goes no higher than LP. Their places glide along the call, 32 frames a step ---- */
 #define DRONE_BAND_TOP (127 * 256)
 #define DRONE_BAND_PIECE 32u
 /* 1 / Q of the two filters of a cut, times 65536: Q 0.54 then Q 1.31 (2 cos(pi/8), 2 cos(3 pi/8)). The low Q first:
@@ -2181,7 +2181,7 @@ static void drone_cut_piece(int32_t *state, int32_t place, const int32_t *k, uin
         wave[i] = dry[i] + ((cut * (wet >> 8)) >> 8) + ((cut * (wet & 255)) >> 16);
     }
 }
-/* the places of the two cuts, in 1/256 of a step: `low` and `high` (LOW and HIGH) both moved by `shift` (POSITION);
+/* the places of the two cuts, in 1/256 of a step: `low` and `high` (HP and LP) both moved by `shift` (POSITION);
  * the high cut between the ends, the low cut no higher than it. cut[0] 0: no low cut; cut[1] DRONE_BAND_TOP: no high
  * cut. The screen's graph of the band (view.h) takes them from here too */
 static void drone_band_places(int32_t low, int32_t high, int32_t shift, int32_t *cut)
@@ -2199,28 +2199,39 @@ static void drone_band(drone_voice_t *v, const drone_voice_controls_t *c, const 
                                   drone_banked_q8(c, bank_now, DRONE_BANKED_BAND_HIGH, drone_banked_reach[DRONE_BANKED_BAND_HIGH]));
     int32_t low = drone_moved_q8(&drone_band_spec, c->band_low & 127u,
                                  drone_banked_q8(c, bank_now, DRONE_BANKED_BAND_LOW, drone_banked_reach[DRONE_BANKED_BAND_LOW]));
-    int32_t now[2], *was = v->band_was, k, in_start, in_end, in_was;
+    int32_t now[2], *was = v->band_was, k, in_start[2], in_end[2], in_was[2];
     uint32_t at, n;
+    int high_starts;
     drone_band_places(low, high, shift, now);
-    if (!v->moving)                             /* from rest: no glide from where it was */
-        was[0] = now[0];
-    if (!v->moving || (!was[0] && was[1] == DRONE_BAND_TOP))    /* from open the high cut is there at once too; the low cut comes in from 0 */
-        was[1] = now[1];
-    /* how much of the low cut's first step it is in (DRONE_DJ_WET): along the whole call, also when LOW goes many steps in it, so that it comes in and goes out as slowly as it can */
-    in_start = in_was = was[0] < DRONE_DJ_WET ? was[0] : DRONE_DJ_WET;
-    in_end = now[0] < DRONE_DJ_WET ? now[0] : DRONE_DJ_WET;
+    for (n = 0; n < 2u; n++) {
+        int32_t from, to;
+        if (!v->moving)                         /* from rest: no glide from where it was */
+            was[n] = now[n];
+        /* how much of the cut's first step it is in (DRONE_DJ_WET): along the whole call, also when it goes many steps in it, so that it comes in and goes out as slowly as it can */
+        from = n ? DRONE_BAND_TOP - was[1] : was[0];
+        to = n ? DRONE_BAND_TOP - now[1] : now[0];
+        in_start[n] = in_was[n] = from < DRONE_DJ_WET ? from : DRONE_DJ_WET;
+        in_end[n] = to < DRONE_DJ_WET ? to : DRONE_DJ_WET;
+    }
+    high_starts = !in_start[1];                 /* the high cut was not there */
     for (at = 0; at < frames; at += DRONE_BAND_PIECE) {
         uint32_t piece = frames - at < DRONE_BAND_PIECE ? frames - at : DRONE_BAND_PIECE;
-        int32_t on[2], in = in_start + (in_end - in_start) * (int32_t)(at + piece) / (int32_t)frames;
-        for (k = 0; k < 2; k++)
+        int32_t on[2], in[2];
+        for (k = 0; k < 2; k++) {
             on[k] = was[k] + (now[k] - was[k]) * (int32_t)(at + piece) / (int32_t)frames;     /* 32512 * 256 at most */
-        for (k = 0; k < 2; k++) {               /* each cut's two filters */
-            if (on[0] | in_was)                 /* the low cut once more in the piece where it goes out */
-                drone_cut_piece(&v->band[2 * k], on[0], &drone_band_k[k], 1, 1, in_was, in, wave + at, piece);
-            if (on[1] < DRONE_BAND_TOP)
-                drone_band_cut(&v->band[4 + 2 * k], drone_band_g_at(on[1]), drone_band_k[k], 0, wave + at, piece);
+            in[k] = in_start[k] + (in_end[k] - in_start[k]) * (int32_t)(at + piece) / (int32_t)frames;
         }
-        in_was = in;
+        for (k = 0; k < 2; k++) {               /* each cut's two filters */
+            if (on[0] | in_was[0])              /* a cut once more in the piece where it goes out */
+                drone_cut_piece(&v->band[2 * k], on[0], &drone_band_k[k], 1, 1, in_was[0], in[0], wave + at, piece);
+            if (on[1] < DRONE_BAND_TOP || in_was[1]) {
+                if (high_starts && !at)         /* a high cut's output is then the sound itself */
+                    v->band[5 + 2 * k] = wave[0] * 16;
+                drone_cut_piece(&v->band[4 + 2 * k], on[1], &drone_band_k[k], 1, 0, in_was[1], in[1], wave + at, piece);
+            }
+        }
+        in_was[0] = in[0];
+        in_was[1] = in[1];
     }
     for (n = 0; n < 2u; n++)                    /* a cut that is not there starts again from rest */
         if (n ? now[1] == DRONE_BAND_TOP : !now[0])
@@ -2236,7 +2247,7 @@ static void drone_band(drone_voice_t *v, const drone_voice_controls_t *c, const 
  * cut has four poles (24 dB an octave): two of the band's filters (drone_band_cut), one after the other. With no
  * resonance they are a Butterworth's: flat, 3 dB down at the cut. The resonance makes the two of them ring together,
  * each a little: a peak of up to 22 dB at the cut that is wider than one filter's of that height. A cut at its end
- * is not there; with both, the sound goes through as it was, to the bit (the low cut comes in over its first step: DRONE_DJ_WET; the high cut does not here, only in the kick). A cut's place goes to a new one softly, 32
+ * is not there; with both, the sound goes through as it was, to the bit (each comes in over its first step: DRONE_DJ_WET). A cut's place goes to a new one softly, 32
  * frames a step: 1/64 of the way left each step (most of it in 50 ms), so a knob's clicks make one smooth sweep. A cut that comes in starts with the states of a sound that stands where the sound is now: no click ---- */
 /* 1 / Q of a cut's filter `k` (drone_band_k), times 65536, for its resonance: a half of it every 61 steps, so the two
  * together are up to 17.8 times as loud at the cut as with none */
@@ -2287,15 +2298,13 @@ static void drone_dj_step(drone_dj_t *f, const int32_t *now, int32_t *place)
     }
 }
 /* one side's piece (32 frames at most) through the low cut, then the high cut, at `place`: `state` that side's [cut][4], `on` the cuts there in the piece before, `in_was` how
- * far each then was from its end. The first `soft` of the two come in over the first step of their way (DRONE_DJ_WET); the others are all there from 1/256 of a step */
-static void drone_dj_piece(int32_t (*state)[4], const uint8_t *on, const int32_t *in_was, uint32_t soft, const int32_t *place, int32_t (*k)[2], int32_t *wave, uint32_t frames)
+ * far each then was from its end. Each comes in over the first step of its way (DRONE_DJ_WET) */
+static void drone_dj_piece(int32_t (*state)[4], const uint8_t *on, const int32_t *in_was, const int32_t *place, int32_t (*k)[2], int32_t *wave, uint32_t frames)
 {
     uint32_t n, i, j;
     for (n = 0; n < 2u; n++) {                  /* each one's two filters */
         int32_t from = in_was[n], to = n ? DRONE_BAND_TOP - place[1] : place[0];
-        if (n >= soft)
-            from = to = to ? DRONE_DJ_WET : 0;
-        if (!(from | to))                       /* a soft cut once more in the piece where it goes out */
+        if (!(from | to))                       /* a cut once more in the piece where it goes out */
             continue;
         if (!on[n])                             /* a low cut's output is then the sound itself; a high cut's, from rest, too */
             for (j = 0; j < 4u; j++)
@@ -2326,7 +2335,7 @@ static void drone_dj(drone_dj_t *f, const uint16_t *dj_cut, const uint8_t *dj_re
         for (s = 0; s < 2u; s++) {
             for (i = 0; i < piece; i++)
                 side[i] = out[2u * (at + i) + s];
-            drone_dj_piece(f->state[s], f->on, f->in_was, 1, place, k, side, piece);      /* the low cut alone is soft */
+            drone_dj_piece(f->state[s], f->on, f->in_was, place, k, side, piece);
             for (i = 0; i < piece; i++)
                 out[2u * (at + i) + s] = side[i];
         }
@@ -3325,7 +3334,7 @@ static void drone_kick_filter(drone_dj_t *f, const uint16_t *dj_cut, const uint8
     for (at = 0; at < frames; at += DRONE_BAND_PIECE) {
         uint32_t piece = frames - at < DRONE_BAND_PIECE ? frames - at : DRONE_BAND_PIECE;
         drone_dj_step(f, now, place);
-        drone_dj_piece(f->state[0], f->on, f->in_was, 2, place, k, wave + at, piece);
+        drone_dj_piece(f->state[0], f->on, f->in_was, place, k, wave + at, piece);
         drone_dj_on(f, place);
     }
 }

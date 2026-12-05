@@ -304,11 +304,11 @@ int main(void)
         check("a record of V0.38 is a saved one", store_valid(&slots[1]) && store_newest(slots) == 1 && slots[1].count == 12);
         store_values_take(&slots[1], &taken);
         for (v = 0; v < DRONE_VOICES; v++) {
-            band_open &= taken.play[v].knob[PLAY_LOW] == 0 && taken.play[v].knob[PLAY_POS] == PLAY_KNOB_MIDDLE
-                      && taken.play[v].knob[PLAY_HIGH] == 127;
+            band_open &= taken.play[v].knob[PLAY_HP] == 0 && taken.play[v].knob[PLAY_POS] == PLAY_KNOB_MIDDLE
+                      && taken.play[v].knob[PLAY_LP] == 127;
             for (l = 0; l < DRONE_BANK_LFOS; l++)
-                amounts_none &= !taken.play[v].bank_amount[PLAY_BANKED_LOW][l] && !taken.play[v].bank_amount[PLAY_BANKED_POS][l]
-                             && !taken.play[v].bank_amount[PLAY_BANKED_HIGH][l];
+                amounts_none &= !taken.play[v].bank_amount[PLAY_BANKED_HP][l] && !taken.play[v].bank_amount[PLAY_BANKED_POS][l]
+                             && !taken.play[v].bank_amount[PLAY_BANKED_LP][l];
         }
         check("its values are taken as they were", taken.play[1].freq == 5000 && taken.play[1].knob[PLAY_TONE] == 99 && taken.play[2].dis[2] == 70
               && taken.mixer[2].value[0] == 77 && taken.tempo == 133 && taken.tempo_amount[4] == 25);
@@ -336,12 +336,12 @@ int main(void)
         memcpy(&slots[1], &old, sizeof old);
         check("a record of V0.38 changed after its seal: left", !store_valid(&slots[1]));
         memset(&values_in, 0, sizeof values_in);
-        values_in.play[0].knob[PLAY_HIGH] = 40;
+        values_in.play[0].knob[PLAY_LP] = 40;
         values_in.bank[5][DRONE_BANK_RATIO] = 11;
         values_in.dj[DRONE_DJ_KNOB_FILTER] = 20;
         store_seal(&slots[0], &values_in, 3);
         store_values_take(&slots[0], &taken);
-        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_HIGH] == 40 && slots[0].layout == STORE_LAYOUT
+        check("a record of this layout is taken as it is", taken.play[0].knob[PLAY_LP] == 40 && slots[0].layout == STORE_LAYOUT
               && taken.bank[5][DRONE_BANK_RATIO] == 11 && taken.dj[DRONE_DJ_KNOB_FILTER] == 20);
     }
 
@@ -352,8 +352,8 @@ int main(void)
         static const uint8_t twelve[12][2] = { { 1, 32 }, { 1, 16 }, { 1, 8 }, { 1, 4 }, { 1, 3 }, { 1, 2 }, { 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 1 }, { 8, 1 }, { 16, 1 } };
         uint32_t l, same_ratio = 1;
         memset(&old, 0, sizeof old);
-        old.values.play[2].knob[PLAY_HIGH] = 55;
-        old.values.play[0].bank_amount[PLAY_BANKED_LOW][3] = 44;
+        old.values.play[2].knob[PLAY_LP] = 55;
+        old.values.play[0].bank_amount[PLAY_BANKED_HP][3] = 44;
         old.values.comp[DRONE_COMP_RATIO] = 99;
         old.values.tempo = 141;
         for (l = 0; l < DRONE_BANK_LFOS; l++)
@@ -369,7 +369,7 @@ int main(void)
         store_values_take(&slots[0], &taken);
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             same_ratio &= drone_bank_times[taken.bank[l][DRONE_BANK_RATIO]] == twelve[l][0] && drone_bank_beats[taken.bank[l][DRONE_BANK_RATIO]] == twelve[l][1];
-        check("its values are taken as they were, the band too", taken.play[2].knob[PLAY_HIGH] == 55 && taken.play[0].bank_amount[PLAY_BANKED_LOW][3] == 44
+        check("its values are taken as they were, the band too", taken.play[2].knob[PLAY_LP] == 55 && taken.play[0].bank_amount[PLAY_BANKED_HP][3] == 44
               && taken.comp[DRONE_COMP_RATIO] == 99 && taken.tempo == 141);
         check("each of its twelve ratios is the same ratio now; the DJ filter in its middle", same_ratio && taken.dj[DRONE_DJ_KNOB_FILTER] == DRONE_DJ_MIDDLE
               && !taken.dj[DRONE_DJ_KNOB_LOW_RES] && !taken.dj[DRONE_DJ_KNOB_HIGH_RES]);
@@ -415,11 +415,11 @@ int main(void)
         old.values.play[0].freq = 5376;
         old.values.play[1].knob[PLAY_STYLE] = STYLE_BOW;
         old.values.play[1].knob[PLAY_TONE] = 33;
-        old.values.play[1].knob[PLAY_HIGH] = 101;
+        old.values.play[1].knob[PLAY_LP] = 101;
         old.values.play[2].old_kind = STORE_V15_THROUGH;
         old.values.play[2].dis_to[1] = DRONE_TO_PITCH;
         old.values.play[2].bank_amount[PLAY_BANKED_TONE][4] = 45;
-        old.values.play[2].bank_amount[PLAY_BANKED_HIGH][11] = -77;
+        old.values.play[2].bank_amount[PLAY_BANKED_LP][11] = -77;
         old.values.mixer[1].value[0] = 66;
         old.values.tempo = 99;
         old.values.dj[DRONE_DJ_KNOB_FILTER] = 30;
@@ -443,8 +443,8 @@ int main(void)
         check("a layout 4 record: RING 78 and BRIGHT 79 for each voice, with no LFO on them", start_ok && none_ok);
         check("and all the rest as it was saved: the voices, the mixer, the tempo, the DJ filter, the mutes, the bank's cables",
               taken.play[0].freq == 5376 && taken.play[4].knob[PLAY_STYLE] == STYLE_BOW && taken.play[4].knob[PLAY_TONE] == 33
-              && taken.play[4].knob[PLAY_HIGH] == 101 && taken.play[2].bow_source == DRONE_LOOP_SELF && taken.play[2].dis_to[1] == DRONE_TO_PITCH
-              && taken.play[2].bank_amount[PLAY_BANKED_TONE][4] == 45 && taken.play[2].bank_amount[PLAY_BANKED_HIGH][11] == -77
+              && taken.play[4].knob[PLAY_LP] == 101 && taken.play[2].bow_source == DRONE_LOOP_SELF && taken.play[2].dis_to[1] == DRONE_TO_PITCH
+              && taken.play[2].bank_amount[PLAY_BANKED_TONE][4] == 45 && taken.play[2].bank_amount[PLAY_BANKED_LP][11] == -77
               && taken.mixer[4].value[0] == 66 && taken.tempo == 99 && taken.dj[DRONE_DJ_KNOB_FILTER] == 30
               && taken.bank_amount[3][1][2] == -9);
         check("a layout 4 record's BOW, on OP2, swaps with OP5, which the record did not have: its channel and its mute go with it (OP2 was heard, OP5 is a new muted voice), and OP2 is a FLOOR",
@@ -1537,7 +1537,7 @@ int main(void)
                 ok &= !taken.play[3].bank_amount[PLAY_BANKED_SPEED][l] && !taken.play[3].bank_amount[PLAY_BANKED_GRIT][l];
             check("a BOW on OP4 in a layout 16 record is a FLOOR with MOV and GRIT 0 and no amount onto them, its other knobs as saved", ok && taken.play[3].knob[PLAY_STYLE] == STYLE_FLOOR
                   && !taken.play[3].knob[PLAY_SPEED] && !taken.play[3].knob[PLAY_GRIT] && taken.play[3].knob[PLAY_TONE] == saved.play[3].knob[PLAY_TONE]
-                  && taken.play[3].knob[PLAY_LOW] == saved.play[3].knob[PLAY_LOW]);
+                  && taken.play[3].knob[PLAY_HP] == saved.play[3].knob[PLAY_HP]);
         }
         {   /* a record of three voices, with bytes of its own: OP1 a FLOOR, OP2 and OP3 REEDs */
             static store_record_v12_t old;

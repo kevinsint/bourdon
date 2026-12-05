@@ -202,18 +202,18 @@ int main(void)
     check("a voice of another style has no loop: its SOURCE stays saved but the engine gets SELF, so that no voice is kept running for it", patch.loop_source == DRONE_LOOP_SELF);
     play = plain(STYLE_REED);
     style_patch(&play, &patch);
-    check("the band at power-on: LOW 0, POSITION in the middle, HIGH at the top; the engine has it open",
-          play_knob_spec[PLAY_LOW].start == 0 && play_knob_spec[PLAY_POS].start == PLAY_KNOB_MIDDLE
-          && play_knob_spec[PLAY_HIGH].start == 127 && patch.band_low == 0 && patch.band_shift == 0 && patch.band_high_less == 0);
-    play.knob[PLAY_LOW] = 40;
+    check("the band at power-on: HP 0, POSITION in the middle, LP at the top; the engine has it open",
+          play_knob_spec[PLAY_HP].start == 0 && play_knob_spec[PLAY_POS].start == PLAY_KNOB_MIDDLE
+          && play_knob_spec[PLAY_LP].start == 127 && patch.band_low == 0 && patch.band_shift == 0 && patch.band_high_less == 0);
+    play.knob[PLAY_HP] = 40;
     play.knob[PLAY_POS] = 20;
-    play.knob[PLAY_HIGH] = 100;
+    play.knob[PLAY_LP] = 100;
     style_patch(&play, &patch);
-    check("the band's four knobs go to the engine: POSITION as a move from the middle, HIGH as what is below the top",
+    check("the band's four knobs go to the engine: POSITION as a move from the middle, LP as what is below the top",
           patch.band_low == 40 && patch.band_shift == -44 && patch.band_high_less == 27);
-    play.knob[PLAY_LOW] = 0;
+    play.knob[PLAY_HP] = 0;
     play.knob[PLAY_POS] = PLAY_KNOB_MIDDLE;
-    play.knob[PLAY_HIGH] = 127;
+    play.knob[PLAY_LP] = 127;
 
     /* STYLE is a knob: the patch is that style's. The style's LFOs go as deep as the style has them; SPEED: their speed */
     check("STYLE is a choice: a style a click, all the styles, FLOOR at power-on", play_knob_spec[PLAY_STYLE].top == STYLE_NSTYLE - 1
@@ -347,11 +347,11 @@ int main(void)
         check("the first oscillator is at the voice's FREQ, and the engine's copy is not the voice's controls", now->block[0].param[DRONE_VCO_PITCH] * 128 + now->block[0].param[DRONE_VCO_FINE] - 64 == STYLE_MACRO_FREQ_TOP
               && patch.fold == 0 && patch.param[DRONE_LEVEL] == DRONE_FADER_UNITY);
         play.freq = PLAY_FREQ_TOP;
-        play.knob[PLAY_LOW] = 120;
+        play.knob[PLAY_HP] = 120;
         style_patch(&play, &patch);
         patch.param[DRONE_LEVEL] = DRONE_FADER_TOP;
         now = drone_linked(&engine, &patch, no_bank);
-        check("above 440 Hz FREQ's links stay at their end; LOW and the GAIN stop at their top", now->block[2].param[DRONE_VCF_CUTOFF] == 60 && now->band_low == 127 && now->param[DRONE_LEVEL] == DRONE_FADER_TOP);
+        check("above 440 Hz FREQ's links stay at their end; HP and the GAIN stop at their top", now->block[2].param[DRONE_VCF_CUTOFF] == 60 && now->band_low == 127 && now->param[DRONE_LEVEL] == DRONE_FADER_TOP);
         patch.param[DRONE_LEVEL] = 0;
         check("a GAIN that is OFF stays OFF", drone_linked(&engine, &patch, no_bank)->param[DRONE_LEVEL] == 0);
         play = plain(STYLE_FLOOR);              /* the bank on MOV and GRIT: as the knob itself, its whole range each way, to its ends */
@@ -366,7 +366,7 @@ int main(void)
         check("and down no further than its 0", now->lfo[1][DRONE_LFO_SPEED] == 38 && now->fold == 0);
         check("a style with no macro: its controls as they are", (play = plain(STYLE_REED), style_patch(&play, &patch), drone_linked(&engine, &patch, bank_up) == &patch));
         check("MOV and GRIT start at 0 on FLOOR, SPEED and GRIT in their middle on the others", play_knob_start(STYLE_FLOOR, PLAY_SPEED) == 0 && play_knob_start(STYLE_FLOOR, PLAY_GRIT) == 0
-              && play_knob_start(STYLE_FLOOR, PLAY_LOW) == 0 && play_knob_start(STYLE_FLOOR, PLAY_HIGH) == 127 && play_knob_start(STYLE_REED, PLAY_SPEED) == PLAY_KNOB_MIDDLE);
+              && play_knob_start(STYLE_FLOOR, PLAY_HP) == 0 && play_knob_start(STYLE_FLOOR, PLAY_LP) == 127 && play_knob_start(STYLE_REED, PLAY_SPEED) == PLAY_KNOB_MIDDLE);
         for (s = 0, ok = 1; s < STYLE_NSTYLE; s++)
             ok &= style_macros(s) == (style_list[s].patch.links != 0);
         check("style_macros: the styles that have links", ok);
@@ -393,11 +393,11 @@ int main(void)
     play.bank_amount[PLAY_BANKED_GRIT][2] = 20;
     play.bank_amount[PLAY_BANKED_SPEED][4] = -70;
     play.bank_amount[PLAY_BANKED_GAIN][9] = 33;
-    play.bank_amount[PLAY_BANKED_LOW][2] = 11;
+    play.bank_amount[PLAY_BANKED_HP][2] = 11;
     play.bank_amount[PLAY_BANKED_POS][3] = -22;
-    play.bank_amount[PLAY_BANKED_HIGH][5] = -44;
+    play.bank_amount[PLAY_BANKED_LP][5] = -44;
     style_patch(&play, &patch);
-    check("LOW, POSITION and HIGH: the voice's band", patch.bank_amount[DRONE_BANKED_BAND_LOW][2] == 11 && patch.bank_amount[DRONE_BANKED_BAND_SHIFT][3] == -22
+    check("HP, POSITION and LP: the voice's band", patch.bank_amount[DRONE_BANKED_BAND_LOW][2] == 11 && patch.bank_amount[DRONE_BANKED_BAND_SHIFT][3] == -22
           && patch.bank_amount[DRONE_BANKED_BAND_HIGH][5] == -44
           && patch.bank_amount[DRONE_BANKED_BAND_HIGH][2] == 0);
     check("GAIN and FREQ: the voice's level and its pitch", patch.bank_amount[DRONE_BANKED_LEVEL][9] == 33 && patch.bank_amount[DRONE_BANKED_LEVEL][1] == 0
@@ -670,8 +670,8 @@ int main(void)
     {
         static const uint8_t random_knob[] = { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_SPEED };
         static const uint8_t random_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_SPEED };
-        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_LINK, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS,
-                                               PLAY_BANKED_HIGH, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE, PLAY_BANKED_STRUCTURE,
+        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_LINK, PLAY_BANKED_OWN, PLAY_BANKED_HP, PLAY_BANKED_POS,
+                                               PLAY_BANKED_LP, PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE, PLAY_BANKED_STRUCTURE,
                                                PLAY_BANKED_TUNE, PLAY_BANKED_SYMPA, PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ,
                                                PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE, PLAY_BANKED_SOURCE1, PLAY_BANKED_SOURCE2,
                                                PLAY_BANKED_SOURCE3, PLAY_BANKED_SOURCE4 };
@@ -680,8 +680,8 @@ int main(void)
         play_voice_t before = plain(STYLE_REED), other;
         before.bow_source = 4;                  /* a BOW's SOURCE: EDIT leaves it, as it left the link's kind */
         before.knob[PLAY_OWN] = 33;
-        before.knob[PLAY_LOW] = 30;             /* the band: EDIT leaves it, as the voice's pitch and loudness */
-        before.knob[PLAY_HIGH] = 90;
+        before.knob[PLAY_HP] = 30;             /* the band: EDIT leaves it, as the voice's pitch and loudness */
+        before.knob[PLAY_LP] = 90;
         before.knob[PLAY_RING] = 99;            /* and a BOW's RING and BRIGHT, with their amounts: not touched */
         before.knob[PLAY_BRIGHT] = 111;
         before.knob[PLAY_BOUNCE] = 77;
@@ -705,7 +705,7 @@ int main(void)
         before.bank_amount[PLAY_BANKED_BOUNCE][9] = 14;
         before.bank_amount[PLAY_BANKED_RING][7] = 12;
         before.bank_amount[PLAY_BANKED_BRIGHT][8] = -13;
-        before.bank_amount[PLAY_BANKED_HIGH][6] = -30;
+        before.bank_amount[PLAY_BANKED_LP][6] = -30;
         before.dis[1] = 50;
         before.dis_to[1] = DRONE_TO_SOUND;
         before.bank_amount[PLAY_BANKED_FREQ][3] = 40;
@@ -720,7 +720,7 @@ int main(void)
             play = before;
             play_randomize(&play, &state);
             kept &= play.freq == before.freq && play.bow_source == before.bow_source && play.knob[PLAY_LINK] == before.knob[PLAY_LINK] && play.knob[PLAY_OWN] == before.knob[PLAY_OWN]
-                 && play.knob[PLAY_LOW] == before.knob[PLAY_LOW] && play.knob[PLAY_HIGH] == before.knob[PLAY_HIGH]
+                 && play.knob[PLAY_HP] == before.knob[PLAY_HP] && play.knob[PLAY_LP] == before.knob[PLAY_LP]
                  && play.knob[PLAY_RING] == before.knob[PLAY_RING] && play.knob[PLAY_BRIGHT] == before.knob[PLAY_BRIGHT] && play.knob[PLAY_BOUNCE] == before.knob[PLAY_BOUNCE]
                  && play.knob[PLAY_STRUCTURE] == before.knob[PLAY_STRUCTURE] && play.knob[PLAY_TUNE] == before.knob[PLAY_TUNE] && play.knob[PLAY_SYMPA] == before.knob[PLAY_SYMPA]
                  && !memcmp(play.knob + PLAY_FEEDBACK, before.knob + PLAY_FEEDBACK, PLAY_RESONANCE + 1u - PLAY_FEEDBACK)
@@ -765,7 +765,7 @@ int main(void)
     /* ---- EDIT's other actions: RANDOM LFO, RESET LFO, SET VOICE ---- */
     {
         static const uint8_t random_banked[] = { PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, PLAY_BANKED_SPEED };
-        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_LINK, PLAY_BANKED_OWN, PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH,
+        static const uint8_t kept_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_GAIN, PLAY_BANKED_LINK, PLAY_BANKED_OWN, PLAY_BANKED_HP, PLAY_BANKED_POS, PLAY_BANKED_LP,
                                                PLAY_BANKED_RING, PLAY_BANKED_BRIGHT, PLAY_BANKED_BOUNCE, PLAY_BANKED_STRUCTURE,
                                                PLAY_BANKED_TUNE, PLAY_BANKED_SYMPA };
         play_voice_t before = plain(STYLE_REED), after;
@@ -778,9 +778,9 @@ int main(void)
         before.knob[PLAY_LINK] = 33;
         before.knob[PLAY_SPEED] = 44;
         before.knob[PLAY_OWN] = 55;
-        before.knob[PLAY_LOW] = 66;
+        before.knob[PLAY_HP] = 66;
         before.knob[PLAY_POS] = 77;
-        before.knob[PLAY_HIGH] = 88;
+        before.knob[PLAY_LP] = 88;
         before.knob[PLAY_RING] = 99;
         before.knob[PLAY_BRIGHT] = 111;
         before.knob[PLAY_BOUNCE] = 22;
@@ -845,8 +845,8 @@ int main(void)
         kept = 1;
         for (k = 0; k < PLAY_NKNOB; k++)
             kept &= k == PLAY_STYLE ? after.knob[k] == before.knob[k] : after.knob[k] == play_knob_spec[k].start;
-        check("SET VOICE: every knob at its power-on value (TONE, GRIT, LINK, SPEED, OWN, LOW, POS, HIGH, RING, BRIGHT, BOUNCE, STRUCTURE 64, SYMPA 0, TUNE 64), the STYLE as it was", kept
-              && after.knob[PLAY_TONE] == PLAY_KNOB_MIDDLE && after.knob[PLAY_OWN] == 127 && after.knob[PLAY_LOW] == 0
+        check("SET VOICE: every knob at its power-on value (TONE, GRIT, LINK, SPEED, OWN, HP, POS, LP, RING, BRIGHT, BOUNCE, STRUCTURE 64, SYMPA 0, TUNE 64), the STYLE as it was", kept
+              && after.knob[PLAY_TONE] == PLAY_KNOB_MIDDLE && after.knob[PLAY_OWN] == 127 && after.knob[PLAY_HP] == 0
               && after.knob[PLAY_RING] == 78 && after.knob[PLAY_BRIGHT] == 79 && after.knob[PLAY_BOUNCE] == 51 && after.knob[PLAY_STRUCTURE] == 64
               && after.knob[PLAY_SYMPA] == 0 && after.knob[PLAY_TUNE] == 64 && before.knob[PLAY_SYMPA] == 99 && before.knob[PLAY_TUNE] == 5
               && after.knob[PLAY_FEEDBACK] == 0 && after.knob[PLAY_CUTOFF] == 127 && after.knob[PLAY_COMB_FREQ] == 51

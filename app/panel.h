@@ -62,7 +62,7 @@ typedef struct {
     uint8_t lfo_latched;            /* assign mode: the LFO key is held for us (OCT- and a press of LFO) until LFO or HOME is pressed; not saved */
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
     uint8_t play_layer;             /* the play page's: 0 TONE (a FLOOR's FREQ), SPEED (its MOV), GRIT, -; 1 FREQ, -, GAIN, -, a BOW's RING and BOUNCE on the two others; ALGORITHM the STYLE in each;
-                                     * 2 the band: LOW, POSITION, -, HIGH; a BOW's 3 STRUCTURE, FEEDBACK, -, - and 4 its loop: COMB, COMB FREQ, CUTOFF, RESONANCE (panel_play_layers) */
+                                     * 2 the band: HP, POSITION, -, LP; a BOW's 3 STRUCTURE, FEEDBACK, -, - and 4 its loop: COMB, COMB FREQ, CUTOFF, RESONANCE (panel_play_layers) */
     uint8_t edit_open;              /* EDIT's menu is open */
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
     uint8_t kick;                   /* the kick is selected (OP6): its page is the one HOME, GLO and FX go back to. The voices' pages still act on the voice
@@ -628,7 +628,7 @@ static int panel_save_light(int failed, int just_saved, uint32_t blink_ms)
     return !failed && (!just_saved || !panel_blink_dark(blink_ms));
 }
 
-/* the play page's third layer: the band's graph in the sound's place from a turn of LOW, POSITION or HIGH (at
+/* the play page's third layer: the band's graph in the sound's place from a turn of HP, POSITION or LP (at
  * `turned_at`; 0: none since the start) to a second after the last one */
 #define PANEL_BAND_GRAPH_MS 1000u
 static int panel_band_graph(uint32_t turned_at, uint32_t now_ms)
@@ -642,8 +642,8 @@ static int panel_lfo_preview(uint32_t chosen_at, uint32_t now_ms)
     return chosen_at && now_ms - chosen_at < PANEL_LFO_PREVIEW_MS;
 }
 
-/* the band is open: no low cut (LOW 0) and no high cut (HIGH 127). POSITION moves both cuts, so it does nothing to a band that is open: left away from its
- * start, it would still sound as if it did something when the band is closed again. A turn of LOW or HIGH that takes the band from closed to open
+/* the band is open: no low cut (HP 0) and no high cut (LP 127). POSITION moves both cuts, so it does nothing to a band that is open: left away from its
+ * start, it would still sound as if it did something when the band is closed again. A turn of HP or LP that takes the band from closed to open
  * (`was_low`, `was_high`: before the turn) puts POSITION back at its start; at no other time, so that POSITION can still be turned after it */
 static int panel_band_open(uint32_t low, uint32_t high)
 {
@@ -680,7 +680,7 @@ _Static_assert(PANEL_PLAY_LAYERS <= PANEL_LAYER_KEYS, "a key for each layer");
 static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
 {
     static const int8_t knob[PANEL_PLAY_LAYERS][4] = { { PLAY_TONE, PLAY_SPEED, PLAY_GRIT, -1 }, { PANEL_PLAY_FREQ, PLAY_RING, PANEL_PLAY_GAIN, PLAY_BOUNCE },
-                                                       { PLAY_LOW, PLAY_POS, PLAY_BRIGHT, PLAY_HIGH }, { PLAY_STRUCTURE, PLAY_FEEDBACK, -1, -1 },
+                                                       { PLAY_HP, PLAY_POS, PLAY_BRIGHT, PLAY_LP }, { PLAY_STRUCTURE, PLAY_FEEDBACK, -1, -1 },
                                                        { PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE } };
     static const int8_t source_knob[4] = { PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4 };
     int values = encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u;
@@ -937,14 +937,14 @@ static void panel_sel_apply(volatile drone_controls_t *c, uint32_t source, uint3
 
 /* the LFO key held on the play page: what of the selected voice an encoder's amount is onto (PLAY_BANKED_...), or -1.
  * The rule: each value that one of the four right encoders holds, in each layer, takes an LFO, on the same encoder.
- * So TONE, SPEED, GRIT (a FLOOR's FREQ, MOV, GRIT) and, on ALGORITHM in every layer, the STYLE (not on a BOW, OP5's: it has no amount onto its STYLE); in the second layer the FREQ, the GAIN and, on a BOW, the RING and the BOUNCE; in the third the band's LOW,
- * POSITION and HIGH, and on a BOW the BRIGHT; in the BOW's fourth the STRUCTURE and the FEEDBACK, in its fifth the COMB, the COMB FREQ, the CUTOFF and the RESONANCE;
+ * So TONE, SPEED, GRIT (a FLOOR's FREQ, MOV, GRIT) and, on ALGORITHM in every layer, the STYLE (not on a BOW, OP5's: it has no amount onto its STYLE); in the second layer the FREQ, the GAIN and, on a BOW, the RING and the BOUNCE; in the third the band's HP,
+ * POSITION and LP, and on a BOW the BRIGHT; in the BOW's fourth the STRUCTURE and the FEEDBACK, in its fifth the COMB, the COMB FREQ, the CUTOFF and the RESONANCE;
  * in a RUNGLER's, METAL's or FORMULA's fourth its four SOURCE values; PRESETS the FREQ in all. A BOW's SOURCE (a choice of a voice) takes none */
 static int32_t panel_banked(uint32_t encoder, int layer, int kind)
 {
     static const int8_t banked[PANEL_PLAY_LAYERS][4] = { { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, -1 },
                                                          { PLAY_BANKED_FREQ, PLAY_BANKED_RING, PLAY_BANKED_GAIN, PLAY_BANKED_BOUNCE },
-                                                         { PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_BRIGHT, PLAY_BANKED_HIGH },
+                                                         { PLAY_BANKED_HP, PLAY_BANKED_POS, PLAY_BANKED_BRIGHT, PLAY_BANKED_LP },
                                                          { PLAY_BANKED_STRUCTURE, PLAY_BANKED_FEEDBACK, -1, -1 },
                                                          { PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE } };
     static const int8_t source_banked[4] = { PLAY_BANKED_SOURCE1, PLAY_BANKED_SOURCE2, PLAY_BANKED_SOURCE3, PLAY_BANKED_SOURCE4 };

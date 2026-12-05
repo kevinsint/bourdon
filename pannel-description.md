@@ -86,7 +86,7 @@ FLOOR's macros (layout 20). FLOOR is the one style whose knobs are macros (`styl
 
 | Macro | What it moves |
 |---|---|
-| FREQ (KNOB1 of layers 1 and 2) | the voice's frequency, and from 8.2 to 440 Hz with it: the band's low cut, none to 170 Hz, added to the voice's LOW; the filter's cutoff, 1.2 kHz to 320 Hz; the level, -3 to +4 dB, added to the voice's GAIN (a GAIN that is OFF stays OFF). Above 440 Hz the three stay at their end. The LOW and GAIN knobs, the band's graph and the mixer show the voice's own values, without what FREQ adds. A bank LFO on FREQ moves the pitch alone |
+| FREQ (KNOB1 of layers 1 and 2) | the voice's frequency, and from 8.2 to 440 Hz with it: the band's low cut, none to 170 Hz, added to the voice's HP; the filter's cutoff, 1.2 kHz to 320 Hz; the level, -3 to +4 dB, added to the voice's GAIN (a GAIN that is OFF stays OFF). Above 440 Hz the three stay at their end. The HP and GAIN knobs, the band's graph and the mixer show the voice's own values, without what FREQ adds. A bank LFO on FREQ moves the pitch alone |
 | MOV (KNOB2, `PLAY_SPEED`'s place; 0 at power-on) | the second oscillator's detune, 0 to 32 cents; a cycle of LFO 1, 6.2 to 0.1 s; of LFO 2, 7 s to 72 ms; how far the two go; and how far LFO 1 slows LFO 2 down, to half its speed at most |
 | GRIT (KNOB3; 0 at power-on) | a wave folder (off, then up to about 5.8 times higher, what is over the top folded back); a noise of the voice's own, 12 to 5 bits, 0.7 to 86 values a second; a little resonance |
 
@@ -94,15 +94,15 @@ The bank's LFOs move MOV and GRIT as their knob, its whole range each way and no
 
 Layer 3 (white key 3, V0.40): the band at the end of the voice, after its chain and its disruptors and before its
 fade, the mixer and the sends. It is a low cut and a high cut (four poles, 24 dB an octave each, Butterworth: flat, no peak, 3 dB down at the cut), from 20 Hz to
-20 kHz over a knob's 127 steps; its width is HIGH less LOW (`drone_band` in `app/drone.h`). At power-on, and in a save of V0.38, it is open: the voice sounds
+20 kHz over a knob's 127 steps; its width is LP less HP (`drone_band` in `app/drone.h`). At power-on, and in a save of V0.38, it is open: the voice sounds
 as it did.
 
 | Control | Layer 3 |
 |---|---|
-| KNOB1 (encoder 2) | LOW: the low cut, from none (0) up; it goes no higher than the high cut |
-| KNOB2 (encoder 3) | POSITION: moves the two cuts together, 64 steps (about 5 octaves) each way; 64, the middle, at power-on. A cut at its end moves in too: up, the low cut comes in from 20 Hz; down, the high cut from 20 kHz. A turn of LOW or HIGH that opens the band (LOW 0 and HIGH 127 after it, not both before) puts it back at 64: it does nothing to an open band (`panel_band_position` in `app/panel.h`); no other turn does, so it can be turned after. An LFO's amount does not do it |
+| KNOB1 (encoder 2) | HP: the low cut, from none (0) up; it goes no higher than the high cut |
+| KNOB2 (encoder 3) | POSITION: moves the two cuts together, 64 steps (about 5 octaves) each way; 64, the middle, at power-on. A cut at its end moves in too: up, the low cut comes in from 20 Hz; down, the high cut from 20 kHz. A turn of HP or LP that opens the band (HP 0 and LP 127 after it, not both before) puts it back at 64: it does nothing to an open band (`panel_band_position` in `app/panel.h`); no other turn does, so it can be turned after. An LFO's amount does not do it |
 | KNOB3 (encoder 4) | nothing. On a BOW voice: BRIGHT, what the bridge keeps of the highs: the cut of the bridge's low-pass, 500 Hz to 12 kHz (geometric); 79, about 3.6 kHz, at power-on; the screen: Hz ("BRIGHT 3.6K") |
-| KNOB4 (encoder 5) | HIGH: the high cut, from none (127, at power-on) down |
+| KNOB4 (encoder 5) | LP: the high cut, from none (127, at power-on) down |
 | ALGORITHM (encoder 1) | as in layer 1. The value line has the whole width |
 
 A BOW voice has a fourth layer (white key 4):
@@ -143,10 +143,10 @@ SYMPA and TUNE are still the eighth and the ninth value of the string in the eng
 
 STRUCTURE is the seventh value of the string (`DRONE_STRING_STRUCTURE`, with its bank cable). The allpass is on the nut's side, so the bow's place from the bridge (POINT) is the string's own; at 64 it is a plain delay of a quarter of the period (whole frames, no interpolation), the neck's line is that much shorter, and the sound is the same, sample for sample, as before STRUCTURE.
 
-While LOW, POSITION or HIGH is turned, and a second after the last click, the band's graph is in the sound's place:
+While HP, POSITION or LP is turned, and a second after the last click, the band's graph is in the sound's place:
 how far down each frequency comes out, 20 Hz at the left to 20 kHz at the right, 0 dB at the top to 48 dB down at
 the bottom, dim dashes at 100 Hz, 1 kHz and 10 kHz. In yellow the band where the knobs put it; in lilac under it, when the LFOs move it, the band now (it moves with
-them, ten times a second). An LFO's amount onto LOW, POSITION or HIGH turned (the LFO key held) shows the graph too (`view_band_graph` in `app/view.h`, `panel_band_graph` in `app/panel.h`).
+them, ten times a second). An LFO's amount onto HP, POSITION or LP turned (the LFO key held) shows the graph too (`view_band_graph` in `app/view.h`, `panel_band_graph` in `app/panel.h`).
 
 When the frequency is on a note, the top line shows the note's name in white (A4 is 440 Hz) in the place of the hertz.
 
@@ -379,7 +379,7 @@ value over, with the knob's line on the value, and the row of twelve has a turqu
 |---|---|---|
 | KNOB1 to KNOB4, layer 1, and ALGORITHM, every layer | the LFO's amount on the selected voice's TONE, SPEED, GRIT (KNOB4 holds nothing) and STYLE (on a FLOOR: FREQ, MOV, GRIT and STYLE, "MOV +38") (on OP1 to OP4; on OP5, the BOW: PRESS, SPEED, POINT and no STYLE; the value line says PRESS +38; an LFO on PRESS that crosses 32 lands and lifts the bow): -100 to 100, as any knob (1 a click notch by notch, then 3, 5, 10, 20); 0 is none, below 0 the LFO upside down | to the next of -100, -50, 0, 50, 100 |
 | KNOB1, KNOB3 and KNOB4, layer 2 | the amounts on its FREQ (at 100, an octave each way) and its GAIN (V0.37; at 100, 127 places each way, up to 0 dB or to the knob's place when that is higher, see KNOB3 above); on a BOW voice KNOB2 is the amount on its RING and KNOB4 the amount on its BOUNCE, on another voice KNOB2 and KNOB4 hold nothing. The rule: each value that KNOB1 to KNOB4 hold, in each layer, takes an LFO | the same snap |
-| KNOB1 to KNOB4, layer 3 | the amounts on its LOW, POSITION and HIGH (at 100, the knob's whole travel each way, no further than its ends) (V0.40); on a BOW voice KNOB3 is the amount on its BRIGHT | the same snap |
+| KNOB1 to KNOB4, layer 3 | the amounts on its HP, POSITION and LP (at 100, the knob's whole travel each way, no further than its ends) (V0.40); on a BOW voice KNOB3 is the amount on its BRIGHT | the same snap |
 | KNOB1 and KNOB2, layer 4 (a BOW voice) | the amounts on its STRUCTURE and its FEEDBACK (at 100, the knob's whole travel each way, no further than its ends); the value line says "STRUCT +38", "FEEDBACK +38" | the same snap |
 | KNOB1 to KNOB4, layer 5 (a BOW voice) | the amounts on its COMB, COMB FREQ, CUTOFF and RESONANCE (at 100, the knob's whole travel each way, no further than its ends; V0.40); the value line says "COMB +38", "COMB FREQ +38", "CUTOFF +38", "RESONANCE +38" | the same snap |
 | KNOB1 to KNOB4, layer 4 (a RUNG, METAL or FORM voice) | the amounts on its four (at 100, the knob's whole travel each way, no further than its ends); the value line says the style's name for each, "RATE +38", "SHAPE +38", "FORM +38" | the same snap |
@@ -499,7 +499,7 @@ full sample, where it is bent (`mix_bent` in `app/drone.h`); under OUT a pink bo
 compressor is cut at a full sample (`out_cut`). Each stays 300 ms (`MIX_LIGHT_MS` in `app/main.c`).
 
 A value on the screen is what the knob sets, not the knob's place (Kevin's rule, 2026-11-27): the DJ filter's cut in Hz
-and its resonance's peak in dB; on play layer 3, LOW and HIGH in Hz and POSITION as the band, "180-3.5K"
+and its resonance's peak in dB; on play layer 3, HP and LP in Hz and POSITION as the band, "180-3.5K"
 (`view_band_text` in `app/view.h`). It is the same on the other pages that have a key (V0.40): in dB for a linear gain (the sends, LVL, RET), a percent for what moves more than one thing (TONE, GRIT, a FLOOR's MOV, a disruptor's amount for a voice, and the LFO's SLEW), RPT as what goes back in, the tone filters' cut in Hz (`LP`; the cell has no room for TONE and OPEN), SPEED as a factor, a disruptor's FOLD as a factor, DRIFT in semitones. The older patch pages still show places for some values.
 
 A new SHAPE on an LFO that runs does not click (V0.40): its height goes to the new shape's in 20 ms at the fastest
@@ -529,7 +529,7 @@ Top row:
 | SEL | button 3: `PANEL_BTN_SEL` in `app/panel.h` | measured | pressed: the SEL page, the tempo and the global scale, the version and the load (before, held: the version and the load on the screen); `panel_sel_key`; its light blinks while the page is open |
 | ENV | button 4 | assumed | mutes all the voices and the kick |
 | LFO | button 5: `PANEL_BTN_LFO` in `app/panel.h` | measured | pressed and let go: the bank's page, and back (V0.32); held on the play page: the bank's amounts on the selected voice; its light blinks in the bank's page, and twice as fast in assign mode (OCT- held and a press) |
-| EDIT | button 6: `PANEL_BTN_EDIT` in `app/panel.h` | measured (in use) | a menu of four actions on the selected voice, drawn over the page (`view_edit_menu` in `app/view.h`; the logic is `panel_edit_press`, `panel_edit_click` and `panel_edit_do` in `app/panel.h`). EDIT opens it on the action used last (RANDOM VOICE at power-on) and does nothing yet; its light blinks while it is open. SELECT's clicks choose (a click each, it stops at the ends) and do not do SELECT's own work; EDIT again does the action and closes the menu; any other button or an OP key closes it and does nothing. RANDOM VOICE (V0.38): the selected voice's TONE, STYLE, GRIT and SPEED get any value (the STYLE one of the nine that are not BOW; a FLOOR's SPEED is its MOV, and its TONE does nothing), and the bank's amounts onto these four are made again, two LFOs at most on each (`play_randomize` in `app/style.h`); on OP5, the BOW, the STYLE stays BOW with no amount onto it, and PRESS, SPEED and POINT (the TONE, SPEED and GRIT places) are drawn; its frequency, a BOW's SOURCE, its GAIN, its band, a BOW's other knobs and its loop, the four knobs of a RUNG's, METAL's or FORM's fourth layer, its disruptors, the amounts onto FREQ, GAIN, the band, the loop and those four, and the bank's LFOs stay. RANDOM LFO: only these amounts are made again, by the same law (`play_random_lfo`; none onto the BOW's STYLE); the knobs stay. RESET LFO: every bank amount onto the voice goes to 0, the FREQ's, GAIN's, the band's and a BOW's STRUCTURE's and its loop's too (`play_reset_lfo`). SET VOICE: TONE, GRIT, SPEED, LOW, POSITION, HIGH, a BOW's STRUCTURE (64) and its loop (FEEDBACK 0, COMB 0, COMB FREQ 51, CUTOFF 127, RESONANCE 0) and the four knobs of a RUNG's, METAL's or FORM's fourth layer (31, 87, 68, 64) go to their power-on values (a FLOOR's MOV and GRIT to 0: `play_knob_start`); its STYLE, frequency, SOURCE, disruptors and bank amounts stay (`play_set_voice`) |
+| EDIT | button 6: `PANEL_BTN_EDIT` in `app/panel.h` | measured (in use) | a menu of four actions on the selected voice, drawn over the page (`view_edit_menu` in `app/view.h`; the logic is `panel_edit_press`, `panel_edit_click` and `panel_edit_do` in `app/panel.h`). EDIT opens it on the action used last (RANDOM VOICE at power-on) and does nothing yet; its light blinks while it is open. SELECT's clicks choose (a click each, it stops at the ends) and do not do SELECT's own work; EDIT again does the action and closes the menu; any other button or an OP key closes it and does nothing. RANDOM VOICE (V0.38): the selected voice's TONE, STYLE, GRIT and SPEED get any value (the STYLE one of the nine that are not BOW; a FLOOR's SPEED is its MOV, and its TONE does nothing), and the bank's amounts onto these four are made again, two LFOs at most on each (`play_randomize` in `app/style.h`); on OP5, the BOW, the STYLE stays BOW with no amount onto it, and PRESS, SPEED and POINT (the TONE, SPEED and GRIT places) are drawn; its frequency, a BOW's SOURCE, its GAIN, its band, a BOW's other knobs and its loop, the four knobs of a RUNG's, METAL's or FORM's fourth layer, its disruptors, the amounts onto FREQ, GAIN, the band, the loop and those four, and the bank's LFOs stay. RANDOM LFO: only these amounts are made again, by the same law (`play_random_lfo`; none onto the BOW's STYLE); the knobs stay. RESET LFO: every bank amount onto the voice goes to 0, the FREQ's, GAIN's, the band's and a BOW's STRUCTURE's and its loop's too (`play_reset_lfo`). SET VOICE: TONE, GRIT, SPEED, HP, POSITION, LP, a BOW's STRUCTURE (64) and its loop (FEEDBACK 0, COMB 0, COMB FREQ 51, CUTOFF 127, RESONANCE 0) and the four knobs of a RUNG's, METAL's or FORM's fourth layer (31, 87, 68, 64) go to their power-on values (a FLOOR's MOV and GRIT to 0: `play_knob_start`); its STYLE, frequency, SOURCE, disruptors and bank amounts stay (`play_set_voice`) |
 | GLO | button 7: `PANEL_BTN_GLO` in `app/panel.h` | assumed | the end of the chain (EOC, the mixer its first module), then play; its light blinks in EOC |
 
 Bottom row:

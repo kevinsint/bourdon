@@ -302,19 +302,19 @@ int main(void)
              * KNOB4, 6 PRESETS; -1: none. LINK and OWN are on none of them, KNOB4 of the first layer is empty on every style, BOUNCE is on a BOW's second; ALGORITHM is the STYLE in every layer, a BOW's SOURCE */
             enum { N = -1, F = PANEL_PLAY_FREQ, G = PANEL_PLAY_GAIN, SRC = PANEL_PLAY_BOW_SOURCE };
             static const int8_t held[4][PANEL_PLAY_LAYERS][7] = {
-                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_LOW, PLAY_POS, N, PLAY_HIGH, N },
+                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N },
                   { N, PLAY_STYLE, N, N, N, N, N }, { N, PLAY_STYLE, N, N, N, N, N } },
-                { { N, SRC, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, SRC, F, PLAY_RING, G, PLAY_BOUNCE, N }, { N, SRC, PLAY_LOW, PLAY_POS, PLAY_BRIGHT, PLAY_HIGH, N },
+                { { N, SRC, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, SRC, F, PLAY_RING, G, PLAY_BOUNCE, N }, { N, SRC, PLAY_HP, PLAY_POS, PLAY_BRIGHT, PLAY_LP, N },
                   { N, SRC, PLAY_STRUCTURE, PLAY_FEEDBACK, N, N, N }, { N, SRC, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, N } },
-                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_LOW, PLAY_POS, N, PLAY_HIGH, N },
+                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N },
                   { N, PLAY_STYLE, PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4, N }, { N, PLAY_STYLE, N, N, N, N, N } },
-                { { N, PLAY_STYLE, F, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_LOW, PLAY_POS, N, PLAY_HIGH, N },     /* a FLOOR: the FREQ in the place of the TONE */
+                { { N, PLAY_STYLE, F, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N },     /* a FLOOR: the FREQ in the place of the TONE */
                   { N, PLAY_STYLE, N, N, N, N, N }, { N, PLAY_STYLE, N, N, N, N, N } },
             };
             static const int kind_of[4] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE, PANEL_PLAY_MACRO };
             static const int8_t banked_of[PLAY_NKNOB] = {
-                [PLAY_TONE] = PLAY_BANKED_TONE, [PLAY_STYLE] = PLAY_BANKED_STYLE, [PLAY_GRIT] = PLAY_BANKED_GRIT, [PLAY_SPEED] = PLAY_BANKED_SPEED, [PLAY_LOW] = PLAY_BANKED_LOW,
-                [PLAY_POS] = PLAY_BANKED_POS, [PLAY_HIGH] = PLAY_BANKED_HIGH, [PLAY_RING] = PLAY_BANKED_RING, [PLAY_BRIGHT] = PLAY_BANKED_BRIGHT, [PLAY_BOUNCE] = PLAY_BANKED_BOUNCE,
+                [PLAY_TONE] = PLAY_BANKED_TONE, [PLAY_STYLE] = PLAY_BANKED_STYLE, [PLAY_GRIT] = PLAY_BANKED_GRIT, [PLAY_SPEED] = PLAY_BANKED_SPEED, [PLAY_HP] = PLAY_BANKED_HP,
+                [PLAY_POS] = PLAY_BANKED_POS, [PLAY_LP] = PLAY_BANKED_LP, [PLAY_RING] = PLAY_BANKED_RING, [PLAY_BRIGHT] = PLAY_BANKED_BRIGHT, [PLAY_BOUNCE] = PLAY_BANKED_BOUNCE,
                 [PLAY_STRUCTURE] = PLAY_BANKED_STRUCTURE, [PLAY_FEEDBACK] = PLAY_BANKED_FEEDBACK, [PLAY_COMB] = PLAY_BANKED_COMB, [PLAY_COMB_FREQ] = PLAY_BANKED_COMB_FREQ,
                 [PLAY_CUTOFF] = PLAY_BANKED_CUTOFF, [PLAY_RESONANCE] = PLAY_BANKED_RESONANCE, [PLAY_SOURCE1] = PLAY_BANKED_SOURCE1, [PLAY_SOURCE2] = PLAY_BANKED_SOURCE2,
                 [PLAY_SOURCE3] = PLAY_BANKED_SOURCE3, [PLAY_SOURCE4] = PLAY_BANKED_SOURCE4,
@@ -1130,9 +1130,9 @@ int main(void)
         check("in the second layer: KNOB1 is the amount onto the FREQ and KNOB3 onto the GAIN, as their knobs hold them; KNOB2 and KNOB4 hold nothing; PRESETS as before",
               panel_banked(PANEL_ENC_VALUES, 1, 0) == PLAY_BANKED_FREQ && panel_banked(PANEL_ENC_VALUES + 1, 1, 0) < 0 && panel_banked(PANEL_ENC_VALUES + 3, 1, 0) < 0
               && panel_banked(PANEL_ENC_VALUES + 2, 1, 0) == PLAY_BANKED_GAIN && panel_banked(PANEL_ENC_MOVE, 1, 0) == PLAY_BANKED_FREQ);
-        check("the third layer: the amounts onto the band, LOW, POSITION, HIGH; none on KNOB3", panel_banked(PANEL_ENC_VALUES, 2, 0) == PLAY_BANKED_LOW
+        check("the third layer: the amounts onto the band, HP, POSITION, LP; none on KNOB3", panel_banked(PANEL_ENC_VALUES, 2, 0) == PLAY_BANKED_HP
               && panel_banked(PANEL_ENC_VALUES + 1, 2, 0) == PLAY_BANKED_POS && panel_banked(PANEL_ENC_VALUES + 2, 2, 0) < 0
-              && panel_banked(PANEL_ENC_VALUES + 3, 2, 0) == PLAY_BANKED_HIGH
+              && panel_banked(PANEL_ENC_VALUES + 3, 2, 0) == PLAY_BANKED_LP
               && panel_banked(PANEL_ENC_MOVE, 2, 0) == PLAY_BANKED_FREQ);
         check("a BOW voice, the LFO key held: the amounts onto TONE (PRESS), SPEED, GRIT (POINT); in the second layer RING on KNOB2 and BOUNCE on KNOB4, in the third BRIGHT on KNOB3",
               panel_banked(PANEL_ENC_VALUES, 0, PANEL_PLAY_BOW) == PLAY_BANKED_TONE && panel_banked(PANEL_ENC_VALUES + 1, 0, PANEL_PLAY_BOW) == PLAY_BANKED_SPEED
@@ -1232,13 +1232,13 @@ int main(void)
           !panel_lfo_preview(0, 0) && !panel_lfo_preview(0, 500) && panel_lfo_preview(1, 1) && panel_lfo_preview(5000, 5999)
           && !panel_lfo_preview(5000, 6000) && panel_lfo_preview(0xFFFFFF00u, 100));
 
-    /* ---- the band's reset: LOW at 0 and HIGH at 127 is a band that is open, and POSITION goes to its start then ---- */
-    check("the band is open when LOW is 0 and HIGH is 127, and not otherwise", panel_band_open(0, 127) && !panel_band_open(1, 127) && !panel_band_open(0, 126));
-    check("a turn of LOW that opens the band: POSITION to its start", panel_band_position(90, 30, 127, 0, 127) == PLAY_KNOB_MIDDLE
+    /* ---- the band's reset: HP at 0 and LP at 127 is a band that is open, and POSITION goes to its start then ---- */
+    check("the band is open when HP is 0 and LP is 127, and not otherwise", panel_band_open(0, 127) && !panel_band_open(1, 127) && !panel_band_open(0, 126));
+    check("a turn of HP that opens the band: POSITION to its start", panel_band_position(90, 30, 127, 0, 127) == PLAY_KNOB_MIDDLE
           && panel_band_position(10, 3, 127, 0, 127) == PLAY_KNOB_MIDDLE);
-    check("a turn of HIGH that opens it: the same", panel_band_position(90, 0, 100, 0, 127) == PLAY_KNOB_MIDDLE && panel_band_position(40, 0, 126, 0, 127) == PLAY_KNOB_MIDDLE);
+    check("a turn of LP that opens it: the same", panel_band_position(90, 0, 100, 0, 127) == PLAY_KNOB_MIDDLE && panel_band_position(40, 0, 126, 0, 127) == PLAY_KNOB_MIDDLE);
     check("both turned in one turn, to open: the same", panel_band_position(90, 5, 100, 0, 127) == PLAY_KNOB_MIDDLE);
-    check("only at that turn: a band that was open and stays so (POSITION turned, or LOW turned against its end) leaves POSITION where it is",
+    check("only at that turn: a band that was open and stays so (POSITION turned, or HP turned against its end) leaves POSITION where it is",
           panel_band_position(90, 0, 127, 0, 127) == 90 && panel_band_position(0, 0, 127, 0, 127) == 0);
     check("a turn that leaves the band closed, or closes it: POSITION stays", panel_band_position(90, 30, 127, 10, 127) == 90 && panel_band_position(90, 0, 127, 10, 127) == 90
           && panel_band_position(90, 0, 100, 0, 110) == 90);

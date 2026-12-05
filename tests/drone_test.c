@@ -2098,7 +2098,7 @@ static void seq_calls(const drone_controls_t *c, uint32_t calls)
         }
     }
 }
-/* ---- a voice's GAIN over 0 dB (DRONE_FADER_UNITY .. DRONE_FADER_TOP, `level_log`), and its LOW at 0 and near it ---- */
+/* ---- a voice's GAIN over 0 dB (DRONE_FADER_UNITY .. DRONE_FADER_TOP, `level_log`), and its HP at 0 and near it ---- */
 static drone_controls_t gained(uint32_t volume, uint32_t gain)     /* plain()'s saw, its own volume in the chain, then a GAIN */
 {
     drone_controls_t c = plain();
@@ -2289,15 +2289,15 @@ static void gain_tests(void)
     }
 }
 
-/* ---- a voice's LOW at 0 and near it: it is not there at 0, and cuts at 20 Hz from 0 up, which a deep sound shows ---- */
+/* ---- a voice's HP at 0 and near it: it is not there at 0, and cuts at 20 Hz from 0 up, which a deep sound shows ---- */
 static void band_low_tests(void)
 {
     uint32_t high, way, n, hash;
-    for (high = 0; high < 2u; high++)           /* with no HIGH, and with one: the two cuts' filters are in turn */
+    for (high = 0; high < 2u; high++)           /* with no LP, and with one: the two cuts' filters are in turn */
         for (n = 0; n < 3u; n++) {
             static const uint8_t place[3] = { 1, 4, 30 };
             int32_t corner[3] = { 0, 0, 0 };
-            for (way = 0; way < 3u; way++) {    /* LOW still at 0, still at its place, then in and out */
+            for (way = 0; way < 3u; way++) {    /* HP still at 0, still at its place, then in and out */
                 drone_controls_t c = deep();
                 uint32_t call;
                 c.voice[0].band_high_less = high ? 20 : 0;
@@ -2309,11 +2309,11 @@ static void band_low_tests(void)
                     corner[way] = call > 40u && now > corner[way] ? now : corner[way];
                 }
             }
-            printf("LOW 0 to %u and back, %s: the sharpest corner %d, with LOW still %d and %d\n", place[n], high ? "HIGH 107" : "no HIGH", (int)corner[2], (int)corner[0], (int)corner[1]);
+            printf("HP 0 to %u and back, %s: the sharpest corner %d, with HP still %d and %d\n", place[n], high ? "LP 107" : "no LP", (int)corner[2], (int)corner[0], (int)corner[1]);
             /* the cut sound can be a full sample off the sound: over a call that is 128 a frame, where the call's line starts and where it ends */
-            check("a voice's LOW comes in and goes out with no jump", corner[0] > 0 && corner[2] <= (corner[0] > corner[1] ? corner[0] : corner[1]) + 160);
+            check("a voice's HP comes in and goes out with no jump", corner[0] > 0 && corner[2] <= (corner[0] > corner[1] ? corner[0] : corner[1]) + 160);
         }
-    for (n = 0, hash = 2166136261u; n < 4u; n++) {      /* a LOW that stays at a whole step sounds as it did before: the hash is 1fbba4f's */
+    for (n = 0, hash = 2166136261u; n < 4u; n++) {      /* an HP that stays at a whole step sounds as it did before: the hash is 1fbba4f's */
         static const uint8_t low[4] = { 0, 1, 40, 70 }, high_less[4] = { 30, 0, 30, 50 };
         drone_controls_t c = gained(127, 127);
         c.voice[0].band_low = low[n];
@@ -2321,7 +2321,68 @@ static void band_low_tests(void)
         drone_init(&engine);
         hash = heard(&c, 100, DRONE_BLOCK_FRAMES, hash);
     }
-    check_pinned("LOW that stays at a step, with HIGH", hash, 0x64D890EDu);
+    check_pinned("HP that stays at a step, with LP", hash, 0x64D890EDu);
+}
+
+/* ---- a voice's LP at 127 and near it: it is not there at 127, and is a filter from there down, whose states start again each time it comes in ---- */
+static void band_high_tests(void)
+{
+    static const uint8_t place[4] = { 126, 120, 100, 70 };
+    uint32_t low, way, n;
+    for (low = 0; low < 2u; low++)              /* with no HP, and with one: the two cuts' filters are in turn */
+        for (n = 0; n < 5u; n++) {              /* by the knob to four places, then by an LFO on LP that goes through its open end */
+            int32_t corner[3] = { 0, 0, 0 };
+            uint32_t lfo = n == 4u, to = lfo ? 70 : place[n];
+            for (way = 0; way < 3u; way++) {    /* LP still at 127, still at its place, then in and out */
+                drone_controls_t c = deep();
+                uint32_t call;
+                c.voice[0].band_low = low ? 30 : 0;
+                if (lfo && way == 2u) {
+                    for (call = 0; call < DRONE_BANK_NPARAM; call++)
+                        c.bank[0][call] = drone_bank_spec[call].start;
+                    c.bank[0][DRONE_BANK_RATE] = 80;
+                    c.voice[0].band_high_less = 20;
+                    c.voice[0].bank_amount[DRONE_BANKED_BAND_HIGH][0] = 60;
+                }
+                drone_init(&engine);
+                for (call = 0; call < 600u; call++) {
+                    int32_t now;
+                    if (!lfo || way < 2u)
+                        c.voice[0].band_high_less = (uint8_t)(way == 1u || (way == 2u && (call / 37u & 1u)) ? 127u - to : 0u);
+                    now = corner_call(&c);
+                    corner[way] = call > 40u && now > corner[way] ? now : corner[way];
+                }
+            }
+            printf("LP 127 to %u and back%s, %s: the sharpest corner %d, with LP still %d and %d\n", to, lfo ? " by an LFO" : "", low ? "HP 30" : "no HP", (int)corner[2], (int)corner[0], (int)corner[1]);
+            check("a voice's LP comes in and goes out with no jump", corner[0] > 0 && corner[2] <= (corner[0] > corner[1] ? corner[0] : corner[1]) + 160);
+        }
+}
+/* the DJ filter's low-pass, from no cut and back to none, under a deep sound: the sharpest corner of what comes out, in 16-bit units */
+static void dj_low_tests(void)
+{
+    static const uint8_t down[3] = { 1, 27, 57 };
+    uint32_t way, n;
+    for (n = 0; n < 3u; n++) {
+        int32_t corner[3] = { 0, 0, 0 };
+        for (way = 0; way < 3u; way++) {
+            drone_controls_t c = deep();
+            int32_t before = 0, before2 = 0;
+            uint32_t call, i;
+            drone_init(&engine);
+            for (call = 0; call < 1500u; call++) {
+                c.dj_cut[DRONE_DJ_LOW] = (uint16_t)(way == 1u || (way == 2u && (call / 200u & 1u)) ? down[n] * 256u : 0u);
+                drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+                for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+                    int32_t now = out[2u * i] / 256, bend = abs(now - 2 * before + before2);
+                    corner[way] = call > 60u && bend > corner[way] ? bend : corner[way];
+                    before2 = before;
+                    before = now;
+                }
+            }
+        }
+        printf("the DJ filter's low-pass %u down and back: the sharpest corner %d, still %d and %d\n", down[n], (int)corner[2], (int)corner[0], (int)corner[1]);
+        check("the DJ filter's low-pass comes in and goes out with no jump", corner[0] > 0 && corner[2] <= (corner[0] > corner[1] ? corner[0] : corner[1]) + 8);
+    }
 }
 
 static drone_controls_t seq_kicked(uint32_t hits)       /* kicked(), its TEXTURE at 0 (a short sound: each hit is heard alone), the sequencer with `hits` */
@@ -5567,19 +5628,19 @@ int main(void)
         band.voice[0].band_low = 80;            /* 20 Hz * 1000^(80/127): 1.54 kHz */
         drone_init(&engine);
         render(&band, SECOND);
-        check("LOW cuts below it: the saw's first harmonic far down, the one at 3 kHz as it was",
+        check("HP cuts below it: the saw's first harmonic far down, the one at 3 kHz as it was",
               part_at(SECOND, saw_f) < low_part / 10 && part_at(SECOND, 17 * saw_f) > high_part * 0.7);
 
         band.voice[0].band_low = 0;
-        band.voice[0].band_high_less = 127 - 60;        /* HIGH at 60: 522 Hz */
+        band.voice[0].band_high_less = 127 - 60;        /* LP at 60: 522 Hz */
         drone_init(&engine);
         render(&band, SECOND);
-        check("HIGH cuts above it: the harmonic at 3 kHz far down, the first one as it was",
+        check("LP cuts above it: the harmonic at 3 kHz far down, the first one as it was",
               part_at(SECOND, 17 * saw_f) < high_part / 30 && part_at(SECOND, saw_f) > low_part * 0.7);
         /* nearer the cut the harmonics read higher: the stages after the band are not quite straight and fill them in a little */
         check("four poles: two octaves above the cut, 48 dB down (two poles: 24)", part_at(SECOND, 12 * saw_f) < octave_part / 150
               && part_at(SECOND, 12 * saw_f) > octave_part / 400);
-        band.voice[0].band_low = 60;            /* LOW at 60: 522 Hz, 1.6 octaves above the first harmonic */
+        band.voice[0].band_low = 60;            /* HP at 60: 522 Hz, 1.6 octaves above the first harmonic */
         band.voice[0].band_high_less = 0;
         drone_init(&engine);
         render(&band, SECOND);
@@ -5590,7 +5651,7 @@ int main(void)
         band.voice[0].band_high_less = 127 - 70;
         drone_init(&engine);
         render(&band, SECOND);
-        check("LOW and HIGH: a band, 305 Hz to 870 Hz; 24 dB an octave out of it", part_at(SECOND, 4 * saw_f) > mid_part * 0.7
+        check("HP and LP: a band, 305 Hz to 870 Hz; 24 dB an octave out of it", part_at(SECOND, 4 * saw_f) > mid_part * 0.7
               && part_at(SECOND, saw_f) < low_part / 2.5 && part_at(SECOND, 17 * saw_f) < high_part / 6);
         band.voice[0].band_shift = 30;          /* 30 steps up: 1.57 kHz to 4.5 kHz */
         drone_init(&engine);
@@ -5605,14 +5666,14 @@ int main(void)
         render(&band, SECOND);
         check("no Q: a cut does not ring, the harmonic near it is no louder than with no band", part_at(SECOND, 3 * saw_f) < peak_flat * 1.05 && range_ok);
 
-        band.voice[0].band_low = 127;           /* LOW stops at HIGH */
+        band.voice[0].band_low = 127;           /* HP stops at LP */
         drone_init(&engine);
         render(&band, SECOND);
         memcpy(side, mono, sizeof kept);
         band.voice[0].band_low = 62;
         drone_init(&engine);
         render(&band, SECOND);
-        check("LOW goes no higher than HIGH", !memcmp(side, mono, sizeof kept));
+        check("HP goes no higher than LP", !memcmp(side, mono, sizeof kept));
 
         band = plain();                         /* the bank moves the high cut */
         band.voice[0].on = 1;
@@ -5621,7 +5682,7 @@ int main(void)
         band.voice[0].bank_amount[DRONE_BANKED_BAND_HIGH][BANK_UP] = -50;      /* half the knob's way down: 64 steps, 610 Hz */
         drone_init(&engine);
         render(&band, SECOND);
-        check("onto HIGH: an LFO cuts the highs", part_at(SECOND, 17 * saw_f) < high_part / 30 && part_at(SECOND, saw_f) > low_part * 0.7);
+        check("onto LP: an LFO cuts the highs", part_at(SECOND, 17 * saw_f) < high_part / 30 && part_at(SECOND, saw_f) > low_part * 0.7);
         band.voice[0].bank_amount[DRONE_BANKED_BAND_HIGH][BANK_UP] = 0;
         band.voice[0].bank_amount[DRONE_BANKED_BAND_SHIFT][BANK_UP] = 50;      /* POSITION up 64 steps: the low cut at 652 Hz */
         drone_init(&engine);
@@ -7073,6 +7134,8 @@ int main(void)
     duck_tests();
     gain_tests();
     band_low_tests();
+    band_high_tests();
+    dj_low_tests();
     kickseq_tests();
     stop_tests();
     bank_kept_tests();

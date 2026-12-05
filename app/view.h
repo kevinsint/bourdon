@@ -1213,7 +1213,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
 #define VIEW_SOURCE_W 46u               /* a BOW's SOURCE at the right of the value line, right-aligned to 232: SELF is the widest, 46 px at the large size */
 static const char *const view_knob_name[PLAY_NKNOB] = {
     [PLAY_TONE] = "TONE", [PLAY_STYLE] = "STYLE", [PLAY_GRIT] = "GRIT", [PLAY_SPEED] = "SPEED",
-    [PLAY_LOW] = "LOW", [PLAY_POS] = "POSITION", [PLAY_HIGH] = "HIGH", [PLAY_RING] = "RING", [PLAY_BRIGHT] = "BRIGHT", [PLAY_BOUNCE] = "BOUNCE",
+    [PLAY_HP] = "HP", [PLAY_POS] = "POSITION", [PLAY_LP] = "LP", [PLAY_RING] = "RING", [PLAY_BRIGHT] = "BRIGHT", [PLAY_BOUNCE] = "BOUNCE",
     [PLAY_STRUCTURE] = "STRUCT", [PLAY_FEEDBACK] = "FEEDBACK", [PLAY_COMB] = "COMB", [PLAY_COMB_FREQ] = "C.FREQ", [PLAY_CUTOFF] = "CUTOFF", [PLAY_RESONANCE] = "RESO",
 };
 /* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
@@ -2259,14 +2259,14 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
  * layer in hand (TONE, SPEED, GRIT, a FLOOR's FREQ, MOV, GRIT; in the second layer FREQ, GAIN and a BOW's RING and BOUNCE; in the third
- * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE and FEEDBACK, in the fifth its COMB, COMB FREQ, CUTOFF and RESONANCE; in the
+ * the band's HP, POSITION, LP and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE and FEEDBACK, in the fifth its COMB, COMB FREQ, CUTOFF and RESONANCE; in the
  * fourth, a RUNGLER's, METAL's or FORMULA's four, by their own names (view_source_name); a BOW's TONE and GRIT are called PRESS and POINT), the
  * current one's turquoise while the LFO key is held. On a dial: the range the bank moves its value over, and its value
  * now, with what the bank adds */
 static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_FREQ] = "FREQ", [PLAY_BANKED_TONE] = "TONE", [PLAY_BANKED_STYLE] = "STYLE", [PLAY_BANKED_GRIT] = "GRIT", [PLAY_BANKED_SPEED] = "SPEED",
-    [PLAY_BANKED_GAIN] = "GAIN", [PLAY_BANKED_LOW] = "LOW", [PLAY_BANKED_POS] = "POSITION",
-    [PLAY_BANKED_HIGH] = "HIGH", [PLAY_BANKED_RING] = "RING", [PLAY_BANKED_BRIGHT] = "BRIGHT", [PLAY_BANKED_BOUNCE] = "BOUNCE",
+    [PLAY_BANKED_GAIN] = "GAIN", [PLAY_BANKED_HP] = "HP", [PLAY_BANKED_POS] = "POSITION",
+    [PLAY_BANKED_LP] = "LP", [PLAY_BANKED_RING] = "RING", [PLAY_BANKED_BRIGHT] = "BRIGHT", [PLAY_BANKED_BOUNCE] = "BOUNCE",
     [PLAY_BANKED_STRUCTURE] = "STRUCT", [PLAY_BANKED_FEEDBACK] = "FEEDBACK", [PLAY_BANKED_COMB] = "COMB", [PLAY_BANKED_COMB_FREQ] = "COMB FREQ",
     [PLAY_BANKED_CUTOFF] = "CUTOFF", [PLAY_BANKED_RESONANCE] = "RESONANCE",
 };
@@ -2337,7 +2337,7 @@ static void view_amount_line_text(char *to, const view_model_t *m)
  * line has no room for the two. The STYLE has no dial: this line alone shows where ALGORITHM is and, with the LFO
  * key held, an LFO's amount onto it; the top line has the style the voice sounds in now */
 static void view_band_cuts(const view_model_t *m, int lfos, int32_t *cut);
-/* a band knob's value: what it sets, not its place. LOW and HIGH: the cut's frequency, "170 HZ", "3.5 KHZ", or "OFF"
+/* a band knob's value: what it sets, not its place. HP and LP: the cut's frequency, "170 HZ", "3.5 KHZ", or "OFF"
  * with no cut; POSITION: the band it puts the two at, "170-3.5K" */
 static void view_band_text(char *to, const view_model_t *m, int32_t knob)
 {
@@ -2354,7 +2354,7 @@ static void view_band_text(char *to, const view_model_t *m, int32_t knob)
         view_put(view_put(view_put(to, hz[0]), "-"), hz[1]);
         return;
     }
-    n = knob == PLAY_HIGH;
+    n = knob == PLAY_LP;
     to = view_put(to, hz[n]);
     if (to[-1] == 'K')                          /* "3.5K" is "3.5 KHZ" */
         view_put(to - 1, " KHZ");
@@ -2522,7 +2522,7 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_level_text(value, view_play_gain(m));
     } else if (touched == PANEL_PLAY_BOW_SOURCE) {
         view_bow_source_text(value, m);         /* "SOURCE SELF", "SOURCE OP2" */
-    } else if (touched == PLAY_LOW || touched == PLAY_POS || touched == PLAY_HIGH) {
+    } else if (touched == PLAY_HP || touched == PLAY_POS || touched == PLAY_LP) {
         view_band_text(value, m, touched);
     } else if (bow && touched == PLAY_TONE) {
         view_press_text(to, m->knob[PLAY_TONE]);
@@ -2568,7 +2568,7 @@ static int32_t view_cut_down_at(int32_t past_q8)        /* so many steps past th
 /* the band's cuts (drone_band_places): as the knobs put them, or with `lfos` with what the LFOs add, as drone_band */
 static void view_band_cuts(const view_model_t *m, int lfos, int32_t *cut)
 {
-    static const uint8_t knob[3] = { PLAY_LOW, PLAY_POS, PLAY_HIGH }, banked[3] = { PLAY_BANKED_LOW, PLAY_BANKED_POS, PLAY_BANKED_HIGH };
+    static const uint8_t knob[3] = { PLAY_HP, PLAY_POS, PLAY_LP }, banked[3] = { PLAY_BANKED_HP, PLAY_BANKED_POS, PLAY_BANKED_LP };
     static const uint8_t reach[3] = { DRONE_BANKED_BAND_LOW, DRONE_BANKED_BAND_SHIFT, DRONE_BANKED_BAND_HIGH };
     int32_t at[3];
     uint32_t i;

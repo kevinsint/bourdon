@@ -450,16 +450,16 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
 
 /* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing), and on a FLOOR its FREQ (the same value as in the second layer, with the same steps and OCT keys), MOV and GRIT; ALGORITHM is, in every layer, its STYLE on OP1 to OP4, one of nine (no BOW), a
  * style a click, and OCT- does not snap it; on OP5, the BOW, its SOURCE: SELF or one of OP1 to OP4, a click a stop (panel_bow_source_turned), with no snap. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
- * KNOB3 its GAIN (its level, the mixer's); KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
+ * KNOB3 its GAIN (its level, the mixer's); KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style. In the third, its band: HP, POSITION, LP on KNOB1, KNOB2, KNOB4; KNOB3 holds a
  * BOW's BRIGHT, and nothing on another style. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string); and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click. OCT- held (`snap`): a knob snaps.
- * SELECT has been taken before this (controls_show: it chooses the voice here). A turn of LOW or HIGH that opens the band puts POSITION at its start */
+ * SELECT has been taken before this (controls_show: it chooses the voice here). A turn of HP or LP that opens the band puts POSITION at its start */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
     play_voice_t *play = &play_voice[v];
     uint32_t i, freq = play->freq, zones;
     int changed = 0;
-    uint32_t band_low = play->knob[PLAY_LOW], band_high = play->knob[PLAY_HIGH];
+    uint32_t band_low = play->knob[PLAY_HP], band_high = play->knob[PLAY_LP];
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* from ALGORITHM on. PRESETS too: it has no knob, its clicks are dropped */
         int32_t knob = panel_play_knob(i, layer, panel_play_kind(style_now(play))), clicks;
         if (knob == PANEL_PLAY_FREQ) {
@@ -495,12 +495,12 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
         play->knob[knob] = zones ? (uint8_t)panel_zone_turned(play->knob[knob], clicks, zones)       /* a list: a choice a click, at any speed, OCT- or not */
                                  : value_turned(i, &play_knob_spec[knob], play->knob[knob], clicks, snap);
         touched[PANEL_PLAY] = (uint8_t)i;
-        if (knob >= PLAY_LOW && knob <= PLAY_HIGH)
+        if (knob >= PLAY_HP && knob <= PLAY_LP)
             band_turned_at = loop_ms ? loop_ms : 1u;
         changed = 1;
     }
-    /* a turn of LOW or HIGH that opens the band puts POSITION back at its start: it does nothing to a band that is open */
-    play->knob[PLAY_POS] = (uint8_t)panel_band_position(play->knob[PLAY_POS], band_low, band_high, play->knob[PLAY_LOW], play->knob[PLAY_HIGH]);
+    /* a turn of HP or LP that opens the band puts POSITION back at its start: it does nothing to a band that is open */
+    play->knob[PLAY_POS] = (uint8_t)panel_band_position(play->knob[PLAY_POS], band_low, band_high, play->knob[PLAY_HP], play->knob[PLAY_LP]);
     changed |= freq != play->freq;
     play->freq = (uint16_t)freq;
     if (changed)
@@ -518,7 +518,7 @@ static int32_t lfo_select_take(void)
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, a FLOOR's FREQ, MOV, GRIT, and the STYLE on ALGORITHM, but OP5's, the BOW's: it has no amount onto its STYLE; in the second layer the FREQ, the
- * GAIN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
+ * GAIN, and a BOW's RING and BOUNCE; in the third the band's HP, POSITION and LP, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
  * 100. An encoder with no amount (the BOW's SOURCE): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)
@@ -535,7 +535,7 @@ static void amount_controls(uint32_t v, int layer, int snap)
         amount = &play->bank_amount[banked][bank_lfo];
         *amount = amount_turned(i, *amount, clicks, snap);
         amount_touched = (uint8_t)i;
-        if (banked >= PLAY_BANKED_LOW && banked <= PLAY_BANKED_HIGH)    /* an LFO's amount onto the band: its graph too */
+        if (banked >= PLAY_BANKED_HP && banked <= PLAY_BANKED_LP)    /* an LFO's amount onto the band: its graph too */
             band_turned_at = loop_ms ? loop_ms : 1u;
         changed = 1;
     }
