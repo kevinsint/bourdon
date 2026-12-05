@@ -2519,7 +2519,7 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
             value++;
         *value = 0;
     } else if (touched == PANEL_PLAY_GAIN) {
-        view_level_text(value, view_play_gain(m));
+        view_level_text(value, (uint32_t)style_freq_added(m->style, m->freq, offsetof(drone_voice_controls_t, param[DRONE_LEVEL]), (int32_t)view_play_gain(m)));
     } else if (touched == PANEL_PLAY_BOW_SOURCE) {
         view_bow_source_text(value, m);         /* "SOURCE SELF", "SOURCE OP2" */
     } else if (touched == PLAY_HP || touched == PLAY_POS || touched == PLAY_LP) {
@@ -2573,7 +2573,8 @@ static void view_band_cuts(const view_model_t *m, int lfos, int32_t *cut)
     int32_t at[3];
     uint32_t i;
     for (i = 0; i < 3u; i++)
-        at[i] = drone_moved_q8(&drone_band_spec, m->knob[knob[i]] & 127u,
+        at[i] = drone_moved_q8(&drone_band_spec, knob[i] == PLAY_HP ? (uint32_t)style_freq_added(m->style, m->freq, offsetof(drone_voice_controls_t, band_low), m->knob[PLAY_HP] & 127)
+                                                                    : m->knob[knob[i]] & 127u,
                                lfos ? view_moved(m, m->bank_amount[banked[i]], drone_banked_reach[reach[i]], DRONE_BANK_LFOS).now : 0);
     drone_band_places(at[0], at[2], at[1] - PLAY_KNOB_MIDDLE * 256, cut);
 }

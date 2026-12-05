@@ -196,6 +196,8 @@ static void boot_guard_pass(void)               /* this start is good, or the re
 static play_voice_t play_voice[DRONE_VOICES];   /* what each voice is played with: its style, its frequency, its knobs */
 static mixer_channel_t mixer_channels[DRONE_VOICES];    /* and its channel in the mixer */
 static uint8_t mixer_duck[DRONE_VOICES];        /* and its DUCK, 0 OFF at a start: how far a hit of the kick pulls it down (mixer_apply); the kick's channel has none */
+/* and each style's memory of OP1 to OP4, a voice's (OP5 is the BOW: none): the values a style keeps while the voice has another (play_style_set). All zeros at a start: no style has values of its own yet, and a first turn to one keeps the values in hand. SAVE keeps them */
+static style_memory_t style_memory[DRONE_STRING_VOICE][STYLE_NSTYLE];
 static uint32_t mixer_selected;                 /* the channel selected on the mixer's page: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
 static uint32_t mixer_muted = MIXER_ALL_MUTED;  /* bit n: voice n's channel is muted, bit MIXER_KICK the kick's. SAVE keeps it; a start has voice 1 heard at least (mixer_muted_at_start) */
 static mixer_channel_t kick_channel;            /* the kick's channel in the mixer, its sixth strip (MIXER_KICK); its knobs, its sequencer and their amounts are drone_controls.kick's */
@@ -449,7 +451,7 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
 }
 
 /* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing), and on a FLOOR its FREQ (the same value as in the second layer, with the same steps and OCT keys), MOV and GRIT; ALGORITHM is, in every layer, its STYLE on OP1 to OP4, one of nine (no BOW), a
- * style a click, and OCT- does not snap it; on OP5, the BOW, its SOURCE: SELF or one of OP1 to OP4, a click a stop (panel_bow_source_turned), with no snap. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
+ * style a click, and OCT- does not snap it; each style keeps its knobs, its GAIN and the LFO amounts onto them, and gives them back when the knob comes to it again (play_style_set); on OP5, the BOW, its SOURCE: SELF or one of OP1 to OP4, a click a stop (panel_bow_source_turned), with no snap. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
  * KNOB3 its GAIN (its level, the mixer's); KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style. In the third, its band: HP, POSITION, LP on KNOB1, KNOB2, KNOB4; KNOB3 holds a
  * BOW's BRIGHT, and nothing on another style. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string); and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click. OCT- held (`snap`): a knob snaps.
@@ -486,7 +488,9 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
             continue;
         }
         if (knob == PLAY_STYLE) {               /* a choice among the nine styles that are not BOW: one stop a click, and OCT- does not snap it (a snap could land on BOW) */
-            play->knob[PLAY_STYLE] = (uint8_t)style_turned(play->knob[PLAY_STYLE], clicks);
+            play_style_set(play, &mixer_channels[v].value[MIXER_LEVEL], v < DRONE_STRING_VOICE ? style_memory[v] : 0, style_turned(play->knob[PLAY_STYLE], clicks));
+            band_low = play->knob[PLAY_HP];     /* the band the style brings back is no turn of HP or LP: its POSITION stays as it comes */
+            band_high = play->knob[PLAY_LP];
             touched[PANEL_PLAY] = (uint8_t)i;
             changed = 1;
             continue;
@@ -747,7 +751,7 @@ static void mixer_controls(int snap, int oct_up)
 static uint8_t update_allowed;                  /* the flash part is one the flash driver is known to work with */
 static store_record_t store_record[STORE_SLOTS];        /* in RAM, as the flash driver wants: at a start the two slots; at a save
                                                          * the record to write, and what is read back */
-static store_values_t store_values;             /* the values, not packed: taken out of the newest record at a start, put into one at a save (4.4 KB) */
+static store_values_t store_values;             /* the values, not packed: taken out of the newest record at a start, put into one at a save (18 KB, 13 KB of them the styles' memories) */
 static int32_t store_slot = -1;                 /* the slot of the newest record in the flash; -1: none */
 static uint32_t store_count;                    /* that record's count */
 static int store_error;                         /* not 0: the last save failed (FL_ERR_..., STORE_ERR_VERIFY) */
@@ -775,7 +779,8 @@ static void values_move(store_values_t *values, int give)
                    && sizeof values->mixer == sizeof mixer_channels && sizeof values->duck_amount == sizeof mixer_duck && sizeof values->duck == sizeof drone_controls.duck && sizeof values->dj == sizeof dj_knob && sizeof values->muted * 8u > MIXER_KICK
                    && sizeof values->kick == STORE_KICK_KNOBS && sizeof drone_controls.kick.knob == DRONE_KICK_NKNOB
                    && sizeof drone_controls.kick.bank_amount == DRONE_KICK_NKNOB * DRONE_BANK_LFOS
-                   && sizeof values->kick_seq == sizeof drone_controls.kick.seq && sizeof values->kick_seq_amount == sizeof drone_controls.kick.seq_amount,
+                   && sizeof values->kick_seq == sizeof drone_controls.kick.seq && sizeof values->kick_seq_amount == sizeof drone_controls.kick.seq_amount
+                   && sizeof values->style_memory == sizeof style_memory,
                    "the saved values are as the instrument has them");
     STORE_BOTH_WAYS(values->play, play_voice);
     STORE_BOTH_WAYS(values->mixer, mixer_channels);
@@ -795,6 +800,7 @@ static void values_move(store_values_t *values, int give)
         store_kick_save(values, drone_controls.kick.knob, &drone_controls.kick.bank_amount[0][0]);
     STORE_BOTH_WAYS(values->kick_seq, drone_controls.kick.seq);
     STORE_BOTH_WAYS(values->kick_seq_amount, drone_controls.kick.seq_amount);
+    STORE_BOTH_WAYS(values->style_memory, style_memory);
     if (give)                                   /* a struct, not an array: its own size */
         bytes_copy(&kick_channel, &values->kick_mixer, sizeof values->kick_mixer);
     else
@@ -936,7 +942,8 @@ static void controls_show(uint32_t now_ms)
         int32_t action = panel_edit_press(&panel, (int)(pressed >> BTN_EDIT & 1u), (pressed & ~(1u << BTN_EDIT)) != 0 || panel_op_pressed(notes_pressed));
         if (action >= 0) {
             random_seed += now_ms;              /* when the button is pressed: no two starts give the same voices */
-            panel_edit_do(&play_voice[selected_voice], (uint32_t)action, &random_seed);
+            panel_edit_do(&play_voice[selected_voice], mixer_channels[selected_voice].value[MIXER_LEVEL], selected_voice < DRONE_STRING_VOICE ? style_memory[selected_voice] : 0,
+                          (uint32_t)action, &random_seed);
             play_apply(selected_voice);
         }
         if (panel.edit_open)                    /* SELECT chooses the action, and does not do its own work while it is open */
@@ -1287,7 +1294,7 @@ static void serial_status(uint32_t flash_id)
 }
 
 /* the status line is the answer to every command, and to any other character. A style is set as the play page's STYLE knob sets it
- * (the knob's value, then play_apply): nothing else of the voice moves, and the bank's push on it stays. Only a style that the voice may have is set (style_settable:
+ * (play_style_set, then play_apply): the style it leaves keeps the voice's knobs, GAIN and LFO amounts, the new one gives its own back; its FREQ and the rest stay, and the bank's push on it stays. Only a style that the voice may have is set (style_settable:
  * OP5 is the BOW, no other voice is), so a command for voice 5, or for BOW on another voice, does nothing */
 #define VALUES_PART 256u                        /* the bytes of one V command's answer */
 static void serial_command(char c, uint32_t flash_id)
@@ -1296,8 +1303,8 @@ static void serial_command(char c, uint32_t flash_id)
     uint32_t a = 0, b = 0;
     switch (serial_cmd_feed(&port, c, &a, &b)) {
     case SERIAL_STYLE:
-        if (style_settable(a, b)) {
-            play_voice[a].knob[PLAY_STYLE] = (uint8_t)b;
+        if (style_settable(a, b)) {             /* OP1 to OP4: each has its memory */
+            play_style_set(&play_voice[a], &mixer_channels[a].value[MIXER_LEVEL], style_memory[a], b);
             play_apply(a);
         }
         break;

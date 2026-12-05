@@ -2150,6 +2150,43 @@ int main(int argc, char **argv)
         check("LP: the high cut's", same(text, "LP 3.5 KHZ"));
         view_play_value_text(text, &band, PLAY_POS);
         check("POSITION: the band it puts them at", same(text, "POSITION 180-3.5K"));
+        {   /* a FLOOR: its FREQ adds a low cut to its HP and a level to its GAIN (style_floor_links); the value line says what the voice has, the knob's own value and what FREQ adds (Kevin, D37) */
+            view_model_t floor = band, other = band;
+            char want[32];
+            floor.style = STYLE_FLOOR;
+            other.style = STYLE_REED;
+            floor.knob[PLAY_HP] = other.knob[PLAY_HP] = 0;
+            floor.knob[PLAY_LP] = other.knob[PLAY_LP] = 127;   /* open: HP is not held under it */
+            floor.freq = other.freq = STYLE_MACRO_FREQ_TOP;        /* FREQ at the top of its links: HP 39 steps more, the GAIN 9 */
+            floor.mixer[floor.selected % DRONE_VOICES][MIXER_LEVEL] = other.mixer[other.selected % DRONE_VOICES][MIXER_LEVEL] = 127;
+            view_play_value_text(text, &other, PLAY_HP);
+            check("another style: HP is its knob alone, OFF", same(text, "HP OFF"));
+            other.knob[PLAY_HP] = 39;
+            view_play_value_text(want, &other, PLAY_HP);
+            view_play_value_text(text, &floor, PLAY_HP);
+            check("a FLOOR with HP at 0 and FREQ at its top: HP says the cut that FREQ adds", same(text, want) && !same(text, "HP OFF"));
+            floor.knob[PLAY_HP] = 100;
+            other.knob[PLAY_HP] = 127;
+            view_play_value_text(want, &other, PLAY_HP);
+            view_play_value_text(text, &floor, PLAY_HP);
+            check("and the sum goes no further than the top", same(text, want));
+            other.mixer[other.selected % DRONE_VOICES][MIXER_LEVEL] = 136;
+            view_play_value_text(want, &other, PANEL_PLAY_GAIN);
+            view_play_value_text(text, &floor, PANEL_PLAY_GAIN);
+            check("its GAIN at 0 dB: the value line says the level that FREQ makes of it", same(text, want) && !same(text, "GAIN 0"));
+            floor.freq = 0;
+            other.mixer[other.selected % DRONE_VOICES][MIXER_LEVEL] = 119;
+            view_play_value_text(want, &other, PANEL_PLAY_GAIN);
+            view_play_value_text(text, &floor, PANEL_PLAY_GAIN);
+            check("FREQ at its bottom: the GAIN a little lower", same(text, want));
+            floor.knob[PLAY_HP] = 0;
+            view_play_value_text(text, &floor, PLAY_HP);
+            check("and HP its knob alone", same(text, "HP OFF"));
+            floor.mixer[floor.selected % DRONE_VOICES][MIXER_LEVEL] = 0;
+            floor.freq = STYLE_MACRO_FREQ_TOP;
+            view_play_value_text(text, &floor, PANEL_PLAY_GAIN);
+            check("a GAIN that is OFF stays OFF", same(text, "GAIN OFF"));
+        }
         band.knob[PLAY_POS] = PLAY_KNOB_MIDDLE + 20;
         band.knob[PLAY_LP] = 110;
         view_play_value_text(text, &band, PLAY_POS);

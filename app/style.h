@@ -33,11 +33,15 @@
  * and the four SOURCE knobs of RUNGLER, METAL and FORMULA. They move its STYLE too (the whole list each way),
  * but not in the engine: a style is a whole patch, so the main loop gives the engine the patch of the style the
  * voice has now (style_pushed, style_now). OP5, the BOW, has no amount onto its STYLE.
+ * Each style of OP1 to OP4 keeps its own values (style_memory_t, play_style_set): when the STYLE knob leaves a style, the voice's knobs, its GAIN and the LFO amounts onto them stay in that
+ * style's memory, and the ones of the style it comes to come back, so that a player who goes back finds the style as it was. Its FREQ, the amounts onto FREQ (the pitch) and onto STYLE,
+ * its SOURCE and its disruptors are the voice's, whatever the style. An LFO that pushes the style does not: the voice plays the pushed style with the values in hand.
  * style_patch() makes the engine's controls for a voice from its style, its frequency and its knobs. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 #include "drone.h"
+#include "mixer.h"                      /* a voice's GAIN, which each style keeps (play_style_set), is its channel's level */
 
 enum { STYLE_FLOOR, STYLE_REED, STYLE_GLASS, STYLE_GROWL, STYLE_TIDE, STYLE_PULSE, STYLE_BOW, STYLE_RUNGLER, STYLE_METAL, STYLE_FORMULA, STYLE_NSTYLE };
 enum { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_LINK, PLAY_SPEED, PLAY_OWN, PLAY_HP, PLAY_POS, PLAY_LP, PLAY_RING, PLAY_BRIGHT, PLAY_BOUNCE, PLAY_STRUCTURE, PLAY_TUNE, PLAY_SYMPA,
@@ -103,6 +107,62 @@ static void play_voice_start(play_voice_t *play, uint32_t v)
     for (k = 0; k < PLAY_NKNOB; k++)
         if (k != PLAY_STYLE)
             play->knob[k] = play_knob_start(play->knob[PLAY_STYLE], k);
+}
+
+/* what a style of a voice keeps while the voice has another: its knobs, its GAIN and the LFO amounts onto them. Each is kept as its difference from the style's start (a knob XOR
+ * play_knob_start, the GAIN XOR the level's start, an amount as it is: its start is 0), so that a style never left is all zeros, and the save packs it into almost nothing (store.h).
+ * The STYLE knob's place says that the style was left once and has its values here (STYLE_MEMORY_KEPT); 0: it has none, and a turn to it keeps the values in hand */
+#define STYLE_MEMORY_KEPT 1u
+typedef struct {
+    uint8_t knob[PLAY_NKNOB];           /* PLAY_STYLE's place: STYLE_MEMORY_KEPT, or 0 */
+    uint8_t gain;
+    int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];     /* PLAY_BANKED_FREQ's and PLAY_BANKED_STYLE's rows: 0, they are the voice's */
+} style_memory_t;
+static int style_memory_row(uint32_t banked)    /* an amount that the style keeps: not the pitch's (it is the voice's FREQ), not the STYLE's */
+{
+    return banked != PLAY_BANKED_FREQ && banked != PLAY_BANKED_STYLE;
+}
+/* the voice's values into the memory of the style its knob is on (`memory`: the voice's, a style each; 0: OP5, which has none). Its knob's, not the one an LFO pushes it to: the
+ * values the player set are that style's */
+static void style_memory_keep(const play_voice_t *play, uint32_t gain, style_memory_t *memory)
+{
+    uint32_t style = play->knob[PLAY_STYLE], k, l;
+    style_memory_t *kept;
+    if (!memory || style >= STYLE_NSTYLE)
+        return;
+    kept = &memory[style];
+    for (k = 0; k < PLAY_NKNOB; k++)
+        kept->knob[k] = (uint8_t)(k == PLAY_STYLE ? STYLE_MEMORY_KEPT : play->knob[k] ^ play_knob_start(style, k));
+    kept->gain = (uint8_t)(gain ^ mixer_spec[MIXER_LEVEL].start);
+    for (k = 0; k < PLAY_NBANKED; k++)
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            kept->bank_amount[k][l] = style_memory_row(k) ? play->bank_amount[k][l] : 0;
+}
+/* the STYLE knob set on `style`, as the play page's ALGORITHM and the serial port's S set it: the values of the style it leaves go into its memory, and the ones of `style` come back
+ * (a style never left: the values in hand stay, so that its first turn sounds as a turn did before, with no jump of the level: Kevin, D42), the GAIN within the fader. The memory of the style it comes to is then emptied: its values are the voice's now, and the save
+ * is smaller. The same style, a style that does not exist, or OP5 (`memory` 0): only the knob, as before */
+static void play_style_set(play_voice_t *play, uint8_t *gain, style_memory_t *memory, uint32_t style)
+{
+    style_memory_t *back;
+    uint32_t k, l;
+    if (!memory || style == play->knob[PLAY_STYLE] || style >= STYLE_NSTYLE) {
+        play->knob[PLAY_STYLE] = (uint8_t)style;
+        return;
+    }
+    style_memory_keep(play, *gain, memory);
+    back = &memory[style];
+    play->knob[PLAY_STYLE] = (uint8_t)style;
+    if (back->knob[PLAY_STYLE] != STYLE_MEMORY_KEPT)
+        return;
+    for (k = 0; k < PLAY_NKNOB; k++)
+        if (k != PLAY_STYLE)
+            play->knob[k] = (uint8_t)(back->knob[k] ^ play_knob_start(style, k));
+    *gain = (uint8_t)mixer_fader_held(back->gain ^ mixer_spec[MIXER_LEVEL].start);
+    for (k = 0; k < PLAY_NBANKED; k++)
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            if (style_memory_row(k))
+                play->bank_amount[k][l] = back->bank_amount[k][l];
+    *back = (style_memory_t){ .gain = 0 };
 }
 
 #define STYLE_ROUTES 3u
@@ -298,6 +358,29 @@ static void style_knob_room(drone_voice_controls_t *patch, uint32_t banked, int3
     patch->bank_high[banked] = (int16_t)((bottom < top ? top : bottom) - at);
 }
 
+/* where a frequency puts a style's FREQ macro: 0 at the lowest, its top at STYLE_MACRO_FREQ_TOP (440 Hz) and above */
+static int32_t style_macro_freq(uint32_t freq)
+{
+    return freq < STYLE_MACRO_FREQ_TOP ? (int32_t)(freq * DRONE_MACRO_TOP / STYLE_MACRO_FREQ_TOP) : DRONE_MACRO_TOP;
+}
+/* a value of the voice that its knob sets, `value`, as the engine has it on a style whose FREQ adds to it (FLOOR's HP and GAIN: a link of kind ADD or ADD_ON on
+ * the controls' byte at `at`, as drone_linked adds it): the screen shows this, the real value (Kevin, D37). On any other style, or any other value, `value` as it is */
+static int32_t style_freq_added(uint32_t style, uint32_t freq, size_t at, int32_t value)
+{
+    const drone_voice_controls_t *patch = &style_list[style < STYLE_NSTYLE ? style : STYLE_FLOOR].patch;
+    uint32_t n;
+    for (n = 0; style < STYLE_NSTYLE && n < patch->links; n++) {
+        const drone_link_t *link = &patch->link[n];
+        int32_t sum;
+        if (link->macro != DRONE_MACRO_FREQ || link->at != at || (link->kind != DRONE_LINK_ADD && link->kind != DRONE_LINK_ADD_ON)
+            || (!value && link->kind == DRONE_LINK_ADD_ON))     /* ADD_ON: a value that is 0 stays 0 */
+            continue;
+        sum = value + drone_link_value(link, style_macro_freq(freq));
+        value = sum < 0 ? 0 : sum > link->top ? link->top : sum;
+    }
+    return value;
+}
+
 /* the knob and the bank's amount that each of a string's values (DRONE_STRING_...) is: PRESS is TONE, POINT is GRIT, and SPEED is
  * SPEED (a BOW has no LFO of its own, so its SPEED moves only the bow's speed), then BOUNCE, RING, BRIGHT, STRUCTURE, TUNE and SYMPA */
 static const uint8_t style_string_knob[DRONE_STRING_NCTL] = { PLAY_TONE, PLAY_SPEED, PLAY_GRIT, PLAY_BOUNCE, PLAY_RING, PLAY_BRIGHT, PLAY_STRUCTURE, PLAY_TUNE, PLAY_SYMPA };
@@ -372,7 +455,7 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
         style_knob_room(patch, DRONE_BANKED_SOURCE + r, PLAY_KNOB_MIDDLE, play->knob[PLAY_SOURCE1 + r]);
     }
     if (patch->links) {                         /* its knobs are macros: the engine moves the values (drone_linked), with the bank's amounts onto MOV and GRIT in the places of the routes */
-        patch->macro[DRONE_MACRO_FREQ] = (uint16_t)(play->freq < STYLE_MACRO_FREQ_TOP ? play->freq * DRONE_MACRO_TOP / STYLE_MACRO_FREQ_TOP : DRONE_MACRO_TOP);
+        patch->macro[DRONE_MACRO_FREQ] = (uint16_t)style_macro_freq(play->freq);
         patch->macro[DRONE_MACRO_MOV] = (uint16_t)((play->knob[PLAY_SPEED] & 127u) * 256u);
         patch->macro[DRONE_MACRO_GRIT] = (uint16_t)((play->knob[PLAY_GRIT] & 127u) * 256u);
         for (l = 0; l < DRONE_BANK_LFOS; l++) {

@@ -941,6 +941,99 @@ int main(void)
         check("and the five are no chord: no two a unison, an octave, a fifth or a fourth apart (40 cents), nor a third or a sixth (20)", apart);
     }
 
+    /* ---- the STYLE knob: each style of a voice keeps its own values (play_style_set). The knobs, the GAIN and the LFO amounts of the style it leaves go into that style's memory,
+     * and the ones of the style it comes to come back; a style it never had comes with the values in hand, as before (Kevin, D42: no jump of the level). Its FREQ and the amounts onto it, the amounts onto STYLE, the push, the SOURCE and the
+     * disruptors stay with the voice ---- */
+    {
+        static style_memory_t memory[STYLE_NSTYLE], zero[STYLE_NSTYLE];
+        static const uint8_t own_banked[] = { PLAY_BANKED_FREQ, PLAY_BANKED_STYLE };
+        play_voice_t reed = plain(STYLE_REED), voice, fresh;
+        drone_voice_controls_t reed_patch, patch_after;
+        uint8_t gain = 150, reed_gain;
+        uint32_t k, l, s;
+        int stays = 1, start_ok = 1, empty = 1;
+        reed.freq = 7000;
+        reed.bow_source = 3;
+        reed.style_push = 0;
+        reed.knob[PLAY_TONE] = 11;
+        reed.knob[PLAY_GRIT] = 0;                   /* 0, a knob's own value that is not its start */
+        reed.knob[PLAY_SPEED] = 99;
+        reed.knob[PLAY_HP] = 20;
+        reed.knob[PLAY_POS] = 70;
+        reed.knob[PLAY_LP] = 100;
+        reed.knob[PLAY_SOURCE2] = 5;
+        reed.bank_amount[PLAY_BANKED_TONE][0] = 40;
+        reed.bank_amount[PLAY_BANKED_GAIN][4] = -20;
+        reed.bank_amount[PLAY_BANKED_HP][11] = 100;
+        reed.bank_amount[PLAY_BANKED_FREQ][3] = 25;     /* the pitch's: the voice's, whatever the style */
+        reed.bank_amount[PLAY_BANKED_STYLE][7] = -60;   /* the STYLE's: the voice's */
+        reed.dis[1] = 50;
+        reed.dis_to[1] = DRONE_TO_SOUND;
+        reed_gain = gain;
+        voice = reed;
+        style_patch(&reed, &reed_patch);
+        play_style_set(&voice, &gain, memory, STYLE_METAL);
+        for (k = 0; k < PLAY_NKNOB; k++)
+            start_ok &= voice.knob[k] == (k == PLAY_STYLE ? STYLE_METAL : reed.knob[k]);
+        for (k = 0; k < PLAY_NBANKED; k++)
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                start_ok &= voice.bank_amount[k][l] == reed.bank_amount[k][l];
+        check("REED to METAL, a style it never had: it comes with the values in hand, its knobs, its GAIN and its LFO amounts, as before", start_ok && gain == reed_gain);
+        for (k = 0; k < sizeof own_banked; k++)
+            stays &= !memcmp(voice.bank_amount[own_banked[k]], reed.bank_amount[own_banked[k]], DRONE_BANK_LFOS);
+        check("and its FREQ, the amounts onto FREQ and STYLE, the push, its SOURCE and its disruptors stay", stays && voice.freq == 7000 && voice.bow_source == 3
+              && voice.style_push == 0 && !memcmp(voice.dis, reed.dis, sizeof voice.dis) && !memcmp(voice.dis_to, reed.dis_to, sizeof voice.dis_to));
+        check("REED's memory holds its values as their difference from the start: its TONE, its GAIN, its amounts; the FREQ's and the STYLE's rows are not in it",
+              memory[STYLE_REED].knob[PLAY_TONE] == (11 ^ PLAY_KNOB_MIDDLE) && memory[STYLE_REED].knob[PLAY_GRIT] == PLAY_KNOB_MIDDLE && memory[STYLE_REED].knob[PLAY_STYLE] == STYLE_MEMORY_KEPT
+              && memory[STYLE_REED].knob[PLAY_RING] == 0 && memory[STYLE_REED].gain == (150 ^ mixer_spec[MIXER_LEVEL].start)
+              && memory[STYLE_REED].bank_amount[PLAY_BANKED_TONE][0] == 40 && memory[STYLE_REED].bank_amount[PLAY_BANKED_GAIN][4] == -20
+              && memory[STYLE_REED].bank_amount[PLAY_BANKED_FREQ][3] == 0 && memory[STYLE_REED].bank_amount[PLAY_BANKED_STYLE][7] == 0);
+        voice.knob[PLAY_TONE] = 120;                /* METAL played with its own values */
+        voice.knob[PLAY_SOURCE1] = 7;
+        voice.bank_amount[PLAY_BANKED_SOURCE1][2] = 66;
+        gain = 40;
+        play_style_set(&voice, &gain, memory, STYLE_FLOOR);
+        check("METAL to FLOOR, a style it never had: METAL's values in hand", voice.knob[PLAY_TONE] == 120 && voice.knob[PLAY_SOURCE1] == 7
+              && gain == 40 && voice.bank_amount[PLAY_BANKED_SOURCE1][2] == 66);
+        voice.knob[PLAY_TONE] = 3;                  /* FLOOR played: its own values from here */
+        gain = 60;
+        play_style_set(&voice, &gain, memory, STYLE_REED);
+        check("then back to REED: every value of the voice is the one it had on REED, its GAIN too", !memcmp(&voice, &reed, sizeof voice) && gain == reed_gain);
+        style_patch(&voice, &patch_after);
+        check("and its patch is the one it had before the turns, byte for byte", !memcmp(&reed_patch, &patch_after, sizeof reed_patch));
+        play_style_set(&voice, &gain, memory, STYLE_METAL);
+        check("and to METAL again: its values come back too (TONE 120, SOURCE1 7, the amount onto it, GAIN 40)", voice.knob[PLAY_TONE] == 120 && voice.knob[PLAY_SOURCE1] == 7
+              && voice.bank_amount[PLAY_BANKED_SOURCE1][2] == 66 && gain == 40 && voice.freq == 7000);
+        for (s = 0; s < STYLE_NSTYLE; s++)
+            empty &= s == STYLE_REED || s == STYLE_FLOOR || !memcmp(&memory[s], &zero[s], sizeof memory[s]);
+        check("the memory of the style in hand is empty (its values are the voice's), as is that of every style never left", empty);
+        voice = reed;
+        gain = reed_gain;
+        memcpy(zero, memory, sizeof zero);
+        play_style_set(&voice, &gain, memory, STYLE_REED);
+        check("the style it has already: nothing moves", !memcmp(&voice, &reed, sizeof voice) && gain == reed_gain && !memcmp(zero, memory, sizeof zero));
+        memset(zero, 0, sizeof zero);
+        memset(memory, 0, sizeof memory);
+        voice = reed;
+        voice.style_push = 2;                       /* an LFO pushes REED two stops up: the voice plays GROWL with the values in hand, still REED's */
+        s = style_now(&voice);
+        play_style_set(&voice, &gain, memory, STYLE_GLASS);
+        check("a voice an LFO pushes: the values go into the memory of the style its knob is on, not of the one it sounds in", s == STYLE_GROWL
+              && memory[STYLE_REED].knob[PLAY_TONE] == (11 ^ PLAY_KNOB_MIDDLE) && !memcmp(&memory[STYLE_GROWL], &zero[STYLE_GROWL], sizeof memory[STYLE_GROWL])
+              && voice.style_push == 2);
+        memset(memory, 0, sizeof memory);
+        memory[STYLE_GLASS].gain = (uint8_t)(255 ^ mixer_spec[MIXER_LEVEL].start);     /* a byte of a flash that is not ours */
+        memory[STYLE_GLASS].knob[PLAY_STYLE] = STYLE_MEMORY_KEPT;
+        voice = reed;
+        play_style_set(&voice, &gain, memory, STYLE_GLASS);
+        check("a remembered GAIN above the fader's top comes back at its top", gain == DRONE_FADER_TOP);
+        voice = plain(STYLE_BOW);
+        fresh = voice;
+        gain = 77;
+        play_style_set(&voice, &gain, 0, STYLE_BOW);
+        check("OP5, the BOW, has no memory: nothing moves", !memcmp(&voice, &fresh, sizeof voice) && gain == 77);
+    }
+
     printf(failed ? "style_test: FAILED\n" : "style_test: ok\n");
     return failed;
 }

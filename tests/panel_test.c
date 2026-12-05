@@ -568,32 +568,46 @@ int main(void)
         menu.page = PANEL_KICK;
         check("EDIT on the kick's page: nothing, its menu is a voice's", panel_edit_press(&menu, 1, 0) < 0 && !menu.edit_open);
     }
-    {   /* the action on the voice: what is done, by its number */
-        play_voice_t voice = { .freq = 6000 };
-        uint32_t seed = 1, k, l, amounts = 0;
+    {   /* the action on the voice: what is done, by its number. Only RANDOM VOICE keeps the values of the style it leaves (play_style_set): the others work on the values in hand */
+        static style_memory_t memory[STYLE_NSTYLE], none[STYLE_NSTYLE];
+        play_voice_t voice = { .freq = 6000 }, was;
+        uint32_t seed = 1, k, l, amounts = 0, drawn;
+        uint8_t gain = 120;
         for (k = 0; k < PLAY_NKNOB; k++)
             voice.knob[k] = 5;
         for (k = 0; k < PLAY_NBANKED; k++)
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 voice.bank_amount[k][l] = 9;
         voice.style_push = 3;
-        panel_edit_do(&voice, PANEL_EDIT_RESET_LFO, &seed);
+        panel_edit_do(&voice, gain, memory, PANEL_EDIT_RESET_LFO, &seed);
         for (k = 0; k < PLAY_NBANKED; k++)
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 amounts += voice.bank_amount[k][l] != 0;
         check("RESET LFO is done", !amounts && !voice.style_push && voice.knob[PLAY_TONE] == 5);
-        panel_edit_do(&voice, PANEL_EDIT_SET_VOICE, &seed);
+        panel_edit_do(&voice, gain, memory, PANEL_EDIT_SET_VOICE, &seed);
         check("SET VOICE is done", voice.knob[PLAY_TONE] == play_knob_spec[PLAY_TONE].start && voice.knob[PLAY_STYLE] == 5);
-        panel_edit_do(&voice, PANEL_EDIT_RANDOM_LFO, &seed);
+        panel_edit_do(&voice, gain, memory, PANEL_EDIT_RANDOM_LFO, &seed);
         check("RANDOM LFO is done: the knobs stay", voice.knob[PLAY_TONE] == play_knob_spec[PLAY_TONE].start && voice.knob[PLAY_STYLE] == 5);
+        check("RESET LFO, SET VOICE and RANDOM LFO leave every style's memory as it was", !memcmp(memory, none, sizeof memory));
         voice.knob[PLAY_TONE] = 77;
-        panel_edit_do(&voice, PANEL_EDIT_RANDOM_VOICE, &seed);
-        check("RANDOM VOICE is done: the seed moved, and the voice is not a BOW", seed != 1u && voice.freq == 6000 && voice.knob[PLAY_STYLE] != STYLE_BOW);
+        voice.bank_amount[PLAY_BANKED_GAIN][3] = -40;
+        was = voice;
+        seed = 2;                               /* a seed that draws another style than PULSE */
+        panel_edit_do(&voice, gain, memory, PANEL_EDIT_RANDOM_VOICE, &seed);
+        check("RANDOM VOICE is done: the seed moved, and the voice is not a BOW", seed != 2u && voice.freq == 6000 && voice.knob[PLAY_STYLE] != STYLE_BOW);
+        check("and the values of the style it had, PULSE, are kept in its memory first: its TONE 77, its GAIN, the amount onto its GAIN",
+              memory[STYLE_PULSE].knob[PLAY_TONE] == (77 ^ play_knob_start(STYLE_PULSE, PLAY_TONE)) && memory[STYLE_PULSE].gain == (120 ^ mixer_spec[MIXER_LEVEL].start)
+              && memory[STYLE_PULSE].bank_amount[PLAY_BANKED_GAIN][3] == -40 && was.knob[PLAY_STYLE] == STYLE_PULSE);
+        drawn = voice.knob[PLAY_STYLE];
+        gain = 30;                              /* the new style played with a GAIN of its own */
+        play_style_set(&voice, &gain, memory, STYLE_PULSE);
+        check("a turn back to the style it had (the draw gave another): its values come back", drawn != STYLE_PULSE
+              && voice.knob[PLAY_TONE] == 77 && voice.bank_amount[PLAY_BANKED_GAIN][3] == -40 && gain == 120);
         voice.knob[PLAY_STYLE] = STYLE_BOW;
         voice.bank_amount[PLAY_BANKED_STYLE][2] = 50;
-        panel_edit_do(&voice, PANEL_EDIT_RANDOM_VOICE, &seed);
+        panel_edit_do(&voice, gain, 0, PANEL_EDIT_RANDOM_VOICE, &seed);
         check("RANDOM VOICE on a BOW: still a BOW, no amount onto its STYLE", voice.knob[PLAY_STYLE] == STYLE_BOW && !voice.bank_amount[PLAY_BANKED_STYLE][2]);
-        panel_edit_do(&voice, 99, &seed);
+        panel_edit_do(&voice, gain, memory, 99, &seed);
         check("an action that does not exist does nothing", voice.freq == 6000);
     }
     /* ---- the mixer ---- */

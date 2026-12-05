@@ -603,10 +603,14 @@ static void panel_edit_click(panel_t *panel, int32_t clicks)    /* SELECT's clic
     if (panel->edit_open)
         panel->edit_choice = (uint8_t)param_turned(&(param_spec_t){ PANEL_EDIT_NACTION - 1u, 1, 0 }, panel->edit_choice, clicks);
 }
-static void panel_edit_do(play_voice_t *play, uint32_t action, uint32_t *seed)     /* `seed`: the random numbers', kept between calls */
+/* the action on the voice (`seed`: the random numbers', kept between calls). RANDOM VOICE first keeps the values of the style it leaves in that style's memory (`gain`: the voice's
+ * level, `memory`: its styles', 0 for OP5), as a turn of STYLE does; the style it draws then has the random values and the others as they were. The other actions work on the values in hand */
+static void panel_edit_do(play_voice_t *play, uint32_t gain, style_memory_t *memory, uint32_t action, uint32_t *seed)
 {
-    if (action == PANEL_EDIT_RANDOM_VOICE)
+    if (action == PANEL_EDIT_RANDOM_VOICE) {
+        style_memory_keep(play, gain, memory);
         play_randomize(play, seed);
+    }
     else if (action == PANEL_EDIT_RANDOM_LFO)
         play_random_lfo(play, seed);
     else if (action == PANEL_EDIT_RESET_LFO)
