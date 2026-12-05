@@ -22,6 +22,8 @@ static play_voice_t plain(uint32_t style)
     for (k = 0; k < PLAY_NKNOB; k++)
         play.knob[k] = play_knob_spec[k].start;
     play.knob[PLAY_STYLE] = (uint8_t)style;
+    for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+        play.howl[k] = drone_howl_spec[k].start;
     return play;
 }
 
@@ -1032,6 +1034,44 @@ int main(void)
         gain = 77;
         play_style_set(&voice, &gain, 0, STYLE_BOW);
         check("OP5, the BOW, has no memory: nothing moves", !memcmp(&voice, &fresh, sizeof voice) && gain == 77);
+    }
+
+    /* ---- the HOWL's seven values are the voice's: at their start on a start, into the patch as they are (held within their tops), kept by a change of style (no style's memory has them),
+     * by RANDOM VOICE and by SET VOICE ---- */
+    {
+        static style_memory_t memory[STYLE_NSTYLE];
+        static const uint8_t set[DRONE_HOWL_NPARAM] = { 100, 31, 127, 60, 20, 90, 255 };
+        play_voice_t voice, kept;
+        drone_voice_controls_t patch_now;
+        uint8_t gain = 127;
+        uint32_t v, k, seed = 7, ok = 1;
+        for (v = 0; v < DRONE_VOICES; v++) {
+            play_voice_start(&voice, v);
+            for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+                ok &= voice.howl[k] == drone_howl_spec[k].start;
+        }
+        check("a voice starts with its howl at its start: MIX 0 (none), PITCH 24, FEEDBACK 90, DETUNE 0, CUTOFF 100, RESONANCE 0, FOLD 0",
+              ok && voice.howl[DRONE_HOWL_MIX] == 0 && voice.howl[DRONE_HOWL_PITCH] == 24 && voice.howl[DRONE_HOWL_FEEDBACK] == 90 && voice.howl[DRONE_HOWL_CUTOFF] == 100);
+        for (v = 0; v < STYLE_NSTYLE; v++) {
+            voice = plain(v);
+            memcpy(voice.howl, set, sizeof voice.howl);
+            style_patch(&voice, &patch_now);
+            for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+                ok &= patch_now.howl[k] == (set[k] > drone_howl_spec[k].top ? drone_howl_spec[k].top : set[k]);
+        }
+        check("style_patch gives the engine the voice's howl on every style, each value within its top", ok);
+        voice = plain(STYLE_REED);
+        memcpy(voice.howl, set, sizeof voice.howl);
+        kept = voice;
+        play_style_set(&voice, &gain, memory, STYLE_METAL);
+        ok = !memcmp(voice.howl, kept.howl, sizeof voice.howl);
+        play_style_set(&voice, &gain, memory, STYLE_REED);
+        check("a change of style keeps the howl, and back too: it is the voice's", ok && !memcmp(voice.howl, kept.howl, sizeof voice.howl));
+        check("and the styles' memories keep their size: no howl in them", sizeof(style_memory_t) == PLAY_NKNOB + 1u + PLAY_NBANKED * DRONE_BANK_LFOS);
+        play_randomize(&voice, &seed);
+        ok = !memcmp(voice.howl, kept.howl, sizeof voice.howl);
+        play_set_voice(&voice);
+        check("RANDOM VOICE and SET VOICE leave the howl as it is", ok && !memcmp(voice.howl, kept.howl, sizeof voice.howl));
     }
 
     printf(failed ? "style_test: FAILED\n" : "style_test: ok\n");

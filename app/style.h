@@ -35,7 +35,7 @@
  * voice has now (style_pushed, style_now). OP5, the BOW, has no amount onto its STYLE.
  * Each style of OP1 to OP4 keeps its own values (style_memory_t, play_style_set): when the STYLE knob leaves a style, the voice's knobs, its GAIN and the LFO amounts onto them stay in that
  * style's memory, and the ones of the style it comes to come back, so that a player who goes back finds the style as it was. Its FREQ, the amounts onto FREQ (the pitch) and onto STYLE,
- * its SOURCE and its disruptors are the voice's, whatever the style. An LFO that pushes the style does not: the voice plays the pushed style with the values in hand.
+ * its SOURCE, its disruptors and its HOWL (a feedback effect after its GAIN, drone.h: seven values of its own, `howl`) are the voice's, whatever the style. An LFO that pushes the style does not: the voice plays the pushed style with the values in hand.
  * style_patch() makes the engine's controls for a voice from its style, its frequency and its knobs. */
 #pragma once
 #include <stddef.h>
@@ -81,6 +81,7 @@ typedef struct {
     uint8_t dis[DRONE_DISRUPTORS];      /* how much of each disruptor it takes */
     uint8_t dis_to[DRONE_DISRUPTORS];   /* DRONE_TO_...: where it takes it */
     int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];      /* the bank's cables onto it, -100 .. 100; 0: none */
+    uint8_t howl[DRONE_HOWL_NPARAM];    /* its HOWL (drone.h: DRONE_HOWL_...), whatever the style; no LFO moves them. Last: the saved record has them apart (store.h) */
 } play_voice_t;
 
 /* each voice's frequency at a start: 92, 159, 228, 292 and 360 Hz, about 67 Hz apart, so no chord: no two of them a unison, an octave, a fifth or a fourth
@@ -98,7 +99,7 @@ static uint8_t play_knob_start(uint32_t style, uint32_t knob)
     return (uint8_t)(style_macros(style) && (knob == PLAY_SPEED || knob == PLAY_GRIT) ? 0 : play_knob_spec[knob].start);
 }
 /* voice `v` as the instrument starts it with nothing saved (and as a record of fewer voices gives the ones it did not have): its own style (the v-th, FLOOR to GROWL; OP5 the BOW), its own
- * frequency, its knobs at their start, its SOURCE SELF, no disruptor, no LFO on it */
+ * frequency, its knobs at their start, its SOURCE SELF, no disruptor, no LFO on it, its howl at its start (MIX 0: none) */
 static void play_voice_start(play_voice_t *play, uint32_t v)
 {
     uint32_t k;
@@ -107,6 +108,8 @@ static void play_voice_start(play_voice_t *play, uint32_t v)
     for (k = 0; k < PLAY_NKNOB; k++)
         if (k != PLAY_STYLE)
             play->knob[k] = play_knob_start(play->knob[PLAY_STYLE], k);
+    for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+        play->howl[k] = drone_howl_spec[k].start;
 }
 
 /* what a style of a voice keeps while the voice has another: its knobs, its GAIN and the LFO amounts onto them. Each is kept as its difference from the style's start (a knob XOR
@@ -475,13 +478,15 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
         patch->dis[s] = play->dis[s] & 127u;
         patch->dis_to[s] = play->dis_to[s] < DRONE_NTO ? play->dis_to[s] : DRONE_TO_SOUND;
     }
+    for (s = 0; s < DRONE_HOWL_NPARAM; s++)     /* the voice's, on any style */
+        patch->howl[s] = play->howl[s] > drone_howl_spec[s].top ? drone_howl_spec[s].top : play->howl[s];
     patch->on = 0;
 }
 
 /* EDIT, RANDOM VOICE: a voice at random. Its TONE, STYLE (one of the nine that are not BOW), GRIT and SPEED each get any value of the knob, and the
  * bank's amounts onto each of the four are made again: none, one or two LFOs, each with any amount (play_random_lfo). OP5, the BOW, keeps its STYLE, with no amount onto it.
  * What makes the voice's pitch and loudness stays: its frequency, its SOURCE, its band, its
- * disruptors, and the amounts onto its FREQ, GAIN and band. The bank's LFOs are not a voice's: they stay too.
+ * disruptors, its howl, and the amounts onto its FREQ, GAIN and band. The bank's LFOs are not a voice's: they stay too.
  * `seed`: the random numbers', kept between calls */
 #define PLAY_RANDOM_LFOS 2u
 static uint32_t play_random(uint32_t *seed, uint32_t below)     /* 0 .. below - 1; below: 65536 at most */
@@ -535,7 +540,7 @@ static void play_reset_lfo(play_voice_t *play)
     play->style_push = 0;
 }
 /* EDIT, SET VOICE: the knobs at their power-on values, the STYLE as it is. Its frequency, its SOURCE, its
- * disruptors and its bank amounts stay */
+ * disruptors, its howl and its bank amounts stay */
 static void play_set_voice(play_voice_t *play)
 {
     uint32_t k;

@@ -1151,6 +1151,8 @@ int main(int argc, char **argv)
         int short_ok = 1, differ = 1, used = 1;
         name_is_used("FREQ");
         name_is_used("GAIN");
+        for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+            name_is_used(view_play_name(PANEL_PLAY_HOWL + (int32_t)k, 0, STYLE_REED));
         for (k = 0; k < PLAY_NKNOB; k++)
             if (k != PLAY_STYLE) {              /* ALGORITHM's: it has no dial */
                 name_is_used(view_knob_name[k]);
@@ -1327,7 +1329,7 @@ int main(int argc, char **argv)
         op5.knob[PLAY_STYLE] = STYLE_BOW;
         op5.bow_source = 1;
         op5.touched = PANEL_ENC_KIND;
-        for (layer = 0; layer < panel_play_layers(PANEL_PLAY_BOW); layer++) {
+        for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++) {    /* its own five: the howl's two are tested with the howl */
             uint32_t k;
             op5.layer = (uint8_t)layer;
             view_show(&op5);
@@ -1363,7 +1365,7 @@ int main(int argc, char **argv)
                 save(directory, st ? "9b1_play_op1_rung" : "9b0_play_op1_floor");
             }
             check("OP1 as a FLOOR and as a RUNG: ALGORITHM is the STYLE, its name on the value line; three layers, four for the RUNG, never five", ok && squares
-                  && panel_play_layers(panel_play_kind(STYLE_FLOOR)) == 3 && panel_play_layers(panel_play_kind(STYLE_RUNGLER)) == 4);
+                  && panel_play_layers(panel_play_kind(STYLE_FLOOR)) == (0x07u | 0x60u) && panel_play_layers(panel_play_kind(STYLE_RUNGLER)) == (0x0Fu | 0x60u));
         }
         view_show(&m);
     }
@@ -2632,15 +2634,108 @@ int main(int argc, char **argv)
         r = r * 1664525u + 1013904223u;
         m.style = (uint8_t)(r >> 8);
         m.freq = (uint16_t)(r >> 12);
-        m.layer = (uint8_t)((r >> 5) % 5u);
+        m.layer = (uint8_t)((r >> 5) % 7u);
         m.touched = (uint8_t)(r >> 20 & 15u);
         m.selected = (uint8_t)(r >> 3 & 3u);
         for (p = 0; p < PLAY_NKNOB; p++)
             m.knob[p] = (uint8_t)(r >> ((p + 9u) % 32u));     /* 24 knobs: the shift goes round below 32 */
+        for (p = 0; p < DRONE_HOWL_NPARAM; p++)
+            m.howl[p] = (uint8_t)(r >> (p + 3u));
+        m.howl_full = (uint8_t)(r >> 30 & 1u);
         m.bow_source = (uint8_t)(r >> 2);
         view_show(&m);
     }
     check("the play page with any values: nothing drawn outside the screen", !outside);
+    {   /* the howl's two layers, the sixth and the seventh, on a FLOOR, a METAL and a BOW: the dials' words, each value's text on the value line, and the MIX line when the two
+         * howls are other voices'; the seven squares, the howl's two at their own places on every voice */
+        static const uint8_t styles[3] = { STYLE_FLOOR, STYLE_METAL, STYLE_BOW };
+        static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "" } };
+        static const struct { uint8_t n, value; const char *text; } line[] = {
+            { DRONE_HOWL_MIX, 0, "MIX OFF" }, { DRONE_HOWL_MIX, 127, "MIX 100%" }, { DRONE_HOWL_MIX, 64, "MIX 50%" },
+            { DRONE_HOWL_PITCH, 24, "PITCH 0 ST" }, { DRONE_HOWL_PITCH, 36, "PITCH +12 ST" }, { DRONE_HOWL_PITCH, 0, "PITCH -24 ST" }, { DRONE_HOWL_PITCH, 48, "PITCH +24 ST" },
+            { DRONE_HOWL_FEEDBACK, 90, "FEEDBACK 90%" }, { DRONE_HOWL_FEEDBACK, 127, "FEEDBACK 127%" }, { DRONE_HOWL_FEEDBACK, 0, "FEEDBACK 0%" },
+            { DRONE_HOWL_DETUNE, 0, "DETUNE OFF" }, { DRONE_HOWL_DETUNE, 127, "DETUNE +50 CENTS" }, { DRONE_HOWL_DETUNE, 1, "DETUNE +0 CENTS" }, { DRONE_HOWL_DETUNE, 51, "DETUNE +20 CENTS" },
+            { DRONE_HOWL_CUTOFF, 100, "CUTOFF 2.0 KHZ" }, { DRONE_HOWL_CUTOFF, 0, "CUTOFF 20 HZ" }, { DRONE_HOWL_CUTOFF, 127, "CUTOFF 7.1 KHZ" },
+            { DRONE_HOWL_RESONANCE, 0, "RESONANCE 0%" }, { DRONE_HOWL_RESONANCE, 127, "RESONANCE 100%" },
+            { DRONE_HOWL_FOLD, 0, "FOLD OFF" }, { DRONE_HOWL_FOLD, 64, "FOLD X5.0" }, { DRONE_HOWL_FOLD, 127, "FOLD X8.9" },
+        };
+        view_model_t h = plain();
+        uint32_t st, layer, n, k, ok = 1, words = 1, squares = 1, lines = 1;
+        h.page = PANEL_PLAY;
+        h.mixer[0][MIXER_LEVEL] = DRONE_FADER_UNITY;
+        for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+            h.howl[k] = drone_howl_spec[k].start;
+        for (st = 0; st < 3u; st++)
+            for (layer = 0; layer < 2u; layer++) {
+                int kind = panel_play_kind(styles[st]);
+                h.selected = st == 2u ? DRONE_STRING_VOICE : 0;
+                h.style = styles[st];
+                h.knob[PLAY_STYLE] = styles[st];
+                h.layer = (uint8_t)(PANEL_PLAY_HOWL_LAYER + (int)layer);
+                h.touched = PANEL_ENC_VALUES;
+                view_reset();
+                view_show(&h);
+                for (n = 0; n < 4u; n++)
+                    words &= pixels_of(n ? VIEW_LILAC : VIEW_WHITE, VIEW_DIAL_X(n) - 26, 150, 52, 14) == (int)tall_pixels(word[layer][n])
+                             && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, styles[st])), word[layer][n]);
+                for (k = 0; k < PANEL_LAYER_KEYS; k++)      /* every voice's own layers, then the howl's two at the sixth and seventh places */
+                    squares &= pixels_of(k == h.layer ? VIEW_YELLOW : VIEW_LILAC, 4, 117 + 8 * (int)k, 5, 5)
+                               == (k == h.layer ? 25 : panel_play_layers(kind) >> k & 1u ? 16 : 0);
+                ok &= as_if_drawn_again(&h) && knob_line(3) == (layer ? -1 : knob_line(3));
+                save(directory, st == 0u ? (layer ? "9m1_play_floor_howl_layer7" : "9m0_play_floor_howl_layer6")
+                                : st == 1u ? (layer ? "9n1_play_metal_howl_layer7" : "9n0_play_metal_howl_layer6")
+                                : (layer ? "9o1_play_bow_howl_layer7" : "9o0_play_bow_howl_layer6"));
+            }
+        check("the howl's layers on a FLOOR, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD under the dials, the fourth empty", words && ok);
+        check("seven squares: each voice's own layers and the howl's two, at their own places, the one in hand yellow", squares);
+        for (k = 0; k < sizeof line / sizeof line[0]; k++) {
+            h.howl[line[k].n] = line[k].value;
+            view_howl_text(text, line[k].n, line[k].value);
+            lines &= same(text, line[k].text);
+            view_play_value_text(text, &h, PANEL_PLAY_HOWL + line[k].n);
+            lines &= same(text, line[k].text);
+            h.howl[line[k].n] = drone_howl_spec[line[k].n].start;
+        }
+        check("each howl value's text: what it sets, not its place (OFF, percent, semitones, cents, hertz, X times)", lines);
+        h.style = STYLE_REED;
+        h.knob[PLAY_STYLE] = STYLE_REED;
+        h.selected = 2;
+        h.layer = PANEL_PLAY_HOWL_LAYER;
+        h.howl[DRONE_HOWL_MIX] = 100;
+        h.howl[DRONE_HOWL_PITCH] = 36;
+        h.howl[DRONE_HOWL_FEEDBACK] = 110;
+        h.touched = PANEL_ENC_VALUES;
+        view_reset();
+        view_show(&h);
+        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
+        check("MIX up with a howl: its percent, on the whole width of the line", same(text, "MIX 79%") && pixels_of(VIEW_WHITE, 8, 174, 224, 14) > 60 && as_if_drawn_again(&h));
+        save(directory, "9p0_play_howl_mix");
+        h.howl_full = 1;
+        watch();
+        view_show(&h);
+        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
+        check("the two howls other voices': the MIX line says so, and is drawn again", same(text, "MIX FULL: 2 LOOPS") && draws > 0 && font_text_width(text, 2) <= 224u
+              && pixels_of(VIEW_WHITE, 8 + 130, 174, 224 - 130, 14) > 20 && as_if_drawn_again(&h));
+        save(directory, "9p1_play_howl_full");
+        h.howl[DRONE_HOWL_MIX] = 0;
+        view_show(&h);
+        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
+        check("MIX at 0: OFF, whatever the others have", same(text, "MIX OFF") && as_if_drawn_again(&h));
+        h.howl[DRONE_HOWL_MIX] = 100;
+        h.howl_full = 0;
+        h.touched = PANEL_ENC_VALUES + 1;
+        view_show(&h);
+        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
+        check("PITCH turned last: its line, and its dial at its place of 48", same(text, "PITCH +12 ST") && near(knob_line(1), 36 * VIEW_DIAL_STEPS / 48) && as_if_drawn_again(&h));
+        h.layer = PANEL_PLAY_HOWL_LAYER + 1;
+        h.howl[DRONE_HOWL_FOLD] = 64;
+        h.touched = PANEL_ENC_VALUES + 2;
+        view_show(&h);
+        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
+        check("the seventh layer, FOLD turned last", same(text, "FOLD X5.0") && knob_line(3) == -1 && as_if_drawn_again(&h));
+        save(directory, "9p2_play_howl_fold");
+        view_reset();
+    }
     /* ---- the first disruptor: the noise ---- */
     view_noise_rate_text(text, 127);
     check("the noise's RATE at the top: every frame", same(text, "44K"));

@@ -345,8 +345,8 @@ int main(void)
               && panel_play_kind(STYLE_TIDE) == 0 && panel_play_kind(STYLE_PULSE) == 0 && panel_play_kind(STYLE_BOW) == PANEL_PLAY_BOW
               && panel_play_kind(STYLE_RUNGLER) == PANEL_PLAY_SOURCE && panel_play_kind(STYLE_METAL) == PANEL_PLAY_SOURCE && panel_play_kind(STYLE_FORMULA) == PANEL_PLAY_SOURCE
               && PANEL_PLAY_BOW == 1 && PANEL_PLAY_SOURCE == 2 && PANEL_PLAY_MACRO == 4);
-        check("a FLOOR has three layers, as the other styles with no layer of their own", panel_play_layers(PANEL_PLAY_MACRO) == 3 && panel_play_layer_in(3, PANEL_PLAY_MACRO) == 0
-              && panel_play_layer_in(2, PANEL_PLAY_MACRO) == 2);
+        check("a FLOOR has three layers, as the other styles with no layer of their own, and the howl's two", panel_play_layers(PANEL_PLAY_MACRO) == (0x07u | 0x60u)
+              && panel_play_layer_in(3, PANEL_PLAY_MACRO) == 0 && panel_play_layer_in(2, PANEL_PLAY_MACRO) == 2 && panel_play_layer_in(6, PANEL_PLAY_MACRO) == 6);
         {   /* a BOW's SOURCE: SELF, then the other four voices in order, never the voice itself; a click a stop, and it stops at both ends */
             uint32_t v, ok = 1, walk = 1, ends = 1, own = 1;
             for (v = 0; v < DRONE_VOICES; v++) {
@@ -378,23 +378,57 @@ int main(void)
               && panel_layer_of_keys(1u << 6, panel_play_layers(0)) < 0
               && panel_layer_of_keys(1u << 6 | 1u << 7 | 1u << 1, panel_play_layers(0)) < 0 && panel_layer_of_keys(0, panel_play_layers(0)) < 0
               && panel_layer_of_keys(1u << 2 | 1u << 0, panel_play_layers(0)) == 0);
-        check("their lights: the three keys; the layer in hand's blinks", panel_layer_lights(panel_play_layers(0), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4)
-              && panel_layer_lights(panel_play_layers(0), 0, 1000) == (1u << 2 | 1u << 4) && panel_layer_lights(panel_play_layers(0), 2, 1000) == (1u << 0 | 1u << 2)
-              && panel_layer_lights(panel_play_layers(0), 1, 512) == (1u << 0 | 1u << 2 | 1u << 4));
-        check("a BOW has a fourth and a fifth layer, on white keys 4 and 5 (keys 6 and 7), lit with the others; any other voice has three",
-              panel_play_layers(PANEL_PLAY_BOW) == 5 && panel_play_layers(0) == 3 && PANEL_LAYER_KEYS == 5 && panel_layer_key[4] == 7
+        check("their lights: the three keys and the howl's two (keys 9 and 11); the layer in hand's blinks", panel_layer_lights(panel_play_layers(0), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 9 | 1u << 11)
+              && panel_layer_lights(panel_play_layers(0), 0, 1000) == (1u << 2 | 1u << 4 | 1u << 9 | 1u << 11) && panel_layer_lights(panel_play_layers(0), 2, 1000) == (1u << 0 | 1u << 2 | 1u << 9 | 1u << 11)
+              && panel_layer_lights(panel_play_layers(0), 1, 512) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 9 | 1u << 11)
+              && panel_layer_lights(panel_play_layers(0), 6, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 9));
+        check("a BOW has a fourth and a fifth layer, on white keys 4 and 5 (keys 6 and 7), lit with the others; any other voice has three; all of them the howl's two",
+              panel_play_layers(PANEL_PLAY_BOW) == (0x1Fu | 0x60u) && panel_play_layers(0) == (0x07u | 0x60u) && PANEL_LAYER_KEYS == 7 && panel_layer_key[4] == 7
+              && panel_layer_key[5] == 9 && panel_layer_key[6] == 11
               && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_BOW)) == 3 && panel_layer_of_keys(1u << 4, panel_play_layers(PANEL_PLAY_BOW)) == 2
               && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_BOW)) == 4 && panel_layer_of_keys(1u << 7, panel_play_layers(0)) < 0
-              && panel_layer_of_keys(1u << 7, PANEL_BANK_NSET) < 0
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 7)
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 3, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 7)
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 4, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6)
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 4, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 7)
-              && panel_layer_lights(PANEL_BANK_NSET, 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6));
-        check("a voice that stops being a BOW while its fourth or fifth layer is in hand shows the first; layers 1 to 3 are kept; a BOW keeps its fourth and fifth",
+              && panel_layer_of_keys(1u << 7, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0
+              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 7 | 1u << 9 | 1u << 11)
+              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 3, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 7 | 1u << 9 | 1u << 11)
+              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 4, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 9 | 1u << 11)
+              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 4, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 7 | 1u << 9 | 1u << 11)
+              && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6));
+        check("a voice that stops being a BOW while its fourth or fifth layer is in hand shows the first; layers 1 to 3 and the howl's are kept; a BOW keeps its fourth and fifth",
               panel_play_layer_in(3, 0) == 0 && panel_play_layer_in(3, PANEL_PLAY_BOW) == 3
-              && panel_play_layer_in(4, 0) == 0 && panel_play_layer_in(4, PANEL_PLAY_BOW) == 4 && panel_play_layer_in(5, PANEL_PLAY_BOW) == 0
+              && panel_play_layer_in(4, 0) == 0 && panel_play_layer_in(4, PANEL_PLAY_BOW) == 4 && panel_play_layer_in(5, PANEL_PLAY_BOW) == 5 && panel_play_layer_in(5, 0) == 5
+              && panel_play_layer_in(7, PANEL_PLAY_BOW) == 0
               && panel_play_layer_in(2, 0) == 2 && panel_play_layer_in(1, 0) == 1 && panel_play_layer_in(0, 0) == 0 && panel_play_layer_in(2, PANEL_PLAY_BOW) == 2);
+        {   /* the howl: its two layers on white keys 6 and 7 (keys 9 and 11) on every voice, a FLOOR, a METAL and a BOW as any other; MIX, PITCH, FEEDBACK, DETUNE, then CUTOFF,
+             * RESONANCE, FOLD and nothing; no LFO amount onto them; ALGORITHM is still the STYLE (a BOW's SOURCE) and PRESETS the FREQ's amount */
+            enum { H = PANEL_PLAY_HOWL };
+            static const int kinds[4] = { PANEL_PLAY_MACRO, PANEL_PLAY_SOURCE, PANEL_PLAY_BOW, 0 };
+            static const int32_t want[2][4] = { { H + DRONE_HOWL_MIX, H + DRONE_HOWL_PITCH, H + DRONE_HOWL_FEEDBACK, H + DRONE_HOWL_DETUNE },
+                                                { H + DRONE_HOWL_CUTOFF, H + DRONE_HOWL_RESONANCE, H + DRONE_HOWL_FOLD, -1 } };
+            uint32_t k, n, layer, held_ok = 1, keys_ok = 1, none = 1, codes = 1;
+            for (k = 0; k < 4u; k++) {
+                for (layer = 0; layer < 2u; layer++) {
+                    for (n = 0; n < 4u; n++) {
+                        held_ok &= panel_play_knob(PANEL_ENC_VALUES + n, PANEL_PLAY_HOWL_LAYER + (int)layer, kinds[k]) == want[layer][n];
+                        none &= panel_banked(PANEL_ENC_VALUES + n, PANEL_PLAY_HOWL_LAYER + (int)layer, kinds[k]) < 0;
+                    }
+                    held_ok &= panel_play_knob(PANEL_ENC_KIND, PANEL_PLAY_HOWL_LAYER + (int)layer, kinds[k]) == (kinds[k] == PANEL_PLAY_BOW ? PANEL_PLAY_BOW_SOURCE : PLAY_STYLE)
+                               && panel_banked(PANEL_ENC_MOVE, PANEL_PLAY_HOWL_LAYER + (int)layer, kinds[k]) == PLAY_BANKED_FREQ;
+                }
+                keys_ok &= panel_layer_of_keys(1u << 9, panel_play_layers(kinds[k])) == PANEL_PLAY_HOWL_LAYER
+                           && panel_layer_of_keys(1u << 11, panel_play_layers(kinds[k])) == PANEL_PLAY_HOWL_LAYER + 1
+                           && panel_play_layer_in(PANEL_PLAY_HOWL_LAYER, kinds[k]) == PANEL_PLAY_HOWL_LAYER && panel_play_layer_in(PANEL_PLAY_HOWL_LAYER + 1, kinds[k]) == PANEL_PLAY_HOWL_LAYER + 1;
+            }
+            for (n = 0; n < DRONE_HOWL_NPARAM; n++)
+                codes &= panel_play_howl(PANEL_PLAY_HOWL + (int32_t)n) == (int32_t)n;
+            check("the howl's first layer holds MIX, PITCH, FEEDBACK and DETUNE, its second CUTOFF, RESONANCE and FOLD, on a FLOOR, a METAL, a BOW and any other; ALGORITHM and PRESETS as in every layer",
+                  held_ok && PANEL_PLAY_HOWL_LAYER == 5);
+            check("white keys 6 and 7 (keys 9 and 11) are the howl's two layers on every voice, and they stay in hand when the style changes", keys_ok);
+            check("no LFO amount onto the howl's values", none);
+            check("the howl's values have codes of their own, past a BOW's SOURCE, one for each", codes && PANEL_PLAY_HOWL > PANEL_PLAY_BOW_SOURCE && panel_play_howl(PANEL_PLAY_HOWL - 1) < 0
+                  && panel_play_howl(PANEL_PLAY_HOWL + DRONE_HOWL_NPARAM) < 0 && panel_play_howl(PLAY_TONE) < 0);
+            check("on the kick's page and its sequencer's, keys 9 and 11 still hit the kick", panel_kick_hit(1u << 9, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS))
+                  && panel_kick_hit(1u << 11, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS)) && panel_layer_of_keys(1u << 9, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0);
+        }
         {   /* SYMPA and TUNE: no knob holds them, nor their amounts, in any layer, on any voice */
             uint32_t layer, n, kind, ok = 1;
             for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
@@ -407,12 +441,12 @@ int main(void)
         }
         {   /* RUNGLER, METAL and FORMULA: one kind (SOURCE), four layers; the fourth holds the source's four values, each with its LFO amount on the same knob */
             uint32_t layer, n, kind, same = 1, hidden = 1;
-            check("a SOURCE voice has four layers, on white keys 1 to 4 (keys 0, 2, 4, 6); the fifth key does nothing; a BOW keeps five, the others three",
-                  panel_play_layers(PANEL_PLAY_SOURCE) == 4 && panel_play_layers(PANEL_PLAY_BOW) == 5
-                  && panel_play_layers(0) == 3 && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_SOURCE)) == 3
+            check("a SOURCE voice has four layers, on white keys 1 to 4 (keys 0, 2, 4, 6); the fifth key does nothing; a BOW keeps five, the others three; all the howl's two",
+                  panel_play_layers(PANEL_PLAY_SOURCE) == (0x0Fu | 0x60u) && panel_play_layers(PANEL_PLAY_BOW) == (0x1Fu | 0x60u)
+                  && panel_play_layers(0) == (0x07u | 0x60u) && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_SOURCE)) == 3
                   && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_SOURCE)) < 0
-                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 3, 1000) == (1u << 0 | 1u << 2 | 1u << 4)
-                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6));
+                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 3, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 9 | 1u << 11)
+                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 9 | 1u << 11));
             check("its layer in hand: the fourth is kept, a fifth (from a BOW) goes back to the first",
                   panel_play_layer_in(3, PANEL_PLAY_SOURCE) == 3 && panel_play_layer_in(4, PANEL_PLAY_SOURCE) == 0 && panel_play_layer_in(2, PANEL_PLAY_SOURCE) == 2);
             for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
@@ -513,7 +547,7 @@ int main(void)
               && panel_button_lights(PANEL_SEQ, 0, 0, 0) == used && panel_button_lights(PANEL_KICK, 1000, 0, 0) == used
               && panel_button_lights(PANEL_SEQ, 1000, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
         check("they blink together with the layers' keys", (panel_button_lights(PANEL_BANK, 1000, 0, 0) >> PANEL_BTN_LFO & 1u)
-              == (panel_layer_lights(PANEL_BANK_NSET, 0, 1000) & 1u));
+              == (panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), 0, 1000) & 1u));
         check("EDIT blinks while its menu is open, on any page, and the page's own button too then is lit",
               panel_button_lights(PANEL_PLAY, 1000, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)) && panel_button_lights(PANEL_PLAY, 0, 1, 0) == used
               && panel_button_lights(PANEL_MIXER, 1000, 1, 0) == (used & ~(1u << PANEL_BTN_EDIT)));
@@ -849,23 +883,23 @@ int main(void)
         play_voice_t voices[DRONE_VOICES] = { { 0 } };
         for (l = 0; l < DRONE_BANK_LFOS; l++)   /* the twelve white keys right of the layers' four: they choose nothing */
             keys |= 1u << white[l];
-        check("the white keys from the fifth choose no layer: nothing on the bank's page", panel_layer_of_keys(keys, PANEL_BANK_NSET) < 0);
-        check("the four leftmost white keys (keys 0, 2, 4, 6): the layers 1 to 4 (WAVE, STEPS, LOOP, MORE), the first layer on the first key whatever the number of layers", panel_layer_of_keys(1u << 0, PANEL_BANK_NSET) == PANEL_BANK_WAVE
-              && panel_layer_of_keys(1u << 2, PANEL_BANK_NSET) == PANEL_BANK_STEPS && panel_layer_of_keys(1u << 4, PANEL_BANK_NSET) == PANEL_BANK_LOOP
-              && panel_layer_of_keys(1u << 6, PANEL_BANK_NSET) == PANEL_BANK_MORE && PANEL_BANK_NSET == 4);
-        check("no layer for the fifth white key, a black key, or none", panel_layer_of_keys(1u << 7, PANEL_BANK_NSET) < 0
-              && panel_layer_of_keys(1u << 1 | 1u << 3, PANEL_BANK_NSET) < 0 && panel_layer_of_keys(0, PANEL_BANK_NSET) < 0);
-        check("two of them at once: the one on the left", panel_layer_of_keys(1u << 4 | 1u << 2, PANEL_BANK_NSET) == PANEL_BANK_STEPS);
+        check("the white keys from the fifth choose no layer: nothing on the bank's page", panel_layer_of_keys(keys, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0);
+        check("the four leftmost white keys (keys 0, 2, 4, 6): the layers 1 to 4 (WAVE, STEPS, LOOP, MORE), the first layer on the first key whatever the number of layers", panel_layer_of_keys(1u << 0, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) == PANEL_BANK_WAVE
+              && panel_layer_of_keys(1u << 2, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) == PANEL_BANK_STEPS && panel_layer_of_keys(1u << 4, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) == PANEL_BANK_LOOP
+              && panel_layer_of_keys(1u << 6, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) == PANEL_BANK_MORE && PANEL_BANK_NSET == 4);
+        check("no layer for the fifth white key, a black key, or none", panel_layer_of_keys(1u << 7, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0
+              && panel_layer_of_keys(1u << 1 | 1u << 3, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0 && panel_layer_of_keys(0, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0);
+        check("two of them at once: the one on the left", panel_layer_of_keys(1u << 4 | 1u << 2, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) == PANEL_BANK_STEPS);
         {
             uint32_t sets = 1u << 0 | 1u << 2 | 1u << 4 | 1u << 6;
             check("their lights: the four keys; the layer in hand's blinks as a muted OP's: off for the last quarter of every second beat",
-                  panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_WAVE, 0) == sets && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_WAVE, 895) == sets
-                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_WAVE, 1000) == (sets & ~(1u << 0))
-                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_STEPS, 1023) == (sets & ~(1u << 2))
-                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_LOOP, 896) == (sets & ~(1u << 4))
-                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_MORE, 1000) == (sets & ~(1u << 6))
-                  && panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_LOOP, 1024) == sets
-                  && panel_layer_lights(PANEL_BANK_NSET, 9, 1000) == (sets & ~(1u << 0)) && !(panel_layer_lights(PANEL_BANK_NSET, PANEL_BANK_LOOP, 0) & keys));
+                  panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), PANEL_BANK_WAVE, 0) == sets && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), PANEL_BANK_WAVE, 895) == sets
+                  && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), PANEL_BANK_WAVE, 1000) == (sets & ~(1u << 0))
+                  && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), PANEL_BANK_STEPS, 1023) == (sets & ~(1u << 2))
+                  && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), PANEL_BANK_LOOP, 896) == (sets & ~(1u << 4))
+                  && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), PANEL_BANK_MORE, 1000) == (sets & ~(1u << 6))
+                  && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), PANEL_BANK_LOOP, 1024) == sets
+                  && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), 9, 1000) == (sets & ~(1u << 0)) && !(panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), PANEL_BANK_LOOP, 0) & keys));
         }
         {
             uint32_t shown = 4, source = 9;
@@ -1374,15 +1408,15 @@ int main(void)
         k.kick = 0;
         panel_home_key(&k);
         check("HOME with a voice selected: the play page", k.page == PANEL_PLAY);
-        check("the kick's page has two layers, on white keys 1 and 2", PANEL_KICK_LAYERS == 2u && panel_layer_of_keys(1u << 2, PANEL_KICK_LAYERS) == 1
-              && panel_layer_of_keys(1u << 0, PANEL_KICK_LAYERS) == 0 && panel_layer_of_keys(1u << 4, PANEL_KICK_LAYERS) == -1);
+        check("the kick's page has two layers, on white keys 1 and 2", PANEL_KICK_LAYERS == 2u && panel_layer_of_keys(1u << 2, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == 1
+              && panel_layer_of_keys(1u << 0, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == 0 && panel_layer_of_keys(1u << 4, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == -1);
         for (key = 0; key < 27u; key++) {       /* white: F G A B C D E, from F at key 0: 0, 2, 4, 6, 7, 9, 11 of each 12 */
             uint32_t hitter = (0xAD5u >> (key % 12u) & 1u) && key != 0 && key != 2;
-            hits += hitter && panel_kick_hit(1u << key, PANEL_KICK_LAYERS);
-            others += !hitter && panel_kick_hit(1u << key, PANEL_KICK_LAYERS);
+            hits += hitter && panel_kick_hit(1u << key, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS));
+            others += !hitter && panel_kick_hit(1u << key, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS));
         }
         check("on the kick's page, the fourteen white keys that are not the layers' hit it; the layers' keys and the black keys do not",
-              hits == 14u && !others && !panel_kick_hit(0, PANEL_KICK_LAYERS));
+              hits == 14u && !others && !panel_kick_hit(0, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)));
         check("layer 1: CLICK, BODY, TEXTURE, DRIVE on KNOB1 to KNOB4; ALGORITHM holds nothing (it held the TRIG: the SEQ page hits the kick now)",
               panel_kick_knob(PANEL_ENC_VALUES, 0) == DRONE_KICK_CLICK && panel_kick_knob(PANEL_ENC_VALUES + 1u, 0) == DRONE_KICK_BODY
               && panel_kick_knob(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_knob(PANEL_ENC_VALUES + 3u, 0) == DRONE_KICK_DRIVE
@@ -1449,12 +1483,12 @@ int main(void)
         check("OP6 on it: the kick's page", q.kick && q.page == PANEL_KICK);
         q.page = PANEL_SEQ;
         check("EDIT does nothing there: its actions are a voice's", panel_edit_press(&q, 1, 0) < 0 && !q.edit_open);
-        check("three layers, on white keys 1 to 3", PANEL_SEQ_LAYERS == 3u && panel_layer_of_keys(1u << 0, PANEL_SEQ_LAYERS) == 0
-              && panel_layer_of_keys(1u << 2, PANEL_SEQ_LAYERS) == 1 && panel_layer_of_keys(1u << 4, PANEL_SEQ_LAYERS) == 2 && panel_layer_of_keys(1u << 6, PANEL_SEQ_LAYERS) == -1);
+        check("three layers, on white keys 1 to 3", PANEL_SEQ_LAYERS == 3u && panel_layer_of_keys(1u << 0, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS)) == 0
+              && panel_layer_of_keys(1u << 2, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS)) == 1 && panel_layer_of_keys(1u << 4, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS)) == 2 && panel_layer_of_keys(1u << 6, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS)) == -1);
         for (key = 0; key < 27u; key++) {
             uint32_t hitter = (0xAD5u >> (key % 12u) & 1u) && key != 0 && key != 2 && key != 4;
-            hits += hitter && panel_kick_hit(1u << key, PANEL_SEQ_LAYERS);
-            others += !hitter && panel_kick_hit(1u << key, PANEL_SEQ_LAYERS);
+            hits += hitter && panel_kick_hit(1u << key, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS));
+            others += !hitter && panel_kick_hit(1u << key, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS));
         }
         check("the thirteen white keys that are not the layers' hit the kick by hand; the layers' keys and the black keys do not", hits == 13u && !others);
         for (n = 0; n < PANEL_SEQ_LAYERS; n++)

@@ -28,11 +28,13 @@ static const char *const label_short[][2] = {
     { "BREAK",    "BRK"  },
     { "C.FREQ",   "CFRQ" },     /* the BOW's COMB FREQ */
     { "CURVE",    "CURV" },
+    { "DETUNE",   "DTUN" },     /* the howl's */
     { "DRIFT",    "DRFT" },
     { "JITTER",   "JIT"  },
     { "L SHIFT",  "LSHF" },     /* the LFO's loop shift */
     { "OFFSET",   "OFST" },
     { "PHASE",    "PHAS" },
+    { "PITCH",    "PTCH" },     /* the howl's */
     { "POINT",    "PNT"  },
     { "PRESS",    "PRES" },
     { "SCALE",    "SCAL" },
