@@ -61,7 +61,7 @@ typedef struct {
     uint8_t lfo_used;               /* this press of the LFO key has turned a knob: its release opens no page */
     uint8_t lfo_latched;            /* assign mode: the LFO key is held for us (OCT- and a press of LFO) until LFO or HOME is pressed; not saved */
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
-    uint8_t play_layer;             /* the play page's: 0 TONE, SPEED, GRIT, LINK, and the STYLE on ALGORITHM; 1 FREQ, -, GAIN, OWN;
+    uint8_t play_layer;             /* the play page's: 0 TONE (a FLOOR's FREQ), SPEED (its MOV), GRIT, -; 1 FREQ, -, GAIN, -, a BOW's RING and BOUNCE on the two others; ALGORITHM the STYLE in each;
                                      * 2 the band: LOW, POSITION, -, HIGH; a BOW's 3 STRUCTURE, FEEDBACK, -, - and 4 its loop: COMB, COMB FREQ, CUTOFF, RESONANCE (panel_play_layers) */
     uint8_t edit_open;              /* EDIT's menu is open */
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
@@ -402,7 +402,7 @@ static param_spec_t panel_fine(const param_spec_t *spec)
 }
 
 /* ---- the play page ----
- * KNOB1 to KNOB3 are the selected voice's TONE, SPEED and GRIT (KNOB4 holds nothing), and ALGORITHM its STYLE, in every layer (the BOW's SOURCE on OP5). In the second
+ * KNOB1 to KNOB3 are the selected voice's TONE, SPEED and GRIT (a FLOOR's FREQ, MOV and GRIT; KNOB4 holds nothing), and ALGORITHM its STYLE, in every layer (the BOW's SOURCE on OP5). In the second
  * layer KNOB1 is its frequency (with OCT- held: by notes; with OCT+ held: by octaves), KNOB3 its GAIN; KNOB2 is a BOW's RING and KNOB4 its BOUNCE, nothing on another style. */
 
 /* how SELECT moves the frequency: alone, by steps that the speed of the turn sets; with OCT- held, by notes; with
@@ -656,14 +656,16 @@ static uint32_t panel_band_position(uint32_t position, uint32_t was_low, uint32_
 
 /* what an encoder holds on the play page, in layer `layer` (0 to 4): a knob (PLAY_...), the voice's frequency
  * (PANEL_PLAY_FREQ), its level, the same value as its channel's in the mixer (PANEL_PLAY_GAIN), or -1: none.
- * `kind`: what kind of voice it is, PANEL_PLAY_BOW | PANEL_PLAY_SOURCE. BOW: the voice's style (now) is BOW, the only style that has RING and BRIGHT, on the second layer's KNOB2 and the
+ * `kind`: what kind of voice it is, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE, PANEL_PLAY_MACRO or none of them. BOW: the voice's style (now) is BOW, the only style that has RING and BRIGHT, on the second layer's KNOB2 and the
  * third's KNOB3, and BOUNCE, on the second layer's KNOB4.
  * A BOW has a fourth layer: STRUCTURE on its KNOB1 and FEEDBACK on KNOB2 (how much of a sound goes back into the bow's speed), KNOB3 and KNOB4 empty; its ALGORITHM is its SOURCE
  * (PANEL_PLAY_BOW_SOURCE: whose sound that is, its string's own, which goes back into the bow's speed, or another voice's, which pushes the string; panel_bow_source_turned); and a fifth, the loop that sound goes through: COMB, COMB FREQ, CUTOFF and RESONANCE on KNOB1 to KNOB4. (SYMPA and TUNE, there until the loop came, have no
  * knob: the sympathetic strings are off.) SOURCE: the voice's style (now) is RUNGLER, METAL or FORMULA, a sound engine of its own; it has a fourth layer, the engine's
  * four values on KNOB1 to KNOB4 (SOURCE1 to SOURCE4: the style says what each one is). A voice of another style has three layers (panel_play_layers).
+ * MACRO: the voice's style (now) is FLOOR, whose three knobs are macros (style_macros). KNOB1 of its first layer is its FREQ, the same value as in its second (it has no TONE), KNOB2 its MOV (PLAY_SPEED)
+ * and KNOB3 its GRIT; its other layers are as any voice's.
  * ALGORITHM is one thing on a voice, whatever the layer is: its STYLE, or a BOW's SOURCE (a BOW is OP5's, and OP5 has no STYLE to turn).
- * The first layer is the one to play; the frequency is in the second, away from the hand */
+ * The first layer is the one to play; the frequency is in the second, away from the hand (but on a FLOOR, where the sound goes with it) */
 #define PANEL_PLAY_LAYERS 5u            /* the most: a BOW's */
 #define PANEL_PLAY_LAYERS_SOURCE 4u     /* a RUNGLER's, METAL's or FORMULA's */
 #define PANEL_PLAY_LAYERS_OTHER 3u      /* a voice of another style's */
@@ -673,6 +675,7 @@ _Static_assert(PANEL_PLAY_LAYERS <= PANEL_LAYER_KEYS, "a key for each layer");
 #define PANEL_PLAY_BOW_SOURCE (PLAY_NKNOB + 2)  /* a BOW's ALGORITHM: its SOURCE, which is no knob (the voice's `bow_source`) and has no amount */
 #define PANEL_PLAY_BOW 1
 #define PANEL_PLAY_SOURCE 2
+#define PANEL_PLAY_MACRO 4
 #define PANEL_PLAY_SOURCE_LAYER 3       /* a SOURCE voice's fourth layer: its four values, where a BOW's fourth is its own */
 static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
 {
@@ -683,6 +686,7 @@ static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
     int values = encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u;
     int32_t held = encoder == PANEL_ENC_KIND ? (kind & PANEL_PLAY_BOW ? PANEL_PLAY_BOW_SOURCE : PLAY_STYLE)
                  : !values ? -1
+                 : kind & PANEL_PLAY_MACRO && encoder == PANEL_ENC_VALUES && layer == 0 ? PANEL_PLAY_FREQ
                  : kind & PANEL_PLAY_SOURCE && layer == PANEL_PLAY_SOURCE_LAYER ? source_knob[encoder - PANEL_ENC_VALUES]
                  : knob[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][encoder - PANEL_ENC_VALUES];
     return held >= PLAY_RING && held <= PLAY_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : held;      /* a BOW's: RING, BRIGHT, BOUNCE, STRUCTURE and its loop's five */
@@ -690,7 +694,7 @@ static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
 /* the kind of a voice, for panel_play_knob and panel_banked: its style (now) */
 static int panel_play_kind(uint32_t style)
 {
-    return (style == STYLE_BOW ? PANEL_PLAY_BOW : 0) | (style_source(style) ? PANEL_PLAY_SOURCE : 0);
+    return (style == STYLE_BOW ? PANEL_PLAY_BOW : 0) | (style_source(style) ? PANEL_PLAY_SOURCE : 0) | (style_macros(style) ? PANEL_PLAY_MACRO : 0);
 }
 /* a BOW's SOURCE after SELECT-less clicks of ALGORITHM: the choices are SELF, then the other four voices (OP1 to OP5 without `voice`'s own, 0 to 4; on OP5, the BOW: OP1 to OP4), a click a stop, and it stops at
  * both ends. A source that is the voice's own number, or past OP5, is SELF, as the engine takes it */
@@ -933,7 +937,7 @@ static void panel_sel_apply(volatile drone_controls_t *c, uint32_t source, uint3
 
 /* the LFO key held on the play page: what of the selected voice an encoder's amount is onto (PLAY_BANKED_...), or -1.
  * The rule: each value that one of the four right encoders holds, in each layer, takes an LFO, on the same encoder.
- * So TONE, SPEED, GRIT and, on ALGORITHM in every layer, the STYLE (not on a BOW, OP5's: it has no amount onto its STYLE); in the second layer the FREQ, the GAIN and, on a BOW, the RING and the BOUNCE; in the third the band's LOW,
+ * So TONE, SPEED, GRIT (a FLOOR's FREQ, MOV, GRIT) and, on ALGORITHM in every layer, the STYLE (not on a BOW, OP5's: it has no amount onto its STYLE); in the second layer the FREQ, the GAIN and, on a BOW, the RING and the BOUNCE; in the third the band's LOW,
  * POSITION and HIGH, and on a BOW the BRIGHT; in the BOW's fourth the STRUCTURE and the FEEDBACK, in its fifth the COMB, the COMB FREQ, the CUTOFF and the RESONANCE;
  * in a RUNGLER's, METAL's or FORMULA's fourth its four SOURCE values; PRESETS the FREQ in all. A BOW's SOURCE (a choice of a voice) takes none */
 static int32_t panel_banked(uint32_t encoder, int layer, int kind)
@@ -947,6 +951,7 @@ static int32_t panel_banked(uint32_t encoder, int layer, int kind)
     uint32_t n = encoder - PANEL_ENC_VALUES;
     int32_t onto = encoder == PANEL_ENC_MOVE ? PLAY_BANKED_FREQ : encoder == PANEL_ENC_KIND ? (kind & PANEL_PLAY_BOW ? -1 : PLAY_BANKED_STYLE)
                  : !(encoder >= PANEL_ENC_VALUES && n < 4u) ? -1
+                 : kind & PANEL_PLAY_MACRO && n == 0 && layer == 0 ? PLAY_BANKED_FREQ
                  : kind & PANEL_PLAY_SOURCE && layer == PANEL_PLAY_SOURCE_LAYER ? source_banked[n]
                  : banked[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][n];
     return onto >= PLAY_BANKED_RING && onto <= PLAY_BANKED_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : onto;

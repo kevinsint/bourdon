@@ -150,7 +150,8 @@ int main(void)
         style_patch(&play, &other);
         for (s = 0; s < DRONE_SLOTS && patch.block[s].type != DRONE_BLOCK_VCF; s++)
             ;
-        check("a style has a filter, and TONE opens it; BOW has none", style == STYLE_BOW ? s == DRONE_SLOTS
+        check("a style has a filter, and TONE opens it; BOW has none, and FLOOR has no TONE", style == STYLE_BOW ? s == DRONE_SLOTS
+              : style_macros(style) ? s < DRONE_SLOTS && other.block[s].param[DRONE_VCF_CUTOFF] == patch.block[s].param[DRONE_VCF_CUTOFF] && !memcmp(other.macro, patch.macro, sizeof patch.macro)
               : s < DRONE_SLOTS && other.block[s].param[DRONE_VCF_CUTOFF] > patch.block[s].param[DRONE_VCF_CUTOFF]);
     }
 
@@ -304,11 +305,72 @@ int main(void)
         }
         check("OP5 may have BOW only; OP1 to OP4 any style but BOW; no style past the list", ok && DRONE_STRING_VOICE == DRONE_VOICES - 1u);
     }
-    play = plain(STYLE_FLOOR);
+    play = plain(STYLE_TIDE);
+    style_patch(&play, &patch);
     play.knob[PLAY_SPEED] = 127;
     style_patch(&play, &other);
     check("SPEED at the top: the LFOs are faster, their wave the same", other.lfo[0][DRONE_LFO_SPEED] > patch.lfo[0][DRONE_LFO_SPEED]
           && other.lfo[0][DRONE_LFO_WAVE] == patch.lfo[0][DRONE_LFO_WAVE]);
+
+    /* ---- FLOOR's macros: FREQ, MOV and GRIT ---- */
+    {
+        static const int32_t no_bank[DRONE_BANK_LFOS];
+        int32_t bank_up[DRONE_BANK_LFOS] = { [3] = 32767 };
+        const drone_voice_controls_t *now;
+        uint32_t ok = 1, at;
+        for (s = 0; s < sizeof style_floor_links / sizeof style_floor_links[0]; s++)        /* each link at each place of its knob: Macro Craft's own value, Math.round: a half goes up */
+            for (at = 0; at < 128u; at++) {
+                const drone_link_t *link = &style_floor_links[s];
+                double place = at / 127.0, value = link->left + (link->right - link->left) * (link->late ? place * place : place) + 0.5;
+                int32_t down = (int32_t)value - (value < (int32_t)value);
+                ok &= drone_link_value(link, (int32_t)at * 256) == down;
+            }
+        check("every link of FLOOR, at each of its knob's 128 places: the value that the design has there", ok);
+        play = plain(STYLE_FLOOR);
+        play.freq = 0, play.knob[PLAY_SPEED] = play.knob[PLAY_GRIT] = 0;
+        style_patch(&play, &patch);
+        patch.param[DRONE_LEVEL] = DRONE_FADER_UNITY;
+        now = drone_linked(&engine, &patch, no_bank);
+        check("the three at 0: the design's left ends", now != &patch && now->band_low == 0 && now->block[2].param[DRONE_VCF_CUTOFF] == 88 && now->param[DRONE_LEVEL] == 119
+              && now->block[1].param[DRONE_VCO_PITCH] == 0 && now->block[1].param[DRONE_VCO_FINE] == 64 && now->lfo[1][DRONE_LFO_SPEED] == 38 && now->lfo[0][DRONE_LFO_SPEED] == 40
+              && now->block[3].amount[DRONE_VCA_LEVEL][0] == -1 && now->block[1].amount[DRONE_VCO_PITCH][1] == 4 && now->lfo_amount[1][DRONE_LFO_TO_SPEED][0] == 0
+              && now->block[2].param[DRONE_VCF_RESONANCE] == 0 && now->fold == 0 && now->noise == 0);
+        play.freq = STYLE_MACRO_FREQ_TOP, play.knob[PLAY_SPEED] = play.knob[PLAY_GRIT] = 127;
+        style_patch(&play, &patch);
+        patch.param[DRONE_LEVEL] = DRONE_FADER_UNITY;
+        now = drone_linked(&engine, &patch, no_bank);
+        check("the three at their top: its right ends", now->band_low == 39 && now->block[2].param[DRONE_VCF_CUTOFF] == 60 && now->param[DRONE_LEVEL] == 136
+              && now->block[1].param[DRONE_VCO_PITCH] * 128 + now->block[1].param[DRONE_VCO_FINE] - 64 == STYLE_MACRO_FREQ_TOP + 105 - 64
+              && now->lfo[1][DRONE_LFO_SPEED] == 117 && now->lfo[0][DRONE_LFO_SPEED] == 108 && now->block[3].amount[DRONE_VCA_LEVEL][0] == 15
+              && now->block[1].amount[DRONE_VCO_PITCH][1] == 55 && now->lfo_amount[1][DRONE_LFO_TO_SPEED][0] == -100 && now->block[2].param[DRONE_VCF_RESONANCE] == 14
+              && now->fold == 77 && now->noise == 65 && now->noise_own[DRONE_NOISE_BITS] == 4 && now->noise_own[DRONE_NOISE_DUST] == 87 && now->noise_own[DRONE_NOISE_RATE] == 55);
+        check("the first oscillator is at the voice's FREQ, and the engine's copy is not the voice's controls", now->block[0].param[DRONE_VCO_PITCH] * 128 + now->block[0].param[DRONE_VCO_FINE] - 64 == STYLE_MACRO_FREQ_TOP
+              && patch.fold == 0 && patch.param[DRONE_LEVEL] == DRONE_FADER_UNITY);
+        play.freq = PLAY_FREQ_TOP;
+        play.knob[PLAY_LOW] = 120;
+        style_patch(&play, &patch);
+        patch.param[DRONE_LEVEL] = DRONE_FADER_TOP;
+        now = drone_linked(&engine, &patch, no_bank);
+        check("above 440 Hz FREQ's links stay at their end; LOW and the GAIN stop at their top", now->block[2].param[DRONE_VCF_CUTOFF] == 60 && now->band_low == 127 && now->param[DRONE_LEVEL] == DRONE_FADER_TOP);
+        patch.param[DRONE_LEVEL] = 0;
+        check("a GAIN that is OFF stays OFF", drone_linked(&engine, &patch, no_bank)->param[DRONE_LEVEL] == 0);
+        play = plain(STYLE_FLOOR);              /* the bank on MOV and GRIT: as the knob itself, its whole range each way, to its ends */
+        play.knob[PLAY_SPEED] = play.knob[PLAY_GRIT] = 0;
+        play.bank_amount[PLAY_BANKED_SPEED][3] = 50, play.bank_amount[PLAY_BANKED_GRIT][3] = 100, play.bank_amount[PLAY_BANKED_TONE][3] = 100;
+        style_patch(&play, &patch);
+        now = drone_linked(&engine, &patch, bank_up);
+        check("an LFO on MOV and on GRIT moves every value of the knob, and the LFOs' speed no second time", now->lfo[1][DRONE_LFO_SPEED] >= 77 && now->lfo[1][DRONE_LFO_SPEED] <= 78 && now->fold == 77 && now->noise == 65
+              && now->bank_amount[DRONE_BANKED_LFO_SPEED][3] == 0);
+        bank_up[3] = -32767;
+        now = drone_linked(&engine, &patch, bank_up);
+        check("and down no further than its 0", now->lfo[1][DRONE_LFO_SPEED] == 38 && now->fold == 0);
+        check("a style with no macro: its controls as they are", (play = plain(STYLE_REED), style_patch(&play, &patch), drone_linked(&engine, &patch, bank_up) == &patch));
+        check("MOV and GRIT start at 0 on FLOOR, SPEED and GRIT in their middle on the others", play_knob_start(STYLE_FLOOR, PLAY_SPEED) == 0 && play_knob_start(STYLE_FLOOR, PLAY_GRIT) == 0
+              && play_knob_start(STYLE_FLOOR, PLAY_LOW) == 0 && play_knob_start(STYLE_FLOOR, PLAY_HIGH) == 127 && play_knob_start(STYLE_REED, PLAY_SPEED) == PLAY_KNOB_MIDDLE);
+        for (s = 0, ok = 1; s < STYLE_NSTYLE; s++)
+            ok &= style_macros(s) == (style_list[s].patch.links != 0);
+        check("style_macros: the styles that have links", ok);
+    }
 
     /* GRIT on a style with a feedback cable: its level */
     play = plain(STYLE_GROWL);
@@ -373,7 +435,7 @@ int main(void)
     check("a knob at its top: no room up, its whole travel down; a knob at 0: no room down, its whole travel up; the SPEED at three quarters", k
           && patch.bank_low[DRONE_BANKED_LFO_SPEED] == -PLAY_SPEED_REACH - 12 && patch.bank_high[DRONE_BANKED_LFO_SPEED] == 63 * PLAY_SPEED_REACH / 64 - 12);
     play.knob[PLAY_TONE] = play.knob[PLAY_GRIT] = play.knob[PLAY_SPEED] = PLAY_KNOB_MIDDLE;
-    play = plain(STYLE_FLOOR);                  /* in the engine: TONE at 0, an LFO always up on it, 100 */
+    play = plain(STYLE_TIDE);                   /* in the engine: TONE at 0, an LFO always up on it, 100 */
     play.knob[PLAY_TONE] = 0;
     play.bank_amount[PLAY_BANKED_TONE][DRONE_BANK_LFOS - 1u] = 100;
     style_patch(&play, &patch);
@@ -382,7 +444,7 @@ int main(void)
     {
         drone_controls_t fresh = { .master = DRONE_MASTER_MAX, .tempo = DRONE_TEMPO_START };
         uint32_t l, p;
-        int32_t want = drone_between(drone_pole_q14, 30 * 256 + ((32767 * (40 * 127 / 64)) >> 7)), got;
+        int32_t want = drone_between(drone_pole_q14, 40 * 256 + ((32767 * (40 * 127 / 64)) >> 7)), got;
         controls = fresh;
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             for (p = 0; p < DRONE_BANK_NPARAM; p++)
@@ -395,7 +457,7 @@ int main(void)
         for (l = 0; l < 4u; l++)
             drone_render(&engine, &controls, out, DRONE_BLOCK_FRAMES);
         got = engine.voice[0].block[2].cutoff.now >> 15;
-        check("FLOOR, TONE at 0 and the bank all up on it: its filter 79 steps above the knob's 30", got >= want - 1 && got <= want + 1);
+        check("TIDE, TONE at 0 and the bank all up on it: its filter 79 steps above the knob's 40", got >= want - 1 && got <= want + 1);
         play.knob[PLAY_TONE] = 127;             /* the knob at its top: the bank has no room up */
         style_patch(&play, &patch);
         for (s = 0; s < DRONE_LFOS; s++)
@@ -405,9 +467,9 @@ int main(void)
         drone_init(&engine);
         for (l = 0; l < 4u; l++)
             drone_render(&engine, &controls, out, DRONE_BLOCK_FRAMES);
-        want = drone_between(drone_pole_q14, (70 + 63 * 40 / 64) * 256);
+        want = drone_between(drone_pole_q14, (80 + 63 * 40 / 64) * 256);
         got = engine.voice[0].block[2].cutoff.now >> 15;
-        check("TONE at its top and the bank all up on it: the filter stays where the knob has it, 109", got >= want - 1 && got <= want + 1);
+        check("TONE at its top and the bank all up on it: the filter stays where the knob has it, 119", got >= want - 1 && got <= want + 1);
     }
 
     /* ---- the bank's cables onto a BOW's nine values: TONE (PRESS), SPEED, GRIT (POINT), BOUNCE, RING, BRIGHT, STRUCTURE, TUNE, SYMPA; each over the knob's whole range ---- */
@@ -857,6 +919,8 @@ int main(void)
             play_voice_start(&voice[v], v);
             plain_voice = plain(v == DRONE_STRING_VOICE ? STYLE_BOW : v);
             plain_voice.freq = voice[v].freq;
+            for (k = 0; k < PLAY_NKNOB; k++)
+                plain_voice.knob[k] = k == PLAY_STYLE ? plain_voice.knob[k] : play_knob_start(plain_voice.knob[PLAY_STYLE], k);
             ok &= !memcmp(&plain_voice, &voice[v], sizeof plain_voice) && voice[v].knob[PLAY_STYLE] == (v == DRONE_STRING_VOICE ? STYLE_BOW : v)
                && style_allowed(v, voice[v].knob[PLAY_STYLE]);
             ok &= (double)style_freq_hz10(voice[v].freq) > hz_at_start[v] * 10.0 - 1.0 && (double)style_freq_hz10(voice[v].freq) < hz_at_start[v] * 10.0 + 1.0;

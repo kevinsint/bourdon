@@ -1218,6 +1218,8 @@ static const char *const view_knob_name[PLAY_NKNOB] = {
 };
 /* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
+/* what a FLOOR calls its SPEED (PANEL_PLAY_MACRO): how much it moves. Its TONE is on no knob: KNOB1 is its FREQ */
+#define VIEW_MOV_NAME "MOV"
 /* what RUNGLER, METAL and FORMULA call their four SOURCE knobs (drone.h's DRONE_SOURCE_...): each engine's own four. RUNGLER's TONE is XOR here, as TONE is the first layer's */
 static const char *const view_source_name[DRONE_NSOURCE][DRONE_SOURCE_NCTL] = {
     { "RATE", "RUNG", "LOOP", "XOR" }, { "SHAPE", "RING", "DUST", "HIT" }, { "FORM", "A", "B", "LOOP" },
@@ -2256,7 +2258,7 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 }
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
- * layer in hand (TONE, SPEED, GRIT; in the second layer FREQ, GAIN and a BOW's RING and BOUNCE; in the third
+ * layer in hand (TONE, SPEED, GRIT, a FLOOR's FREQ, MOV, GRIT; in the second layer FREQ, GAIN and a BOW's RING and BOUNCE; in the third
  * the band's LOW, POSITION, HIGH and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE and FEEDBACK, in the fifth its COMB, COMB FREQ, CUTOFF and RESONANCE; in the
  * fourth, a RUNGLER's, METAL's or FORMULA's four, by their own names (view_source_name); a BOW's TONE and GRIT are called PRESS and POINT), the
  * current one's turquoise while the LFO key is held. On a dial: the range the bank moves its value over, and its value
@@ -2278,10 +2280,11 @@ static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "OFF
     else
         view_put_number(view_put(to, mixer_level_db(level) ? "-" : ""), mixer_level_db(level));
 }
-static const char *view_play_name(int32_t knob, int kind, uint32_t style)  /* what panel_play_knob gave: a knob's name, FREQ, GAIN, a BOW's SOURCE, or none; a RUNGLER's knob's is the style's */
+static const char *view_play_name(int32_t knob, int kind, uint32_t style)  /* what panel_play_knob gave: a knob's name, FREQ, GAIN, a BOW's SOURCE, or none; a RUNGLER's knob's is the style's, a FLOOR's SPEED is MOV */
 {
     return knob < 0 ? "" : knob == PANEL_PLAY_FREQ ? "FREQ" : knob == PANEL_PLAY_GAIN ? "GAIN" : knob == PANEL_PLAY_BOW_SOURCE ? "SOURCE"
            : knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4 ? view_source_name[view_source_of(style)][knob - PLAY_SOURCE1]
+           : kind & PANEL_PLAY_MACRO && knob == PLAY_SPEED ? VIEW_MOV_NAME
            : kind & PANEL_PLAY_BOW && view_bow_knob_name[knob] ? view_bow_knob_name[knob] : view_knob_name[knob];
 }
 static uint32_t view_play_gain(const view_model_t *m)   /* the selected voice's level: its channel's in the mixer */
@@ -2325,10 +2328,11 @@ static void view_amount_line_text(char *to, const view_model_t *m)
     *to = 0;
     if (banked >= 0)
         view_amount_text(to, banked >= PLAY_BANKED_SOURCE1 && banked <= PLAY_BANKED_SOURCE4 ? view_source_name[view_source_of(m->style)][banked - PLAY_BANKED_SOURCE1]
+                             : kind & PANEL_PLAY_MACRO && banked == PLAY_BANKED_SPEED ? VIEW_MOV_NAME
                              : kind & PANEL_PLAY_BOW && view_bow_banked_name[banked] ? view_bow_banked_name[banked] : view_banked_name[banked],
                          drone_limited(m->bank_amount[banked][view_bank_lfo(m)], DRONE_AMOUNT_TOP));
 }
-/* the value line: the name and the value of the knob turned last, "TONE 50%", "SPEED X1.5", "OWN -6"; the FREQ in hertz, "FREQ 92.5"; the
+/* the value line: the name and the value of the knob turned last, "TONE 50%", "SPEED X1.5", a FLOOR's "MOV 50%"; the FREQ in hertz, "FREQ 92.5"; the
  * GAIN as the mixer has the level, in dB, "GAIN -12"; the STYLE that ALGORITHM is on, its name alone, "GROWL": the
  * line has no room for the two. The STYLE has no dial: this line alone shows where ALGORITHM is and, with the LFO
  * key held, an LFO's amount onto it; the top line has the style the voice sounds in now */
@@ -2503,7 +2507,8 @@ static void view_bow_source_text(char *to, const view_model_t *m)      /* "SELF"
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
     int bow = m->style == STYLE_BOW;            /* the voice's style now: its TONE is PRESS, its GRIT is POINT, and it has RING and BRIGHT */
-    char *value = view_put(view_put(to, view_play_name(touched, bow ? PANEL_PLAY_BOW : 0, m->style)), " ");
+    int kind = panel_play_kind(m->style);
+    char *value = view_put(view_put(to, view_play_name(touched, kind, m->style)), " ");
     if (touched >= PLAY_SOURCE1 && touched <= PLAY_SOURCE4 && style_source(m->style)) {
         view_source_text(to, m->style, (uint32_t)(touched - PLAY_SOURCE1), m->knob[touched]);
     } else if (touched == PLAY_STYLE) {
@@ -2531,8 +2536,8 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_time_text(value, drone_string_ring_ms[m->knob[PLAY_RING] & 127u]);
     } else if (bow && touched == PLAY_BRIGHT) {
         view_hz_text(value, view_bright_hz[m->knob[PLAY_BRIGHT] & 127u]);
-    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || (bow && (touched == PLAY_SPEED || touched == PLAY_BOUNCE))) {
-        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob; a BOW's SPEED and BOUNCE */
+    } else if (touched == PLAY_TONE || touched == PLAY_GRIT || (kind & PANEL_PLAY_MACRO && touched == PLAY_SPEED) || (bow && (touched == PLAY_SPEED || touched == PLAY_BOUNCE))) {
+        view_percent_text(value, m->knob[touched] & 127u, 127u);    /* each moves more than one value, and a style's own: a part of the whole knob; a FLOOR's MOV; a BOW's SPEED and BOUNCE */
     } else if (touched == PLAY_SPEED) {
         view_speed_text(value, m->knob[PLAY_SPEED]);
     } else {
@@ -2736,7 +2741,7 @@ static int view_loop_new(const view_model_t *m, const view_model_t *shown)     /
 static void view_play(const view_model_t *m, const view_model_t *shown, int all)
 {
     /* the voice's kind (panel_play_kind): a BOW has RING, BOUNCE, BRIGHT and a fourth and fifth layer, a RUNGLER, METAL or FORMULA a
-     * fourth (its source's four, by its own names); the dials change with them */
+     * fourth (its source's four, by its own names), a FLOOR its FREQ and MOV in the first; the dials change with them */
     int kind = panel_play_kind(m->style);
     int was_kind = panel_play_kind(shown->style);
     int32_t touched = panel_play_knob(m->touched, m->layer, kind);

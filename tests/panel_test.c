@@ -301,15 +301,17 @@ int main(void)
         {   /* what each encoder holds, layer by layer (the code counts layers from 0: Kevin's layer 1 is 0), on each kind of voice. Encoders 0 SELECT, 1 ALGORITHM, 2 to 5 KNOB1 to
              * KNOB4, 6 PRESETS; -1: none. LINK and OWN are on none of them, KNOB4 of the first layer is empty on every style, BOUNCE is on a BOW's second; ALGORITHM is the STYLE in every layer, a BOW's SOURCE */
             enum { N = -1, F = PANEL_PLAY_FREQ, G = PANEL_PLAY_GAIN, SRC = PANEL_PLAY_BOW_SOURCE };
-            static const int8_t held[3][PANEL_PLAY_LAYERS][7] = {
+            static const int8_t held[4][PANEL_PLAY_LAYERS][7] = {
                 { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_LOW, PLAY_POS, N, PLAY_HIGH, N },
                   { N, PLAY_STYLE, N, N, N, N, N }, { N, PLAY_STYLE, N, N, N, N, N } },
                 { { N, SRC, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, SRC, F, PLAY_RING, G, PLAY_BOUNCE, N }, { N, SRC, PLAY_LOW, PLAY_POS, PLAY_BRIGHT, PLAY_HIGH, N },
                   { N, SRC, PLAY_STRUCTURE, PLAY_FEEDBACK, N, N, N }, { N, SRC, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, N } },
                 { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_LOW, PLAY_POS, N, PLAY_HIGH, N },
                   { N, PLAY_STYLE, PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4, N }, { N, PLAY_STYLE, N, N, N, N, N } },
+                { { N, PLAY_STYLE, F, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_LOW, PLAY_POS, N, PLAY_HIGH, N },     /* a FLOOR: the FREQ in the place of the TONE */
+                  { N, PLAY_STYLE, N, N, N, N, N }, { N, PLAY_STYLE, N, N, N, N, N } },
             };
-            static const int kind_of[3] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE };
+            static const int kind_of[4] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE, PANEL_PLAY_MACRO };
             static const int8_t banked_of[PLAY_NKNOB] = {
                 [PLAY_TONE] = PLAY_BANKED_TONE, [PLAY_STYLE] = PLAY_BANKED_STYLE, [PLAY_GRIT] = PLAY_BANKED_GRIT, [PLAY_SPEED] = PLAY_BANKED_SPEED, [PLAY_LOW] = PLAY_BANKED_LOW,
                 [PLAY_POS] = PLAY_BANKED_POS, [PLAY_HIGH] = PLAY_BANKED_HIGH, [PLAY_RING] = PLAY_BANKED_RING, [PLAY_BRIGHT] = PLAY_BANKED_BRIGHT, [PLAY_BOUNCE] = PLAY_BANKED_BOUNCE,
@@ -318,7 +320,7 @@ int main(void)
                 [PLAY_SOURCE3] = PLAY_BANKED_SOURCE3, [PLAY_SOURCE4] = PLAY_BANKED_SOURCE4,
             };
             uint32_t kind, layer, n, ok = 1, amounts = 1, none = 1, presets = 1, source_alone = 1;
-            for (kind = 0; kind < 3u; kind++)
+            for (kind = 0; kind < 4u; kind++)
                 for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
                     for (n = 0; n < 7u; n++) {
                         int32_t knob = panel_play_knob(n, (int)layer, kind_of[kind]), banked = panel_banked(n, (int)layer, kind_of[kind]);
@@ -331,17 +333,20 @@ int main(void)
                         none &= knob != PLAY_LINK && knob != PLAY_OWN && banked != PLAY_BANKED_LINK && banked != PLAY_BANKED_OWN;
                         source_alone &= knob != PANEL_PLAY_BOW_SOURCE || (kind == 1u && n == PANEL_ENC_KIND && banked < 0);
                     }
-            check("the knob each encoder holds, in each layer, on each kind of voice (a BOW's, a RUNGLER's, METAL's or FORMULA's, any other)", ok);
+            check("the knob each encoder holds, in each layer, on each kind of voice (a BOW's, a RUNGLER's, METAL's or FORMULA's, a FLOOR's, any other)", ok);
             check("every knob with a value has its LFO amount on the same encoder; PRESETS the FREQ's, in every layer; SOURCE has no amount", amounts && presets);
             check("LINK and OWN: no encoder holds them or an amount onto them, in any layer, on any voice; SOURCE is only a BOW's ALGORITHM", none && source_alone);
             check("a BOW's SOURCE has a code of its own, past the knobs, the FREQ and the GAIN", PANEL_PLAY_BOW_SOURCE > PANEL_PLAY_GAIN && PANEL_PLAY_GAIN > PANEL_PLAY_FREQ);
         }
         check("SELECT and PRESETS hold no knob", panel_play_knob(0, 0, 0) < 0 && panel_play_knob(0, 1, 0) < 0
               && panel_play_knob(PANEL_ENC_MOVE, 0, 0) < 0 && panel_play_knob(PANEL_ENC_MOVE, 1, 0) < 0);
-        check("the kind of a voice: BOW, or SOURCE (RUNGLER, METAL, FORMULA), by its style now; no other style is one",
-              panel_play_kind(STYLE_FLOOR) == 0 && panel_play_kind(STYLE_PULSE) == 0 && panel_play_kind(STYLE_BOW) == PANEL_PLAY_BOW
+        check("the kind of a voice: BOW, SOURCE (RUNGLER, METAL, FORMULA) or MACRO (FLOOR), by its style now; no other style is one",
+              panel_play_kind(STYLE_FLOOR) == PANEL_PLAY_MACRO && panel_play_kind(STYLE_REED) == 0 && panel_play_kind(STYLE_GLASS) == 0 && panel_play_kind(STYLE_GROWL) == 0
+              && panel_play_kind(STYLE_TIDE) == 0 && panel_play_kind(STYLE_PULSE) == 0 && panel_play_kind(STYLE_BOW) == PANEL_PLAY_BOW
               && panel_play_kind(STYLE_RUNGLER) == PANEL_PLAY_SOURCE && panel_play_kind(STYLE_METAL) == PANEL_PLAY_SOURCE && panel_play_kind(STYLE_FORMULA) == PANEL_PLAY_SOURCE
-              && PANEL_PLAY_BOW != PANEL_PLAY_SOURCE);
+              && PANEL_PLAY_BOW == 1 && PANEL_PLAY_SOURCE == 2 && PANEL_PLAY_MACRO == 4);
+        check("a FLOOR has three layers, as the other styles with no layer of their own", panel_play_layers(PANEL_PLAY_MACRO) == 3 && panel_play_layer_in(3, PANEL_PLAY_MACRO) == 0
+              && panel_play_layer_in(2, PANEL_PLAY_MACRO) == 2);
         {   /* a BOW's SOURCE: SELF, then the other four voices in order, never the voice itself; a click a stop, and it stops at both ends */
             uint32_t v, ok = 1, walk = 1, ends = 1, own = 1;
             for (v = 0; v < DRONE_VOICES; v++) {
@@ -394,7 +399,7 @@ int main(void)
             uint32_t layer, n, kind, ok = 1;
             for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
                 for (n = PANEL_ENC_KIND; n < PANEL_ENC_MOVE + 1u; n++)
-                    for (kind = 0; kind < 4u; kind++) {
+                    for (kind = 0; kind < 8u; kind++) {
                         int32_t knob = panel_play_knob(n, (int)layer, (int)kind), banked = panel_banked(n, (int)layer, (int)kind);
                         ok &= knob != PLAY_SYMPA && knob != PLAY_TUNE && banked != PLAY_BANKED_SYMPA && banked != PLAY_BANKED_TUNE;
                     }
@@ -412,7 +417,7 @@ int main(void)
                   panel_play_layer_in(3, PANEL_PLAY_SOURCE) == 3 && panel_play_layer_in(4, PANEL_PLAY_SOURCE) == 0 && panel_play_layer_in(2, PANEL_PLAY_SOURCE) == 2);
             for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
                 for (n = PANEL_ENC_KIND; n < PANEL_ENC_MOVE + 1u; n++)
-                    for (kind = 0; kind < 4u; kind++) {
+                    for (kind = 0; kind < 8u; kind++) {
                         int32_t knob = panel_play_knob(n, (int)layer, (int)kind), banked = panel_banked(n, (int)layer, (int)kind);
                         int source_knob = knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4, source_banked = banked >= PLAY_BANKED_SOURCE1 && banked <= PLAY_BANKED_SOURCE4;
                         int bow_knob = knob >= PLAY_STRUCTURE && knob <= PLAY_RESONANCE, bow_banked = banked >= PLAY_BANKED_STRUCTURE && banked <= PLAY_BANKED_RESONANCE;
@@ -444,7 +449,8 @@ int main(void)
             int layer, style = 1, source = 1;
             for (layer = 0; layer < (int)PANEL_PLAY_LAYERS; layer++) {
                 style &= panel_play_knob(PANEL_ENC_KIND, layer, 0) == PLAY_STYLE && panel_play_knob(PANEL_ENC_KIND, layer, PANEL_PLAY_SOURCE) == PLAY_STYLE
-                      && panel_banked(PANEL_ENC_KIND, layer, 0) == PLAY_BANKED_STYLE && panel_banked(PANEL_ENC_KIND, layer, PANEL_PLAY_SOURCE) == PLAY_BANKED_STYLE;
+                      && panel_banked(PANEL_ENC_KIND, layer, 0) == PLAY_BANKED_STYLE && panel_banked(PANEL_ENC_KIND, layer, PANEL_PLAY_SOURCE) == PLAY_BANKED_STYLE
+                      && panel_play_knob(PANEL_ENC_KIND, layer, PANEL_PLAY_MACRO) == PLAY_STYLE && panel_banked(PANEL_ENC_KIND, layer, PANEL_PLAY_MACRO) == PLAY_BANKED_STYLE;
                 source &= panel_play_knob(PANEL_ENC_KIND, layer, PANEL_PLAY_BOW) == PANEL_PLAY_BOW_SOURCE && panel_banked(PANEL_ENC_KIND, layer, PANEL_PLAY_BOW) < 0;
             }
             check("ALGORITHM is the STYLE in every layer on OP1 to OP4 (any kind but BOW), and the LFO key held the amount onto it", style);
@@ -1138,7 +1144,7 @@ int main(void)
             uint32_t layer, n, kind, ok = 1;
             for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
                 for (n = 0; n < 4u; n++)
-                    for (kind = 0; kind < 4u; kind++)
+                    for (kind = 0; kind < 8u; kind++)
                         ok &= (uint32_t)((panel_play_knob(PANEL_ENC_VALUES + n, (int)layer, (int)kind) >= 0)
                                          == (panel_banked(PANEL_ENC_VALUES + n, (int)layer, (int)kind) >= 0));
             check("each value that KNOB1 to KNOB4 hold, in each layer, on every kind of voice, takes an LFO's amount on the same knob", ok);

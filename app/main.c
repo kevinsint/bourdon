@@ -439,7 +439,7 @@ static void strip_apply(uint32_t strip)
         play_apply(strip % DRONE_VOICES);
 }
 
-/* a voice's frequency after the clicks of the encoder that holds it (KNOB1 in the play page's second layer; SELECT
+/* a voice's frequency after the clicks of the encoder that holds it (KNOB1 in the play page's second layer, and in the first on a FLOOR; SELECT
  * held it until V0.35): slow is fine, fast goes far; with OCT- held (`snap`) it goes by notes, with OCT+ held by octaves */
 static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_up)
 {
@@ -448,7 +448,7 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
                              oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE);
 }
 
-/* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing); ALGORITHM is, in every layer, its STYLE on OP1 to OP4, one of nine (no BOW), a
+/* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing), and on a FLOOR its FREQ (the same value as in the second layer, with the same steps and OCT keys), MOV and GRIT; ALGORITHM is, in every layer, its STYLE on OP1 to OP4, one of nine (no BOW), a
  * style a click, and OCT- does not snap it; on OP5, the BOW, its SOURCE: SELF or one of OP1 to OP4, a click a stop (panel_bow_source_turned), with no snap. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves),
  * KNOB3 its GAIN (its level, the mixer's); KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style. In the third, its band: LOW, POSITION, HIGH on KNOB1, KNOB2, KNOB4; KNOB3 holds a
  * BOW's BRIGHT, and nothing on another style. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string); and a fifth,
@@ -517,7 +517,7 @@ static int32_t lfo_select_take(void)
 }
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
- * hold in the layer in hand (TONE, SPEED, GRIT, and the STYLE on ALGORITHM, but OP5's, the BOW's: it has no amount onto its STYLE; in the second layer the FREQ, the
+ * hold in the layer in hand (TONE, SPEED, GRIT, a FLOOR's FREQ, MOV, GRIT, and the STYLE on ALGORITHM, but OP5's, the BOW's: it has no amount onto its STYLE; in the second layer the FREQ, the
  * GAIN, and a BOW's RING and BOUNCE; in the third the band's LOW, POSITION and HIGH, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
  * 100. An encoder with no amount (the BOW's SOURCE): its clicks are dropped, or they would come after
  * the key is let go */

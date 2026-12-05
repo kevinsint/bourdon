@@ -6,7 +6,7 @@
  * the tempo, and which voices are muted (and a BOW's RING and BRIGHT, with their LFO amounts: layout 5; its BOUNCE: layout 6; its STRUCTURE: layout 7; its SYMPA and CHORD: layout 8; the global key, and TUNE in the place of CHORD: layout 9;
  * its loop, FEEDBACK, COMB, COMB FREQ, CUTOFF and RESONANCE: layout 10; the four SOURCE knobs of RUNGLER, METAL and FORMULA: layout 11; the kick, its knobs, its TRIG,
  * their amounts, its channel of the mixer and its mute: layout 12; five voices, OP4 and OP5 with OP1 to OP3, written packed: layout 13; the duck, each voice's amount and its four values: layout 14; the kick's sequencer, its fifteen values and the
- * LFOs' amounts onto its twelve knobs, in the place of its TRIG: layout 15; a BOW's SOURCE, in the place of the link's kind: layout 16; the BOW is OP5's alone: layout 17, the same bytes as 16, see store_styles_by_rule; the kick has a high-pass and no low-pass: layout 18, the same bytes as 17, see store_kick_from_filter; the kick has both cuts, a knob each, and every place of its record is a knob: layout 19, the same bytes as 18, see store_kick_from_before). Not in it: the open page, the MASTER
+ * LFOs' amounts onto its twelve knobs, in the place of its TRIG: layout 15; a BOW's SOURCE, in the place of the link's kind: layout 16; the BOW is OP5's alone: layout 17, the same bytes as 16, see store_styles_by_rule; the kick has a high-pass and no low-pass: layout 18, the same bytes as 17, see store_kick_from_filter; the kick has both cuts, a knob each, and every place of its record is a knob: layout 19, the same bytes as 18, see store_kick_from_18; a FLOOR's SPEED and GRIT are its MOV and its new GRIT: layout 20, the same bytes as 19, see store_floor_from_before). Not in it: the open page, the MASTER
  * knob (it has its own place).
  * The flash has two slots, the two sectors of the board's autosave area (bsp/docs/FLASH.md). A save goes into the
  * slot that does not hold the newest record, so a save that the power cuts leaves the one before it whole. A record
@@ -16,7 +16,8 @@
  * and BRIGHT), of layout 5 (no BOUNCE), of layout 6 (no STRUCTURE), of layout 7 (no SYMPA, no CHORD), of layout 8 (no key; its CHORD is dropped), of layout 9 (no loop) and
  * of layout 10 (no SOURCE knobs), of layout 11 (no kick: it is at its start, not muted) of layout 12 (three voices: OP4 and OP5 are as at a start, muted), of layout 13 (no duck)
  * of layout 14 (no sequencer: a bank LFO hit the kick, its TRIG) of layout 15 (the voices' link: see store_link_to_source) and of layout 16 (a BOW on any voice: see store_styles_by_rule). Of layouts 12 to 18 the kick's cuts are
- * made from what the record has (store_kick_from_before): a layout 18's low-pass is open; a layout 12 to 17's FILTER is its HP or its LP, by the side it was on, and its rumble is dropped. A voice's level above 188 is held to 188 (DRONE_FADER_TOP) in a record of every layout.
+ * made from what the record has (store_kick_from_18, store_kick_from_filter): a layout 18's low-pass is open; a layout 12 to 17's FILTER is its HP or its LP, by the side it was on, and its rumble is dropped. A voice's level above 188 is held to 188 (DRONE_FADER_TOP) in a record of every layout.
+ * Of layouts 1 to 19 each FLOOR has its MOV and its GRIT at 0 with no LFO on them (store_floor_from_before).
  * store_values_take gives its values, with each voice's band open, the DJ filter in its middle, each LFO's
  * ratio the one it was, all the voices muted, each voice's RING and BRIGHT at their start with no LFO on them, and its BOUNCE, its STRUCTURE, its loop and its four
  * SOURCE knobs at their start with no LFO on them, the key at C major, mode 1, the duck off (every voice's amount 0) with its four values at their start, and the kick's
@@ -26,7 +27,7 @@
  * store_values_at_start then makes the values a start takes: see it.
  * A record stays below byte 0xF00 of its sector: the update loader looks for its own records above that.
  *
- * Layout 19's record (store_record_t; layouts 18, 17 and 16 have the same bytes, and layout 15 too, with the link's kind where the SOURCE is now; layouts 13 and 14 are the same but for the last bytes of the values, the duck's and the sequencer's: they are at the values' end, so a record of either is a prefix of them) is all of that room: the header as before (magic, check, layout, count), then the values packed, then zeros to the room's end; the
+ * Layout 20's record (store_record_t; layouts 19, 18, 17 and 16 have the same bytes, and layout 15 too, with the link's kind where the SOURCE is now; layouts 13 and 14 are the same but for the last bytes of the values, the duck's and the sequencer's: they are at the values' end, so a record of either is a prefix of them) is all of that room: the header as before (magic, check, layout, count), then the values packed, then zeros to the room's end; the
  * check is of all of it. Five voices' values are 4.4 KB, more than the room, but most of them are 0 (the LFO amounts above all), so they are packed by one rule
  * (store_pack): a byte that is not 0 is itself; a 0 byte is followed by a count, 1 .. 255, and the two stand for that many zeros. The packed values end where the values
  * are whole; a stream that ends before, or that says more than they hold, is no record. A save whose values do not pack into the room fails as a failed write
@@ -55,7 +56,7 @@ static uint32_t store_kick_place_of(uint32_t knob)
 {
     return (uint32_t)store_kick_place[knob];
 }
-#define STORE_LAYOUT 19u                /* a change to store_values_t, or to what one of its values means: the next
+#define STORE_LAYOUT 20u                /* a change to store_values_t, or to what one of its values means: the next
                                          * number, and a record of the old layout is left, or taken by store_values_take */
 typedef struct {
     play_voice_t play[DRONE_VOICES];
@@ -339,7 +340,7 @@ _Static_assert(sizeof(store_values_v7_t) - offsetof(store_values_v7_t, mixer) ==
 #define STORE_VALUES_V3 offsetof(store_values_v4_t, muted)  /* layout 3's: all of these before the mutes */
 #define STORE_VALUES_V4 sizeof(store_values_v4_t)           /* layout 4's: all */
 
-/* a slot as the flash has it: a record of this layout, or of layout 13 or 14, fills it (its values packed, then zeros), one of an older layout is shorter */
+/* a slot as the flash has it: a record of this layout, or of layouts 13 to 19, fills it (its values packed, then zeros), one of an older layout is shorter */
 #define STORE_PACKED_ROOM (STORE_SLOT_ROOM - 16u)     /* after the header's four words */
 typedef struct {
     uint32_t magic, check;              /* the check is of all that follows it */
@@ -402,7 +403,7 @@ static uint32_t store_crc(const void *record, uint32_t size)
 }
 static uint32_t store_size(uint32_t layout)     /* a record's bytes in a layout; 0: a layout not known */
 {
-    return layout == STORE_LAYOUT || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
+    return layout == STORE_LAYOUT || layout == 19u || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
 }
 /* `size` bytes of `values` packed into `packed` (of `room` bytes): a byte that is not 0 is itself; a run of 0 bytes is a 0 and its count, 1 .. 255, a run longer than
  * that is cut in pieces of 255. The packed bytes' count, or 0: they do not fit in the room */
@@ -472,11 +473,12 @@ static int store_seal(store_record_t *record, const store_values_t *values, uint
     return 1;
 }
 
-static int store_valid(const store_record_t *record)    /* of this layout or of layout 13, 14, 15, 16, 17 or 18 (its values whole when unpacked), or of layout 1 to 12 */
+static int store_valid(const store_record_t *record)    /* of this layout or of layout 13, 14, 15, 16, 17, 18 or 19 (its values whole when unpacked), or of layout 1 to 12 */
 {
     uint32_t size = store_size(record->layout);
     return record->magic == STORE_MAGIC && size && record->check == store_crc(record, size)
            && (record->layout != STORE_LAYOUT || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
+           && (record->layout != 19u || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
            && (record->layout != 18u || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
            && (record->layout != 17u || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
            && (record->layout != 16u || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
@@ -771,6 +773,21 @@ static void store_styles_by_rule(store_values_t *values, int had_op5)
     for (l = 0; l < DRONE_BANK_LFOS; l++)
         values->play[DRONE_STRING_VOICE].bank_amount[PLAY_BANKED_STYLE][l] = 0;
 }
+/* the FLOORs of a record of layout 19 or before, after the style rule (a voice that it made a FLOOR is one): the places of MOV and GRIT were SPEED and the old GRIT, which meant other things, so both
+ * are at their start, 0, with no LFO on them. All else of the voice stays, and a voice of another style is left as it is */
+static void store_floor_from_before(store_values_t *values)
+{
+    uint32_t v, l;
+    for (v = 0; v < DRONE_VOICES; v++) {
+        play_voice_t *play = &values->play[v];
+        if (play->knob[PLAY_STYLE] != STYLE_FLOOR)
+            continue;
+        play->knob[PLAY_SPEED] = play_knob_start(STYLE_FLOOR, PLAY_SPEED);
+        play->knob[PLAY_GRIT] = play_knob_start(STYLE_FLOOR, PLAY_GRIT);
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            play->bank_amount[PLAY_BANKED_SPEED][l] = play->bank_amount[PLAY_BANKED_GRIT][l] = 0;
+    }
+}
 /* the values of layouts 1 to 12 after store_values_take has their own: OP4 and OP5, which they did not have, as at a start (play_voice_start), their channels new, muted;
  * and SYMPA and TUNE at their start with no LFO on them (no knob holds them since layout 10; layout 8's TUNE was its CHORD) */
 static void store_voices_from_before(store_values_t *values)
@@ -788,13 +805,13 @@ static void store_voices_from_before(store_values_t *values)
             values->play[v].bank_amount[PLAY_BANKED_SYMPA][l] = values->play[v].bank_amount[PLAY_BANKED_TUNE][l] = 0;
     }
 }
-/* the values of a valid record into `values` (not in the record): of this layout, and of layouts 17 and 16 (the same bytes), unpacked; of layout 15 unpacked, then store_link_to_source; of layout 14 unpacked as far as it goes; of layout 13 the same and the duck at
+/* the values of a valid record into `values` (not in the record): of this layout, and of layouts 19 to 16 (the same bytes), unpacked; of layout 15 unpacked, then store_link_to_source; of layout 14 unpacked as far as it goes; of layout 13 the same and the duck at
  * its start; of layout 12 its three voices and all the rest as they are; of an older one, store_values_take_old and the kick at its start, then store_voices_from_before.
- * Of every layout before 15, the sequencer then (store_seq_from_before); of every one before 16, store_link_to_source; of layouts 12 to 17, the kick's FILTER as HP and LP (store_kick_from_filter), of layout 18 LP open (store_kick_from_18); of every one, a voice's level held within the fader, then store_styles_by_rule last (of a layout before 13 with no OP5 of its own: it is a start's) */
+ * Of every layout before 15, the sequencer then (store_seq_from_before); of every one before 16, store_link_to_source; of layouts 12 to 17, the kick's FILTER as HP and LP (store_kick_from_filter), of layout 18 LP open (store_kick_from_18); of every one, a voice's level held within the fader, then store_styles_by_rule (of a layout before 13 with no OP5 of its own: it is a start's); of every one before 20, store_floor_from_before last */
 static void store_values_take(const store_record_t *record, store_values_t *values)
 {
     uint32_t v;
-    if (record->layout >= 16u) {                /* this layout (STORE_LAYOUT), or layout 17 or 16 */
+    if (record->layout >= 16u) {                /* this layout (STORE_LAYOUT), or layout 19, 18, 17 or 16 */
         store_unpack(record->values, sizeof record->values, values, sizeof *values);
     } else if (record->layout == 15u) {         /* has the sequencer: it is not a layout before 15 */
         store_unpack(record->values, sizeof record->values, values, sizeof *values);
@@ -826,6 +843,8 @@ static void store_values_take(const store_record_t *record, store_values_t *valu
     for (v = 0; v < DRONE_VOICES; v++)          /* a voice's level is within the fader, whatever the record says */
         values->mixer[v].value[MIXER_LEVEL] = (uint8_t)mixer_fader_held(values->mixer[v].value[MIXER_LEVEL]);
     store_styles_by_rule(values, record->layout >= 13u);
+    if (record->layout < 20u)                   /* a FLOOR with a SPEED and the old GRIT */
+        store_floor_from_before(values);
 }
 
 /* what a start takes of the values, after store_values_take: the DJ filter's FILTER in its middle (the filter off; the

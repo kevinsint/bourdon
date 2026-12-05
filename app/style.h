@@ -23,6 +23,9 @@
  * the FREQ. They have a fourth layer, four knobs the three share, SOURCE1 to SOURCE4, the engine's four values as the knob is (drone.h: DRONE_SOURCE_...):
  * RUNGLER's RATE (B's clock), RUNG (how far the rung bends the two), LOOP (how often the register keeps its own bit) and XOR (its TONE: A's triangle to the squares'
  * exclusive-or); METAL's SHAPE, RING, DUST (hits a second) and HIT (soft to hard); FORMULA's FORM (which of 16), A, B and LOOP (its length in steps of t, or endless).
+ * FLOOR is not as the others: its three knobs are macros (drone.h: drone_link_t), as Kevin designed them in Macro Craft. KNOB1 is the voice's FREQ, the one knob and the same value everywhere, and its LOW, its cutoff
+ * and its GAIN go with it: they are added to the LOW and the GAIN that the voice has. MOV (PLAY_SPEED's place) is how much it moves: the second oscillator's detune, the two LFOs' speeds, how far they go, and how far LFO 1
+ * bends the speed of LFO 2. GRIT (PLAY_GRIT) is the resonance, a wave folder and a noise of its own. Each starts at 0 (play_knob_start). It has no TONE: PLAY_TONE does nothing on it.
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
  * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
  * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way),
@@ -32,6 +35,7 @@
  * voice has now (style_pushed, style_now). OP5, the BOW, has no amount onto its STYLE.
  * style_patch() makes the engine's controls for a voice from its style, its frequency and its knobs. */
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #include "drone.h"
 
@@ -79,15 +83,26 @@ typedef struct {
  * apart (40 cents and more off), nor a third or a sixth (20 cents and more off). OP4's and OP5's go on from the first three's (V0.20's), as far apart in hertz */
 static const uint16_t play_freq_at_start[] = { 5376, 6577, 7377, 7923, 8387 };
 _Static_assert(sizeof play_freq_at_start / sizeof play_freq_at_start[0] == DRONE_VOICES, "a frequency for each voice");
+/* a style whose knobs are macros: FLOOR. Its KNOB1 is the voice's FREQ, PLAY_SPEED is its MOV, and it has no TONE */
+static int style_macros(uint32_t style)
+{
+    return style == STYLE_FLOOR;
+}
+/* where a knob starts on a voice of this style: MOV and GRIT, as macros, at 0 */
+static uint8_t play_knob_start(uint32_t style, uint32_t knob)
+{
+    return (uint8_t)(style_macros(style) && (knob == PLAY_SPEED || knob == PLAY_GRIT) ? 0 : play_knob_spec[knob].start);
+}
 /* voice `v` as the instrument starts it with nothing saved (and as a record of fewer voices gives the ones it did not have): its own style (the v-th, FLOOR to GROWL; OP5 the BOW), its own
  * frequency, its knobs at their start, its SOURCE SELF, no disruptor, no LFO on it */
 static void play_voice_start(play_voice_t *play, uint32_t v)
 {
     uint32_t k;
     *play = (play_voice_t){ .freq = play_freq_at_start[v % DRONE_VOICES] };
-    for (k = 0; k < PLAY_NKNOB; k++)
-        play->knob[k] = (uint8_t)play_knob_spec[k].start;
     play->knob[PLAY_STYLE] = (uint8_t)(v == DRONE_STRING_VOICE ? STYLE_BOW : v % STYLE_NSTYLE);
+    for (k = 0; k < PLAY_NKNOB; k++)
+        if (k != PLAY_STYLE)
+            play->knob[k] = play_knob_start(play->knob[PLAY_STYLE], k);
 }
 
 #define STYLE_ROUTES 3u
@@ -115,6 +130,26 @@ _Static_assert(STYLE_ROUTES == DRONE_BANK_ROUTES && STYLE_TO_FB == DRONE_SLOTS, 
         .param = STYLE_FADE,                                                                                            \
     }
 #define STYLE_SOURCE_CUTOFF 112         /* 3.5 kHz */
+/* FLOOR's links, the values of Kevin's design in Macro Craft (2026-12-04). FREQ's 0 is the lowest frequency and its top STYLE_MACRO_FREQ_TOP, 440 Hz; above that they stay at their end */
+#define STYLE_MACRO_FREQ_TOP 8834
+#define STYLE_LINK(macro, kind, late, top, left, right, ...) { macro, kind, late, top, left, right, (uint16_t)offsetof(drone_voice_controls_t, __VA_ARGS__) }
+static const drone_link_t style_floor_links[] = {
+    STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_ADD,    1, 127, 0, 39, band_low),                               /* none .. 170 Hz */
+    STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_SET,    0, 127, 88, 60, block[2].param[DRONE_VCF_CUTOFF]),      /* 1.2 kHz .. 320 Hz */
+    STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_ADD_ON, 0, DRONE_FADER_TOP, 119 - 127, 136 - 127, param[DRONE_LEVEL]),      /* -3 .. +4 dB of the GAIN that it has */
+    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_FINE, 0, 0, 64 - 72, 105 - 72, block[1].param[DRONE_VCO_PITCH]),             /* 0 .. 32 cents over the first, in the patch 6 */
+    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 38, 117, lfo[1][DRONE_LFO_SPEED]),                    /* 7 s .. 72 ms */
+    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, -1, 15, block[3].amount[DRONE_VCA_LEVEL][0]),
+    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 4, 55, block[1].amount[DRONE_VCO_PITCH][1]),          /* 24 .. 330 cents */
+    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 40, 108, lfo[0][DRONE_LFO_SPEED]),                    /* 6.2 s .. 0.1 s */
+    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 0, -100, lfo_amount[1][DRONE_LFO_TO_SPEED][0]),       /* LFO 1 at its top: LFO 2 as it is .. half as fast */
+    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 0, 14, block[2].param[DRONE_VCF_RESONANCE]),
+    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 0, 0, 0, 77, fold),                                        /* off .. 5.8 times higher, folded back */
+    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 0, 65, noise),
+    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 11, 4, noise_own[DRONE_NOISE_BITS]),                 /* 12 .. 5 bits */
+    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 0, 0, 127, 87, noise_own[DRONE_NOISE_DUST]),
+    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 0, 55, noise_own[DRONE_NOISE_RATE]),                 /* 0.7 .. 86 values a second */
+};
 static const style_t style_list[STYLE_NSTYLE] = {
     [STYLE_FLOOR] = { "FLOOR", {                /* two saws a little apart, slow: a deep, wide drone */
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_SAW, { 42, 64 } ),
@@ -123,7 +158,8 @@ static const style_t style_list[STYLE_NSTYLE] = {
                    STYLE_BLOCK(DRONE_BLOCK_VCA, 0, { 80 } ) },
         .lfo = { STYLE_LFO(30, DRONE_LFO_SINE, 64), STYLE_LFO(22, DRONE_LFO_TRIANGLE, 64) },
         .param = STYLE_FADE,
-    }, { { PLAY_TONE, 2, DRONE_VCF_CUTOFF, 40 }, { PLAY_GRIT, 2, DRONE_VCF_RESONANCE, 60 } } },
+        .link = style_floor_links, .links = sizeof style_floor_links / sizeof style_floor_links[0],
+    }, { { 0 } } },                             /* no route: its knobs are macros */
     [STYLE_REED] = { "REED", {                  /* a square near the MS-20's resonance, with vibrato: nasal, it sings */
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_SQUARE, { 42, 64 }, { [DRONE_VCO_PITCH] = { 3 } } ),
                    STYLE_BLOCK(DRONE_BLOCK_VCF, DRONE_MS20, { 84, 80 }, { [DRONE_VCF_CUTOFF] = { 0, 15 } } ),
@@ -335,8 +371,18 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
             patch->bank_amount[DRONE_BANKED_SOURCE + r][l] = play->bank_amount[PLAY_BANKED_SOURCE1 + r][l];
         style_knob_room(patch, DRONE_BANKED_SOURCE + r, PLAY_KNOB_MIDDLE, play->knob[PLAY_SOURCE1 + r]);
     }
+    if (patch->links) {                         /* its knobs are macros: the engine moves the values (drone_linked), with the bank's amounts onto MOV and GRIT in the places of the routes */
+        patch->macro[DRONE_MACRO_FREQ] = (uint16_t)(play->freq < STYLE_MACRO_FREQ_TOP ? play->freq * DRONE_MACRO_TOP / STYLE_MACRO_FREQ_TOP : DRONE_MACRO_TOP);
+        patch->macro[DRONE_MACRO_MOV] = (uint16_t)((play->knob[PLAY_SPEED] & 127u) * 256u);
+        patch->macro[DRONE_MACRO_GRIT] = (uint16_t)((play->knob[PLAY_GRIT] & 127u) * 256u);
+        for (l = 0; l < DRONE_BANK_LFOS; l++) {
+            patch->bank_amount[DRONE_BANKED_ROUTE + DRONE_MACRO_MOV - 1][l] = play->bank_amount[PLAY_BANKED_SPEED][l];
+            patch->bank_amount[DRONE_BANKED_ROUTE + DRONE_MACRO_GRIT - 1][l] = play->bank_amount[PLAY_BANKED_GRIT][l];
+            patch->bank_amount[DRONE_BANKED_LFO_SPEED][l] = 0;
+        }
+    }
     style_knob_room(patch, DRONE_BANKED_LFO_SPEED, PLAY_SPEED_REACH, play->knob[PLAY_SPEED]);
-    for (l = 0; l < DRONE_LFOS; l++)
+    for (l = 0; l < DRONE_LFOS && !patch->links; l++)
         patch->lfo[l][DRONE_LFO_SPEED] = (uint8_t)style_kept(patch->lfo[l][DRONE_LFO_SPEED] + ((int32_t)(play->knob[PLAY_SPEED] & 127) - PLAY_KNOB_MIDDLE)
                                                              * PLAY_SPEED_REACH / PLAY_KNOB_MIDDLE, 127);
     patch->band_low = play->knob[PLAY_LOW] & 127u;
@@ -412,5 +458,5 @@ static void play_set_voice(play_voice_t *play)
     uint32_t k;
     for (k = 0; k < PLAY_NKNOB; k++)
         if (k != PLAY_STYLE)
-            play->knob[k] = (uint8_t)play_knob_spec[k].start;
+            play->knob[k] = play_knob_start(style_now(play), k);
 }

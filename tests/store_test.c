@@ -244,7 +244,7 @@ int main(void)
     values_in.kick_seq_amount[KICKSEQ_SPREAD][11] = -100;
     values_in.kick_seq_amount[KICKSEQ_SWING][6] = 35;
     check("a record of this layout is sealed", store_seal(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 19", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 19u);
+    check("a sealed record is a saved one, with its count, of layout 20", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 20u);
     memset(&values_out, 0x55, sizeof values_out);
     store_values_take(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values", !memcmp(&values_in, &values_out, sizeof values_in)
@@ -980,8 +980,8 @@ int main(void)
             others_ok &= taken.play[v].freq == was.play[v].freq && taken.play[v].knob[PLAY_STYLE] == (v == DRONE_STRING_VOICE ? STYLE_BOW : STYLE_FLOOR)
                          && !memcmp(taken.play[v].dis, was.play[v].dis, sizeof taken.play[v].dis);
         for (k = 0; k < PLAY_NKNOB; k++)
-            others_ok &= k == PLAY_LINK || k == PLAY_OWN || k == PLAY_FEEDBACK || taken.play[3].knob[k] == was.play[3].knob[k];
-        check("and all else of the voices as saved", others_ok);
+            others_ok &= k == PLAY_LINK || k == PLAY_OWN || k == PLAY_FEEDBACK || taken.play[3].knob[k] == (k == PLAY_SPEED || k == PLAY_GRIT ? 0 : was.play[3].knob[k]);       /* a FLOOR's MOV and GRIT: 0 */
+        check("and all else of the voices as saved, but a FLOOR's MOV and GRIT, 0", others_ok);
         was.play[4].knob[PLAY_LINK] = 0;                /* OP5: THROUGH, LINK 0 and an LFO on it: still a link, FEEDBACK 0 and the amount on FEEDBACK */
         was.play[4].bank_amount[PLAY_BANKED_LINK][3] = 0;
         was.play[4].bank_amount[PLAY_BANKED_LINK][9] = -100;
@@ -1050,7 +1050,7 @@ int main(void)
         store_seal(&slots[0], &values_in, 4);
         store_values_take(&slots[0], &taken);
         ok &= taken.play[DRONE_STRING_VOICE].bow_source == 3u;
-        check("layout 19: OP5's SOURCE comes back as saved, and nothing of a record of this layout is taken as a link", ok && !memcmp(&values_in, &taken, sizeof taken));
+        check("layout 20: OP5's SOURCE comes back as saved, and nothing of a record of this layout is taken as a link", ok && !memcmp(&values_in, &taken, sizeof taken));
     }
     /* ---- the style rule (store_styles_by_rule): OP5 is the BOW and no other voice is. A record of layout 16 (the bytes of this layout), or a record of this layout that broke the rule, is put right ---- */
     {
@@ -1237,7 +1237,8 @@ int main(void)
             mixer_channel_t channel = mixer_channel_new();
             play_voice_start(&fresh, 4);
             fresh.knob[PLAY_STYLE] = STYLE_FLOOR;
-            check("and OP2 is the new OP5, as at a start but a FLOOR, with its channel as at a start, muted", !memcmp(&fresh, &taken.play[1], sizeof fresh)
+            fresh.knob[PLAY_SPEED] = fresh.knob[PLAY_GRIT] = 0;         /* a FLOOR's MOV and GRIT */
+            check("and OP2 is the new OP5, as at a start but a FLOOR (its MOV and GRIT 0), with its channel as at a start, muted", !memcmp(&fresh, &taken.play[1], sizeof fresh)
                   && !memcmp(&channel, &taken.mixer[1], sizeof channel) && taken.play[3].knob[PLAY_STYLE] == STYLE_GROWL && taken.play[0].knob[PLAY_STYLE] == STYLE_REED);
         }
     }
@@ -1419,7 +1420,7 @@ int main(void)
         }
         check("a save puts each knob and its twelve amounts on its own place, and every place has a knob", own_ok);
         memset(&taken, 0x55, sizeof taken);
-        check("a layout 19 round trip: sealed, taken, loaded: the eight knobs and their amounts as they were (HP and LP too, not converted)",
+        check("a layout 20 round trip: sealed, taken, loaded: the eight knobs and their amounts as they were (HP and LP too, not converted)",
               store_seal(&slots[0], &saved, 3) && store_valid(&slots[0]) && (store_values_take(&slots[0], &taken), 1) && !memcmp(taken.kick, saved.kick, sizeof saved.kick)
               && !memcmp(taken.kick_amount, saved.kick_amount, sizeof saved.kick_amount) && taken.kick[store_kick_place_of(DRONE_KICK_HP)] == 24u
               && taken.kick[store_kick_place_of(DRONE_KICK_LP)] == 23u && taken.kick_amount[store_kick_place_of(DRONE_KICK_LP)][5] == amount[DRONE_KICK_LP][5] && amount[DRONE_KICK_LP][5] != 0
@@ -1471,6 +1472,99 @@ int main(void)
         check("the kick at its start: the eight knobs at their start (HP 0, LP 127, no resonance), no amount", own_ok && knob[DRONE_KICK_LP] == 127 && knob[DRONE_KICK_HP] == 0);
     }
 
+    /* ---- a FLOOR's MOV and GRIT (layout 20): until layout 19 their places were its SPEED and its old GRIT. A FLOOR of such a record has both at 0 with no LFO on them; all else is as it was ---- */
+    {
+        static store_values_t saved, expected, taken;
+        static const uint8_t layouts[4] = { 19, 18, 17, 16 };
+        uint32_t v, l, i, ok = 1;
+        real_values(&saved);
+        for (v = 0; v < DRONE_VOICES; v++) {
+            saved.play[v].knob[PLAY_STYLE] = (uint8_t)(v == 4 ? STYLE_BOW : v % 2 ? STYLE_REED : STYLE_FLOOR);      /* OP1 and OP3 are FLOORs */
+            for (i = 0; i < PLAY_NKNOB; i++)
+                if (i != PLAY_STYLE)
+                    saved.play[v].knob[i] = (uint8_t)(20u + i + v);
+            for (i = 0; i < PLAY_NBANKED; i++)
+                for (l = 0; l < DRONE_BANK_LFOS; l++)
+                    saved.play[v].bank_amount[i][l] = (int8_t)(v == 4 && i == PLAY_BANKED_STYLE ? 0 : (i + l) % 5u ? 0 : 1 + (int)(i + l + v));
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                saved.play[v].bank_amount[PLAY_BANKED_SPEED][l] = (int8_t)(30 + l), saved.play[v].bank_amount[PLAY_BANKED_GRIT][l] = (int8_t)(-50 - (int)l);
+        }
+        memset(slots, 0xFF, sizeof slots);
+        memset(&taken, 0x55, sizeof taken);
+        check("a layout 20 record with two FLOORs, each knob and each amount set: a saved one, taken byte for byte", store_seal(&slots[0], &saved, 3) && slots[0].layout == 20u
+              && store_valid(&slots[0]) && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &saved, sizeof taken));
+        expected = saved;
+        for (v = 0; v < 3u; v += 2u) {
+            expected.play[v].knob[PLAY_SPEED] = expected.play[v].knob[PLAY_GRIT] = 0;
+            memset(expected.play[v].bank_amount[PLAY_BANKED_SPEED], 0, DRONE_BANK_LFOS);
+            memset(expected.play[v].bank_amount[PLAY_BANKED_GRIT], 0, DRONE_BANK_LFOS);
+        }
+        for (i = 0; i < 4u; i++) {
+            static store_record_t old;
+            ok &= store_seal(&old, &saved, 3);
+            old.layout = layouts[i];
+            old.check = store_crc(&old, sizeof old);
+            memset(slots, 0xFF, sizeof slots);
+            memcpy(&slots[1], &old, sizeof old);
+            memset(&taken, 0x55, sizeof taken);
+            ok &= store_size(layouts[i]) == sizeof(store_record_t) && store_valid(&slots[1]) && store_newest(slots) == 1;
+            store_values_take(&slots[1], &taken);
+            ok &= !memcmp(taken.play, expected.play, sizeof taken.play);
+            if (layouts[i] == 19u)              /* the kick too: layout 19 had it as it is now */
+                check("a layout 19 record: OP1 and OP3, FLOORs, have MOV and GRIT 0 and no amount onto them; every other byte is as saved", !memcmp(&taken, &expected, sizeof taken));
+        }
+        check("layouts 19, 18, 17 and 16: the same for the five voices; the REEDs and the BOW keep their SPEED, their GRIT and the amounts onto them", ok);
+        {   /* a layout 19 record whose values are not whole is no saved one */
+            static store_record_t cut;
+            store_seal(&cut, &saved, 3);
+            cut.layout = 19;
+            memset(cut.values + 100, 0, sizeof cut.values - 100u);
+            cut.check = store_crc(&cut, sizeof cut);
+            check("a layout 19 record whose packed values end before they are whole: not a saved one", !store_valid(&cut));
+            store_seal(&cut, &saved, 3);
+            cut.layout = 21;
+            cut.check = store_crc(&cut, sizeof cut);
+            check("a layout that is not known yet: not a saved one", !store_valid(&cut));
+        }
+        {   /* a voice that the style rule makes a FLOOR is one too: the BOW of OP4 beside OP5's */
+            static store_record_t old;
+            saved.play[3].knob[PLAY_STYLE] = STYLE_BOW;
+            store_seal(&old, &saved, 3);
+            old.layout = 16;
+            old.check = store_crc(&old, sizeof old);
+            store_values_take(&old, &taken);
+            for (l = 0, ok = 1; l < DRONE_BANK_LFOS; l++)
+                ok &= !taken.play[3].bank_amount[PLAY_BANKED_SPEED][l] && !taken.play[3].bank_amount[PLAY_BANKED_GRIT][l];
+            check("a BOW on OP4 in a layout 16 record is a FLOOR with MOV and GRIT 0 and no amount onto them, its other knobs as saved", ok && taken.play[3].knob[PLAY_STYLE] == STYLE_FLOOR
+                  && !taken.play[3].knob[PLAY_SPEED] && !taken.play[3].knob[PLAY_GRIT] && taken.play[3].knob[PLAY_TONE] == saved.play[3].knob[PLAY_TONE]
+                  && taken.play[3].knob[PLAY_LOW] == saved.play[3].knob[PLAY_LOW]);
+        }
+        {   /* a record of three voices, with bytes of its own: OP1 a FLOOR, OP2 and OP3 REEDs */
+            static store_record_v12_t old;
+            memset(&old, 0, sizeof old);
+            for (v = 0; v < 3u; v++) {
+                old.values.play[v].knob[PLAY_STYLE] = (uint8_t)(v ? STYLE_REED : STYLE_FLOOR);
+                old.values.play[v].knob[PLAY_TONE] = 33;
+                old.values.play[v].knob[PLAY_SPEED] = 100;
+                old.values.play[v].knob[PLAY_GRIT] = 101;
+                old.values.play[v].bank_amount[PLAY_BANKED_SPEED][1] = 12;
+                old.values.play[v].bank_amount[PLAY_BANKED_GRIT][11] = -13;
+                old.values.play[v].bank_amount[PLAY_BANKED_FREQ][2] = 14;
+            }
+            old.magic = STORE_MAGIC;
+            old.layout = 12;
+            old.check = store_crc(&old, sizeof old);
+            memset(slots, 0xFF, sizeof slots);
+            memcpy(&slots[0], &old, sizeof old);
+            store_values_take(&slots[0], &taken);
+            check("a layout 12 record: the FLOOR has MOV and GRIT 0 and no amount onto them, the REEDs keep theirs", store_valid(&slots[0])
+                  && !taken.play[0].knob[PLAY_SPEED] && !taken.play[0].knob[PLAY_GRIT] && !taken.play[0].bank_amount[PLAY_BANKED_SPEED][1] && !taken.play[0].bank_amount[PLAY_BANKED_GRIT][11]
+                  && taken.play[0].knob[PLAY_TONE] == 33 && taken.play[0].bank_amount[PLAY_BANKED_FREQ][2] == 14
+                  && taken.play[1].knob[PLAY_SPEED] == 100 && taken.play[2].knob[PLAY_GRIT] == 101 && taken.play[1].bank_amount[PLAY_BANKED_SPEED][1] == 12
+                  && taken.play[2].bank_amount[PLAY_BANKED_GRIT][11] == -13);
+        }
+    }
+
     /* ---- a voice's level above 0 dB: a record of any layout holds it within the fader (188 at most) ---- */
     {
         static store_values_t saved, taken;
@@ -1487,7 +1581,7 @@ int main(void)
         memset(&taken, 0x55, sizeof taken);
         ok = store_seal(&slots[0], &saved, 3) && store_valid(&slots[0]);
         store_values_take(&slots[0], &taken);
-        check("a layout 19 record: a level of 200 or 255 is 188, 188 and 150 as saved, 96 as saved; the kick's channel as it was",
+        check("a layout 20 record: a level of 200 or 255 is 188, 188 and 150 as saved, 96 as saved; the kick's channel as it was",
               ok && taken.mixer[0].value[MIXER_LEVEL] == 188 && taken.mixer[1].value[MIXER_LEVEL] == 188 && taken.mixer[2].value[MIXER_LEVEL] == 150
               && taken.mixer[3].value[MIXER_LEVEL] == 188 && taken.mixer[4].value[MIXER_LEVEL] == 96 && taken.kick_mixer.value[MIXER_LEVEL] == 100);
         memcpy(&record17, &slots[0], sizeof record17);
