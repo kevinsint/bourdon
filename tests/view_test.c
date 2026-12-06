@@ -2648,14 +2648,17 @@ int main(int argc, char **argv)
          * howls are other voices'; the seven squares, the howl's two at their own places on every voice */
         static const uint8_t styles[3] = { STYLE_FLOOR, STYLE_METAL, STYLE_BOW };
         static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "" } };
-        static const struct { uint8_t n, value; const char *text; } line[] = {
-            { DRONE_HOWL_MIX, 0, "MIX OFF" }, { DRONE_HOWL_MIX, 127, "MIX 100%" }, { DRONE_HOWL_MIX, 64, "MIX 50%" },
-            { DRONE_HOWL_PITCH, 24, "PITCH 0 ST" }, { DRONE_HOWL_PITCH, 36, "PITCH +12 ST" }, { DRONE_HOWL_PITCH, 0, "PITCH -24 ST" }, { DRONE_HOWL_PITCH, 48, "PITCH +24 ST" },
-            { DRONE_HOWL_FEEDBACK, 90, "FEEDBACK 90%" }, { DRONE_HOWL_FEEDBACK, 127, "FEEDBACK 127%" }, { DRONE_HOWL_FEEDBACK, 0, "FEEDBACK 0%" },
-            { DRONE_HOWL_DETUNE, 0, "DETUNE OFF" }, { DRONE_HOWL_DETUNE, 127, "DETUNE +50 CENTS" }, { DRONE_HOWL_DETUNE, 1, "DETUNE +0 CENTS" }, { DRONE_HOWL_DETUNE, 51, "DETUNE +20 CENTS" },
-            { DRONE_HOWL_CUTOFF, 100, "CUTOFF 2.0 KHZ" }, { DRONE_HOWL_CUTOFF, 0, "CUTOFF 20 HZ" }, { DRONE_HOWL_CUTOFF, 127, "CUTOFF 7.1 KHZ" },
-            { DRONE_HOWL_RESONANCE, 0, "RESONANCE 0%" }, { DRONE_HOWL_RESONANCE, 127, "RESONANCE 100%" },
-            { DRONE_HOWL_FOLD, 0, "FOLD OFF" }, { DRONE_HOWL_FOLD, 64, "FOLD X5.0" }, { DRONE_HOWL_FOLD, 127, "FOLD X8.9" },
+        static const struct { uint8_t n, value; const char *text; uint8_t fine; } line[] = {
+            { DRONE_HOWL_MIX, 0, "MIX OFF", 0 }, { DRONE_HOWL_MIX, 127, "MIX 100%", 0 }, { DRONE_HOWL_MIX, 64, "MIX 50%", 0 },
+            { DRONE_HOWL_PITCH, 24, "PITCH 0 ST", 0 }, { DRONE_HOWL_PITCH, 36, "PITCH +12 ST", 0 }, { DRONE_HOWL_PITCH, 0, "PITCH -24 ST", 0 }, { DRONE_HOWL_PITCH, 48, "PITCH +24 ST", 0 },
+            { DRONE_HOWL_PITCH, 24, "PITCH +0.73 ST", 93 }, { DRONE_HOWL_PITCH, 23, "PITCH -0.50 ST", 64 }, { DRONE_HOWL_PITCH, 31, "PITCH +7.25 ST", 32 },
+            { DRONE_HOWL_PITCH, 24, "PITCH +0.01 ST", 1 }, { DRONE_HOWL_PITCH, 24, "PITCH +0.99 ST", 127 }, { DRONE_HOWL_PITCH, 0, "PITCH -23.01 ST", 127 },
+            { DRONE_HOWL_PITCH, 48, "PITCH +24 ST", 100 }, { DRONE_HOWL_FEEDBACK, 90, "FEEDBACK 90%", 100 },
+            { DRONE_HOWL_FEEDBACK, 90, "FEEDBACK 90%", 0 }, { DRONE_HOWL_FEEDBACK, 127, "FEEDBACK 127%", 0 }, { DRONE_HOWL_FEEDBACK, 0, "FEEDBACK 0%", 0 },
+            { DRONE_HOWL_DETUNE, 0, "DETUNE OFF", 0 }, { DRONE_HOWL_DETUNE, 127, "DETUNE +50 CENTS", 0 }, { DRONE_HOWL_DETUNE, 1, "DETUNE +0 CENTS", 0 }, { DRONE_HOWL_DETUNE, 51, "DETUNE +20 CENTS", 0 },
+            { DRONE_HOWL_CUTOFF, 100, "CUTOFF 2.0 KHZ", 0 }, { DRONE_HOWL_CUTOFF, 0, "CUTOFF 20 HZ", 0 }, { DRONE_HOWL_CUTOFF, 127, "CUTOFF 7.1 KHZ", 0 },
+            { DRONE_HOWL_RESONANCE, 0, "RESONANCE 0%", 0 }, { DRONE_HOWL_RESONANCE, 127, "RESONANCE 100%", 0 },
+            { DRONE_HOWL_FOLD, 0, "FOLD OFF", 0 }, { DRONE_HOWL_FOLD, 64, "FOLD X5.0", 0 }, { DRONE_HOWL_FOLD, 127, "FOLD X8.9", 0 },
         };
         view_model_t h = plain();
         uint32_t st, layer, n, k, ok = 1, words = 1, squares = 1, lines = 1;
@@ -2688,13 +2691,23 @@ int main(int argc, char **argv)
         check("seven squares: each voice's own layers and the howl's two, at their own places, the one in hand yellow", squares);
         for (k = 0; k < sizeof line / sizeof line[0]; k++) {
             h.howl[line[k].n] = line[k].value;
-            view_howl_text(text, line[k].n, line[k].value);
+            h.howl_fine = line[k].fine;
+            view_howl_text(text, line[k].n, line[k].value, line[k].fine);
             lines &= same(text, line[k].text);
             view_play_value_text(text, &h, PANEL_PLAY_HOWL + line[k].n);
             lines &= same(text, line[k].text);
             h.howl[line[k].n] = drone_howl_spec[line[k].n].start;
+            h.howl_fine = 0;
         }
-        check("each howl value's text: what it sets, not its place (OFF, percent, semitones, cents, hertz, X times)", lines);
+        check("each howl value's text: what it sets, not its place (OFF, percent, semitones, hundredths of a semitone, cents, hertz, X times)", lines);
+        for (k = 0, lines = 1; k <= DRONE_HOWL_PITCH_TOP; k++) {    /* every pitch of the 6145: a text, at hundredths from the nearest, that fits the wide line, and the whole semitones as they were */
+            int32_t away = (int32_t)k - (int32_t)DRONE_HOWL_PITCH_MIDDLE * 128;
+            uint32_t whole = (uint32_t)(away < 0 ? -away : away);
+            view_howl_text(text, DRONE_HOWL_PITCH, k / 128u, k % 128u);
+            lines &= font_text_width(text, 2) <= 224u && !strncmp(text, "PITCH ", 6) && (whole % 128u ? strchr(text, '.') != 0 : strchr(text, '.') == 0)
+                     && (away || same(text, "PITCH 0 ST")) && (!away || text[6] == (away > 0 ? '+' : '-'));
+        }
+        check("all 6145 pitches: a line that fits, hundredths below a whole semitone and none on one, a sign off the middle", lines);
         h.style = STYLE_REED;
         h.knob[PLAY_STYLE] = STYLE_REED;
         h.selected = 2;
@@ -2725,6 +2738,14 @@ int main(int argc, char **argv)
         view_show(&h);
         view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
         check("PITCH turned last: its line, and its dial at its place of 48", same(text, "PITCH +12 ST") && near(knob_line(1), 36 * VIEW_DIAL_STEPS / 48) && as_if_drawn_again(&h));
+        h.howl_fine = 64;                       /* a half semitone more: the line is drawn again with hundredths, and the dial's line is half a semitone further */
+        watch();
+        view_show(&h);
+        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
+        check("PITCH's fine turned alone: the line says it in hundredths and is drawn again, the dial's line a 1/128 semitone at a time",
+              same(text, "PITCH +12.50 ST") && draws > 0 && near(knob_line(1), (36 * 128 + 64) * VIEW_DIAL_STEPS / 6144) && knob_line(1) > (int)(36 * VIEW_DIAL_STEPS / 48) && as_if_drawn_again(&h));
+        h.howl_fine = 0;
+        view_show(&h);
         h.layer = PANEL_PLAY_HOWL_LAYER + 1;
         h.howl[DRONE_HOWL_FOLD] = 64;
         h.touched = PANEL_ENC_VALUES + 2;

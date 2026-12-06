@@ -82,7 +82,20 @@ typedef struct {
     uint8_t dis_to[DRONE_DISRUPTORS];   /* DRONE_TO_...: where it takes it */
     int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];      /* the bank's cables onto it, -100 .. 100; 0: none */
     uint8_t howl[DRONE_HOWL_NPARAM];    /* its HOWL (drone.h: DRONE_HOWL_...), whatever the style; no LFO moves them. Last: the saved record has them apart (store.h) */
+    uint8_t howl_fine;                  /* its howl's PITCH above the whole semitones of `howl`, 1/128 semitone (0 .. 127; 0 at PITCH's top): the saved record has it apart too, after the howls */
 } play_voice_t;
+/* the pitch of a voice's howl in 1/128 semitone, 0 .. DRONE_HOWL_PITCH_TOP (3072 is the voice's FREQ): its whole semitones and the part of one above them (a fine past 127, or a whole PITCH past its top, is held to its range); and the voice's howl set to a pitch */
+static uint32_t play_howl_pitch(const play_voice_t *play)
+{
+    uint32_t whole = play->howl[DRONE_HOWL_PITCH] > drone_howl_spec[DRONE_HOWL_PITCH].top ? drone_howl_spec[DRONE_HOWL_PITCH].top : play->howl[DRONE_HOWL_PITCH];
+    return whole * 128u + (whole < drone_howl_spec[DRONE_HOWL_PITCH].top ? play->howl_fine & 127u : 0u);
+}
+static void play_howl_pitch_set(play_voice_t *play, uint32_t pitch)
+{
+    pitch = pitch > DRONE_HOWL_PITCH_TOP ? DRONE_HOWL_PITCH_TOP : pitch;
+    play->howl[DRONE_HOWL_PITCH] = (uint8_t)(pitch / 128u);
+    play->howl_fine = (uint8_t)(pitch % 128u);
+}
 
 /* each voice's frequency at a start: 92, 159, 228, 292 and 360 Hz, about 67 Hz apart, so no chord: no two of them a unison, an octave, a fifth or a fourth
  * apart (40 cents and more off), nor a third or a sixth (20 cents and more off). OP4's and OP5's go on from the first three's (V0.20's), as far apart in hertz */
@@ -480,6 +493,7 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
     }
     for (s = 0; s < DRONE_HOWL_NPARAM; s++)     /* the voice's, on any style */
         patch->howl[s] = play->howl[s] > drone_howl_spec[s].top ? drone_howl_spec[s].top : play->howl[s];
+    patch->howl_fine = (uint8_t)(play_howl_pitch(play) % 128u);     /* with the pitch at its top, 0 */
     patch->on = 0;
 }
 

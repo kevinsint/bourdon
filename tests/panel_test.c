@@ -297,6 +297,25 @@ int main(void)
         check("an octave that does not fit is not taken; the ones before it are", panel_freq_turned(100, -1, -1, PANEL_FREQ_OCTAVES) == 100
               && panel_freq_turned(PLAY_FREQ_TOP - 100, 2, 2, PANEL_FREQ_OCTAVES) == PLAY_FREQ_TOP - 100
               && panel_freq_turned(5376, -4, -4, PANEL_FREQ_OCTAVES) == 5376 - 36 * 128);
+        {   /* the howl's PITCH turns as the frequency does, over its own range: 0 .. 6144 in 1/128 semitone, 3072 the voice's FREQ (DRONE_HOWL_PITCH_TOP) */
+            const uint32_t top = DRONE_HOWL_PITCH_TOP, middle = DRONE_HOWL_PITCH_MIDDLE * 128u;
+            check("the howl's PITCH goes from 0 to 6144 in 1/128 semitone, the voice's FREQ in the middle", top == 6144u && middle == 3072u);
+            check("the frequency's turn is the same turn with its own top", panel_pitch_turned(5376, PLAY_FREQ_TOP, 3, 96, PANEL_FREQ_FREE) == panel_freq_turned(5376, 3, 96, PANEL_FREQ_FREE)
+                  && panel_pitch_turned(5376 + 5, PLAY_FREQ_TOP, 1, 256, PANEL_FREQ_NOTES) == panel_freq_turned(5376 + 5, 1, 256, PANEL_FREQ_NOTES)
+                  && panel_pitch_turned(5376, PLAY_FREQ_TOP, -2, -512, PANEL_FREQ_OCTAVES) == panel_freq_turned(5376, -2, -512, PANEL_FREQ_OCTAVES));
+            check("PITCH: a slow click is 1/128 of a semitone, a fast one up to 2 semitones", panel_pitch_turned(middle, top, 1, 1, PANEL_FREQ_FREE) == middle + 1
+                  && panel_pitch_turned(middle, top, -1, -1, PANEL_FREQ_FREE) == middle - 1 && panel_pitch_turned(middle, top, 3, 3 * 256, PANEL_FREQ_FREE) == middle + 6 * 128);
+            check("PITCH by notes (OCT- held): the first click goes to the whole semitone that way, then a semitone a click",
+                  panel_pitch_turned(middle + 40, top, 1, 1, PANEL_FREQ_NOTES) == middle + 128 && panel_pitch_turned(middle + 40, top, -1, -1, PANEL_FREQ_NOTES) == middle
+                  && panel_pitch_turned(middle, top, 2, 2, PANEL_FREQ_NOTES) == middle + 2 * 128 && panel_pitch_turned(middle + 40, top, 0, 0, PANEL_FREQ_NOTES) == middle + 40);
+            check("PITCH by octaves (OCT+ held): an octave a click, and the fine stays", panel_pitch_turned(middle + 40, top, 1, 1, PANEL_FREQ_OCTAVES) == middle + 40 + 12 * 128
+                  && panel_pitch_turned(middle + 40, top, -2, -2, PANEL_FREQ_OCTAVES) == middle + 40 - 24 * 128
+                  && panel_pitch_turned(middle + 40, top, 2, 2, PANEL_FREQ_OCTAVES) == middle + 40 + 12 * 128);
+            check("PITCH stops at 0 and at 6144, in every way of turning", panel_pitch_turned(10, top, -5, -40, PANEL_FREQ_FREE) == 0 && panel_pitch_turned(top - 10, top, 5, 40, PANEL_FREQ_FREE) == top
+                  && panel_pitch_turned(5, top, -3, -3, PANEL_FREQ_NOTES) == 0 && panel_pitch_turned(top - 5, top, 3, 3, PANEL_FREQ_NOTES) == top
+                  && panel_pitch_turned(100, top, -1, -1, PANEL_FREQ_OCTAVES) == 100 && panel_pitch_turned(top - 100, top, 1, 1, PANEL_FREQ_OCTAVES) == top - 100
+                  && panel_pitch_turned(top, top, 1, 256, PANEL_FREQ_FREE) == top && panel_pitch_turned(0, top, -1, -256, PANEL_FREQ_NOTES) == 0);
+        }
 
         {   /* what each encoder holds, layer by layer (the code counts layers from 0: Kevin's layer 1 is 0), on each kind of voice. Encoders 0 SELECT, 1 ALGORITHM, 2 to 5 KNOB1 to
              * KNOB4, 6 PRESETS; -1: none. LINK and OWN are on none of them, KNOB4 of the first layer is empty on every style, BOUNCE is on a BOW's second; ALGORITHM is the STYLE in every layer, a BOW's SOURCE */

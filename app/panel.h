@@ -424,12 +424,12 @@ static int32_t panel_freq_steps(int32_t clicks, uint32_t now_ms, uint32_t *turne
     return clicks * (each >= 250u ? 1 : each >= 100u ? 2 : each >= 50u ? 8 : each >= 25u ? 32 : each >= 15u ? 128 : 256);
 }
 
-/* the frequency after SELECT's clicks. PANEL_FREQ_FREE: it moves by `steps` (panel_freq_steps). PANEL_FREQ_NOTES: the
- * first click goes to the nearest note that way, then a semitone a click. PANEL_FREQ_OCTAVES: an octave a click; an
+/* a value in 1/128 semitone after an encoder's clicks, from 0 to `top`: the frequency (top PLAY_FREQ_TOP) and the howl's PITCH (top DRONE_HOWL_PITCH_TOP). PANEL_FREQ_FREE: it moves by
+ * `steps` (panel_freq_steps). PANEL_FREQ_NOTES: the first click goes to the nearest note that way, then a semitone a click. PANEL_FREQ_OCTAVES: an octave a click; an
  * octave that does not fit is not taken. It stops at the ends */
-static uint32_t panel_freq_turned(uint32_t freq, int32_t clicks, int32_t steps, uint32_t how)
+static uint32_t panel_pitch_turned(uint32_t pitch, uint32_t top_pitch, int32_t clicks, int32_t steps, uint32_t how)
 {
-    int32_t top = (int32_t)PLAY_FREQ_TOP, to = (int32_t)freq, octave;
+    int32_t top = (int32_t)top_pitch, to = (int32_t)pitch, octave;
     clicks = clicks > 100 ? 100 : clicks < -100 ? -100 : clicks;
     steps = steps > 25600 ? 25600 : steps < -25600 ? -25600 : steps;
     if (how == PANEL_FREQ_OCTAVES) {
@@ -442,6 +442,11 @@ static uint32_t panel_freq_turned(uint32_t freq, int32_t clicks, int32_t steps, 
     else
         to += steps;
     return (uint32_t)(to < 0 ? 0 : to > top ? top : to);
+}
+/* the frequency after SELECT's clicks: panel_pitch_turned over 0 .. PLAY_FREQ_TOP */
+static uint32_t panel_freq_turned(uint32_t freq, int32_t clicks, int32_t steps, uint32_t how)
+{
+    return panel_pitch_turned(freq, PLAY_FREQ_TOP, clicks, steps, how);
 }
 
 /* ---- the layers ----

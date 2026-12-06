@@ -3536,6 +3536,58 @@ static void howl_tests(void)
         check("MIX coming in and going out makes no click", jump <= 3 * still);
     }
 
+    /* PITCH's fine part (howl_fine, 1/128 semitone above the whole semitones): no fine is the old whole-semitone pitch, a half semitone of fine is a half semitone higher (a
+     * higher pitch is a shorter cycle), and the top of the fine is under the next whole semitone */
+    {
+        drone_voice_controls_t at = howled(127).voice[0];
+        int32_t whole, fine64, fine127, next;
+        double base;
+        at.howl[DRONE_HOWL_PITCH] = DRONE_HOWL_PITCH_MIDDLE;
+        base = (double)drone_howl_length(&at);
+        for (k = 0, same = 1; k < 49u; k++) {
+            at.howl[DRONE_HOWL_PITCH] = (uint8_t)k;
+            at.howl_fine = 0;
+            whole = drone_howl_length(&at);
+            same &= fabs((double)whole / base / pow(2.0, ((double)DRONE_HOWL_PITCH_MIDDLE - (double)k) / 12.0) - 1.0) < 0.001;
+        }
+        check("with no fine, PITCH is its whole semitones: a cycle 2^(-n / 12) times the voice's own", same);
+        at.howl[DRONE_HOWL_PITCH] = DRONE_HOWL_PITCH_MIDDLE;
+        at.howl_fine = 64;
+        fine64 = drone_howl_length(&at);
+        printf("howl PITCH fine 64: its cycle is %.5f times the voice's, a half semitone up is %.5f\n", (double)fine64 / base, pow(2.0, -1.0 / 24.0));
+        check("a fine of 64 raises the howl by half a semitone: its cycle 2^(-1/24) times", fabs((double)fine64 / base / pow(2.0, -1.0 / 24.0) - 1.0) < 0.001);
+        at.howl_fine = 127;
+        fine127 = drone_howl_length(&at);
+        at.howl[DRONE_HOWL_PITCH] = DRONE_HOWL_PITCH_MIDDLE + 1u;
+        at.howl_fine = 0;
+        next = drone_howl_length(&at);
+        check("the top of the fine is under the next whole semitone: a cycle between that semitone's and the one under", fine127 < (int32_t)base && fine127 > next && next < (int32_t)base);
+        at.howl_fine = 200;                     /* a byte past its range: only its low seven bits count */
+        fine64 = drone_howl_length(&at);
+        at.howl_fine = 200 & 127;
+        check("the fine is its low seven bits", fine64 == drone_howl_length(&at));
+    }
+    /* no click: the fine turned (a 1/128 semitone each 10 calls, through a whole semitone and back, and over the semitone's edge), at 0 dB and with the GAIN down */
+    for (n = 0; n < 2u; n++) {
+        c = howled(127);
+        c.voice[0].param[DRONE_LEVEL] = n ? 100 : 127;
+        drone_init(&engine);
+        howl_was = 0;
+        for (k = 0, still = 0; k < 400u; k++) {
+            jump = howl_jump_call(&c);
+            still = k > 200u && jump > still ? jump : still;
+        }
+        for (k = 0, jump = 0; k < 1500u; k++) {
+            int32_t now, place = 3072 + (int32_t)(k / 10u % 256u) - 128;       /* the pitch in 1/128 semitone: 3072 - 128 .. 3072 + 127 */
+            c.voice[0].howl[DRONE_HOWL_PITCH] = (uint8_t)(place / 128);
+            c.voice[0].howl_fine = (uint8_t)(place % 128);
+            now = howl_jump_call(&c);
+            jump = now > jump ? now : jump;
+        }
+        printf("howl, GAIN %u: a turn of the fine, the largest step %d, still %d\n", (unsigned)c.voice[0].param[DRONE_LEVEL], (int)jump, (int)still);
+        check("a turn of PITCH's fine under a howl makes no click", still > 0 && jump <= 3 * still);
+    }
+
     /* no click when any of the six others goes from one end to the other and back, with MIX up: the largest step within 3 times the still sound's, at either end
      * (a top of FOLD or RESONANCE makes steps of its own) */
     for (k = 1; k < DRONE_HOWL_NPARAM; k++) {

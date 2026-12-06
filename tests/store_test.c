@@ -280,11 +280,13 @@ int main(void)
     values_in.style_memory[2][STYLE_REED].bank_amount[PLAY_BANKED_HP][5] = -9;
     values_in.howl[1][DRONE_HOWL_MIX] = 100 ^ drone_howl_spec[DRONE_HOWL_MIX].start;
     values_in.howl[4][DRONE_HOWL_FOLD] = 77 ^ drone_howl_spec[DRONE_HOWL_FOLD].start;
+    values_in.howl_fine[0] = 1;
+    values_in.howl_fine[3] = 127;
     check("a record of this layout is sealed", store_seal(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 22", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 22u);
+    check("a sealed record is a saved one, with its count, of layout 23", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 23u);
     memset(&values_out, 0x55, sizeof values_out);
     store_values_take(record, &values_out);
-    check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls", !memcmp(&values_in, &values_out, sizeof values_in)
+    check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls and their fine pitch", !memcmp(&values_in, &values_out, sizeof values_in)
           && values_out.duck_amount[0] == 127 && values_out.duck_amount[3] == 31 && values_out.duck[DRONE_DUCK_ATTACK] == 99 && values_out.duck[DRONE_DUCK_DEPTH] == 64);
     check("and the kick's sequencer: its fifteen values and the LFOs' amounts onto its twelve knobs", values_out.kick_seq[KICKSEQ_HITS] == 5 && values_out.kick_seq[KICKSEQ_GATE] == 33
           && values_out.kick_seq[KICKSEQ_SPREAD] == 127 && values_out.kick_seq[KICKSEQ_DIVISION] == 2 && values_out.kick_seq[KICKSEQ_EVERY] == 4
@@ -1435,7 +1437,7 @@ int main(void)
         }
         check("a save puts each knob and its twelve amounts on its own place, and every place has a knob", own_ok);
         memset(&taken, 0x55, sizeof taken);
-        check("a layout 22 round trip: sealed, taken, loaded: the eight knobs and their amounts as they were (HP and LP too, not converted)",
+        check("a layout 23 round trip: sealed, taken, loaded: the eight knobs and their amounts as they were (HP and LP too, not converted)",
               store_seal(&slots[0], &saved, 3) && store_valid(&slots[0]) && (store_values_take(&slots[0], &taken), 1) && !memcmp(taken.kick, saved.kick, sizeof saved.kick)
               && !memcmp(taken.kick_amount, saved.kick_amount, sizeof saved.kick_amount) && taken.kick[store_kick_place_of(DRONE_KICK_HP)] == 24u
               && taken.kick[store_kick_place_of(DRONE_KICK_LP)] == 23u && taken.kick_amount[store_kick_place_of(DRONE_KICK_LP)][5] == amount[DRONE_KICK_LP][5] && amount[DRONE_KICK_LP][5] != 0
@@ -1504,7 +1506,7 @@ int main(void)
         }
         memset(slots, 0xFF, sizeof slots);
         memset(&taken, 0x55, sizeof taken);
-        check("a layout 22 record with two FLOORs, each knob and each amount set: a saved one, taken byte for byte", store_seal(&slots[0], &saved, 3) && slots[0].layout == 22u
+        check("a layout 23 record with two FLOORs, each knob and each amount set: a saved one, taken byte for byte", store_seal(&slots[0], &saved, 3) && slots[0].layout == 23u
               && store_valid(&slots[0]) && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &saved, sizeof taken));
         expected = saved;
         for (v = 0; v < 3u; v += 2u) {
@@ -1587,7 +1589,7 @@ int main(void)
         memset(&taken, 0x55, sizeof taken);
         ok = store_seal(&slots[0], &saved, 3) && store_valid(&slots[0]);
         store_values_take(&slots[0], &taken);
-        check("a layout 22 record: a level of 200 or 255 is 188, 188 and 150 as saved, 96 as saved; the kick's channel as it was",
+        check("a layout 23 record: a level of 200 or 255 is 188, 188 and 150 as saved, 96 as saved; the kick's channel as it was",
               ok && taken.mixer[0].value[MIXER_LEVEL] == 188 && taken.mixer[1].value[MIXER_LEVEL] == 188 && taken.mixer[2].value[MIXER_LEVEL] == 150
               && taken.mixer[3].value[MIXER_LEVEL] == 188 && taken.mixer[4].value[MIXER_LEVEL] == 96 && taken.kick_mixer.value[MIXER_LEVEL] == 100);
         seal_old(&record17, &saved, 3, 17);
@@ -1739,6 +1741,84 @@ int main(void)
         old.layout = 21;
         old.check = store_crc(&old, sizeof old);
         check("a layout 21 record whose zeros say more than its values hold: not a saved one", !store_valid(&old));
+    }
+
+    /* ---- the howls' fine pitch (layout 23): each voice's PITCH part of a semitone, 1/128 of one, in the byte after the howls. A record of layout 22 has the values before it (its one byte
+     * of padding is the first fine's place): every fine is 0, PITCH as it was, and every other value as saved ---- */
+    {
+        static store_values_t was, expected, taken;
+        static store_record_t old;
+        static const uint8_t no_fine[DRONE_VOICES];
+        play_voice_t voice, back;
+        uint32_t v;
+        int ok = 1;
+        check("layout 22's values are the 18134 bytes before the fines, the padding byte at their end in them", STORE_VALUES_V22 == 18134u
+              && STORE_VALUES_V22 == 2u * ((offsetof(store_values_t, howl_fine) + 1u) / 2u) && offsetof(store_values_t, howl_fine) + sizeof no_fine <= sizeof(store_values_t)
+              && offsetof(store_values_t, howl_fine) == offsetof(store_values_t, howl) + sizeof was.howl);
+        check("a saved voice is still the voice up to its howl: the fine is after the howl in a voice, and apart in the values", sizeof(store_play_t) == offsetof(play_voice_t, howl)
+              && offsetof(play_voice_t, howl_fine) == offsetof(play_voice_t, howl) + DRONE_HOWL_NPARAM);
+        for (v = 0; v < DRONE_VOICES; v++) {     /* a voice's fine goes into the values as itself and comes back; at PITCH's top it comes back 0, and past 127 it keeps its low seven bits */
+            memset(&was, 0x55, sizeof was);
+            play_voice_start(&voice, v);
+            store_voice_save(&was, v, &voice);
+            ok &= was.howl_fine[v] == 0;
+            voice.howl[DRONE_HOWL_PITCH] = (uint8_t)(10u + v);
+            voice.howl_fine = (uint8_t)(1u + 31u * v);
+            store_voice_save(&was, v, &voice);
+            ok &= was.howl_fine[v] == voice.howl_fine;
+            memset(&back, 0x33, sizeof back);
+            store_voice_load(&was, v, &back);
+            ok &= back.howl_fine == voice.howl_fine && back.howl[DRONE_HOWL_PITCH] == voice.howl[DRONE_HOWL_PITCH];
+            was.howl_fine[v] = (uint8_t)(0x80u | (1u + v));
+            store_voice_load(&was, v, &back);
+            ok &= back.howl_fine == 1u + v;
+            was.howl[v][DRONE_HOWL_PITCH] = (uint8_t)(drone_howl_spec[DRONE_HOWL_PITCH].top ^ drone_howl_spec[DRONE_HOWL_PITCH].start);
+            was.howl_fine[v] = 77;
+            store_voice_load(&was, v, &back);
+            ok &= back.howl[DRONE_HOWL_PITCH] == drone_howl_spec[DRONE_HOWL_PITCH].top && back.howl_fine == 0;
+        }
+        check("a voice's fine is saved as itself and comes back; past 127 its low seven bits; with PITCH at its top, 0", ok);
+        real_values(&was);                      /* a save with a fine on every voice, the howls set too: it fits and comes back byte for byte */
+        memories_used(&was, 4, 2);
+        for (v = 0; v < DRONE_VOICES; v++) {
+            was.howl[v][DRONE_HOWL_PITCH] = (uint8_t)(v + 20u) ^ drone_howl_spec[DRONE_HOWL_PITCH].start;
+            was.howl_fine[v] = (uint8_t)(3u + 25u * v);
+        }
+        check("a fine on every voice: the save fits, and comes back byte for byte", store_seal(&slots[0], &was, 12) && store_valid(&slots[0])
+              && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &was, sizeof was));
+        real_values(&was);                      /* a record of layout 22, sealed as its firmware did: its values packed, and the byte after the howls whatever it was (the padding) */
+        was.howl[2][DRONE_HOWL_PITCH] = 31u ^ drone_howl_spec[DRONE_HOWL_PITCH].start;
+        was.howl[4][DRONE_HOWL_MIX] = 100u ^ drone_howl_spec[DRONE_HOWL_MIX].start;
+        was.play[1].knob[PLAY_TONE] = 9;
+        memories_used(&was, 4, 2);
+        expected = was;
+        memset(was.howl_fine, 0x6B, sizeof was.howl_fine);
+        memset(&old, 0, sizeof old);
+        ok = store_pack(&was, STORE_VALUES_V22, old.values, sizeof old.values) > 0;
+        old.magic = STORE_MAGIC;
+        old.layout = 22;
+        old.count = 4;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[1], &old, sizeof old);
+        memset(&taken, 0x55, sizeof taken);
+        store_values_take(&slots[1], &taken);
+        ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && !memcmp(taken.howl_fine, no_fine, sizeof no_fine);
+        check("a layout 22 record is a saved one: every fine 0 (PITCH as it was), every other value as saved, the howls too, byte for byte", ok && !memcmp(&taken, &expected, sizeof taken));
+        memset(&old, 0, sizeof old);            /* a layout 22 record whose zeros run past its values' end (into the fines): no saved one */
+        for (v = 1, ok = 0; ok + 255u <= STORE_VALUES_V22; ok += 255u, v += 2u)
+            old.values[v] = 255u;
+        old.values[v] = 255u;
+        old.magic = STORE_MAGIC;
+        old.layout = 22;
+        old.check = store_crc(&old, sizeof old);
+        check("a layout 22 record whose zeros say more than its values hold: not a saved one", !store_valid(&old));
+        real_values(&was);                      /* the swap of two voices takes their fines with them */
+        for (v = 0; v < DRONE_VOICES; v++)
+            was.howl_fine[v] = (uint8_t)(10u + v);
+        store_voices_swap(&was, 1, 4);
+        check("the swap of two voices moves their fines, and no other's", was.howl_fine[1] == 14 && was.howl_fine[4] == 11 && was.howl_fine[0] == 10 && was.howl_fine[2] == 12
+              && was.howl_fine[3] == 13);
     }
 
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");

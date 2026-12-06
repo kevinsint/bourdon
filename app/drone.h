@@ -411,15 +411,16 @@ static const param_spec_t drone_dj_knob_spec[DRONE_DJ_NKNOB] = {
     [DRONE_DJ_KNOB_HIGH_RES] = { 127, 4, 0 },   /* the high-pass's */
 };
 /* a voice's HOWL (drone_voice_controls_t's `howl`, drone_howl_frame): a feedback effect after its GAIN. MIX (0: no howl; then how much of the howl takes the voice's place), PITCH
- * (-24 .. +24 semitones from the voice's FREQ), FEEDBACK (0 .. 127 %: over 100 it sings with no end), DETUNE (a second read of its line, up to 50 cents higher), CUTOFF (its
+ * (-24 .. +24 semitones from the voice's FREQ, the whole semitones in `howl`, and the part of a semitone above them in `howl_fine`, 1/128 of one, as FREQ is turned), FEEDBACK (0 .. 127 %: over 100 it sings with no end), DETUNE (a second read of its line, up to 50 cents higher), CUTOFF (its
  * low-pass, 20 Hz * 2^(value / 15), the filters' law), RESONANCE and FOLD (a wave folder, drone_folded's) */
 enum { DRONE_HOWL_MIX, DRONE_HOWL_PITCH, DRONE_HOWL_FEEDBACK, DRONE_HOWL_DETUNE, DRONE_HOWL_CUTOFF, DRONE_HOWL_RESONANCE, DRONE_HOWL_FOLD, DRONE_HOWL_NPARAM };
 #define DRONE_HOWL_PITCH_MIDDLE 24      /* PITCH's place for the voice's FREQ itself */
+#define DRONE_HOWL_PITCH_TOP (2u * DRONE_HOWL_PITCH_MIDDLE * 128u)     /* PITCH whole, whole semitones and fine, in 1/128 semitone: 0 .. 6144, 3072 the voice's FREQ; at 6144 the fine is 0 */
 #define DRONE_HOWLS 2u                  /* the howls of the whole instrument: a voice takes one while its MIX is up (drone_howls_give) */
 #define DRONE_HOWL_LINE 5400u           /* a howl's line: its longest cycle, pitch 0 (8.18 Hz, 5396.2 frames), and two frames to read between (10.8 KB) */
 static const param_spec_t drone_howl_spec[DRONE_HOWL_NPARAM] = {
     [DRONE_HOWL_MIX] = { 127, 4, 0 },                   /* 0: no howl */
-    [DRONE_HOWL_PITCH] = { 2 * DRONE_HOWL_PITCH_MIDDLE, 1, DRONE_HOWL_PITCH_MIDDLE },    /* a semitone a click */
+    [DRONE_HOWL_PITCH] = { 2 * DRONE_HOWL_PITCH_MIDDLE, 1, DRONE_HOWL_PITCH_MIDDLE },    /* the whole semitones; the part of one is `howl_fine`, turned as FREQ is (panel_pitch_turned) */
     [DRONE_HOWL_FEEDBACK] = { 127, 4, 90 },             /* the percent itself: 90 %, an echo that rings */
     [DRONE_HOWL_DETUNE] = { 127, 4, 0 },                /* 0: one read; then the second read 0.4 .. 50 cents higher */
     [DRONE_HOWL_CUTOFF] = { 127, 4, 100 },              /* 20 Hz .. 7 kHz; 100: 2 kHz */
@@ -566,6 +567,7 @@ typedef struct {
     uint16_t macro[DRONE_NMACRO];       /* where each macro's knob is, 0 .. DRONE_MACRO_TOP */
     uint8_t howl[DRONE_HOWL_NPARAM];    /* its HOWL: DRONE_HOWL_...; MIX 0: none */
     uint8_t howl_lfo[DRONE_HOWL_LFO_NPARAM];    /* its howl's LFO on the CUTOFF: DRONE_HOWL_LFO_...; AMOUNT 0: none */
+    uint8_t howl_fine;                  /* its howl's PITCH above the whole semitones of `howl`, in 1/128 semitone (0 .. 127; only the low seven bits count): no step between two semitones */
     uint8_t howl_comp[DRONE_COMP_NPARAM];       /* its howl's compressor, the master's four values (drone_comp_spec): RATIO 0 and GAIN 0, none (drone_out_howled) */
 } drone_voice_controls_t;
 
@@ -3365,11 +3367,12 @@ static int32_t drone_howl_cutoff_q8(drone_howl_t *h, const drone_voice_controls_
     h->lfo_phase += (drone_step_q8((int32_t)(c->howl_lfo[DRONE_HOWL_LFO_SPEED] & 127u) * 256) >> 9) * frames;      /* the bank LFOs' speed */
     return cutoff_q8 < 0 ? 0 : cutoff_q8 > 127 * 256 ? 127 * 256 : cutoff_q8;
 }
-/* one cycle of the howl's pitch, 1/65536 frame: the voice's FREQ (its first block's pitch and fine tuning) and PITCH, from 2 frames to the line's longest */
+/* one cycle of the howl's pitch, 1/65536 frame: the voice's FREQ (its first block's pitch and fine tuning) and PITCH (whole semitones, and 1/128 of one in howl_fine: 2 in 1/256), from 2 frames to the line's longest */
 static int32_t drone_howl_length(const drone_voice_controls_t *c)
 {
     const uint8_t *first = c->block[0].param;
-    int32_t pitch_q8 = first[DRONE_VCO_PITCH] * 256 + ((int32_t)(first[DRONE_VCO_FINE] & 127) - 64) * 2 + ((int32_t)c->howl[DRONE_HOWL_PITCH] - DRONE_HOWL_PITCH_MIDDLE) * 256;
+    int32_t pitch_q8 = first[DRONE_VCO_PITCH] * 256 + ((int32_t)(first[DRONE_VCO_FINE] & 127) - 64) * 2 + ((int32_t)c->howl[DRONE_HOWL_PITCH] - DRONE_HOWL_PITCH_MIDDLE) * 256
+                      + (int32_t)(c->howl_fine & 127u) * 2;
     uint32_t period = 0xFFFFFFFFu / ((drone_step_q8(pitch_q8) >> 8) | 1u);    /* 2^32 / step, 1/256 frame */
     period = period > (DRONE_HOWL_LINE - 2u) << 8 ? (DRONE_HOWL_LINE - 2u) << 8 : period < 2u << 8 ? 2u << 8 : period;
     return (int32_t)(period << 8);

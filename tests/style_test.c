@@ -1072,6 +1072,31 @@ int main(void)
         ok = !memcmp(voice.howl, kept.howl, sizeof voice.howl);
         play_set_voice(&voice);
         check("RANDOM VOICE and SET VOICE leave the howl as it is", ok && !memcmp(voice.howl, kept.howl, sizeof voice.howl));
+        /* PITCH's fine: a voice starts with none, the engine gets it held (0 at PITCH's top), the pitch helpers split and join it, and a change of style, RANDOM VOICE and SET VOICE keep it */
+        play_voice_start(&voice, 0);
+        check("a voice starts with no fine PITCH, at 3072 (its FREQ itself)", voice.howl_fine == 0 && play_howl_pitch(&voice) == DRONE_HOWL_PITCH_MIDDLE * 128u);
+        for (k = 0, ok = 1; k <= DRONE_HOWL_PITCH_TOP; k++) {
+            play_howl_pitch_set(&voice, k);
+            ok &= voice.howl[DRONE_HOWL_PITCH] == k / 128u && voice.howl_fine == k % 128u && play_howl_pitch(&voice) == k;
+            style_patch(&voice, &patch_now);
+            ok &= patch_now.howl[DRONE_HOWL_PITCH] == k / 128u && patch_now.howl_fine == k % 128u;
+        }
+        check("every pitch of the 6145 splits into its whole semitones and fine, joins back, and goes to the engine so", ok);
+        play_howl_pitch_set(&voice, 100000u);
+        check("a pitch past the top is the top, with no fine", voice.howl[DRONE_HOWL_PITCH] == 48 && voice.howl_fine == 0 && play_howl_pitch(&voice) == DRONE_HOWL_PITCH_TOP);
+        voice.howl[DRONE_HOWL_PITCH] = 48;
+        voice.howl_fine = 99;                   /* a fine that a record or a turn left at the top: held to 0 */
+        style_patch(&voice, &patch_now);
+        check("with PITCH at its top the fine is 0, in the pitch and for the engine", play_howl_pitch(&voice) == DRONE_HOWL_PITCH_TOP && patch_now.howl_fine == 0);
+        voice = plain(STYLE_REED);
+        play_howl_pitch_set(&voice, 3072u + 93u);
+        kept = voice;
+        play_style_set(&voice, &gain, memory, STYLE_METAL);
+        ok = voice.howl_fine == 93;
+        play_style_set(&voice, &gain, memory, STYLE_REED);
+        play_randomize(&voice, &seed);
+        play_set_voice(&voice);
+        check("a change of style, RANDOM VOICE and SET VOICE keep the fine PITCH", ok && voice.howl_fine == 93 && play_howl_pitch(&voice) == 3072u + 93u);
     }
 
     printf(failed ? "style_test: FAILED\n" : "style_test: ok\n");

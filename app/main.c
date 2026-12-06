@@ -455,7 +455,7 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
  * KNOB3 its GAIN (its level, the mixer's); KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style. In the third, its band: HP, POSITION, LP on KNOB1, KNOB2, KNOB4; KNOB3 holds a
  * BOW's BRIGHT, and nothing on another style. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string); and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click.
- * Every voice has its howl in the sixth and seventh: MIX, PITCH (a semitone a click), FEEDBACK, DETUNE, then CUTOFF, RESONANCE, FOLD. OCT- held (`snap`): a knob snaps.
+ * Every voice has its howl in the sixth and seventh: MIX, PITCH (turned as FREQ is: 1/128 semitone a click, fast up to 2; OCT- held: whole semitones; OCT+ held: octaves), FEEDBACK, DETUNE, then CUTOFF, RESONANCE, FOLD. OCT- held (`snap`): a knob snaps.
  * SELECT has been taken before this (controls_show: it chooses the voice here). A turn of HP or LP that opens the band puts POSITION at its start */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
@@ -482,8 +482,11 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
             continue;
         }
         if (panel_play_howl(knob) >= 0) {       /* a value of its howl: the voice's, whatever the style */
-            uint8_t *howl = &play->howl[panel_play_howl(knob)];
-            *howl = value_turned(i, &drone_howl_spec[panel_play_howl(knob)], *howl, clicks, snap);
+            if (panel_play_howl(knob) == DRONE_HOWL_PITCH)      /* turned as the voice's FREQ is, over its whole 6145 places (1/128 semitone), not a semitone a click */
+                play_howl_pitch_set(play, panel_pitch_turned(play_howl_pitch(play), DRONE_HOWL_PITCH_TOP, clicks, panel_freq_steps(clicks, loop_ms, &enc_turned_ms[i]),
+                                                             oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE));
+            else
+                play->howl[panel_play_howl(knob)] = value_turned(i, &drone_howl_spec[panel_play_howl(knob)], play->howl[panel_play_howl(knob)], clicks, snap);
             touched[PANEL_PLAY] = (uint8_t)i;
             changed = 1;
             continue;
@@ -785,6 +788,7 @@ static void values_move(store_values_t *values, int give)
                    && sizeof values->bank == sizeof drone_controls.bank && sizeof values->bank_amount == sizeof drone_controls.bank_amount
                    && sizeof values->tempo_amount == sizeof drone_controls.tempo_amount && sizeof values->play[0] == offsetof(play_voice_t, howl)
                    && sizeof values->play / sizeof values->play[0] == DRONE_VOICES && sizeof values->howl[0] == sizeof play_voice[0].howl
+                   && sizeof values->howl_fine[0] == sizeof play_voice[0].howl_fine
                    && sizeof values->mixer == sizeof mixer_channels && sizeof values->duck_amount == sizeof mixer_duck && sizeof values->duck == sizeof drone_controls.duck && sizeof values->dj == sizeof dj_knob && sizeof values->muted * 8u > MIXER_KICK
                    && sizeof values->kick == STORE_KICK_KNOBS && sizeof drone_controls.kick.knob == DRONE_KICK_NKNOB
                    && sizeof drone_controls.kick.bank_amount == DRONE_KICK_NKNOB * DRONE_BANK_LFOS
@@ -1098,6 +1102,7 @@ static void controls_show(uint32_t now_ms)
     model.bow_source = play_voice[selected_voice].bow_source;
     for (i = 0; i < DRONE_HOWL_NPARAM; i++)
         model.howl[i] = play_voice[selected_voice].howl[i];
+    model.howl_fine = play_voice[selected_voice].howl_fine;
     /* its MIX up and no howl, as the two are other voices' (a free one, which the next call takes, is not "full") */
     model.howl_full = (uint8_t)(play_voice[selected_voice].howl[DRONE_HOWL_MIX] && drone_howl_full(&drone_engine, selected_voice));
     for (i = 0; i < DRONE_DISRUPTORS; i++) {
