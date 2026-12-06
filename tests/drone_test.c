@@ -3235,6 +3235,73 @@ static void howl_into_mono(const drone_controls_t *c, uint32_t frames)    /* the
             mono[at + i] = engine.mix[2u * i];
     }
 }
+/* the howl's LFO: a triangle on its CUTOFF, SPEED (the bank LFOs' law) and AMOUNT (0: none, up to an octave each way). Macro Craft's alone for now: the panel and the save
+ * have no place for it, so a voice of the FM-1 has it at 0 */
+static int32_t howl_g_now(void)                 /* the low-pass's coefficient of OP1's howl, where its glide is */
+{
+    return drone_howl_of(&engine, 0)->g.now >> 15;
+}
+static void howl_lfo_tests(void)
+{
+    drone_controls_t c = howled(127), off;
+    int32_t still = 0, moved = 0, g, low = 1 << 30, high = 0, was = 0, rising = 0;
+    uint32_t n, peaks = 0, first = 0, last = 0, frames_a_cycle;
+    int same;
+    c.voice[0].howl[DRONE_HOWL_RESONANCE] = 60;
+    off = c;
+    check("the howl's LFO starts with no AMOUNT", drone_howl_lfo_spec[DRONE_HOWL_LFO_AMOUNT].start == 0 && drone_howl_lfo_spec[DRONE_HOWL_LFO_SPEED].top == 127);
+    c.voice[0].howl_lfo[DRONE_HOWL_LFO_SPEED] = 100;
+    drone_init(&engine);
+    drone_init(&twin);
+    check("with no AMOUNT the howl is as with no LFO, at any SPEED, to the bit", howl_twins_same(&c, &off, 600));
+    c.voice[0].howl_lfo[DRONE_HOWL_LFO_AMOUNT] = 40;
+    drone_init(&engine);
+    drone_init(&twin);
+    check("with an AMOUNT it is heard", !howl_twins_same(&c, &off, 600));
+    /* the cutoff goes up and down an octave at the top AMOUNT: its coefficient between the one 15 steps under CUTOFF and the one 15 steps over */
+    c.voice[0].howl_lfo[DRONE_HOWL_LFO_AMOUNT] = 127;
+    c.voice[0].howl_lfo[DRONE_HOWL_LFO_SPEED] = 64;
+    drone_init(&engine);
+    for (n = 0; n < 1200u; n++) {
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        g = howl_g_now();
+        low = g < low ? g : low, high = g > high ? g : high;
+        if (n && g < was && rising) {           /* a top of the triangle */
+            first = peaks++ ? first : n;
+            last = n;
+        }
+        rising = g > was, was = g;
+    }
+    printf("    howl LFO: the low-pass's coefficient %d .. %d (CUTOFF 100 -15: %d, +15: %d), %u tops\n", low, high, drone_howl_g(85), drone_howl_g(115), peaks);
+    check("an octave down and up at the top AMOUNT", abs(low - drone_howl_g(85)) * 50 < drone_howl_g(85) && abs(high - drone_howl_g(115)) * 50 < drone_howl_g(115));
+    /* its cycle is the bank LFOs' at that SPEED: 2^32 / the phase's step a frame */
+    frames_a_cycle = (uint32_t)(4294967296.0 / (drone_step_q8(64 * 256) >> 9));
+    printf("    howl LFO: a cycle of %u calls, %u frames wanted\n", peaks > 1u ? (last - first) / (peaks - 1u) : 0u, frames_a_cycle);
+    check("the cycle is SPEED's, as the bank LFOs'", peaks > 2u && abs((int32_t)((last - first) * DRONE_BLOCK_FRAMES / (peaks - 1u)) - (int32_t)frames_a_cycle) <= 2 * (int32_t)DRONE_BLOCK_FRAMES);
+    /* no click: the largest step from a frame to the next is no more than with the cutoff still, by much, at a fast SPEED */
+    c.voice[0].howl_lfo[DRONE_HOWL_LFO_SPEED] = 110;
+    off.voice[0].howl[DRONE_HOWL_FEEDBACK] = c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 110;
+    off.voice[0].howl[DRONE_HOWL_CUTOFF] = 115;     /* the still one at the LFO's top: the brightest it goes */
+    drone_init(&engine);
+    for (n = 0; n < 800u; n++) {
+        int32_t jump = howl_jump_call(&off);
+        still = n > 200u && jump > still ? jump : still;
+    }
+    drone_init(&engine);
+    for (n = 0; n < 800u; n++) {
+        int32_t jump = howl_jump_call(&c);
+        moved = n > 200u && jump > moved ? jump : moved;
+    }
+    printf("    howl LFO: largest step %d, with the cutoff still at its top %d\n", moved, still);
+    check("the LFO makes no click", moved < 3 * still);
+    /* never over a full sample with all at the top */
+    for (n = 0; n < DRONE_HOWL_NPARAM; n++)
+        c.voice[0].howl[n] = n == DRONE_HOWL_PITCH ? DRONE_HOWL_PITCH_MIDDLE : (uint8_t)drone_howl_spec[n].top;
+    drone_init(&engine);
+    howl_calls(&engine, &c, 600);
+    same = howl_mix_peak <= 32767;
+    check("with its LFO at the top too, never over a full sample", same);
+}
 static void howl_tests(void)
 {
     static const uint8_t style_wave[3] = { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE };
@@ -3321,6 +3388,52 @@ static void howl_tests(void)
             check("FEEDBACK 80: the howl ends when the voice's GAIN goes OFF", howl_mix_peak < 16);
         else
             check("FEEDBACK 127: the howl sings on long after the voice's GAIN goes OFF", howl_mix_rms > 3000.0);
+    }
+    /* FOLD is after the loop (Kevin, D48): it shapes what is heard, not what goes back, so it never makes the loop sing alone; at 90 % it ends with FOLD at its top too,
+     * and the fold is still heard while the voice plays */
+    c = howled(127);
+    c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 90;
+    c.voice[0].howl[DRONE_HOWL_FOLD] = 127;
+    drone_init(&engine);
+    howl_calls(&engine, &c, CALLS(1));
+    c.voice[0].param[DRONE_LEVEL] = 0;
+    howl_calls(&engine, &c, CALLS(2));
+    howl_calls(&engine, &c, CALLS(0.5));
+    printf("howl, FEEDBACK 90 and FOLD 127, two seconds after the GAIN went OFF: top %d\n", (int)howl_mix_peak);
+    check("FOLD at its top does not make the loop sing alone: at FEEDBACK 90 it ends", howl_mix_peak < 16);
+    {
+        drone_controls_t plain = howled(127), folded = howled(127);
+        folded.voice[0].howl[DRONE_HOWL_FOLD] = 90;
+        drone_init(&engine);
+        drone_init(&twin);
+        check("and FOLD is heard while the voice plays", !howl_twins_same(&folded, &plain, 200));
+    }
+    /* RESONANCE's peak does not make the loop sing alone either (Kevin, D50): what comes back is held to the peak's gain, so FEEDBACK alone does it, at the peak.
+     * With Kevin's OP2 loop (PITCH 23, DETUNE 22, CUTOFF 97, FOLD 17), at RESONANCE 127 it ends at FEEDBACK 90; at his RESONANCE 29 and 127 % it sings on. What comes back
+     * is held under the peak's gain everywhere, so at a high RESONANCE it sings only when one of its harmonics is near the peak, and the two reads of DETUNE are in step
+     * there: it can stay quiet even at 127 % (with this voice at RESONANCE 60). The resonance is still heard */
+    for (n = 0; n < 2u; n++) {
+        c = howled(127);
+        c.voice[0].howl[DRONE_HOWL_PITCH] = 23, c.voice[0].howl[DRONE_HOWL_DETUNE] = 22, c.voice[0].howl[DRONE_HOWL_CUTOFF] = 97, c.voice[0].howl[DRONE_HOWL_FOLD] = 17;
+        c.voice[0].howl[DRONE_HOWL_RESONANCE] = n ? 29 : 127;
+        c.voice[0].howl[DRONE_HOWL_FEEDBACK] = n ? 127 : 90;
+        drone_init(&engine);
+        howl_calls(&engine, &c, CALLS(1));
+        c.voice[0].param[DRONE_LEVEL] = 0;
+        howl_calls(&engine, &c, CALLS(2));
+        howl_calls(&engine, &c, CALLS(0.5));
+        printf("howl, RESONANCE %u and FEEDBACK %u, two seconds after the GAIN went OFF: top %d\n", (unsigned)c.voice[0].howl[DRONE_HOWL_RESONANCE], (unsigned)c.voice[0].howl[DRONE_HOWL_FEEDBACK], (int)howl_mix_peak);
+        if (n)
+            check("RESONANCE 29 and FEEDBACK 127: it sings on", howl_mix_rms > 1000.0);
+        else
+            check("RESONANCE 127 does not make the loop sing alone: at FEEDBACK 90 it ends", howl_mix_peak < 16);
+    }
+    {
+        drone_controls_t plain = howled(127), peaked = howled(127);
+        peaked.voice[0].howl[DRONE_HOWL_RESONANCE] = 100;
+        drone_init(&engine);
+        drone_init(&twin);
+        check("and RESONANCE is heard while the voice plays", !howl_twins_same(&peaked, &plain, 200));
     }
 
     /* alone (the GAIN OFF), it sings at the voice's FREQ and PITCH: the wave repeats after one cycle of that pitch */
@@ -3525,6 +3638,7 @@ static void howl_tests(void)
     }
     check("a BOW that takes a voice with a howl hears the voice without it, to the bit", same && sent_peak(&engine, 0) > 1000);
     check("and the BOW has a howl of its own", drone_howl_has(&engine, DRONE_STRING_VOICE) && drone_howl_has(&engine, 0));
+    howl_lfo_tests();
 }
 
 #ifndef STAGE_NO_CLOCK
