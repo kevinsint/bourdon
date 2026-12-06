@@ -3302,6 +3302,102 @@ static void howl_lfo_tests(void)
     same = howl_mix_peak <= 32767;
     check("with its LFO at the top too, never over a full sample", same);
 }
+/* the howl's compressor (howl_comp, the master's four values): on what the howl gives after its line, before MIX. Macro Craft's for now: the panel and the save have no
+ * place for it, so a voice of the FM-1 has it at 0 */
+static double view_like_threshold_db(uint32_t threshold) { return (127.0 - threshold) * 6.0206 / 16.0; }   /* 1/16 of 6 dB a step, the law's */
+static double howl_comp_heard(void)             /* the peak of the mix's left side in the last howl_calls, as the howl gives it: before OP1's pan */
+{
+    return (double)howl_mix_peak * 32768.0 / (double)(engine.voice[0].out.left.now >> 15);
+}
+static void howl_comp_tests(void)
+{
+    drone_controls_t c = howled(127), off;
+    int32_t still, jump;
+    uint32_t n;
+    double free_peak, held_peak, want, free_rms;
+    c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 120;         /* it sings by itself, loud */
+    off = c;
+    c.voice[0].howl_comp[DRONE_COMP_THRESHOLD] = 40;
+    c.voice[0].howl_comp[DRONE_COMP_RELEASE] = 127;
+    drone_init(&engine);
+    drone_init(&twin);
+    check("the howl's compressor at RATIO 0 and GAIN 0 is as with none, at any THRESHOLD and RELEASE, to the bit", howl_twins_same(&c, &off, 400));
+
+    /* a limiter: RATIO 127 at -12 dB (THRESHOLD 95) holds the howl there, within 1 dB */
+    drone_init(&engine);
+    howl_calls(&engine, &off, 400);
+    howl_calls(&engine, &off, 200);
+    free_peak = howl_comp_heard();
+    c = off;
+    c.voice[0].howl_comp[DRONE_COMP_THRESHOLD] = 95;
+    c.voice[0].howl_comp[DRONE_COMP_RATIO] = 127;
+    c.voice[0].howl_comp[DRONE_COMP_RELEASE] = 64;
+    drone_init(&engine);
+    howl_calls(&engine, &c, 400);
+    howl_calls(&engine, &c, 200);
+    held_peak = howl_comp_heard();
+    want = 32768.0 * pow(10.0, -(double)view_like_threshold_db(95) / 20.0);
+    printf("    howl compressor: peak with none %.0f, with a limiter at -%.1f dB %.0f (want %.0f)\n", free_peak, view_like_threshold_db(95), held_peak, want);
+    check("a limiter holds the howl at its THRESHOLD, within 1 dB", free_peak > 1.5 * want && fabs(20.0 * log10(held_peak / want)) < 1.0);
+
+    /* GAIN makes it louder by its dB: 16 is 3.0 dB, 2^(16 * 129 / 4096) times */
+    c = howled(127);
+    c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 0;
+    off = c;
+    drone_init(&engine);
+    howl_calls(&engine, &off, 200);
+    howl_calls(&engine, &off, 200);
+    free_rms = howl_mix_rms;
+    c.voice[0].howl_comp[DRONE_COMP_GAIN] = 16;
+    drone_init(&engine);
+    howl_calls(&engine, &c, 200);
+    howl_calls(&engine, &c, 200);
+    want = pow(2.0, 16.0 * 129.0 / 4096.0);
+    printf("    howl compressor: GAIN 16, %.4f times louder (want %.4f)\n", howl_mix_rms / free_rms, want);
+    check("GAIN makes the howl louder by its dB", fabs(howl_mix_rms / free_rms / want - 1.0) < 0.01);
+
+    /* no click: RATIO from 0 to 127 and back every 50 calls, at -25 dB, and MIX out and in under it; then MIX at OFF gives the howl back */
+    c = howled(127);
+    c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 120;
+    c.voice[0].howl_comp[DRONE_COMP_THRESHOLD] = 60;
+    c.voice[0].howl_comp[DRONE_COMP_RELEASE] = 64;
+    drone_init(&engine);
+    howl_was = 0;
+    for (n = 0, still = 0; n < 400u; n++) {
+        jump = howl_jump_call(&c);
+        still = n > 200u && jump > still ? jump : still;
+    }
+    for (n = 0, jump = 0; n < 800u; n++) {
+        int32_t now;
+        c.voice[0].howl_comp[DRONE_COMP_RATIO] = (uint8_t)((n / 50u) & 1u ? 0 : 127);
+        now = howl_jump_call(&c);
+        jump = now > jump ? now : jump;
+    }
+    printf("    howl compressor: RATIO 0 to 127 and back, the largest step %d, still %d\n", (int)jump, (int)still);
+    check("the compressor coming in and going out makes no click", still > 0 && jump <= 3 * still);
+    c.voice[0].howl_comp[DRONE_COMP_RATIO] = 127;
+    for (n = 0, jump = 0; n < 800u; n++) {
+        int32_t now;
+        c.voice[0].howl[DRONE_HOWL_MIX] = (uint8_t)((n / 50u) & 1u ? 0 : 127);
+        now = howl_jump_call(&c);
+        jump = n > 10u && now > jump ? now : jump;
+    }
+    printf("    howl compressor: MIX in and out under a limiter at -25 dB, the largest step %d, still %d\n", (int)jump, (int)still);
+    check("MIX in and out under the compressor makes no click", jump <= 3 * still);
+    c.voice[0].howl[DRONE_HOWL_MIX] = 0;
+    for (n = 0; n < 20u; n++)
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    check("MIX at OFF gives the howl back, the compressor working or not", !drone_howl_has(&engine, 0));
+
+    /* never over a full sample with its GAIN at the top and all the howl's values at theirs */
+    for (n = 0; n < DRONE_HOWL_NPARAM; n++)
+        c.voice[0].howl[n] = n == DRONE_HOWL_PITCH ? DRONE_HOWL_PITCH_MIDDLE : (uint8_t)drone_howl_spec[n].top;
+    c.voice[0].howl_comp[DRONE_COMP_RATIO] = 0;
+    c.voice[0].howl_comp[DRONE_COMP_GAIN] = 127;
+    drone_init(&engine);
+    howl_calls(&engine, &c, 600);
+    check("with its GAIN at the top, never over a full sample", howl_mix_peak <= 32767);
+}
 static void howl_tests(void)
 {
     static const uint8_t style_wave[3] = { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE };
@@ -3593,6 +3689,7 @@ static void howl_tests(void)
     check("a BOW that takes a voice with a howl hears the voice without it, to the bit", same && sent_peak(&engine, 0) > 1000);
     check("and the BOW has a howl of its own", drone_howl_has(&engine, DRONE_STRING_VOICE) && drone_howl_has(&engine, 0));
     howl_lfo_tests();
+    howl_comp_tests();
 }
 
 #ifndef STAGE_NO_CLOCK

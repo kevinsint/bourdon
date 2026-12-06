@@ -566,6 +566,7 @@ typedef struct {
     uint16_t macro[DRONE_NMACRO];       /* where each macro's knob is, 0 .. DRONE_MACRO_TOP */
     uint8_t howl[DRONE_HOWL_NPARAM];    /* its HOWL: DRONE_HOWL_...; MIX 0: none */
     uint8_t howl_lfo[DRONE_HOWL_LFO_NPARAM];    /* its howl's LFO on the CUTOFF: DRONE_HOWL_LFO_...; AMOUNT 0: none */
+    uint8_t howl_comp[DRONE_COMP_NPARAM];       /* its howl's compressor, the master's four values (drone_comp_spec): RATIO 0 and GAIN 0, none (drone_out_howled) */
 } drone_voice_controls_t;
 
 /* the KICK (OP6): not a voice, a drum of its own, kick.h's engine. Its eight knobs, in the order of its page: the engine's three parts' MOD LEVELs (CLICK, BODY,
@@ -837,6 +838,7 @@ typedef struct {                        /* a HOWL (drone_howl_frame): what it ke
     drone_glide_t fold;                 /* FOLD, 1/256 of a step */
     drone_glide_t level;                /* the voice's GAIN before the howl, as drone_out's level but with no duck (drone_out_howled) */
     drone_glide_t duck;                 /* and its duck, after the howl: 32768 none */
+    drone_comp_t comp;                  /* its compressor, on what it gives after its line (drone_out_howled) */
     int32_t low, band;                  /* the low-pass's two states, 16 times a sample */
     uint32_t lfo_phase;                 /* its LFO's place in its cycle, 2^32 a cycle: from 0 when it is taken */
     int32_t dc_in, dc_out;              /* the cut under 7 Hz: its sound the frame before; what it gave, 256 times a sample */
@@ -1775,27 +1777,45 @@ static const uint16_t drone_release_ms[128] = {
 /* out: the voices and the effects together, left and right, before the limit; then the same through the
  * compressor, cut at a full sample and at the master's level: the 24-bit range. A piece at a time: the loudest
  * frame of the piece sets where the gain is at the piece's end. Returns not 0 when a frame was cut at a full sample */
+/* the compressor's four values for a call, as it uses them (the master's, and a howl's) */
+typedef struct {
+    int32_t threshold;                  /* the log of a full sample's peak is 15 * 4096 */
+    int32_t ratio, louder;              /* 16383 at the top */
+    int32_t fall;                       /* how fast the loudness falls, a piece */
+} drone_comp_law_t;
+static drone_comp_law_t drone_comp_law(const uint8_t *param)
+{
+    drone_comp_law_t law;
+    law.threshold = (15 << 12) - (127 - (param[DRONE_COMP_THRESHOLD] & 127)) * 256;
+    law.ratio = (param[DRONE_COMP_RATIO] & 127) * 129;
+    law.louder = (param[DRONE_COMP_GAIN] & 127) * 129;
+    /* 20 dB in a log of 65536 for each 6 dB is 217700; a piece is 0.7253 ms */
+    law.fall = (int32_t)(157900u * DRONE_COMP_PIECE / 32u / drone_release_ms[param[DRONE_COMP_RELEASE] & 127u]);
+    return law;
+}
+/* a piece's loudest frame, `peak`: where the gain goes along the piece. RATIO 0 and GAIN 0 give 256 to the bit, the gain of one */
+static void drone_comp_follow(drone_comp_t *k, const drone_comp_law_t *law, int32_t peak, uint32_t piece)
+{
+    int32_t loud = drone_log_q12((uint32_t)peak) << 4, above;
+    k->loud_q16 = loud > k->loud_q16 - law->fall ? loud : k->loud_q16 - law->fall;
+    above = (k->loud_q16 >> 4) - law->threshold;
+    above = above > 0 ? (above * law->ratio) >> 14 : 0;         /* 19 * 4096 * 16383: below 2^31 */
+    drone_glide_to(&k->gain, drone_exp_q12((8 << 12) + law->louder - above), piece, !k->moving);
+    k->moving = 1;
+}
 static int drone_compress(drone_comp_t *k, const uint8_t *param, int32_t *out, uint32_t frames, int32_t master)
 {
     int32_t most = 0;
-    int32_t threshold = (15 << 12) - (127 - (param[DRONE_COMP_THRESHOLD] & 127)) * 256;
-    int32_t ratio = (param[DRONE_COMP_RATIO] & 127) * 129, louder = (param[DRONE_COMP_GAIN] & 127) * 129;   /* 16383 at the top */
-    /* 20 dB in a log of 65536 for each 6 dB is 217700; a piece is 0.7253 ms */
-    int32_t fall = (int32_t)(157900u * DRONE_COMP_PIECE / 32u / drone_release_ms[param[DRONE_COMP_RELEASE] & 127u]);
+    drone_comp_law_t law = drone_comp_law(param);
     uint32_t at, i;
     for (at = 0; at < frames; at += DRONE_COMP_PIECE) {
         uint32_t piece = frames - at < DRONE_COMP_PIECE ? frames - at : DRONE_COMP_PIECE;
-        int32_t *sound = out + 2u * at, peak = 0, loud, above;
+        int32_t *sound = out + 2u * at, peak = 0;
         for (i = 0; i < 2u * piece; i++) {
             int32_t size = sound[i] < 0 ? -sound[i] : sound[i];
             peak = size > peak ? size : peak;
         }
-        loud = drone_log_q12((uint32_t)peak) << 4;
-        k->loud_q16 = loud > k->loud_q16 - fall ? loud : k->loud_q16 - fall;
-        above = (k->loud_q16 >> 4) - threshold;
-        above = above > 0 ? (above * ratio) >> 14 : 0;          /* 19 * 4096 * 16383: below 2^31 */
-        drone_glide_to(&k->gain, drone_exp_q12((8 << 12) + louder - above), piece, !k->moving);
-        k->moving = 1;
+        drone_comp_follow(k, &law, peak, piece);
         for (i = 0; i < piece; i++) {           /* a sum of 2^18 times a gain of 2^12: below 2^31 */
             int32_t gain = DRONE_GLIDE(k->gain), left = (sound[2u * i] * gain) >> 8, right = (sound[2u * i + 1u] * gain) >> 8;
             most |= (left < 0 ? -left : left) | (right < 0 ? -right : right);      /* any bit above a full sample */
@@ -3393,6 +3413,7 @@ static void drone_howl_take(drone_howl_t *h, uint32_t voice)   /* the voice take
     h->at = 0;
     h->low = h->band = h->dc_in = h->dc_out = 0;
     h->lfo_phase = 0;
+    h->comp = (drone_comp_t){ 0 };
     h->mix = (drone_glide_t){ 0, 0 };
     h->moving = 0;
     h->voice = (uint8_t)voice;
@@ -3456,14 +3477,16 @@ static inline int32_t drone_howl_frame(drone_howl_t *h, int32_t in, int two)
     h->at = h->at + 1u < DRONE_HOWL_LINE ? h->at + 1u : 0u;
     return wet;
 }
-/* drone_out for a voice that has a howl: its GAIN (drone_out's boost, then the level with no duck: the howl's own glide), the howl in its place by MIX, then the mute's fade, the duck
+/* drone_out for a voice that has a howl: its GAIN (drone_out's boost, then the level with no duck: the howl's own glide), the howl through its compressor (howl_comp, the
+ * master's law: what the line keeps does not go through it, so the loop sings as with none; Macro Craft's for now, the FM-1 has it at 0: as with none, to the bit) in its place by MIX, then the mute's fade, the duck
  * (the howl's glide, 32768 none), the pan and the two sends. A POST send takes that; a PRE send the voice before its GAIN, with the howl in its place by MIX, its mute and its duck as
  * drone_out has them. drone_out's own glides move as there, so that the voice goes on from where they are when it gives the howl back */
 static void drone_out_howled(drone_t *d, drone_out_t *o, drone_howl_t *h, const drone_voice_controls_t *c, const int32_t *sample, int32_t level_q8, int32_t send_q8,
                              int32_t send_reverb_q8, uint32_t fade_step, int from_rest, int32_t duck_q8, uint32_t frames)
 {
     drone_out_t g;
-    uint32_t i;
+    drone_comp_law_t law = drone_comp_law(c->howl_comp);
+    uint32_t at, i;
     int boosted, two = (c->howl[DRONE_HOWL_DETUNE] & 127u) != 0, muted = c->muted, post = c->post, at_once = from_rest || !h->moving;
     drone_out_glides(o, level_q8, c->level_log, send_q8, send_reverb_q8, c->pan, muted, from_rest, duck_q8, post, frames);
     drone_glide_to(&h->level, drone_level_gain(level_q8, c->level_log), frames, at_once);
@@ -3471,24 +3494,33 @@ static void drone_out_howled(drone_t *d, drone_out_t *o, drone_howl_t *h, const 
     drone_howl_values(h, c, frames);
     g = *o;
     boosted = g.boost.step || g.boost.now >> 15 != 4096;
-    for (i = 0; i < frames; i++) {
-        int32_t gained = ((boosted ? drone_boosted(sample[i], DRONE_GLIDE(g.boost)) : sample[i]) * DRONE_GLIDE(h->level)) >> 15;
-        int32_t wet = drone_howl_frame(h, gained, two), mix = DRONE_GLIDE(h->mix);
-        int32_t heard = gained + (((wet - gained) * mix) >> 15), sent = post ? 0 : sample[i] + (((wet - sample[i]) * mix) >> 15);
-        if (muted)
-            g.heard_q16 = g.heard_q16 > fade_step ? g.heard_q16 - fade_step : 0;
-        else
-            g.heard_q16 = DRONE_LEVEL_TOP - g.heard_q16 > fade_step ? g.heard_q16 + fade_step : DRONE_LEVEL_TOP;
-        if (g.heard_q16 != DRONE_LEVEL_TOP) {
-            heard = (heard * (int32_t)(g.heard_q16 >> 16)) >> 15;
-            sent = (sent * (int32_t)(g.heard_q16 >> 16)) >> 15;
+    for (at = 0; at < frames; at += DRONE_COMP_PIECE) {         /* a piece at a time: the howl, then its compressor by the piece's loudest frame, then the rest */
+        uint32_t piece = frames - at < DRONE_COMP_PIECE ? frames - at : DRONE_COMP_PIECE;
+        int32_t gained[DRONE_COMP_PIECE], wet[DRONE_COMP_PIECE], peak = 0;
+        for (i = 0; i < piece; i++) {
+            gained[i] = ((boosted ? drone_boosted(sample[at + i], DRONE_GLIDE(g.boost)) : sample[at + i]) * DRONE_GLIDE(h->level)) >> 15;
+            wet[i] = drone_howl_frame(h, gained[i], two);
+            peak = (wet[i] < 0 ? -wet[i] : wet[i]) > peak ? (wet[i] < 0 ? -wet[i] : wet[i]) : peak;
         }
-        heard = (heard * DRONE_GLIDE(h->duck)) >> 15;
-        sent = post ? heard : sent;
-        d->mix[2u * i] += (heard * DRONE_GLIDE(g.left)) >> 15;
-        d->mix[2u * i + 1u] += (heard * DRONE_GLIDE(g.right)) >> 15;
-        d->send[i] += (sent * DRONE_GLIDE(g.send)) >> 15;
-        d->send_reverb[i] += (sent * DRONE_GLIDE(g.send_reverb)) >> 15;
+        drone_comp_follow(&h->comp, &law, peak, piece);     /* after the line, so the loop is as with none; before MIX, so MIX 0 is the voice whatever the gain */
+        for (i = 0; i < piece; i++) {
+            int32_t squeezed = drone_limited((wet[i] * DRONE_GLIDE(h->comp.gain)) >> 8, 32767), mix = DRONE_GLIDE(h->mix);  /* a gain of 2^12 at most: below 2^28 */
+            int32_t heard = gained[i] + (((squeezed - gained[i]) * mix) >> 15), sent = post ? 0 : sample[at + i] + (((squeezed - sample[at + i]) * mix) >> 15);
+            if (muted)
+                g.heard_q16 = g.heard_q16 > fade_step ? g.heard_q16 - fade_step : 0;
+            else
+                g.heard_q16 = DRONE_LEVEL_TOP - g.heard_q16 > fade_step ? g.heard_q16 + fade_step : DRONE_LEVEL_TOP;
+            if (g.heard_q16 != DRONE_LEVEL_TOP) {
+                heard = (heard * (int32_t)(g.heard_q16 >> 16)) >> 15;
+                sent = (sent * (int32_t)(g.heard_q16 >> 16)) >> 15;
+            }
+            heard = (heard * DRONE_GLIDE(h->duck)) >> 15;
+            sent = post ? heard : sent;
+            d->mix[2u * (at + i)] += (heard * DRONE_GLIDE(g.left)) >> 15;
+            d->mix[2u * (at + i) + 1u] += (heard * DRONE_GLIDE(g.right)) >> 15;
+            d->send[at + i] += (sent * DRONE_GLIDE(g.send)) >> 15;
+            d->send_reverb[at + i] += (sent * DRONE_GLIDE(g.send_reverb)) >> 15;
+        }
     }
     g.level.now += g.level.step * (int32_t)frames;      /* drone_out's level, with its duck: not heard here, on its way as there */
     *o = g;
