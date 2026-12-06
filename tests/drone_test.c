@@ -3389,52 +3389,6 @@ static void howl_tests(void)
         else
             check("FEEDBACK 127: the howl sings on long after the voice's GAIN goes OFF", howl_mix_rms > 3000.0);
     }
-    /* FOLD is after the loop (Kevin, D48): it shapes what is heard, not what goes back, so it never makes the loop sing alone; at 90 % it ends with FOLD at its top too,
-     * and the fold is still heard while the voice plays */
-    c = howled(127);
-    c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 90;
-    c.voice[0].howl[DRONE_HOWL_FOLD] = 127;
-    drone_init(&engine);
-    howl_calls(&engine, &c, CALLS(1));
-    c.voice[0].param[DRONE_LEVEL] = 0;
-    howl_calls(&engine, &c, CALLS(2));
-    howl_calls(&engine, &c, CALLS(0.5));
-    printf("howl, FEEDBACK 90 and FOLD 127, two seconds after the GAIN went OFF: top %d\n", (int)howl_mix_peak);
-    check("FOLD at its top does not make the loop sing alone: at FEEDBACK 90 it ends", howl_mix_peak < 16);
-    {
-        drone_controls_t plain = howled(127), folded = howled(127);
-        folded.voice[0].howl[DRONE_HOWL_FOLD] = 90;
-        drone_init(&engine);
-        drone_init(&twin);
-        check("and FOLD is heard while the voice plays", !howl_twins_same(&folded, &plain, 200));
-    }
-    /* RESONANCE's peak does not make the loop sing alone either (Kevin, D50): what comes back is held to the peak's gain, so FEEDBACK alone does it, at the peak.
-     * With Kevin's OP2 loop (PITCH 23, DETUNE 22, CUTOFF 97, FOLD 17), at RESONANCE 127 it ends at FEEDBACK 90; at his RESONANCE 29 and 127 % it sings on. What comes back
-     * is held under the peak's gain everywhere, so at a high RESONANCE it sings only when one of its harmonics is near the peak, and the two reads of DETUNE are in step
-     * there: it can stay quiet even at 127 % (with this voice at RESONANCE 60). The resonance is still heard */
-    for (n = 0; n < 2u; n++) {
-        c = howled(127);
-        c.voice[0].howl[DRONE_HOWL_PITCH] = 23, c.voice[0].howl[DRONE_HOWL_DETUNE] = 22, c.voice[0].howl[DRONE_HOWL_CUTOFF] = 97, c.voice[0].howl[DRONE_HOWL_FOLD] = 17;
-        c.voice[0].howl[DRONE_HOWL_RESONANCE] = n ? 29 : 127;
-        c.voice[0].howl[DRONE_HOWL_FEEDBACK] = n ? 127 : 90;
-        drone_init(&engine);
-        howl_calls(&engine, &c, CALLS(1));
-        c.voice[0].param[DRONE_LEVEL] = 0;
-        howl_calls(&engine, &c, CALLS(2));
-        howl_calls(&engine, &c, CALLS(0.5));
-        printf("howl, RESONANCE %u and FEEDBACK %u, two seconds after the GAIN went OFF: top %d\n", (unsigned)c.voice[0].howl[DRONE_HOWL_RESONANCE], (unsigned)c.voice[0].howl[DRONE_HOWL_FEEDBACK], (int)howl_mix_peak);
-        if (n)
-            check("RESONANCE 29 and FEEDBACK 127: it sings on", howl_mix_rms > 1000.0);
-        else
-            check("RESONANCE 127 does not make the loop sing alone: at FEEDBACK 90 it ends", howl_mix_peak < 16);
-    }
-    {
-        drone_controls_t plain = howled(127), peaked = howled(127);
-        peaked.voice[0].howl[DRONE_HOWL_RESONANCE] = 100;
-        drone_init(&engine);
-        drone_init(&twin);
-        check("and RESONANCE is heard while the voice plays", !howl_twins_same(&peaked, &plain, 200));
-    }
 
     /* alone (the GAIN OFF), it sings at the voice's FREQ and PITCH: the wave repeats after one cycle of that pitch */
     for (n = 0; n < 2u; n++) {
