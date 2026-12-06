@@ -308,7 +308,7 @@ int main(void)
                   { N, SRC, PLAY_STRUCTURE, PLAY_FEEDBACK, N, N, N }, { N, SRC, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, N } },
                 { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N },
                   { N, PLAY_STYLE, PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4, N }, { N, PLAY_STYLE, N, N, N, N, N } },
-                { { N, PLAY_STYLE, F, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N },     /* a FLOOR: the FREQ in the place of the TONE */
+                { { N, PLAY_STYLE, N, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N },     /* a FLOOR: no TONE, and its FREQ in layer 2 alone (Kevin, 2026-12-06) */
                   { N, PLAY_STYLE, N, N, N, N, N }, { N, PLAY_STYLE, N, N, N, N, N } },
             };
             static const int kind_of[4] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE, PANEL_PLAY_MACRO };

@@ -670,12 +670,12 @@ static uint32_t panel_band_position(uint32_t position, uint32_t was_low, uint32_
  * (PANEL_PLAY_BOW_SOURCE: whose sound that is, its string's own, which goes back into the bow's speed, or another voice's, which pushes the string; panel_bow_source_turned); and a fifth, the loop that sound goes through: COMB, COMB FREQ, CUTOFF and RESONANCE on KNOB1 to KNOB4. (SYMPA and TUNE, there until the loop came, have no
  * knob: the sympathetic strings are off.) SOURCE: the voice's style (now) is RUNGLER, METAL or FORMULA, a sound engine of its own; it has a fourth layer, the engine's
  * four values on KNOB1 to KNOB4 (SOURCE1 to SOURCE4: the style says what each one is). A voice of another style has three layers (panel_play_layers).
- * MACRO: the voice's style (now) is FLOOR, whose three knobs are macros (style_macros). KNOB1 of its first layer is its FREQ, the same value as in its second (it has no TONE), KNOB2 its MOV (PLAY_SPEED)
- * and KNOB3 its GRIT; its other layers are as any voice's.
+ * MACRO: the voice's style (now) is FLOOR, whose three knobs are macros (style_macros). KNOB1 of its first layer is empty (it has no TONE; its FREQ is in the second layer alone, Kevin
+ * 2026-12-06), KNOB2 its MOV (PLAY_SPEED) and KNOB3 its GRIT; its other layers are as any voice's.
  * HOWL: every voice, of any kind, has its howl (drone.h: a feedback effect after its GAIN, the voice's seven values `howl`) in the two layers after the most a style has, the same two on every voice
  * (white keys 6 and 7): the first MIX, PITCH, FEEDBACK and DETUNE on KNOB1 to KNOB4, the second CUTOFF, RESONANCE and FOLD on KNOB1 to KNOB3, KNOB4 empty. No LFO amount onto them.
  * ALGORITHM is one thing on a voice, whatever the layer is: its STYLE, or a BOW's SOURCE (a BOW is OP5's, and OP5 has no STYLE to turn).
- * The first layer is the one to play; the frequency is in the second, away from the hand (but on a FLOOR, where the sound goes with it) */
+ * The first layer is the one to play; the frequency is in the second, away from the hand */
 #define PANEL_PLAY_LAYERS 5u            /* the most a style has: a BOW's */
 #define PANEL_PLAY_LAYERS_SOURCE 4u     /* a RUNGLER's, METAL's or FORMULA's */
 #define PANEL_PLAY_LAYERS_OTHER 3u      /* a voice of another style's */
@@ -705,7 +705,7 @@ static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
                  : !values ? -1
                  : layer == PANEL_PLAY_HOWL_LAYER || layer == PANEL_PLAY_HOWL_LAYER + 1
                    ? (howl_knob[layer - PANEL_PLAY_HOWL_LAYER][encoder - PANEL_ENC_VALUES] < 0 ? -1 : PANEL_PLAY_HOWL + howl_knob[layer - PANEL_PLAY_HOWL_LAYER][encoder - PANEL_ENC_VALUES])
-                 : kind & PANEL_PLAY_MACRO && encoder == PANEL_ENC_VALUES && layer == 0 ? PANEL_PLAY_FREQ
+                 : kind & PANEL_PLAY_MACRO && encoder == PANEL_ENC_VALUES && layer == 0 ? -1
                  : kind & PANEL_PLAY_SOURCE && layer == PANEL_PLAY_SOURCE_LAYER ? source_knob[encoder - PANEL_ENC_VALUES]
                  : knob[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][encoder - PANEL_ENC_VALUES];
     return held >= PLAY_RING && held <= PLAY_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : held;      /* a BOW's: RING, BRIGHT, BOUNCE, STRUCTURE and its loop's five */
@@ -970,7 +970,7 @@ static int32_t panel_banked(uint32_t encoder, int layer, int kind)
     uint32_t n = encoder - PANEL_ENC_VALUES;
     int32_t onto = encoder == PANEL_ENC_MOVE ? PLAY_BANKED_FREQ : encoder == PANEL_ENC_KIND ? (kind & PANEL_PLAY_BOW ? -1 : PLAY_BANKED_STYLE)
                  : !(encoder >= PANEL_ENC_VALUES && n < 4u) || layer >= PANEL_PLAY_HOWL_LAYER ? -1
-                 : kind & PANEL_PLAY_MACRO && n == 0 && layer == 0 ? PLAY_BANKED_FREQ
+                 : kind & PANEL_PLAY_MACRO && n == 0 && layer == 0 ? -1
                  : kind & PANEL_PLAY_SOURCE && layer == PANEL_PLAY_SOURCE_LAYER ? source_banked[n]
                  : banked[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][n];
     return onto >= PLAY_BANKED_RING && onto <= PLAY_BANKED_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : onto;

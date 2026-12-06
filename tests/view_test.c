@@ -1397,7 +1397,7 @@ int main(int argc, char **argv)
         check("and in the third, with its wide value line", pixels_of(VIEW_WHITE, 8, 174, 120, 14) > 60 && as_if_drawn_again(&styled));
         view_show(&m);
     }
-    {   /* a FLOOR: KNOB1 of the first layer is the FREQ, as in the second; KNOB2 is MOV and KNOB3 GRIT, in percent; KNOB4 is nothing */
+    {   /* a FLOOR: KNOB1 of the first layer is nothing (no TONE; its FREQ is in the second layer alone, Kevin 2026-12-06); KNOB2 is MOV and KNOB3 GRIT, in percent; KNOB4 is nothing */
         static const uint8_t place[3] = { 0, 64, 127 };
         static const char *const mov_at[3] = { "MOV 0%", "MOV 50%", "MOV 100%" }, *const grit_at[3] = { "GRIT 0%", "GRIT 50%", "GRIT 100%" };
         view_model_t floor_voice = m, reed = m;
@@ -1408,15 +1408,14 @@ int main(int argc, char **argv)
         floor_voice.freq = 42u * 128u + 3u;
         floor_voice.knob[PLAY_TONE] = 0;        /* what it had on another style: nothing here */
         floor_voice.knob[PLAY_SPEED] = floor_voice.knob[PLAY_GRIT] = 0;
-        floor_voice.touched = PANEL_ENC_VALUES;
+        floor_voice.touched = PANEL_ENC_VALUES + 1;
         view_show(&floor_voice);
-        check("a FLOOR's dials: FREQ (turned last, white) with its line where the frequency is of its ten octaves, MOV and GRIT at 0, no fourth",
-              pixels_of(VIEW_WHITE, 10, 150, 52, 14) == (int)tall_pixels("FREQ") && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == (int)tall_pixels("MOV")
-              && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == (int)tall_pixels("GRIT") && near(knob_line(0), (int)(floor_voice.freq * VIEW_DIAL_STEPS / PLAY_FREQ_TOP))
+        check("a FLOOR's first layer: no first dial, MOV (turned last, white) and GRIT at 0, no fourth",
+              pixels_of(VIEW_WHITE, 10, 150, 52, 14) == 0 && pixels_of(VIEW_LILAC, 10, 150, 52, 14) == 0 && knob_line(0) == -1
+              && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV") && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == (int)tall_pixels("GRIT")
               && near(knob_line(1), 0) && near(knob_line(2), 0) && knob_line(3) == -1 && pixels_of(VIEW_LILAC, 178, 150, 52, 14) == 0 && as_if_drawn_again(&floor_voice));
-        view_play_value_text(text, &floor_voice, panel_play_knob(floor_voice.touched, floor_voice.layer, panel_play_kind(floor_voice.style)));
-        check("its value line: the FREQ in hertz", same(text, "FREQ 92.6") && pixels_of(VIEW_WHITE, 8, 174, 130, 14) > 60);
-        save(directory, "9c0_play_floor_freq");
+        check("KNOB1 of a FLOOR's first layer holds nothing, and no amount", panel_play_knob(PANEL_ENC_VALUES, 0, PANEL_PLAY_MACRO) == -1 && panel_banked(PANEL_ENC_VALUES, 0, PANEL_PLAY_MACRO) == -1);
+        save(directory, "9c0_play_floor");
         floor_voice.knob[PLAY_TONE] = 99;
         watch();
         view_show(&floor_voice);
@@ -1424,8 +1423,7 @@ int main(int argc, char **argv)
         floor_voice.freq += 12u * 128u;
         watch();
         view_show(&floor_voice);
-        check("an octave up, in the first layer: the top line, the dial and the value line are drawn again, not the scene",
-              draws > 0 && near(knob_line(0), (int)(floor_voice.freq * VIEW_DIAL_STEPS / PLAY_FREQ_TOP)) && scene_shown(STYLE_FLOOR) && as_if_drawn_again(&floor_voice));
+        check("an octave up, in the first layer: no dial for it, the scene stays", knob_line(0) == -1 && scene_shown(STYLE_FLOOR) && as_if_drawn_again(&floor_voice));
         for (at = 0; at < 3u; at++) {
             floor_voice.knob[PLAY_SPEED] = floor_voice.knob[PLAY_GRIT] = place[at];
             floor_voice.touched = PANEL_ENC_VALUES + 1;
@@ -1451,7 +1449,7 @@ int main(int argc, char **argv)
         check("each FREQ and each MOV fits the first layer's value line", ok);
         floor_voice.freq = 42u * 128u + 3u;
         floor_voice.knob[PLAY_SPEED] = 40;
-        /* the LFO key held: the amounts are onto the FREQ, MOV and GRIT; one onto the TONE, from another style, is on no knob */
+        /* the LFO key held: the amounts are onto MOV and GRIT; one onto the FREQ is in the second layer, one onto the TONE, from another style, on no knob */
         floor_voice.bank_lfo = 2;
         floor_voice.bank_amount[PLAY_BANKED_TONE][5] = 70;
         floor_voice.bank_amount[PLAY_BANKED_FREQ][2] = 12;
@@ -1461,13 +1459,13 @@ int main(int argc, char **argv)
         view_show(&floor_voice);
         view_amount_line_text(text, &floor_voice);
         check("the LFO key held, KNOB2: MOV +38, and its name is the white one", same(text, "MOV +38") && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV") && as_if_drawn_again(&floor_voice));
-        check("the marks under KNOB1 are the FREQ's amounts (LFO 3), not the TONE's (LFO 6)", pixels_of(VIEW_TURQUOISE, 13 + 2 * 4, 166, 3, 5) == 15 && pixels_of(VIEW_LILAC, 13, 166, 48, 5) == 0);
+        check("no marks under KNOB1: not the FREQ's amounts (LFO 3), not the TONE's (LFO 6)", pixels_of(VIEW_TURQUOISE, 13, 166, 48, 5) == 0 && pixels_of(VIEW_LILAC, 13, 166, 48, 5) == 0);
         save(directory, "9c2_play_floor_lfo");
         floor_voice.amount_touched = PANEL_ENC_VALUES;
         view_amount_line_text(text, &floor_voice);
-        check("KNOB1: FREQ +12", same(text, "FREQ +12"));
+        check("KNOB1: no amount", text[0] == 0);
         for (amount = -100, ok = 1; amount <= 100; amount += 50)
-            for (k = 0; k < 3u; k++) {
+            for (k = 1; k < 3u; k++) {
                 static const uint8_t banked[3] = { PLAY_BANKED_FREQ, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT };
                 view_model_t line = floor_voice;
                 line.amount_touched = (uint8_t)(PANEL_ENC_VALUES + k);
@@ -1475,7 +1473,7 @@ int main(int argc, char **argv)
                 view_amount_line_text(text, &line);
                 ok &= font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && text[0] != 0;
             }
-        check("each of the three amounts fits the value line", ok);
+        check("each of the two amounts fits the value line", ok);
         floor_voice.lfo_held = 0;
         /* the style changes while the first layer is in hand: the names, the dials, the marks and the value line are the new kind's */
         view_show(&floor_voice);
@@ -1486,8 +1484,8 @@ int main(int argc, char **argv)
         check("a FLOOR becomes a REED: TONE, SPEED, GRIT with their values, SPEED a factor again", same(text, "SPEED X0.6") && pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("TONE")
               && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("SPD") && pixels_of(VIEW_LILAC, 13 + 5 * 4, 166, 3, 5) == 15 && as_if_drawn_again(&reed));
         view_show(&floor_voice);
-        check("and a FLOOR again", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("FREQ") && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV")
-              && pixels_of(VIEW_LILAC, 13 + 2 * 4, 166, 3, 5) == 15 && as_if_drawn_again(&floor_voice));
+        check("and a FLOOR again", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == 0 && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV")
+              && pixels_of(VIEW_LILAC, 13, 166, 48, 5) == 0 && pixels_of(VIEW_TURQUOISE, 13, 166, 48, 5) == 0 && as_if_drawn_again(&floor_voice));
         floor_voice.layer = 1;
         view_show(&floor_voice);
         check("its second layer: the FREQ on KNOB1 and the GAIN on KNOB3, as the other styles", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("FREQ")

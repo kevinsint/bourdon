@@ -1222,7 +1222,7 @@ static const char *const view_knob_name[PLAY_NKNOB] = {
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
 /* the howl's seven values under their dials (PANEL_PLAY_HOWL + DRONE_HOWL_...): FEEDBACK, CUTOFF and RESO as a BOW's loop calls its own */
 static const char *const view_howl_name[DRONE_HOWL_NPARAM] = { "MIX", "PITCH", "FEEDBACK", "DETUNE", "CUTOFF", "RESO", "FOLD" };
-/* what a FLOOR calls its SPEED (PANEL_PLAY_MACRO): how much it moves. Its TONE is on no knob: KNOB1 is its FREQ */
+/* what a FLOOR calls its SPEED (PANEL_PLAY_MACRO): how much it moves. Its TONE is on no knob: KNOB1 of its first layer is empty */
 #define VIEW_MOV_NAME "MOV"
 /* what RUNGLER, METAL and FORMULA call their four SOURCE knobs (drone.h's DRONE_SOURCE_...): each engine's own four. RUNGLER's TONE is XOR here, as TONE is the first layer's */
 static const char *const view_source_name[DRONE_NSOURCE][DRONE_SOURCE_NCTL] = {
