@@ -233,6 +233,9 @@ static const drone_link_t style_floor_links[] = {
     STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 11, 4, noise_own[DRONE_NOISE_BITS]),                 /* 12 .. 5 bits */
     STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 0, 0, 127, 87, noise_own[DRONE_NOISE_DUST]),
     STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 0, 55, noise_own[DRONE_NOISE_RATE]),                 /* 0.7 .. 86 values a second */
+    /* the loop's GRIT onto the voice's RESONANCE (Kevin, D37: as his design, not the loop's), added to GRIT's as Macro Craft adds two links on one value: its rest, 20, plus
+     * each link's move from it, so this one goes -20 .. +107, early, and the sum is held within 0 .. 127 */
+    STYLE_LINK(DRONE_MACRO_LOOP_GRIT, DRONE_LINK_ADD, DRONE_LINK_EARLY, 127, -20, 107, block[2].param[DRONE_VCF_RESONANCE]),
 };
 /* FLOOR's loop: the links of its four loop macros (PLAY_HOWL_..., `macro` is their place) onto its howl, Kevin's design in Macro Craft (D14, 2026-12-06). DETUNE takes two: PTCH's, then FLD's added to it */
 static const drone_link_t style_floor_howl_links[] = {
@@ -241,7 +244,7 @@ static const drone_link_t style_floor_howl_links[] = {
     STYLE_LINK(PLAY_HOWL_PTCH, DRONE_LINK_HOWL_PITCH, DRONE_LINK_EVEN, 0, DRONE_HOWL_PITCH_MIDDLE * 128, DRONE_HOWL_PITCH_MIDDLE * 128 + PLAY_HOWL_PTCH_TOP, howl[DRONE_HOWL_PITCH]),   /* 0 .. +17 semitones */
     STYLE_LINK(PLAY_HOWL_PTCH, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 92, 0, howl[DRONE_HOWL_DETUNE]),
     STYLE_LINK(PLAY_HOWL_GRIT, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 56, 107, howl[DRONE_HOWL_CUTOFF]),
-    STYLE_LINK(PLAY_HOWL_GRIT, DRONE_LINK_SET, DRONE_LINK_EARLY, 0, 0, 127, howl[DRONE_HOWL_RESONANCE]),
+    STYLE_LINK(PLAY_HOWL_GRIT, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 0, 0, howl[DRONE_HOWL_RESONANCE]),      /* the loop's own RESONANCE stays 0: GRIT moves the voice's (D37, style_floor_links) */
     STYLE_LINK(PLAY_HOWL_FLD, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 0, 127, howl[DRONE_HOWL_FOLD]),
     STYLE_LINK(PLAY_HOWL_FLD, DRONE_LINK_ADD, DRONE_LINK_EVEN, 127, 0, 78, howl[DRONE_HOWL_DETUNE]),
 };
@@ -499,6 +502,7 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
         patch->macro[DRONE_MACRO_FREQ] = (uint16_t)style_macro_freq(play->freq);
         patch->macro[DRONE_MACRO_MOV] = (uint16_t)((play->knob[PLAY_SPEED] & 127u) * 256u);
         patch->macro[DRONE_MACRO_GRIT] = (uint16_t)((play->knob[PLAY_GRIT] & 127u) * 256u);
+        patch->macro[DRONE_MACRO_LOOP_GRIT] = (uint16_t)style_howl_macro_at(play, PLAY_HOWL_GRIT);
         for (l = 0; l < DRONE_BANK_LFOS; l++) {
             patch->bank_amount[DRONE_BANKED_ROUTE + DRONE_MACRO_MOV - 1][l] = play->bank_amount[PLAY_BANKED_SPEED][l];
             patch->bank_amount[DRONE_BANKED_ROUTE + DRONE_MACRO_GRIT - 1][l] = play->bank_amount[PLAY_BANKED_GRIT][l];

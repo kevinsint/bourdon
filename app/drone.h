@@ -520,7 +520,9 @@ typedef struct {                        /* a cable from the bank to one value of
  * A link's value goes from `left`, with its macro at 0, to `right`, with it at its top, by its `curve`: EVEN (straight), LATE (the square of the knob's place x: little at first) or EARLY (1 - (1 - x)^2:
  * much at first). SET: the value itself. ADD: on top of what the controls have, from 0 to `top`; ADD_ON the same, and a value that is 0 stays 0 (a GAIN that is OFF). FINE: on top of an oscillator's pitch,
  * in 1/128 of a semitone. HOWL_PITCH: the howl's PITCH itself, in 1/128 semitone (0 .. DRONE_HOWL_PITCH_TOP): its whole semitones in `howl`, the part of one in `howl_fine` */
-enum { DRONE_MACRO_FREQ, DRONE_MACRO_MOV, DRONE_MACRO_GRIT, DRONE_NMACRO };     /* FREQ is the place of the voice's own frequency: no amount of the bank's moves it */
+/* FREQ is the place of the voice's own frequency: no amount of the bank's moves it. LOOP_GRIT is a FLOOR's loop GRIT (style.h's howl_macro), for its link onto the voice's RESONANCE,
+ * which must add to GRIT's after it here: no amount of the bank's moves it either (the loop macros take none) */
+enum { DRONE_MACRO_FREQ, DRONE_MACRO_MOV, DRONE_MACRO_GRIT, DRONE_MACRO_LOOP_GRIT, DRONE_NMACRO };
 #define DRONE_MACRO_TOP (127 * 256)
 enum { DRONE_LINK_SET, DRONE_LINK_ADD, DRONE_LINK_ADD_ON, DRONE_LINK_FINE, DRONE_LINK_HOWL_PITCH };    /* ADD_ON: as ADD, and a value that is 0 stays 0 */
 enum { DRONE_LINK_EVEN, DRONE_LINK_LATE, DRONE_LINK_EARLY };       /* a link's curve */
@@ -3033,7 +3035,7 @@ static const drone_voice_controls_t *drone_linked(drone_t *d, const drone_voice_
         return controls;
     d->linked = *controls;
     for (n = 0; n < DRONE_NMACRO; n++) {
-        at[n] = controls->macro[n] + (n == DRONE_MACRO_FREQ ? 0 : drone_bank_cabled_q8(bank_now, controls->bank_amount[DRONE_BANKED_ROUTE + n - 1u], 127));
+        at[n] = controls->macro[n] + (n == DRONE_MACRO_FREQ || n == DRONE_MACRO_LOOP_GRIT ? 0 : drone_bank_cabled_q8(bank_now, controls->bank_amount[DRONE_BANKED_ROUTE + n - 1u], 127));
         at[n] = at[n] < 0 ? 0 : at[n] > DRONE_MACRO_TOP ? DRONE_MACRO_TOP : at[n];
     }
     for (n = 0; n < controls->links; n++)

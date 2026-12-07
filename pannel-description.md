@@ -98,7 +98,7 @@ FLOOR's loop (layout 24; Kevin's D14, D15, D18 to D20, 2026-12-06). On a FLOOR, 
 |---|---|---|
 | KNOB1 (encoder 2) | FBK, 0 to 127 | FEEDBACK 0 to 127 %, even; MIX 0 to 127, early (FBK 0: MIX 0, no loop). The screen: "FBK 40%". With MIX up and the two HOWLs other voices': "MIX FULL: 2 LOOPS" |
 | KNOB2 (encoder 3) | PTCH, 0 to +17 semitones over the voice's FREQ, in 1/128 semitone (0 to 2176), turned as the HOWL's PITCH is: slow, 1/128 semitone a click; fast, up to 2 semitones a click; OCT- held, whole semitones; OCT+ held, an octave a click that fits | PITCH 3072 to 5248 in 1/128 semitone (the voice's FREQ to +17 semitones), even, never quantized; DETUNE 92 to 0, even. The screen: "PITCH +6.25 ST", "PITCH +6 ST" on a whole semitone (PTCH under the dial) |
-| KNOB3 (encoder 4) | GRIT, 0 to 127 | CUTOFF 56 to 107 (about 270 Hz to 2.8 kHz), even; RESONANCE 0 to 127, early. The screen: "GRIT 40%" |
+| KNOB3 (encoder 4) | GRIT, 0 to 127 | the loop's CUTOFF 56 to 107 (about 270 Hz to 2.8 kHz), even; and the voice's own RESONANCE (its ladder filter's, not the loop's, Kevin's D37 as his design), -20 to +107, early, added to what layer 1's GRIT gives it (Macro Craft adds two links on one value: its rest 20 and each one's move from it), held within 0 to 127. The loop's own RESONANCE stays 0. The screen: "GRIT 40%" |
 | KNOB4 (encoder 5) | FLD, 0 to 127 | FOLD 0 to 127 (off to X8.9), even; DETUNE 0 to 78, even, added to PTCH's (held at 127). The screen: "FLD 40%" |
 
 Layer 3 (white key 3, V0.40): the band at the end of the voice, after its chain and its disruptors and before its

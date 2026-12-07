@@ -323,7 +323,7 @@ int main(void)
         for (s = 0; s < sizeof style_floor_links / sizeof style_floor_links[0]; s++)        /* each link at each place of its knob: Macro Craft's own value, Math.round: a half goes up */
             for (at = 0; at < 128u; at++) {
                 const drone_link_t *link = &style_floor_links[s];
-                double place = at / 127.0, value = link->left + (link->right - link->left) * (link->curve == DRONE_LINK_LATE ? place * place : place) + 0.5;
+                double place = at / 127.0, value = link->left + (link->right - link->left) * (link->curve == DRONE_LINK_LATE ? place * place : link->curve == DRONE_LINK_EARLY ? 1.0 - (1.0 - place) * (1.0 - place) : place) + 0.5;
                 int32_t down = (int32_t)value - (value < (int32_t)value);
                 ok &= drone_link_value(link, (int32_t)at * 256) == down;
             }
@@ -344,7 +344,7 @@ int main(void)
         check("the three at their top: its right ends", now->band_low == 39 && now->block[2].param[DRONE_VCF_CUTOFF] == 60 && now->param[DRONE_LEVEL] == 136
               && now->block[1].param[DRONE_VCO_PITCH] * 128 + now->block[1].param[DRONE_VCO_FINE] - 64 == STYLE_MACRO_FREQ_TOP + 105 - 64
               && now->lfo[1][DRONE_LFO_SPEED] == 117 && now->lfo[0][DRONE_LFO_SPEED] == 108 && now->block[3].amount[DRONE_VCA_LEVEL][0] == 15
-              && now->block[1].amount[DRONE_VCO_PITCH][1] == 55 && now->lfo_amount[1][DRONE_LFO_TO_SPEED][0] == -100 && now->block[2].param[DRONE_VCF_RESONANCE] == 14
+              && now->block[1].amount[DRONE_VCO_PITCH][1] == 55 && now->lfo_amount[1][DRONE_LFO_TO_SPEED][0] == -100 && now->block[2].param[DRONE_VCF_RESONANCE] == 0    /* 14, less the loop GRIT's -20 at its 0 (D37, Macro Craft's sum) */
               && now->fold == 77 && now->noise == 65 && now->noise_own[DRONE_NOISE_BITS] == 4 && now->noise_own[DRONE_NOISE_DUST] == 87 && now->noise_own[DRONE_NOISE_RATE] == 55);
         check("the first oscillator is at the voice's FREQ, and the engine's copy is not the voice's controls", now->block[0].param[DRONE_VCO_PITCH] * 128 + now->block[0].param[DRONE_VCO_FINE] - 64 == STYLE_MACRO_FREQ_TOP
               && patch.fold == 0 && patch.param[DRONE_LEVEL] == DRONE_FADER_UNITY);
@@ -403,10 +403,31 @@ int main(void)
               && patch.howl[DRONE_HOWL_DETUNE] == 92 && patch.howl[DRONE_HOWL_CUTOFF] == 56 && patch.howl[DRONE_HOWL_RESONANCE] == 0 && patch.howl[DRONE_HOWL_FOLD] == 0);
         memcpy(play.howl_macro, top, sizeof play.howl_macro);
         style_patch(&play, &patch);
-        check("the four at their top: MIX 127, FEEDBACK 127, PITCH +17 semitones (5248), DETUNE 78, CUTOFF 107, RESONANCE 127, FOLD 127",
+        check("the four at their top: MIX 127, FEEDBACK 127, PITCH +17 semitones (5248), DETUNE 78, CUTOFF 107, the loop's RESONANCE 0 (GRIT moves the voice's, D37), FOLD 127",
               patch.howl[DRONE_HOWL_MIX] == 127 && patch.howl[DRONE_HOWL_FEEDBACK] == 127 && patch.howl[DRONE_HOWL_PITCH] == 41 && patch.howl_fine == 0
-              && patch.howl[DRONE_HOWL_DETUNE] == 78 && patch.howl[DRONE_HOWL_CUTOFF] == 107 && patch.howl[DRONE_HOWL_RESONANCE] == 127 && patch.howl[DRONE_HOWL_FOLD] == 127);
+              && patch.howl[DRONE_HOWL_DETUNE] == 78 && patch.howl[DRONE_HOWL_CUTOFF] == 107 && patch.howl[DRONE_HOWL_RESONANCE] == 0 && patch.howl[DRONE_HOWL_FOLD] == 127);
         check("and the voice's own howl is kept as it was, for another style", !memcmp(play.howl, raw, sizeof play.howl));
+        {   /* the loop's GRIT moves the voice's own RESONANCE, as the design (Kevin, D37: "grit is influencing more that one parameters"), added to layer 1's GRIT as Macro Craft adds two links:
+             * its rest, 20, plus each link's move from it: GRIT's 0 .. 14 late and the loop GRIT's 0 .. 127 early, held within 0 .. 127 */
+            static const int32_t no_bank[DRONE_BANK_LFOS];
+            static const uint8_t grits[][2] = { { 0, 0 }, { 0, 127 }, { 127, 127 }, { 17, 43 }, { 127, 0 }, { 64, 64 }, { 100, 20 } };
+            uint32_t g;
+            for (g = 0, ok = 1; g < sizeof grits / sizeof grits[0]; g++) {
+                double l1 = grits[g][0] / 127.0, l2 = grits[g][1] / 127.0, want = 20.0 + (14.0 * l1 * l1 - 20.0) + (127.0 * (1.0 - (1.0 - l2) * (1.0 - l2)) - 20.0);
+                const drone_voice_controls_t *heard;
+                int32_t res;
+                play = plain(STYLE_FLOOR);
+                play.knob[PLAY_GRIT] = grits[g][0], play.howl_macro[PLAY_HOWL_GRIT] = grits[g][1];
+                style_patch(&play, &patch);
+                heard = drone_linked(&engine, &patch, no_bank);
+                res = heard->block[2].param[DRONE_VCF_RESONANCE];
+                want = want < 0 ? 0 : want > 127 ? 127 : want;
+                ok &= res >= (int32_t)want - 1 && res <= (int32_t)want + 1 && heard->howl[DRONE_HOWL_RESONANCE] == 0;
+                if (res < (int32_t)want - 1 || res > (int32_t)want + 1)
+                    printf("    the voice's RESONANCE at GRIT %u, the loop's GRIT %u: %d, want %.1f\n", grits[g][0], grits[g][1], (int)res, want);
+            }
+            check("the two GRITs together: the voice's RESONANCE is Macro Craft's sum (within 1), the loop's RESONANCE 0", ok);
+        }
         play.howl_macro[PLAY_HOWL_FBK] = 500, play.howl_macro[PLAY_HOWL_PTCH] = 60000;
         style_patch(&play, &patch);
         check("a place past its top is its top", patch.howl[DRONE_HOWL_MIX] == 127 && patch.howl[DRONE_HOWL_PITCH] == 41 && patch.howl_fine == 0);
@@ -438,7 +459,7 @@ int main(void)
             ok &= !memcmp(patch.howl, raw, sizeof raw) && patch.howl_fine == 0;
         }
         check("on any other style the four do nothing: its howl is its own seven values", ok);
-        check("the loop's links are FLOOR's alone: the engine's macros are three, as before", DRONE_NMACRO == 3);
+        check("the engine's macros are FREQ, MOV, GRIT and the loop's GRIT (for its link onto the voice's RESONANCE, D37); the other loop links are style_patch's", DRONE_NMACRO == 4 && DRONE_MACRO_LOOP_GRIT == 3);
     }
 
     /* GRIT on a style with a feedback cable: its level */
