@@ -15,6 +15,8 @@
  * The kick (OP6, drone.h's KICK) has a page of its own (PANEL_KICK): OP6, or SELECT past OP5 on the play page, selects it and opens it. In the end of the chain an OP key, OP6 too, opens the mixer on its channel. While it is
  * selected, HOME, GLO and FX go back to its page, as they go back to the play page for a voice (panel_home_page).
  * The SEQ key opens the kick's sequencer (PANEL_SEQ: twelve knobs on three layers make its loop, kickseq.h); pressed again it goes back to the page before, as SEL does.
+ * The ENV key, pressed and let go, opens the ENV page (PANEL_ENV: the twelve envelopes, drone.h) from any page, and from there goes back, as the LFO key does the bank's. Held on the play
+ * page: SELECT chooses the envelope and the VCA's knob (white key 7, KNOB4) is its amount onto the selected voice's VCA.
  *
  * A voice is a patch (drone.h) and has its chain on its page: the SELECT encoder moves along the places of the
  * chain (each block, then the empty place for a new one while there is room, then OUT). The ALGORITHM encoder is
@@ -38,9 +40,9 @@
  * instrument is played on, the mixer's, the disruptors' and the bank's (from V0.20 the patch's pages have no key:
  * they wait for the EDIT key) */
 enum { PANEL_VOICE, PANEL_FEEDBACK = 1 + DRONE_LFOS, PANEL_NPATCH, PANEL_DUCK = PANEL_NPATCH, PANEL_DELAY, PANEL_REVERB, PANEL_FILTER, PANEL_COMP, PANEL_PLAY, PANEL_MIXER, PANEL_NOISE, PANEL_CHOP, PANEL_RING,
-       PANEL_BANK, PANEL_SEL, PANEL_KICK, PANEL_SEQ, PANEL_NPAGE };
+       PANEL_BANK, PANEL_SEL, PANEL_KICK, PANEL_SEQ, PANEL_ENV, PANEL_NPAGE };
 _Static_assert(PANEL_RING - PANEL_NOISE + 1 == DRONE_DISRUPTORS, "a page for each disruptor, in the engine's order");
-static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DUCK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK", "SEL", "KICK", "SEQ" };
+static const char *const panel_page_name[PANEL_NPAGE] = { "VOICE", "LFO 1", "LFO 2", "LFO 3", "FEEDBACK", "DUCK", "DELAY", "REVERB", "FILTER", "COMP", "PLAY", "MIXER", "NOISE", "CHOP", "RING", "BANK", "SEL", "KICK", "SEQ", "ENV" };
 
 static int32_t panel_page_lfo(uint32_t page)    /* the LFO a page is of, or -1 */
 {
@@ -70,6 +72,9 @@ typedef struct {
                                      * selected last */
     uint8_t kick_layer;             /* the kick's page's layer: 0 CLICK, BODY, TEXTURE, DRIVE; 1 HP, LP, HPQ, LPQ */
     uint8_t seq_layer;              /* the SEQ page's layer: 0 HITS, BREAK, ROLL, GATE; 1 VARY, PROB, JITTER, SWING; 2 STEPS, SHIFT, CURVE, SPREAD */
+    uint8_t before_env;             /* the page the ENV page was opened from: the ENV key goes back to it */
+    uint8_t env_used;               /* this press of the ENV key has turned a knob: its release opens no page */
+    uint8_t env_set;                /* the ENV page's layer: PANEL_ENV_ADSR .. PANEL_ENV_MORE */
 } panel_t;
 static uint32_t panel_home_page(const panel_t *panel)   /* the page of the one selected: the kick's, or the play page */
 {
@@ -98,6 +103,21 @@ static void panel_lfo_key(panel_t *panel, int pressed, int released, int used)
     } else {
         panel->before_bank = panel->page;
         panel->page = PANEL_BANK;
+    }
+}
+/* the same for the ENV key (`used`: a knob turned while it is down, on the play page an envelope's amount): let go with neither, it opens the ENV page, or goes back from it */
+static void panel_env_key(panel_t *panel, int pressed, int released, int used)
+{
+    if (pressed)
+        panel->env_used = 0;
+    panel->env_used |= used != 0;
+    if (!released || panel->env_used)
+        return;
+    if (panel->page == PANEL_ENV) {
+        panel->page = panel->before_env;
+    } else {
+        panel->before_env = panel->page;
+        panel->page = PANEL_ENV;
     }
 }
 /* assign mode: with OCT- held (`shift`) a press of the LFO key holds it for us, so that both hands are free for the knobs; a press of LFO ends it (HOME does too:
@@ -547,10 +567,10 @@ static uint32_t panel_zone_turned(uint32_t value, int32_t clicks, uint32_t zones
  * counts 2 to 7, FX its first and GLO its last; PLAY/STOP is the bottom row's number 12, proved in use on an FM-1; SEQ is its number 11, assumed (not
  * confirmed on an FM-1) */
 enum { PANEL_BTN_OCT_DOWN = 0, PANEL_BTN_OCT_UP = 1, PANEL_BTN_FX = 2, PANEL_BTN_SEL = 3, PANEL_BTN_LFO = 5, PANEL_BTN_EDIT = 6, PANEL_BTN_GLO = 7,
-       PANEL_BTN_HOME = 8, PANEL_BTN_SAVE = 9, PANEL_BTN_SEQ = 11, PANEL_BTN_PLAY = 12 };
+       PANEL_BTN_HOME = 8, PANEL_BTN_SAVE = 9, PANEL_BTN_SEQ = 11, PANEL_BTN_PLAY = 12, PANEL_BTN_ENV = 4 };     /* ENV: the top row's third, assumed (not confirmed on an FM-1) */
 #define PANEL_BTNS_USED (1u << PANEL_BTN_OCT_DOWN | 1u << PANEL_BTN_OCT_UP | 1u << PANEL_BTN_FX | 1u << PANEL_BTN_SEL | 1u << PANEL_BTN_LFO | 1u << PANEL_BTN_GLO \
-                         | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE | 1u << PANEL_BTN_SEQ | 1u << PANEL_BTN_PLAY)
-/* a press of a button with no use (ENV, ARP, REC: `pressed`, the buttons pressed now) mutes all the voices and the kick */
+                         | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE | 1u << PANEL_BTN_SEQ | 1u << PANEL_BTN_PLAY | 1u << PANEL_BTN_ENV)
+/* a press of a button with no use (ARP, REC: `pressed`, the buttons pressed now) mutes all the voices and the kick */
 static int panel_mutes_all(uint32_t pressed)
 {
     return (pressed & ~PANEL_BTNS_USED) != 0;
@@ -567,15 +587,15 @@ static uint32_t panel_layer_lights(uint32_t layers, uint32_t in_hand, uint32_t b
     return lit;
 }
 /* the function buttons' lights: each button that has a use is lit, and the one of the open page blinks with the
- * layers' keys: FX on a disruptor's page, LFO on the bank's, SEL on the SEL page, SEQ on the kick's sequencer's, GLO in the mixer and the end of the chain. EDIT blinks
+ * layers' keys: FX on a disruptor's page, LFO on the bank's, SEL on the SEL page, SEQ on the kick's sequencer's, ENV on the ENV page, GLO in the mixer and the end of the chain. EDIT blinks
  * while its menu is open (`edit_open`), on any page: then the page's own stays lit. PLAY/STOP is lit while the
- * instrument plays, and blinks, with the same phase, while it is stopped (`stopped`). The three others
+ * instrument plays, and blinks, with the same phase, while it is stopped (`stopped`). The two others
  * stay dark (they only mute all the voices). HOME goes back to the play page */
 static uint32_t panel_button_lights(uint32_t page, uint32_t blink_ms, int edit_open, int stopped)
 {
     uint32_t lit = PANEL_BTNS_USED;
     int32_t open = edit_open ? PANEL_BTN_EDIT : panel_page_dis(page) >= 0 ? PANEL_BTN_FX : page == PANEL_BANK ? PANEL_BTN_LFO
-                 : page == PANEL_SEL ? PANEL_BTN_SEL : page == PANEL_SEQ ? PANEL_BTN_SEQ : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
+                 : page == PANEL_SEL ? PANEL_BTN_SEL : page == PANEL_SEQ ? PANEL_BTN_SEQ : page == PANEL_ENV ? PANEL_BTN_ENV : panel_page_eoc(page) ? PANEL_BTN_GLO : -1;
     if (stopped && panel_blink_dark(blink_ms))
         lit &= ~(1u << PANEL_BTN_PLAY);
     return open >= 0 && panel_blink_dark(blink_ms) ? lit & ~(1u << open) : lit;
@@ -679,7 +699,8 @@ static uint32_t panel_band_position(uint32_t position, uint32_t was_low, uint32_
  * 2026-12-06), KNOB2 its MOV (PLAY_SPEED) and KNOB3 its GRIT; its other layers are as any voice's.
  * HOWL: every voice, of any kind, has its howl (drone.h: a feedback effect after its GAIN, the voice's seven values `howl`) in the two layers after the most a style has, the same two on every voice
  * (white keys 6 and 7): the first MIX, PITCH, FEEDBACK and DETUNE on KNOB1 to KNOB4, the second CUTOFF, RESONANCE and FOLD on KNOB1 to KNOB3, KNOB4 empty. No LFO amount onto them.
- * But on a FLOOR (MACRO): the first holds its four loop macros, FBK, PTCH, GRIT and FLD (PANEL_PLAY_HOWL_MACRO + PLAY_HOWL_...), which set its howl's seven, and the second nothing (Kevin, D15, 2026-12-06).
+ * But on a FLOOR (MACRO): the first holds its four loop macros, FBK, PTCH, GRIT and FLD (PANEL_PLAY_HOWL_MACRO + PLAY_HOWL_...), which set its howl's seven, and the second nothing (Kevin, D15, 2026-12-06)
+ * but the VCA. On every voice KNOB4 of the second is the VCA (PANEL_PLAY_VCA: drone.h, after the howl; Kevin's D26).
  * ALGORITHM is one thing on a voice, whatever the layer is: its STYLE, or a BOW's SOURCE (a BOW is OP5's, and OP5 has no STYLE to turn).
  * The first layer is the one to play; the frequency is in the second, away from the hand */
 #define PANEL_PLAY_LAYERS 5u            /* the most a style has: a BOW's */
@@ -700,6 +721,10 @@ static int32_t panel_play_howl_macro(int32_t held)     /* the loop macro (PLAY_H
 {
     return held >= PANEL_PLAY_HOWL_MACRO && held < PANEL_PLAY_HOWL_MACRO + (int32_t)PLAY_NHOWL_MACRO ? held - PANEL_PLAY_HOWL_MACRO : -1;
 }
+/* the VCA's level (the voice's `vca_less`): KNOB4 of the howl's second layer (white key 7) on every voice. It takes the bank's LFOs and the envelopes, but by amounts of its own (the voice's
+ * `vca_bank` and `vca_env`), not a PLAY_BANKED_ place: panel_banked gives -1 for it */
+#define PANEL_PLAY_VCA (PANEL_PLAY_HOWL_MACRO + PLAY_NHOWL_MACRO)
+#define PANEL_PLAY_VCA_KNOB 3u          /* KNOB4 */
 #define PANEL_PLAY_BOW 1
 #define PANEL_PLAY_SOURCE 2
 #define PANEL_PLAY_MACRO 4
@@ -714,6 +739,7 @@ static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
     int values = encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u;
     int32_t held = encoder == PANEL_ENC_KIND ? (kind & PANEL_PLAY_BOW ? PANEL_PLAY_BOW_SOURCE : PLAY_STYLE)
                  : !values ? -1
+                 : layer == PANEL_PLAY_HOWL_LAYER + 1 && encoder == PANEL_ENC_VALUES + PANEL_PLAY_VCA_KNOB ? PANEL_PLAY_VCA
                  : kind & PANEL_PLAY_MACRO && (layer == PANEL_PLAY_HOWL_LAYER || layer == PANEL_PLAY_HOWL_LAYER + 1)
                    ? (layer == PANEL_PLAY_HOWL_LAYER ? PANEL_PLAY_HOWL_MACRO + (int32_t)(encoder - PANEL_ENC_VALUES) : -1)
                  : layer == PANEL_PLAY_HOWL_LAYER || layer == PANEL_PLAY_HOWL_LAYER + 1
@@ -933,6 +959,61 @@ static void panel_bank_apply(volatile drone_controls_t *c, uint32_t lfo, uint32_
         *amount = (int8_t)panel_amount_turned(*amount, steps, snap);
 }
 
+/* ---- the ENV page (Kevin's D27, D28, 2026-12-07) ----
+ * SELECT shows one of the twelve envelopes (ENV 1 .. 12). White keys 1 to 4 (lit; the one in hand blinks) choose the layer, a set of the shown envelope's values on the four right encoders:
+ *   ADSR   KNOB1 ATTACK, KNOB2 DECAY, KNOB3 SUSTAIN, KNOB4 RELEASE
+ *   STEPS  KNOB1 PROB, KNOB2 STEPS, KNOB3 TRIGS, KNOB4 SHIFT
+ *   LOOP   KNOB1 LOOP, KNOB2 NAP, KNOB3 WAKE, KNOB4 L SHIFT
+ *   MORE   KNOB1 GATE, KNOB2 PHASE, KNOB3 PAD, KNOB4 RAND
+ * ALGORITHM is its trig clock in every layer: its RATE free, its RATIO synced (the bank LFOs' 26); OCT+ turns its SYNC on or off, OCT- snaps a knob; PRESETS holds nothing. The LFO key held
+ * (or assign mode): SELECT chooses a source LFO, and the four right encoders are its amounts onto the values they hold (Kevin's rule: every knob takes an LFO); ALGORITHM's clicks and OCT+ are dropped */
+enum { PANEL_ENV_ADSR, PANEL_ENV_STEPS, PANEL_ENV_LOOP, PANEL_ENV_MORE, PANEL_ENV_NSET };
+_Static_assert(PANEL_ENV_NSET <= PANEL_LAYER_KEYS && DRONE_ENV_NCABLED == 4u * PANEL_ENV_NSET, "a key for each layer, and a cable onto each of its knobs");
+/* each set's four values, KNOB1 to KNOB4: set s, knob n is DRONE_ENV_ATTACK + 4 s + n, and its cable 4 s + n */
+static uint32_t panel_env_cable(uint32_t set, uint32_t n)       /* the cable onto the value KNOB n + 1 holds in a set, or DRONE_ENV_NCABLED: none */
+{
+    return set < PANEL_ENV_NSET && n < 4u ? 4u * set + n : DRONE_ENV_NCABLED;
+}
+/* what an encoder holds on the ENV page (as panel_bank_holds): a value of the shown envelope (`which`: DRONE_ENV_...), or the source LFO's amount onto one (`which`: the cable). `held`: the
+ * LFO key is down; `sync`: the shown envelope is synced */
+static panel_bank_holds_t panel_env_holds(uint32_t set, uint32_t encoder, int held, int sync)
+{
+    panel_bank_holds_t holds = { PANEL_HOLDS_NOTHING, 0 };
+    uint32_t n = encoder - PANEL_ENC_VALUES;
+    set = set < PANEL_ENV_NSET ? set : PANEL_ENV_ADSR;
+    if (encoder == PANEL_ENC_KIND && !held) {
+        holds.kind = PANEL_HOLDS_VALUE;
+        holds.which = sync ? DRONE_ENV_RATIO : DRONE_ENV_RATE;
+    } else if (encoder >= PANEL_ENC_VALUES && n < 4u) {
+        holds.kind = held ? PANEL_HOLDS_AMOUNT : PANEL_HOLDS_VALUE;
+        holds.which = (uint8_t)(held ? panel_env_cable(set, n) : DRONE_ENV_ATTACK + panel_env_cable(set, n));
+    }
+    return holds;
+}
+/* an envelope's value after its knob's steps (its smallest ones, or the clicks as they are for a value of one step a click), or with `snap` after its clicks to the next of its places
+ * (param_snapped). The PHASE goes round, as a bank LFO's; TRIGS and WAKE never go below 1 */
+static uint32_t panel_env_turned(uint32_t param, uint32_t value, int32_t steps, int snap)
+{
+    const param_spec_t *spec = &drone_env_spec[param < DRONE_ENV_NPARAM ? param : DRONE_ENV_RATE];
+    param_spec_t by_one = panel_fine(spec);
+    uint32_t turned;
+    if (param == DRONE_ENV_PHASE && !snap) {
+        int32_t phase = ((int32_t)(value & 127u) + steps % 128) % 128;
+        return (uint32_t)(phase < 0 ? phase + 128 : phase);
+    }
+    turned = (uint32_t)(snap ? param_snapped(spec, (int32_t)value, steps) : param_turned(&by_one, (int32_t)value, steps));
+    return !turned && (param == DRONE_ENV_TRIGS || param == DRONE_ENV_WAKE) ? 1u : turned;
+}
+/* an encoder's clicks on the ENV page onto what it holds (panel_env_holds): envelope `env`'s value, or LFO `source`'s amount onto it. `steps`: the knob's steps, or with `snap` its clicks */
+static void panel_env_apply(volatile drone_controls_t *c, uint32_t env, uint32_t source, panel_bank_holds_t holds, int32_t steps, int snap)
+{
+    env %= DRONE_ENVS;
+    if (holds.kind == PANEL_HOLDS_VALUE && holds.which < DRONE_ENV_NPARAM)
+        c->env[env][holds.which] = (uint8_t)panel_env_turned(holds.which, c->env[env][holds.which], steps, snap);
+    else if (holds.kind == PANEL_HOLDS_AMOUNT && holds.which < DRONE_ENV_NCABLED)
+        c->env_amount[env][holds.which][source % DRONE_BANK_LFOS] = (int8_t)panel_amount_turned(c->env_amount[env][holds.which][source % DRONE_BANK_LFOS], steps, snap);
+}
+
 /* ---- the SEL page ----
  * KNOB1 is the clock's TEMPO (what PRESETS held on the bank's page until now: 10 .. 300 BPM, 1 BPM a click, with the snap key to the next ten), KNOB2 the global key's ROOT (C to B),
  * KNOB3 its SCALE (OFF: no key, all the note names are white and the ROOT and the MODE do nothing; MAJOR, HARMONIC MINOR, MELODIC MINOR) and KNOB4 its MODE (1 to 7: the step of the scale that the way up from the ROOT starts at; ROOT C, MAJOR, MODE 2 is C dorian). The lists go a click at a time and stop at their ends,
@@ -988,14 +1069,26 @@ static int32_t panel_banked(uint32_t encoder, int layer, int kind)
                  : banked[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][n];
     return onto >= PLAY_BANKED_RING && onto <= PLAY_BANKED_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : onto;
 }
-/* bit l: a voice has an amount of the bank's LFO l, onto anything */
+/* bit l: a voice has an amount of the bank's LFO l, onto anything (its VCA too) */
 static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])
 {
     uint32_t v, b, l, used = 0;
-    for (v = 0; v < DRONE_VOICES; v++)
+    for (v = 0; v < DRONE_VOICES; v++) {
         for (b = 0; b < PLAY_NBANKED; b++)
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 used |= (uint32_t)(voice[v].bank_amount[b][l] != 0) << l;
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            used |= (uint32_t)(voice[v].vca_bank[l] != 0) << l;
+    }
+    return used;
+}
+/* bit e: a voice has an amount of envelope e onto its VCA */
+static uint32_t panel_env_used(const play_voice_t voice[DRONE_VOICES])
+{
+    uint32_t v, e, used = 0;
+    for (v = 0; v < DRONE_VOICES; v++)
+        for (e = 0; e < DRONE_ENVS; e++)
+            used |= (uint32_t)(voice[v].vca_env[e] != 0) << e;
     return used;
 }
 

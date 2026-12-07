@@ -23,6 +23,12 @@ static const char *const label_short[][2] = {
     { "TEMPO",    "BPM"  },
     { "WIDTH",    "WDTH" },
 
+    /* an envelope's, as Elektron's and the M8's (ATK, SUS, REL; DECAY is DCY, its consonants, as the others here) */
+    { "ATTACK",   "ATK"  },
+    { "DECAY",    "DCY"  },
+    { "RELEASE",  "REL"  },
+    { "SUSTAIN",  "SUS"  },
+
     /* cut the same way: no common word was found */
     { "BOUNCE",   "BNCE" },
     { "BREAK",    "BRK"  },

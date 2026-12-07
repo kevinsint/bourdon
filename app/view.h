@@ -33,6 +33,9 @@
  * The kick's sequencer's page (the SEQ key) has OP6 in the voice's place, SEQ, the DICE and what ALGORITHM holds; below, the loop that plays now, each hit with its gate,
  * a cell for each step and the step now; four dials, the value line, and the eight loops (the variations tall) when VARY can be above 0: its knob is, or an LFO has an amount onto it; else the band is empty.
  *
+ * The ENV page (the ENV key) has the shown envelope's number in the voice's place, its shape (one trig, each segment as long as its time) with the yellow mark where it is, its values on
+ * four layers, and the row of the twelve envelopes, its pattern or its loop (view_env). On the play page the VCA is KNOB4 of the seventh layer; the ENV key held, its envelope's amount in turquoise.
+ *
  * The SEL page has SEL in the voice's place, then the version and the processor's load. Below: the tempo and the key in large (120 BPM, G HARM MIN, MODE 3), then four dials,
  * TEMPO, ROOT, SCALE and MODE (a list's dial is its place in the list), each with its name under it; the value line is the one turned last. The LFO key held: the path from the source LFO to
  * the tempo, the row of the twelve LFOs, and the source's amount onto the tempo.
@@ -137,6 +140,19 @@ typedef struct {                        /* all that the screen shows */
     int8_t seq_amount[KICKSEQ_NKNOB][DRONE_BANK_LFOS];
     uint32_t seq_count;
     uint8_t seq_layer;
+    /* the envelopes (ENV, Kevin's D27 and D28) and the selected voice's VCA (D26). On the ENV page `touched` is what was turned last: a DRONE_ENV_... value. view_env_take fills the envelopes' part */
+    uint8_t env_held;                   /* the ENV key is held on the play page: the envelope's amount onto the VCA */
+    uint8_t env_shown;                  /* the envelope on the ENV page, and the one the play page's amount is of: 0 .. */
+    uint8_t env_set;                    /* the ENV page's layer: PANEL_ENV_ADSR .. */
+    uint8_t env_knob[DRONE_ENV_NPARAM];         /* the shown envelope's own values, as its knobs set them */
+    uint8_t env_value[DRONE_ENV_NPARAM];        /* and as the engine takes them, with what the cables add */
+    int8_t env_cabled[4][DRONE_BANK_LFOS];      /* the amounts onto the values KNOB1 .. KNOB4 hold in the layer in hand: [knob][from] */
+    int16_t env_level[DRONE_ENVS];      /* each envelope's level as the engine gave it last, 0 .. 32767 */
+    uint32_t env_since, env_step, env_loop, env_loop_at;        /* the shown one's frames since its trig, its step, its loop and where it is in its loop */
+    uint16_t env_used;                  /* bit e: a voice has an amount of envelope e */
+    uint16_t env_synced;                /* bit e: envelope e is synced */
+    uint8_t vca_less;                   /* the selected voice's VCA: 100 less its level (play_voice_t's) */
+    int8_t vca_bank[DRONE_BANK_LFOS], vca_env[DRONE_ENVS];     /* and the LFOs' and the envelopes' amounts onto it */
 } view_model_t;
 enum { VIEW_CRASHED = 1, VIEW_NO_AUDIO = 2 };
 
@@ -2122,7 +2138,7 @@ typedef struct { uint8_t frame, used, sync; int8_t bar; } view_row_cell_t;
 static view_row_cell_t view_row_cell(const view_model_t *m, uint32_t n)
 {
     view_row_cell_t c;
-    int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL;
+    int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL || m->page == PANEL_ENV;   /* the ENV page's row of LFOs (the LFO key held): as the SEL page's, the source framed */
     c.frame = (uint8_t)((bank || sel) && m->lfo_held && n == view_bank_source(m) ? VIEW_FRAME_TURQUOISE : sel || n != view_bank_lfo(m) ? VIEW_FRAME_NONE
                         : bank ? VIEW_FRAME_YELLOW : VIEW_FRAME_TURQUOISE);
     c.used = (uint8_t)(m->bank_used >> n & 1u);
@@ -2130,11 +2146,26 @@ static view_row_cell_t view_row_cell(const view_model_t *m, uint32_t n)
     c.bar = (int8_t)(drone_limited(m->bank_out[n], 32767) * VIEW_ROW_BAR / 32767);
     return c;
 }
-static void view_bank_row(const view_model_t *m, const view_model_t *shown, uint32_t y, int all)
+/* the row of the twelve envelopes, as the LFOs' (view_bank_row): each one's bar follows its level, up from the middle; the shown one has the yellow frame on the ENV page, and the turquoise one on
+ * the play page (the ENV key held); a brighter number when a voice has an amount of it, a short line under a synced one */
+static uint32_t view_env_shown(const view_model_t *m)
+{
+    return m->env_shown < DRONE_ENVS ? m->env_shown : DRONE_ENVS - 1u;
+}
+static view_row_cell_t view_env_row_cell(const view_model_t *m, uint32_t n)
+{
+    view_row_cell_t c;
+    c.frame = (uint8_t)(n != view_env_shown(m) ? VIEW_FRAME_NONE : m->page == PANEL_ENV ? VIEW_FRAME_YELLOW : VIEW_FRAME_TURQUOISE);
+    c.used = (uint8_t)(m->env_used >> n & 1u);
+    c.sync = (uint8_t)(m->env_synced >> n & 1u);
+    c.bar = (int8_t)((m->env_level[n] < 0 ? 0 : m->env_level[n]) * VIEW_ROW_BAR / 32767);
+    return c;
+}
+static void view_row(const view_model_t *m, const view_model_t *shown, uint32_t y, int all, view_row_cell_t (*cell_of)(const view_model_t *, uint32_t))
 {
     uint32_t n;
     for (n = 0; n < DRONE_BANK_LFOS; n++) {
-        view_row_cell_t now = view_row_cell(m, n), before = view_row_cell(shown, n);
+        view_row_cell_t now = cell_of(m, n), before = cell_of(shown, n);
         uint32_t x = 8u + n * VIEW_ROW_STEP, bar = (uint32_t)(now.bar < 0 ? -now.bar : now.bar);
         uint16_t colour = now.used ? VIEW_WHITE : VIEW_LILAC;
         char number[4];
@@ -2150,6 +2181,15 @@ static void view_bank_row(const view_model_t *m, const view_model_t *shown, uint
         if (now.sync)
             FONT_RECT(x + 6u, y + 18u, 5, 2, VIEW_WHITE);
     }
+}
+static void view_bank_row(const view_model_t *m, const view_model_t *shown, uint32_t y, int all)
+{
+    view_row(m, shown, y, all, view_row_cell);
+}
+static void view_env_row(const view_model_t *m, const view_model_t *shown, uint32_t y, int all)
+{
+    _Static_assert(DRONE_ENVS == DRONE_BANK_LFOS, "the two rows have twelve cells each");
+    view_row(m, shown, y, all, view_env_row_cell);
 }
 
 /* the STEPS row and the LOOP row: all that one shows, bytes only, so that two compare byte by byte */
@@ -2267,6 +2307,259 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
         view_bank_steps(m, shown, all || strip != was_strip);
 }
 
+/* ---- the ENV page (Kevin's D27 and D28, 2026-12-07; the mock-up local/env_mockups.png) ----
+ * As the bank's page: the shown envelope's number in yellow, SYNC or FREE and the tempo at the right, with the beat's square; then its shape, one trig from its start: its ATTACK, DECAY,
+ * SUSTAIN (dashed) held to the GATE's end (a lilac tick), and its RELEASE, each segment as long as its time (the gate from its step's length), a dim line at the trig, and the yellow mark where it is
+ * now (the frames since its trig, its level now). Then the name and the value turned last; a dial for each value the knobs hold in the layer in hand (ATK DCY SUS REL, PROB STEP TRIG SHFT,
+ * LOOP NAP WAKE LSHF, GATE PHAS PAD RAND), with the range the LFOs move it over and twelve marks under it; the bottom row, in the first and the fourth layer: the twelve envelopes, each one's bar
+ * following its level; in the second, its pattern; in the third, its loop, as the bank's page draws an LFO's (the same sequencer: view_bank_steps).
+ * The LFO key held: the top line is the path from the source LFO to the envelope, the dials in turquoise with the source's range, the row of the twelve LFOs with the source framed */
+static const char *const view_env_param_name[DRONE_ENV_NPARAM] = {
+    [DRONE_ENV_RATE] = "RATE", [DRONE_ENV_RATIO] = "RATE", [DRONE_ENV_SYNC] = "SYNC", [DRONE_ENV_ATTACK] = "ATTACK", [DRONE_ENV_DECAY] = "DECAY", [DRONE_ENV_SUSTAIN] = "SUSTAIN",
+    [DRONE_ENV_RELEASE] = "RELEASE", [DRONE_ENV_PROB] = "PROB", [DRONE_ENV_STEPS] = "STEPS", [DRONE_ENV_TRIGS] = "TRIGS", [DRONE_ENV_SHIFT] = "SHIFT", [DRONE_ENV_LOOP] = "LOOP",
+    [DRONE_ENV_NAP] = "NAP", [DRONE_ENV_WAKE] = "WAKE", [DRONE_ENV_LSHIFT] = "L SHIFT", [DRONE_ENV_GATE] = "GATE", [DRONE_ENV_PHASE] = "PHASE", [DRONE_ENV_PAD] = "PAD", [DRONE_ENV_RAND] = "RAND",
+};
+static uint32_t view_env_set(const view_model_t *m)
+{
+    return m->env_set < PANEL_ENV_NSET ? m->env_set : PANEL_ENV_ADSR;
+}
+static uint32_t view_env_kept(uint32_t param, uint32_t value)  /* an envelope's value as the engine keeps it (drone_env_values): the PHASE goes round, TRIGS and WAKE 1 or more */
+{
+    if (param == DRONE_ENV_PHASE)
+        return value & 127u;
+    value = value > drone_env_spec[param].top ? drone_env_spec[param].top : value;
+    return !value && (param == DRONE_ENV_TRIGS || param == DRONE_ENV_WAKE) ? 1u : value;
+}
+static int view_env_sync(const view_model_t *m)
+{
+    return view_env_kept(DRONE_ENV_SYNC, m->env_knob[DRONE_ENV_SYNC]) != 0;
+}
+/* the envelopes in the model: envelope `env`'s own values (`c`, the controls) and what the engine gave of them (`engine`), each one's level and SYNC, and the cables onto the values the knobs of
+ * `set` hold. The VCA's (vca_less ..) and env_used are the main loop's */
+static void view_env_take(view_model_t *m, const volatile drone_controls_t *c, const drone_env_view_t *engine, uint32_t env, uint32_t set)
+{
+    uint32_t p, e, n;
+    env %= DRONE_ENVS;
+    m->env_shown = (uint8_t)env;
+    m->env_set = (uint8_t)set;
+    m->env_synced = 0;
+    for (e = 0; e < DRONE_ENVS; e++) {
+        m->env_level[e] = engine->level[e];
+        m->env_synced |= (uint16_t)((c->env[e][DRONE_ENV_SYNC] != 0) << e);
+    }
+    for (p = 0; p < DRONE_ENV_NPARAM; p++) {
+        m->env_knob[p] = c->env[env][p];
+        m->env_value[p] = engine->value[env][p];
+    }
+    for (n = 0; n < 4u; n++)
+        for (e = 0; e < DRONE_BANK_LFOS; e++)
+            m->env_cabled[n][e] = c->env_amount[env][panel_env_cable(set < PANEL_ENV_NSET ? set : PANEL_ENV_ADSR, n)][e];
+    m->env_since = engine->since[env];
+    m->env_step = engine->step[env];
+    m->env_loop = engine->loop[env];
+    m->env_loop_at = engine->loop_at[env];
+}
+/* a model for the bank's own drawing (its pattern and its loop: view_bank_steps; a rate or a step's text): the shown envelope's sequencer as a bank LFO of its number */
+static void view_env_as_bank(view_model_t *as, const view_model_t *m)
+{
+    uint8_t value[DRONE_ENV_NPARAM];
+    uint32_t p;
+    *as = *m;
+    as->bank_lfo = (uint8_t)view_env_shown(m);
+    as->bank_set = (uint8_t)view_env_set(m);        /* STEPS and LOOP: the bank's own numbers */
+    for (p = 0; p < DRONE_ENV_NPARAM; p++)
+        value[p] = (uint8_t)view_env_kept(p, m->env_value[p]);
+    drone_env_seq(as->bank_value, value);
+    for (p = 0; p < DRONE_ENV_NPARAM; p++)
+        value[p] = (uint8_t)view_env_kept(p, m->env_knob[p]);
+    drone_env_seq(as->bank_knob, value);
+    as->bank_step = m->env_step;
+    as->bank_loop = m->env_loop;
+    as->bank_loop_at = m->env_loop_at;
+}
+static uint32_t view_env_ms(uint32_t knob)      /* a time's knob in ms, to the nearest (drone_env_frames) */
+{
+    return (drone_env_frames[knob & 127u] * 1000u + 22059u) / 44118u;
+}
+/* a value of the shown envelope as the value line says it: "12 MS", "1.2 S", "60%", the sequencer's as the bank's page says them */
+static void view_env_param_text(char *to, const view_model_t *m, uint32_t param)
+{
+    uint32_t value = view_env_kept(param, m->env_knob[param]);
+    view_model_t as;
+    uint32_t p;
+    if (param == DRONE_ENV_ATTACK || param == DRONE_ENV_DECAY || param == DRONE_ENV_RELEASE) {
+        view_time_text(to, view_env_ms(value));
+        return;
+    }
+    if (param == DRONE_ENV_SUSTAIN || param == DRONE_ENV_GATE) {
+        view_put(view_put_number(to, value), "%");
+        return;
+    }
+    view_env_as_bank(&as, m);
+    for (p = 0; p < sizeof drone_env_seq_param / sizeof drone_env_seq_param[0] && drone_env_seq_param[p][0] != param; p++)
+        ;
+    view_bank_param_text(to, &as, p < sizeof drone_env_seq_param / sizeof drone_env_seq_param[0] ? drone_env_seq_param[p][1] : DRONE_BANK_RATE);
+}
+/* the value line: the name and the value of what was turned last; the LFO key held, the source's amount turned last, "ATTACK +40" */
+static void view_env_value_text(char *to, const view_model_t *m)
+{
+    panel_bank_holds_t holds = panel_env_holds(view_env_set(m), m->amount_touched, 1, 0);
+    *to = 0;
+    if (m->lfo_held && holds.kind == PANEL_HOLDS_AMOUNT)
+        view_amount_text(to, view_env_param_name[DRONE_ENV_ATTACK + holds.which],
+                         drone_limited(m->env_cabled[m->amount_touched - PANEL_ENC_VALUES][view_bank_source(m)], DRONE_AMOUNT_TOP));
+    else if (!m->lfo_held && m->touched < DRONE_ENV_NPARAM)
+        view_env_param_text(view_put(view_put(to, view_env_param_name[m->touched]), " "), m, m->touched);
+}
+static void view_env_value_line(const view_model_t *m, const view_model_t *shown, int all)
+{
+    char text[24] = "", was[24] = "";
+    view_env_value_text(text, m);
+    view_env_value_text(was, shown);
+    if (all || !view_same(text, was, sizeof text))
+        view_text(8, VIEW_BANK_VALUE_Y, 224, 2, text, VIEW_WHITE, 0);
+}
+/* the top line: "ENV 3", FREE or SYNC and the tempo (the beat's square: view_bank_beat); the LFO key held, the path from the source LFO, "LFO 2 > ENV 3" */
+static void view_env_top(const view_model_t *m)
+{
+    char text[12], from[8];
+    int sync = view_env_sync(m);
+    view_put_number(view_put(text, "ENV "), view_env_shown(m) + 1u);
+    if (m->lfo_held) {
+        uint32_t x;
+        view_put_number(view_put(from, "LFO "), view_bank_source(m) + 1u);
+        x = 8u + font_text_width(from, 2) + 14u;
+        font_draw_text(8, 6, 2, from, VIEW_TURQUOISE);
+        font_draw_text(x, 6, 2, ">", VIEW_LILAC);
+        font_draw_text(x + 24u, 6, 2, text, VIEW_YELLOW);
+        return;
+    }
+    font_draw_text(8, 6, 2, text, VIEW_YELLOW);
+    font_draw_text(232u - font_text_width(sync ? "SYNC" : "FREE", 1), 5, 1, sync ? "SYNC" : "FREE", sync ? VIEW_WHITE : VIEW_LILAC);
+    view_put(view_put_number(text, view_tempo(m)), " BPM");
+    font_draw_text(232u - font_text_width(text, 1), 14, 1, text, VIEW_LILAC);
+}
+static int view_env_top_new(const view_model_t *m, const view_model_t *shown)
+{
+    int held = m->lfo_held != 0;
+    return view_env_shown(m) != view_env_shown(shown) || view_tempo(m) != view_tempo(shown) || view_env_sync(m) != view_env_sync(shown)
+        || held != (shown->lfo_held != 0) || (held && view_bank_source(m) != view_bank_source(shown));
+}
+/* the shape: all it shows, bytes only, so that two compare byte by byte (canvas x of each segment's end, y of the sustain and of the release's start; the mark) */
+#define VIEW_ENV_TRIG_X 20
+#define VIEW_ENV_END_X 210              /* the release ends here at the latest: a flat line after it */
+#define VIEW_ENV_PEAK_Y 6
+#define VIEW_ENV_ZERO_Y 58
+typedef struct { uint8_t attack, decay, gate, release, sustain_y, release_y, now_x, now_y; } view_env_shape_t;
+static int32_t view_env_y(int32_t level_q15)    /* a level, 0 .. 32768, in the canvas */
+{
+    return VIEW_ENV_ZERO_Y - (VIEW_ENV_ZERO_Y - VIEW_ENV_PEAK_Y) * (level_q15 < 0 ? 0 : level_q15 > 32768 ? 32768 : level_q15) / 32768;
+}
+static view_env_shape_t view_env_shape_of(const view_model_t *m)
+{
+    view_env_shape_t s;
+    uint32_t value[DRONE_ENV_NPARAM], p, step, attack, decay, release, gate, end, total, since, sustain, at_release;
+    for (p = 0; p < DRONE_ENV_NPARAM; p++)
+        value[p] = view_env_kept(p, m->env_value[p]);
+    attack = drone_env_frames[value[DRONE_ENV_ATTACK]];
+    decay = drone_env_frames[value[DRONE_ENV_DECAY]];
+    release = drone_env_frames[value[DRONE_ENV_RELEASE]];
+    step = value[DRONE_ENV_SYNC] ? 44118u * 60u / view_tempo(m) * drone_bank_beats[value[DRONE_ENV_RATIO]] / drone_bank_times[value[DRONE_ENV_RATIO]]
+                                 : view_bank_cycle_frames(value[DRONE_ENV_RATE]);
+    gate = step / 100u * value[DRONE_ENV_GATE] + step % 100u * value[DRONE_ENV_GATE] / 100u;
+    end = gate > attack ? gate : attack;        /* the release starts here: never before the attack's top */
+    sustain = value[DRONE_ENV_SUSTAIN] * 32768u / 100u;
+    at_release = end >= attack + decay ? sustain : 32768u - (32768u - sustain) * ((end - attack) >> 4) / ((decay >> 4) | 1u);
+    total = end + release;
+    since = m->env_since < total ? m->env_since : total;
+#define VIEW_ENV_X(t) ((uint8_t)(VIEW_ENV_TRIG_X + (t) * (uint32_t)(VIEW_ENV_END_X - VIEW_ENV_TRIG_X) / total))    /* 9.4 million frames at most (32 beats at 10 BPM and 10 s) times 190: under 2^32 */
+    s.attack = VIEW_ENV_X(attack);
+    s.decay = VIEW_ENV_X(attack + decay < end ? attack + decay : end);
+    s.gate = VIEW_ENV_X(end);
+    s.release = VIEW_ENV_X(total);
+    s.sustain_y = (uint8_t)view_env_y((int32_t)sustain);
+    s.release_y = (uint8_t)view_env_y((int32_t)at_release);
+    s.now_x = VIEW_ENV_X(since);
+#undef VIEW_ENV_X
+    s.now_y = (uint8_t)view_env_y(m->env_level[view_env_shown(m)]);
+    return s;
+}
+static void view_env_picture(const view_model_t *m, int all)
+{
+    static view_env_shape_t drawn;
+    view_env_shape_t s = view_env_shape_of(m);
+    int32_t x;
+    if (!all && view_same(&s, &drawn, sizeof s))
+        return;
+    drawn = s;
+    view_canvas_start(4 * VIEW_BANK_POINTS, 64, 0, VIEW_INK_NIGHT);
+    for (x = s.decay; x < s.gate; x += 8)        /* the sustain, dashed as an LFO's middle */
+        view_canvas_rect(x, s.sustain_y, 4, 1, VIEW_INK_DIM);
+    view_canvas_rect(VIEW_ENV_TRIG_X, 0, 1, 64, VIEW_INK_DIM);     /* the trig, as a step's line */
+    view_canvas_rect(s.gate, 61, 1, 3, VIEW_INK_LILAC);             /* where the gate lets go, as a beat's tick */
+    view_canvas_line(0, VIEW_ENV_ZERO_Y, VIEW_ENV_TRIG_X, VIEW_ENV_ZERO_Y, VIEW_INK_WHITE);
+    view_canvas_line(VIEW_ENV_TRIG_X, VIEW_ENV_ZERO_Y, s.attack, VIEW_ENV_PEAK_Y, VIEW_INK_WHITE);
+    view_canvas_line(s.attack, VIEW_ENV_PEAK_Y, s.decay, s.decay < s.gate ? s.sustain_y : s.release_y, VIEW_INK_WHITE);
+    view_canvas_line(s.decay, s.decay < s.gate ? s.sustain_y : s.release_y, s.gate, s.release_y, VIEW_INK_WHITE);
+    view_canvas_line(s.gate, s.release_y, s.release, VIEW_ENV_ZERO_Y, VIEW_INK_WHITE);
+    view_canvas_line(s.release, VIEW_ENV_ZERO_Y, 4 * VIEW_BANK_POINTS - 1, VIEW_ENV_ZERO_Y, VIEW_INK_WHITE);
+    view_canvas_rect(s.now_x, 0, 1, 64, VIEW_INK_YELLOW);
+    view_canvas_rect(s.now_x - 2, s.now_y - 2, 5, 5, VIEW_INK_YELLOW);
+    view_canvas_send(8, VIEW_BANK_Y);
+}
+/* a dial: the value the knob holds in the layer in hand, the range the LFOs move it over (the LFO key held: in turquoise, the source's alone) */
+typedef struct { view_dial_t dial; uint8_t bright, param; } view_env_dial_t;
+static view_env_dial_t view_env_dial(const view_model_t *m, uint32_t n)
+{
+    view_env_dial_t d;
+    uint32_t cable = panel_env_cable(view_env_set(m), n);
+    int held = m->lfo_held != 0;
+    view_moved_t moved = view_moved(m, m->env_cabled[n], drone_env_cable_reach[cable % DRONE_ENV_NCABLED], held ? view_bank_source(m) : DRONE_BANK_LFOS);
+    d.param = (uint8_t)(DRONE_ENV_ATTACK + cable);
+    d.bright = (uint8_t)(held ? m->amount_touched == PANEL_ENC_VALUES + n : m->touched == d.param);
+    d.dial = view_dial_of((int32_t)view_env_kept(d.param, m->env_knob[d.param]) * 256, &moved, drone_env_spec[d.param].top, held ? VIEW_TURQUOISE : VIEW_YELLOW);
+    return d;
+}
+static void view_env_dials(const view_model_t *m, const view_model_t *shown, int all)
+{
+    uint32_t n;
+    if (all || view_env_set(m) != view_env_set(shown))
+        view_layers(PANEL_LAYERS_FIRST(PANEL_ENV_NSET), view_env_set(m));
+    for (n = 0; n < 4u; n++) {
+        view_env_dial_t now = view_env_dial(m, n), before = view_env_dial(shown, n);
+        if (all || view_bank_turquoise(m) != view_bank_turquoise(shown) || view_env_set(m) != view_env_set(shown)
+            || !view_same(m->env_cabled[n], shown->env_cabled[n], sizeof m->env_cabled[n]))
+            view_marks(n, m->env_cabled[n], view_bank_turquoise(m));
+        if (!all && view_same(&now, &before, sizeof now))
+            continue;
+        view_dial(n, &now.dial);
+        view_dial_name(n, view_env_param_name[now.param], now.bright);
+    }
+}
+static void view_env(const view_model_t *m, const view_model_t *shown, int all)
+{
+    /* the row of the twelve envelopes in the first and the fourth layers; the LFO key held, the twelve LFOs' */
+    int held = m->lfo_held != 0, was_held = shown->lfo_held != 0;
+    int strip = held || view_env_set(m) == PANEL_ENV_ADSR || view_env_set(m) == PANEL_ENV_MORE;
+    int was_strip = was_held || view_env_set(shown) == PANEL_ENV_ADSR || view_env_set(shown) == PANEL_ENV_MORE;
+    int row_new = all || strip != was_strip || held != was_held;
+    view_env_picture(m, all);
+    view_env_value_line(m, shown, all);
+    view_env_dials(m, shown, all);
+    if (!all && row_new)
+        FONT_RECT(0, VIEW_BANK_ROW_Y, 240, VIEW_VOICES_Y - VIEW_BANK_ROW_Y, VIEW_NIGHT);
+    if (strip && held) {
+        view_bank_row(m, shown, VIEW_BANK_ROW_Y, row_new);
+    } else if (strip) {
+        view_env_row(m, shown, VIEW_BANK_ROW_Y, row_new);
+    } else {
+        view_model_t as, as_shown;
+        view_env_as_bank(&as, m);
+        view_env_as_bank(&as_shown, shown);
+        view_bank_steps(&as, &as_shown, row_new);
+    }
+}
+
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
  * layer in hand (TONE, SPEED, GRIT, a FLOOR's FREQ, MOV, GRIT; in the second layer FREQ, GAIN and a BOW's RING and BOUNCE; in the third
  * the band's HP, POSITION, LP and a BOW's BRIGHT; in the fourth, a BOW's STRUCTURE and FEEDBACK, in the fifth its COMB, COMB FREQ, CUTOFF and RESONANCE; in the
@@ -2292,7 +2585,7 @@ static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "OFF
 }
 static const char *view_play_name(int32_t knob, int kind, uint32_t style)  /* what panel_play_knob gave: a knob's name, FREQ, GAIN, a BOW's SOURCE, a howl's value, or none; a RUNGLER's knob's is the style's, a FLOOR's SPEED is MOV */
 {
-    return knob < 0 ? "" : knob == PANEL_PLAY_FREQ ? "FREQ" : knob == PANEL_PLAY_GAIN ? "GAIN" : knob == PANEL_PLAY_BOW_SOURCE ? "SOURCE"
+    return knob < 0 ? "" : knob == PANEL_PLAY_FREQ ? "FREQ" : knob == PANEL_PLAY_GAIN ? "GAIN" : knob == PANEL_PLAY_BOW_SOURCE ? "SOURCE" : knob == PANEL_PLAY_VCA ? "VCA"
            : panel_play_howl(knob) >= 0 ? view_howl_name[panel_play_howl(knob)]
            : panel_play_howl_macro(knob) >= 0 ? view_howl_macro_name[panel_play_howl_macro(knob)]
            : knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4 ? view_source_name[view_source_of(style)][knob - PLAY_SOURCE1]
@@ -2312,6 +2605,34 @@ static uint32_t view_howl_macro(const view_model_t *m, uint32_t n)     /* a loop
 {
     return m->howl_macro[n] < play_howl_macro_top[n] ? m->howl_macro[n] : play_howl_macro_top[n];
 }
+/* the selected voice's VCA level, 0 .. DRONE_VCA_TOP */
+static uint32_t view_vca(const view_model_t *m)
+{
+    return m->vca_less < DRONE_VCA_TOP ? DRONE_VCA_TOP - m->vca_less : 0u;
+}
+/* the ENV key held on the play page (and not the LFO key, which goes first): the envelope's amount onto the VCA */
+static int view_env_amounts(const view_model_t *m)
+{
+    return m->env_held && !m->lfo_held;
+}
+/* the VCA's dial: its level, and the range the LFOs and the envelopes move it over (each envelope from 0 to its top); the LFO key held, in turquoise the current LFO's alone; the ENV key
+ * held, the shown envelope's alone */
+static view_dial_t view_vca_dial(const view_model_t *m)
+{
+    int32_t value = (int32_t)view_vca(m) * 256, e;
+    int env = view_env_amounts(m);
+    view_moved_t moved = view_moved(m, m->vca_bank, (int32_t)DRONE_VCA_TOP, m->lfo_held ? view_bank_lfo(m) : env ? DRONE_BANK_LFOS + 1u : DRONE_BANK_LFOS);
+    for (e = 0; e < (int32_t)DRONE_ENVS && !m->lfo_held; e++) {   /* an envelope gives 0 .. its top: its amount times that */
+        int32_t amount = drone_limited(m->vca_env[e], DRONE_AMOUNT_TOP), reach = amount * (int32_t)DRONE_VCA_TOP * 256 / DRONE_AMOUNT_TOP;
+        if (!amount || (env && (uint32_t)e != view_env_shown(m)))
+            continue;
+        moved.low += reach < 0 ? reach : 0;
+        moved.high += reach > 0 ? reach : 0;
+        moved.now += reach * (m->env_level[e] < 0 ? 0 : m->env_level[e]) / 32767;
+        moved.any = 1;
+    }
+    return view_dial_of(value, &moved, DRONE_VCA_TOP, m->lfo_held || env ? VIEW_TURQUOISE : VIEW_YELLOW);
+}
 static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
 {
     int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, kind), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, kind);
@@ -2322,11 +2643,13 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
                   : howl == DRONE_HOWL_PITCH ? (int32_t)view_howl_pitch(m) * 2     /* the dial's 1/256 of a semitone: its fine place is shown too */
                   : macro == PLAY_HOWL_PTCH ? (int32_t)view_howl_macro(m, PLAY_HOWL_PTCH) * 2      /* the same: semitones over the voice's FREQ */
                   : macro >= 0 ? (int32_t)view_howl_macro(m, (uint32_t)macro) * 256
-                  : howl >= 0 ? (int32_t)(m->howl[howl] < top ? m->howl[howl] : top) * 256 : knob < 0 ? 0 : (m->knob[knob] & 127) * 256;
+                  : howl >= 0 ? (int32_t)(m->howl[howl] < top ? m->howl[howl] : top) * 256 : knob < 0 || knob >= PLAY_NKNOB ? 0 : (m->knob[knob] & 127) * 256;    /* the VCA's: view_vca_dial */
     view_dial_t none = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_YELLOW };
     view_moved_t moved;
     if (knob < 0)
         return none;
+    if (knob == PANEL_PLAY_VCA)
+        return view_vca_dial(m);
     if (banked < 0)                             /* it holds nothing */
         return view_dial_of(value, 0, top, VIEW_YELLOW);
     /* the range the LFOs move it over; the LFO key held: in turquoise, the range the current LFO alone moves it over.
@@ -2352,6 +2675,10 @@ static void view_amount_line_text(char *to, const view_model_t *m)
     int kind = panel_play_kind(m->style);
     int32_t banked = panel_banked(m->amount_touched, m->layer, kind);
     *to = 0;
+    if (view_env_amounts(m) || panel_play_knob(m->amount_touched, m->layer, kind) == PANEL_PLAY_VCA) {      /* the VCA's own amounts: with ENV held the envelope's (its one value), or the LFO's, "VCA +38" */
+        view_amount_text(to, "VCA", drone_limited(view_env_amounts(m) ? m->vca_env[view_env_shown(m)] : m->vca_bank[view_bank_lfo(m)], DRONE_AMOUNT_TOP));
+        return;
+    }
     if (banked >= 0)
         view_amount_text(to, banked >= PLAY_BANKED_SOURCE1 && banked <= PLAY_BANKED_SOURCE4 ? view_source_name[view_source_of(m->style)][banked - PLAY_BANKED_SOURCE1]
                              : kind & PANEL_PLAY_MACRO && banked == PLAY_BANKED_SPEED ? VIEW_MOV_NAME
@@ -2594,6 +2921,8 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         *value = 0;
     } else if (touched == PANEL_PLAY_GAIN) {
         view_level_text(value, (uint32_t)style_freq_added(m->style, m->freq, offsetof(drone_voice_controls_t, param[DRONE_LEVEL]), (int32_t)view_play_gain(m)));
+    } else if (touched == PANEL_PLAY_VCA) {
+        view_put(view_put_number(value, view_vca(m)), "%");    /* "VCA 100%" */
     } else if (touched == PANEL_PLAY_BOW_SOURCE) {
         view_bow_source_text(value, m);         /* "SOURCE SELF", "SOURCE OP2" */
     } else if (touched == PLAY_HP || touched == PLAY_POS || touched == PLAY_LP) {
@@ -2826,11 +3155,14 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
     int loop = m->layer == 4 && kind & PANEL_PLAY_BOW, was_loop = shown->layer == 4 && was_kind & PANEL_PLAY_BOW;     /* the loop's picture in the sound's place */
     int value_new = touched == PANEL_PLAY_FREQ ? m->freq != shown->freq : touched == PANEL_PLAY_GAIN ? view_play_gain(m) != view_play_gain(shown)
                   : touched == PANEL_PLAY_BOW_SOURCE ? view_bow_voice(m) != view_bow_voice(shown)
+                  : touched == PANEL_PLAY_VCA ? view_vca(m) != view_vca(shown)
                   : panel_play_howl(touched) >= 0 ? m->howl[panel_play_howl(touched)] != shown->howl[panel_play_howl(touched)] || m->howl_fine != shown->howl_fine || m->howl_full != shown->howl_full
                   : panel_play_howl_macro(touched) >= 0 ? m->howl_macro[panel_play_howl_macro(touched)] != shown->howl_macro[panel_play_howl_macro(touched)] || m->howl_full != shown->howl_full
                   : touched >= 0 && m->knob[touched] != shown->knob[touched];
-    int held = m->lfo_held != 0, held_new = all || held != (shown->lfo_held != 0);
-    int amounts_new = held_new || view_bank_lfo(m) != view_bank_lfo(shown) || !view_same(m->bank_amount, shown->bank_amount, sizeof m->bank_amount);
+    /* `held`: the LFO key held or the ENV key (envs: its envelope's amount onto the VCA, the row of the twelve envelopes) */
+    int envs = view_env_amounts(m), was_envs = view_env_amounts(shown), held = m->lfo_held || envs, held_new = all || held != (shown->lfo_held || was_envs) || envs != was_envs;
+    int amounts_new = held_new || view_bank_lfo(m) != view_bank_lfo(shown) || !view_same(m->bank_amount, shown->bank_amount, sizeof m->bank_amount)
+                   || view_env_shown(m) != view_env_shown(shown) || !view_same(m->vca_bank, shown->vca_bank, sizeof m->vca_bank) || !view_same(m->vca_env, shown->vca_env, sizeof m->vca_env);
     int graph = band && m->band_graph, was_graph = shown->layer == 2 && shown->band_graph, line_new;
     uint32_t n;
     if (loop) {
@@ -2848,9 +3180,11 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
         view_dial_t now = view_play_dial(m, n, kind), before = view_play_dial(shown, n, was_kind);
         const char *name = view_play_name(knob, kind, m->style);
         /* the LFO key held: the knob the amount turned last is on */
-        int bright = held ? banked >= 0 && m->amount_touched == PANEL_ENC_VALUES + n : knob >= 0 && knob == touched;
-        if (amounts_new || all || m->layer != shown->layer || kind != was_kind)      /* what the dial holds changed: its marks too */
-            view_marks(n, banked >= 0 ? m->bank_amount[banked] : 0, m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
+        int vca = knob == PANEL_PLAY_VCA;
+        int bright = envs ? vca : held ? (banked >= 0 || vca) && m->amount_touched == PANEL_ENC_VALUES + n : knob >= 0 && knob == touched;
+        if (amounts_new || all || m->layer != shown->layer || kind != was_kind)      /* what the dial holds changed: its marks too (the VCA's: the LFOs', or the envelopes' with ENV held) */
+            view_marks(n, vca ? (envs ? m->vca_env : m->vca_bank) : banked >= 0 && !envs ? m->bank_amount[banked] : 0,
+                       envs ? view_env_shown(m) : m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
         if (!all && !held_new && m->layer == shown->layer && m->touched == shown->touched && kind == was_kind && m->style == shown->style
             && m->amount_touched == shown->amount_touched && view_same(&now, &before, sizeof now))
             continue;
@@ -2879,10 +3213,13 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
         view_bow_source_text(name, m);
         view_text(232u - VIEW_SOURCE_W, VIEW_DIAL_VALUE_Y, VIEW_SOURCE_W, 2, name, VIEW_LILAC, 1);
     }
-    if (held) {                                 /* the row of the twelve LFOs over the voices' boxes */
+    if (held) {                                 /* the row of the twelve LFOs over the voices' boxes, or of the twelve envelopes */
         if (held_new)
             FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
-        view_bank_row(m, shown, VIEW_LINKS_Y, held_new);
+        if (envs)
+            view_env_row(m, shown, VIEW_LINKS_Y, held_new);
+        else
+            view_bank_row(m, shown, VIEW_LINKS_Y, held_new);
     } else if (held_new) {
         FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
     }
@@ -3704,13 +4041,15 @@ static void view_show(const view_model_t *m)
     const view_model_t *shown = &view_shown;
     int all = view_all || (shown->edit_open && !m->edit_open), page_new = all || m->page != shown->page;
     int eoc = panel_page_eoc(m->page), play = m->page == PANEL_PLAY, mixer = m->page == PANEL_MIXER, dis = panel_page_dis(m->page);
-    int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL, bare = bank || sel;     /* the bank's page and the SEL page have no voice's box */
+    int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL, envp = m->page == PANEL_ENV, bare = bank || sel || envp;     /* the bank's page, the SEL page and the ENV page have no voice's box */
     int kick = m->page == PANEL_KICK, seq = m->page == PANEL_SEQ;
     int row_new = all || eoc != panel_page_eoc(shown->page) || play != (shown->page == PANEL_PLAY)
                || dis != panel_page_dis(shown->page) || bank != (shown->page == PANEL_BANK) || sel != (shown->page == PANEL_SEL) || kick != (shown->page == PANEL_KICK)
-               || seq != (shown->page == PANEL_SEQ);
+               || seq != (shown->page == PANEL_SEQ) || envp != (shown->page == PANEL_ENV);
     int top_new = page_new || (sel && (m->lfo_held != shown->lfo_held || (m->lfo_held && view_bank_source(m) != view_bank_source(shown))))
                || (play && (m->style != shown->style || m->freq != shown->freq || m->lfo_held != shown->lfo_held))
+               || (play && (view_env_amounts(m) != view_env_amounts(shown) || (view_env_amounts(m) && view_env_shown(m) != view_env_shown(shown))))
+               || (envp && view_env_top_new(m, shown))
                || (play && m->lfo_held && (view_bank_lfo(m) != view_bank_lfo(shown)
                                            || view_bank_own(m, DRONE_BANK_SHAPE) != view_bank_own(shown, DRONE_BANK_SHAPE)))
                || (mixer && (m->channel != shown->channel || !view_same(m->post, shown->post, sizeof m->post)))
@@ -3766,6 +4105,12 @@ static void view_show(const view_model_t *m)
             view_bank_path(m);
         } else if (bank) {
             view_bank_top(m);
+        } else if (envp) {
+            view_env_top(m);
+        } else if (play && view_env_amounts(m)) {     /* the ENV key held: the envelope its amount is of */
+            char env[8];
+            view_put_number(view_put(env, "ENV "), view_env_shown(m) + 1u);
+            font_draw_text(56, 6, 2, env, VIEW_TURQUOISE);
         } else if ((play || kick || seq) && m->lfo_held) {     /* the LFO key held: the current LFO, and its wave's name, or just chosen the wave itself */
             char lfo[8];
             const char *wave = view_bank_shape_name[view_bank_own(m, DRONE_BANK_SHAPE)];
@@ -3799,7 +4144,7 @@ static void view_show(const view_model_t *m)
             view_preview(m);
     }
 
-    if (bank && !m->lfo_held && (top_new || view_bank_beat_lit(m) != view_bank_beat_lit(shown)))
+    if ((bank || envp) && !m->lfo_held && (top_new || view_bank_beat_lit(m) != view_bank_beat_lit(shown)))
         view_bank_beat(m);
 
     if (eoc)
@@ -3814,6 +4159,8 @@ static void view_show(const view_model_t *m)
         view_dis(m, shown, row_new, (uint32_t)dis);
     else if (bank)
         view_bank(m, shown, row_new);
+    else if (envp)
+        view_env(m, shown, row_new);
     else if (sel)
         view_sel(m, shown, row_new);
     else

@@ -91,12 +91,21 @@ typedef struct {
     uint8_t howl[DRONE_HOWL_NPARAM];    /* its HOWL (drone.h: DRONE_HOWL_...), whatever the style; no LFO moves them. Last: the saved record has them apart (store.h) */
     uint8_t howl_fine;                  /* its howl's PITCH above the whole semitones of `howl`, 1/128 semitone (0 .. 127; 0 at PITCH's top): the saved record has it apart too, after the howls */
     uint16_t howl_macro[PLAY_NHOWL_MACRO];      /* its loop macros, heard on a FLOOR alone (PLAY_HOWL_...), whatever the style; no LFO moves them. The saved record has them apart too, after the fines */
+    uint8_t vca_less;                   /* its VCA's level (drone.h: after its HOWL), 0 .. DRONE_VCA_TOP %, as DRONE_VCA_TOP less it: 0 is 100 %, as at a start (play_vca), whatever
+                                         * the style. The saved record has it apart too */
+    int8_t vca_bank[DRONE_BANK_LFOS];   /* the bank LFOs' amounts onto it, -100 .. 100: the voice's, not a style's (no PLAY_BANKED_ place) */
+    int8_t vca_env[DRONE_ENVS];         /* the envelopes' amounts onto it, -100 .. 100 */
 } play_voice_t;
 /* the pitch of a voice's howl in 1/128 semitone, 0 .. DRONE_HOWL_PITCH_TOP (3072 is the voice's FREQ): its whole semitones and the part of one above them (a fine past 127, or a whole PITCH past its top, is held to its range); and the voice's howl set to a pitch */
 static uint32_t play_howl_pitch(const play_voice_t *play)
 {
     uint32_t whole = play->howl[DRONE_HOWL_PITCH] > drone_howl_spec[DRONE_HOWL_PITCH].top ? drone_howl_spec[DRONE_HOWL_PITCH].top : play->howl[DRONE_HOWL_PITCH];
     return whole * 128u + (whole < drone_howl_spec[DRONE_HOWL_PITCH].top ? play->howl_fine & 127u : 0u);
+}
+/* a voice's VCA level, 0 .. DRONE_VCA_TOP %: one past it (a record not ours) is 0 % */
+static uint32_t play_vca(const play_voice_t *play)
+{
+    return play->vca_less < DRONE_VCA_TOP ? DRONE_VCA_TOP - play->vca_less : 0u;
 }
 static void play_howl_pitch_set(play_voice_t *play, uint32_t pitch)
 {
@@ -120,7 +129,7 @@ static uint8_t play_knob_start(uint32_t style, uint32_t knob)
     return (uint8_t)(style_macros(style) && (knob == PLAY_SPEED || knob == PLAY_GRIT) ? 0 : play_knob_spec[knob].start);
 }
 /* voice `v` as the instrument starts it with nothing saved (and as a record of fewer voices gives the ones it did not have): its own style (the v-th, FLOOR to GROWL; OP5 the BOW), its own
- * frequency, its knobs at their start, its SOURCE SELF, no disruptor, no LFO on it, its howl at its start (MIX 0: none) */
+ * frequency, its knobs at their start, its SOURCE SELF, no disruptor, no LFO on it, its howl at its start (MIX 0: none), its VCA at 100 % with no amount onto it */
 static void play_voice_start(play_voice_t *play, uint32_t v)
 {
     uint32_t k;
@@ -525,6 +534,11 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
     patch->howl_fine = (uint8_t)(play_howl_pitch(play) % 128u);     /* with the pitch at its top, 0 */
     for (s = 0; s < sizeof style_floor_howl_links / sizeof style_floor_howl_links[0] && style_macros(style_now(play)); s++)  /* a FLOOR's: its loop macros' */
         drone_link_apply(patch, &style_floor_howl_links[s], style_howl_macro_at(play, style_floor_howl_links[s].macro));
+    patch->vca_less = (uint8_t)(DRONE_VCA_TOP - play_vca(play));      /* the voice's, on any style */
+    for (s = 0; s < DRONE_BANK_LFOS; s++)
+        patch->vca_bank[s] = play->vca_bank[s];
+    for (s = 0; s < DRONE_ENVS; s++)
+        patch->vca_env[s] = play->vca_env[s];
     patch->on = 0;
 }
 
@@ -574,14 +588,16 @@ static void play_random_lfo(play_voice_t *play, uint32_t *seed)
     for (r = 0; r < sizeof play_random_value / sizeof play_random_value[0]; r++)
         play_random_amount(play, seed, r);
 }
-/* EDIT, RESET LFO: every amount of the bank onto the voice goes to 0 (the FREQ's, GAIN's and band's too), and
- * the push the bank gave its STYLE */
+/* EDIT, RESET LFO: every amount of the bank onto the voice goes to 0 (the FREQ's, GAIN's, band's and VCA's too), and
+ * the push the bank gave its STYLE. The envelopes' amounts onto the VCA stay: they are not the bank's */
 static void play_reset_lfo(play_voice_t *play)
 {
     uint32_t k, l;
     for (k = 0; k < PLAY_NBANKED; k++)
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             play->bank_amount[k][l] = 0;
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        play->vca_bank[l] = 0;
     play->style_push = 0;
 }
 /* EDIT, SET VOICE: the knobs at their power-on values, the STYLE as it is. Its frequency, its SOURCE, its

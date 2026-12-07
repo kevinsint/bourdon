@@ -3922,29 +3922,29 @@ static void stage_call(drone_t *d, const drone_controls_t *c, uint32_t jump_at)
     stage_clock_on = 0;
 }
 
-/* The reads of one call, in order (the counting clock): read 0 starts it; reads 1 to 5 end the BANK's parts (CLEAR, LFOS, SEQ, DUCK, PRE); 6 to 10 end OP1 to OP5; 11 ends the kick's VALUES,
- * 12 and 13 are kick_take's own (the start and the end of its time, which moves from the ENGINE to VALUES), 14 ends ENGINE, 15 SCAN, 16 FILTER, 17 DRIVE, 18 OUT; 19 ends DELAY, 20 REVERB, 21 END. */
-#define STAGE_CALL_READS 22u
-/* the part and the stage that a jump of 1000 at read `k` (1 .. 21) lands in: a part's baseline is 1 tick, but VALUES and ENGINE: 2 (the take's 1 moves from one to the other) */
+/* The reads of one call, in order (the counting clock): read 0 starts it; reads 1 to 6 end the BANK's parts (CLEAR, LFOS, ENVS, SEQ, DUCK, PRE); 7 to 11 end OP1 to OP5; 12 ends the kick's VALUES,
+ * 13 and 14 are kick_take's own (the start and the end of its time, which moves from the ENGINE to VALUES), 15 ends ENGINE, 16 SCAN, 17 FILTER, 18 DRIVE, 19 OUT; 20 ends DELAY, 21 REVERB, 22 END. */
+#define STAGE_CALL_READS 23u
+/* the part and the stage that a jump of 1000 at read `k` (1 .. 22) lands in: a part's baseline is 1 tick, but VALUES and ENGINE: 2 (the take's 1 moves from one to the other) */
 static void stage_expect(uint32_t k, uint32_t part[DRONE_NPART], uint32_t stage[DRONE_NSTAGE])
 {
-    static const uint8_t part_ends[DRONE_NPART] = { 1, 2, 3, 4, 5, 11, 14, 15, 16, 17, 18 };
+    static const uint8_t part_ends[DRONE_NPART] = { 1, 2, 3, 4, 5, 6, 12, 15, 16, 17, 18, 19 };
     uint32_t n;
     for (n = 0; n < DRONE_NPART; n++)
         part[n] = 1u + (n == DRONE_PART_KICK_VALUES || n == DRONE_PART_KICK_ENGINE);
     for (n = 0; n < DRONE_NPART; n++)
         part[n] += part_ends[n] == k ? 1000u : 0u;
-    if (k == 12u) part[DRONE_PART_KICK_ENGINE] += 1000u;        /* before kick_take's own read: the engine's */
-    if (k == 13u) part[DRONE_PART_KICK_VALUES] += 1000u;        /* inside kick_take: its time is the values' */
+    if (k == 13u) part[DRONE_PART_KICK_ENGINE] += 1000u;        /* before kick_take's own read: the engine's */
+    if (k == 14u) part[DRONE_PART_KICK_VALUES] += 1000u;        /* inside kick_take: its time is the values' */
     for (n = 0; n < DRONE_NSTAGE; n++)
         stage[n] = 1u;
-    stage[DRONE_STAGE_BANK] = 5u + (k >= 1u && k <= 5u ? 1000u : 0u);
+    stage[DRONE_STAGE_BANK] = 6u + (k >= 1u && k <= 6u ? 1000u : 0u);
     for (n = 0; n < DRONE_VOICES; n++)
-        stage[DRONE_STAGE_OP1 + n] += k == 6u + n ? 1000u : 0u;
-    stage[DRONE_STAGE_KICK] = 8u + (k >= 11u && k <= 18u ? 1000u : 0u);
-    stage[DRONE_STAGE_DELAY] += k == 19u ? 1000u : 0u;
-    stage[DRONE_STAGE_REVERB] += k == 20u ? 1000u : 0u;
-    stage[DRONE_STAGE_END] += k == 21u ? 1000u : 0u;
+        stage[DRONE_STAGE_OP1 + n] += k == 7u + n ? 1000u : 0u;
+    stage[DRONE_STAGE_KICK] = 8u + (k >= 12u && k <= 19u ? 1000u : 0u);
+    stage[DRONE_STAGE_DELAY] += k == 20u ? 1000u : 0u;
+    stage[DRONE_STAGE_REVERB] += k == 21u ? 1000u : 0u;
+    stage[DRONE_STAGE_END] += k == 22u ? 1000u : 0u;
 }
 
 static void stage_tests(void)
@@ -3956,9 +3956,10 @@ static void stage_tests(void)
 
     check("the stages are ten: BANK, OP1 to OP5, KICK, DELAY, REVERB, END", DRONE_NSTAGE == 10u && DRONE_STAGE_BANK == 0u && DRONE_STAGE_OP1 == 1u
           && DRONE_STAGE_KICK == 1u + DRONE_VOICES && DRONE_STAGE_DELAY == 7u && DRONE_STAGE_REVERB == 8u && DRONE_STAGE_END == 9u);
-    check("the parts are eleven: the BANK's CLEAR, LFOS, SEQ, DUCK, PRE, then the KICK's VALUES, ENGINE, SCAN, FILTER, DRIVE, OUT",
-          DRONE_NPART == 11u && DRONE_PART_BANK_CLEAR == 0u && DRONE_PART_BANK_PRE == 4u && DRONE_PART_KICK_VALUES == 5u && DRONE_PART_KICK_ENGINE == 6u
-          && DRONE_PART_KICK_SCAN == 7u && DRONE_PART_KICK_FILTER == 8u && DRONE_PART_KICK_DRIVE == 9u && DRONE_PART_KICK_OUT == 10u);
+    check("the parts are twelve: the BANK's CLEAR, LFOS, ENVS, SEQ, DUCK, PRE, then the KICK's VALUES, ENGINE, SCAN, FILTER, DRIVE, OUT",
+          DRONE_NPART == 12u && DRONE_PART_BANK_CLEAR == 0u && DRONE_PART_BANK_LFOS == 1u && DRONE_PART_BANK_ENVS == 2u && DRONE_PART_BANK_PRE == 5u
+          && DRONE_PART_KICK_VALUES == 6u && DRONE_PART_KICK_ENGINE == 7u
+          && DRONE_PART_KICK_SCAN == 8u && DRONE_PART_KICK_FILTER == 9u && DRONE_PART_KICK_DRIVE == 10u && DRONE_PART_KICK_OUT == 11u);
     drone_init(d);
     render(&c, 4u * DRONE_BLOCK_FRAMES);        /* OP1 sounds, OP2 to OP5 and the kick rest */
     stage_call(d, &c, 0xFFFFFFFFu);
@@ -3995,12 +3996,12 @@ static void stage_tests(void)
             kick_played = !drone_kick_resting(d);
         else
             kick_rested = drone_kick_resting(d);
-        bank_adds &= d->stage_ticks[DRONE_STAGE_BANK] == d->part_ticks[0] + d->part_ticks[1] + d->part_ticks[2] + d->part_ticks[3] + d->part_ticks[4];
-        kick_adds &= d->stage_ticks[DRONE_STAGE_KICK] == d->part_ticks[5] + d->part_ticks[6] + d->part_ticks[7] + d->part_ticks[8] + d->part_ticks[9] + d->part_ticks[10];
+        bank_adds &= d->stage_ticks[DRONE_STAGE_BANK] == d->part_ticks[0] + d->part_ticks[1] + d->part_ticks[2] + d->part_ticks[3] + d->part_ticks[4] + d->part_ticks[5];
+        kick_adds &= d->stage_ticks[DRONE_STAGE_KICK] == d->part_ticks[6] + d->part_ticks[7] + d->part_ticks[8] + d->part_ticks[9] + d->part_ticks[10] + d->part_ticks[11];
         for (k = 0; k < DRONE_NPART; k++)
             all_above_0 &= d->part_ticks[k] > 0u;
     }
-    check("the BANK's five parts add up to the BANK stage and the KICK's six to the KICK stage, at rest (kick_idle) and playing (kick_render)", bank_adds && kick_adds);
+    check("the BANK's six parts add up to the BANK stage and the KICK's six to the KICK stage, at rest (kick_idle) and playing (kick_render)", bank_adds && kick_adds);
     check("a kick at rest went through kick_idle (drone_kick_resting), a kick that plays through kick_render, and every part ran in both", kick_rested && kick_played && all_above_0);
 
     stopped = c;
@@ -4017,6 +4018,417 @@ static void stage_tests(void)
     drone_init(d);
 }
 #endif
+
+/* ---- the envelopes and the VCA (Kevin's D26 to D28, 2026-12-07) ---- */
+static void env_start(uint8_t *value)           /* an envelope's values at their start */
+{
+    uint32_t p;
+    for (p = 0; p < DRONE_ENV_NPARAM; p++)
+        value[p] = (uint8_t)drone_env_spec[p].start;
+}
+static int env_same(const drone_env_t *a, const drone_env_t *b)       /* where the two ADSRs are, to the bit */
+{
+    return a->level == b->level && a->slope == b->slope && a->left == b->left && a->gate_left == b->gate_left && a->stage == b->stage && a->since == b->since;
+}
+/* an envelope alone: A, D, S, R and a gate in frames; it is trigged at its frame 0 */
+static void env_shape_tests(void)
+{
+    uint8_t value[DRONE_ENV_NPARAM];
+    drone_env_t env = { .level = 0 }, piece = { .level = 0 }, whole = { .level = 0 };
+    uint32_t attack, decay, release, gate = 40000u, n, k;
+    int32_t most = 0, was, sustain;
+    int ok = 1;
+    env_start(value);
+    value[DRONE_ENV_ATTACK] = 60;
+    value[DRONE_ENV_DECAY] = 70;
+    value[DRONE_ENV_SUSTAIN] = 50;
+    value[DRONE_ENV_RELEASE] = 80;
+    attack = drone_env_frames[60];
+    decay = drone_env_frames[70];
+    release = drone_env_frames[80];
+    sustain = drone_env_sustain(value);
+    check("the times: 1 ms at 0, 10 s at 127, ATTACK 34 is 12 ms, each step up longer",
+          drone_env_frames[0] == 44u && drone_env_frames[127] == 441180u && (drone_env_frames[34] * 1000u + 22059u) / 44118u == 12u);
+    for (n = 1; n < 128u; n++)
+        ok &= drone_env_frames[n] > drone_env_frames[n - 1u];
+    check("the times grow with the knob, exponentially: 1.075 times a step", ok
+          && fabs((double)drone_env_frames[100] / drone_env_frames[99] - pow(10000.0, 1.0 / 127.0)) < 0.01);
+
+    drone_env_trig(&env, value, gate);
+    for (n = 0, was = 0; n + 1u < attack; n++) {       /* frame by frame: the attack's slope, and never a larger step */
+        drone_env_advance(&env, value, 1);
+        most = env.level - was > most ? env.level - was : most;
+        was = env.level;
+    }
+    check("ATTACK: from 0, one frame short of its time it is still on its way up", env.stage == DRONE_ENV_ATTACK_STAGE && env.level < DRONE_ENV_FULL && env.level > DRONE_ENV_FULL - 2 * (DRONE_ENV_FULL / (int32_t)attack));
+    check("ATTACK: no step larger than its slope, the top over its time", most <= DRONE_ENV_FULL / (int32_t)attack + 1);
+    drone_env_advance(&env, value, 1);
+    check("ATTACK: at the top in its time, to the frame, then the DECAY", env.stage == DRONE_ENV_DECAY_STAGE && env.level == DRONE_ENV_FULL);
+    drone_env_advance(&env, value, decay - 1u);
+    check("DECAY: one frame short of its time, still above the SUSTAIN", env.stage == DRONE_ENV_DECAY_STAGE && env.level > sustain);
+    drone_env_advance(&env, value, 1);
+    check("DECAY: at the SUSTAIN level (50 %) in its time, to the frame", env.stage == DRONE_ENV_SUSTAIN_STAGE && env.level == sustain && sustain == 50 * (DRONE_ENV_FULL / 100));
+    drone_env_advance(&env, value, gate - attack - decay - 1u);
+    check("SUSTAIN: held to the gate's end, one frame short of it", env.stage == DRONE_ENV_SUSTAIN_STAGE && env.level == sustain);
+    drone_env_advance(&env, value, 1);
+    check("GATE: at its end, from the trig, the RELEASE", env.stage == DRONE_ENV_RELEASE_STAGE && env.level == sustain);
+    drone_env_advance(&env, value, release / 2u);
+    was = env.level;
+    check("RELEASE: half of its time, half of the way down", abs(was - sustain / 2) < sustain / 100);
+    drone_env_trig(&env, value, gate);
+    check("a retrig in the RELEASE: the ATTACK from the level it is at, no jump", env.stage == DRONE_ENV_ATTACK_STAGE && env.level == was);
+    for (n = 0, most = 0; n + 1u < attack; n++) {
+        int32_t before = env.level;
+        drone_env_advance(&env, value, 1);
+        most = env.level - before > most ? env.level - before : most;
+    }
+    check("and no step larger than the ATTACK's own slope from 0", most <= DRONE_ENV_FULL / (int32_t)attack + 1);
+    drone_env_advance(&env, value, 1);
+    check("and at the top in the ATTACK's time again", env.stage == DRONE_ENV_DECAY_STAGE && env.level == DRONE_ENV_FULL);
+    drone_env_advance(&env, value, decay + (gate - attack - decay) + release - 1u);
+    check("RELEASE: from the SUSTAIN to 0 in its time, to the frame", env.stage == DRONE_ENV_RELEASE_STAGE && env.level > 0);
+    drone_env_advance(&env, value, 1);
+    check("RELEASE: at 0 at its end, and at rest", env.stage == DRONE_ENV_IDLE && env.level == 0);
+
+    env = (drone_env_t){ .level = 0 };
+    drone_env_trig(&env, value, 0);
+    drone_env_advance(&env, value, attack);
+    check("GATE 0: the ATTACK all the way up, then at once the RELEASE (no DECAY)", env.stage == DRONE_ENV_RELEASE_STAGE && env.level == DRONE_ENV_FULL);
+    env = (drone_env_t){ .level = 0 };
+    drone_env_trig(&env, value, attack + decay / 2u);
+    drone_env_advance(&env, value, attack + decay / 2u);
+    check("a gate that ends in the DECAY: the RELEASE from there", env.stage == DRONE_ENV_RELEASE_STAGE && env.level < DRONE_ENV_FULL && env.level > sustain);
+
+    for (k = 0, ok = 1; k < 200u; k++) {         /* a piece at a time or a whole call at once: the same place, with a trig anywhere in the call */
+        uint32_t frames = 1u + k * 37u % DRONE_BLOCK_FRAMES, trig_at = k % 3u ? k * 53u % frames : DRONE_ENV_NO_TRIG, at;
+        value[DRONE_ENV_ATTACK] = (uint8_t)(k * 7u % 40u);
+        value[DRONE_ENV_DECAY] = (uint8_t)(k * 11u % 30u);
+        value[DRONE_ENV_RELEASE] = (uint8_t)(k * 13u % 35u);
+        for (at = 0; at < frames; at += DRONE_ENV_PIECE)
+            drone_env_span(&piece, value, at, frames - at < DRONE_ENV_PIECE ? frames : at + DRONE_ENV_PIECE, trig_at, 3000u);
+        drone_env_span(&whole, value, 0, frames, trig_at, 3000u);
+        ok &= env_same(&piece, &whole);
+    }
+    check("a piece at a time (a voice takes it) or a whole call at once (none does): the same level, stage and gate, call after call", ok);
+}
+/* a bank LFO and an envelope of the same number with the same sequencer values: the envelope trigs at each step the LFO plays, and at no other */
+static void env_steps_case(uint32_t sync, const char *what)
+{
+    drone_controls_t c = banked();
+    uint8_t value[DRONE_BANK_NPARAM];
+    uint32_t n, p, lfo = 3, trigs = 0, played = 0;
+    int same = 1, on_steps = 1;
+    env_start(c.env[lfo]);
+    c.bank[lfo][DRONE_BANK_SYNC] = (uint8_t)sync;
+    c.bank[lfo][DRONE_BANK_RATE] = 100;
+    c.bank[lfo][DRONE_BANK_RATIO] = ratio_of(4, 1);
+    c.bank[lfo][DRONE_BANK_STEPS] = 7;
+    c.bank[lfo][DRONE_BANK_TRIGS] = 3;
+    c.bank[lfo][DRONE_BANK_SHIFT] = 2;
+    c.bank[lfo][DRONE_BANK_PAD] = 2;
+    c.bank[lfo][DRONE_BANK_RAND] = 1;
+    c.bank[lfo][DRONE_BANK_PROB] = 70;
+    c.bank[lfo][DRONE_BANK_LOOP] = 3;
+    c.bank[lfo][DRONE_BANK_NAP] = 1;
+    c.bank[lfo][DRONE_BANK_WAKE] = 2;
+    c.bank[lfo][DRONE_BANK_LSHIFT] = 1;
+    c.bank[lfo][DRONE_BANK_PHASE] = 40;
+    for (p = 0; p < sizeof drone_env_seq_param / sizeof drone_env_seq_param[0]; p++)
+        c.env[lfo][drone_env_seq_param[p][0]] = c.bank[lfo][drone_env_seq_param[p][1]];
+    c.tempo = 140;
+    for (p = 0; p < DRONE_BANK_NPARAM; p++)
+        value[p] = c.bank[lfo][p];
+    drone_init(&engine);
+    for (n = 0; n < 3000u; n++) {
+        uint32_t step = engine.bank.lfo[lfo].step, loop = engine.bank.lfo[lfo].loop, was = engine.bank.env[lfo].trigs, plays;
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        plays = (!n || engine.bank.lfo[lfo].step != step || engine.bank.lfo[lfo].loop != loop)
+                && drone_bank_plays(lfo, value, engine.bank.lfo[lfo].step, engine.bank.lfo[lfo].loop);
+        same &= engine.bank.env[lfo].seq.step == engine.bank.lfo[lfo].step && engine.bank.env[lfo].seq.loop == engine.bank.lfo[lfo].loop
+                && engine.bank.env[lfo].seq.phase == engine.bank.lfo[lfo].phase;
+        on_steps &= engine.bank.env[lfo].trigs - was == (uint32_t)plays;
+        trigs += engine.bank.env[lfo].trigs - was;
+        played += (uint32_t)plays;
+    }
+    printf("    envelope steps, %s: %u trigs on %u steps that play, in 3000 calls\n", what, (unsigned)trigs, (unsigned)played);
+    check("an envelope's sequencer is at the same step, loop and phase as the bank LFO of its number with the same values, every call", same);
+    check("it trigs in each call where that LFO starts a step that plays (its pattern, RAND, PROB, the loop's NAP), and in no other", on_steps && trigs > 30u);
+}
+/* the engine and the twin, `calls` calls each with its own controls: the largest difference of the mixes, left or right */
+static int32_t env_twin_gap;
+static double env_ratio_sum, env_ratio_twin;    /* the two mixes' left sides, squared, in the last call */
+static void env_twin_call(const drone_controls_t *c, const drone_controls_t *twin_c)
+{
+    uint32_t i;
+    drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+    drone_render(&twin, twin_c, twin_out, DRONE_BLOCK_FRAMES);
+    env_ratio_sum = env_ratio_twin = 0;
+    for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++)
+        env_twin_gap = abs(engine.mix[i] - twin.mix[i]) > env_twin_gap ? abs(engine.mix[i] - twin.mix[i]) : env_twin_gap;
+    for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+        env_ratio_sum += (double)engine.mix[2u * i] * engine.mix[2u * i];
+        env_ratio_twin += (double)twin.mix[2u * i] * twin.mix[2u * i];
+    }
+}
+static void vca_tests(void)
+{
+    drone_controls_t c, twin_c, cases[4];
+    uint32_t k, n, i, sustained = 0, idle = 0;
+    int same = 1, ok = 1, low = 0, high = 0, sent_same = 1;
+    int32_t jump;
+    double ratio_sum = 0;
+    cases[0] = plain();
+    cases[0].voice[0].on = 1;
+    cases[1] = three_on();
+    cases[1].voice[0].block[OSC] = block_of(DRONE_BLOCK_VCO, DRONE_SAW, 40, 64, 0);
+    cases[1].voice[1].block[OSC] = block_of(DRONE_BLOCK_VCO, DRONE_SQUARE, 47, 64, 0);
+    cases[1].voice[2].block[OSC] = block_of(DRONE_BLOCK_VCO, DRONE_TRIANGLE, 52, 64, 0);
+    cases[2] = howled(100);
+    cases[3] = muted_ring();
+    cases[3].voice[0].muted = 0;
+    howl_start(&cases[3].voice[1], 90);         /* the two howls taken */
+    howl_start(&cases[3].voice[3], 70);
+    for (k = 0; k < 4u; k++) {                  /* the VCA at 100 % with an envelope's amount up: still all of it, to the bit, and the envelope runs a piece at a time */
+        c = cases[k];
+        for (n = 0; n < DRONE_ENVS; n++)
+            env_start(c.env[n]);
+        twin_c = c;
+        for (n = 0; n < DRONE_VOICES; n++)
+            twin_c.voice[n].vca_env[n] = 100;
+        drone_init(&engine);
+        drone_init(&twin);
+        same &= howl_twins_same(&c, &twin_c, 300);
+    }
+    check("the VCA at 100 % (its knob at its top, an envelope's amount +100 on top): every voice's samples, the mix and the sends as with none, to the bit (four sets, two howls)", same);
+
+    c = cases[0];                               /* knob 0 %: silence, the mix and the sends */
+    c.voice[0].send = c.voice[0].send_reverb = 64;
+    c.voice[0].vca_less = DRONE_VCA_TOP;
+    drone_init(&engine);
+    for (n = 0, ok = 1; n < 20u; n++) {
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
+            ok &= !engine.mix[2u * i] && !engine.mix[2u * i + 1u] && !engine.send[i] && !engine.send_reverb[i];
+    }
+    check("the VCA at 0 %: silence, in the mix and in the two sends, from the first call", ok);
+
+    c = cases[0];                               /* knob 0 % and envelope 1 at +100: the voice follows the envelope */
+    twin_c = c;
+    env_start(c.env[0]);
+    c.env[0][DRONE_ENV_RATIO] = ratio_of(1, 2);
+    c.env[0][DRONE_ENV_ATTACK] = 20;
+    c.env[0][DRONE_ENV_DECAY] = 40;
+    c.env[0][DRONE_ENV_SUSTAIN] = 50;
+    c.env[0][DRONE_ENV_RELEASE] = 30;
+    c.env[0][DRONE_ENV_GATE] = 30;
+    c.tempo = 120;
+    c.voice[0].vca_less = DRONE_VCA_TOP;
+    c.voice[0].vca_env[0] = 100;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (n = 0; n < 400u; n++) {
+        const drone_env_t *env = &engine.bank.env[0];
+        int32_t level_before = engine.bank.env[0].level;
+        env_twin_call(&c, &twin_c);
+        if (env->stage == DRONE_ENV_SUSTAIN_STAGE && level_before == env->level && env_ratio_twin > 0) {    /* the whole call in the SUSTAIN: half of it, a quarter of its power */
+            ratio_sum += env_ratio_sum / env_ratio_twin;
+            sustained++;
+        }
+        if (env->stage == DRONE_ENV_IDLE && !level_before) {
+            idle++;
+            for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++)
+                ok &= !engine.mix[i];
+        }
+    }
+    printf("    VCA at 0 %% and envelope 1 at +100: %u calls in the SUSTAIN at 50 %%, the power %.4f of the voice's; %u calls at rest\n",
+           (unsigned)sustained, sustained ? ratio_sum / sustained : 0.0, (unsigned)idle);
+    check("the VCA at 0 % and an envelope at +100: the voice at the SUSTAIN's 50 % in it (a quarter of the power), silent while it rests",
+          sustained > 10u && idle > 10u && fabs(ratio_sum / sustained - 0.25) < 0.005 && ok);
+
+    c = cases[0];                               /* an LFO's amount: within 0 .. 100 %, never past */
+    bank_start(c.bank[0]);
+    c.bank[0][DRONE_BANK_RATE] = 100;           /* a sine, down and up, 0.2 s */
+    c.voice[0].vca_less = 50;
+    c.voice[0].vca_bank[0] = 100;
+    c.voice[0].vca_bank[1] = 0;
+    drone_init(&engine);
+    for (n = 0, ok = 1; n < 600u; n++) {
+        const int32_t *gain;
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        gain = drone_vca(&twin, &twin.voice[0], &c.voice[0], (const int32_t[DRONE_BANK_LFOS]){ engine.bank.lfo[0].out }, DRONE_BLOCK_FRAMES);
+        high |= !gain;                          /* all of it, the whole call */
+        for (i = 0; gain && i < DRONE_BLOCK_FRAMES; i++) {
+            ok &= gain[i] >= 0 && gain[i] <= 32768;
+            low |= gain[i] == 0;
+            high |= gain[i] == 32768;
+        }
+    }
+    check("the VCA at 50 % with a bank LFO at +100: it goes from 0 to 100 % and never past either end", ok && low && high);
+    c.voice[0].vca_less = 0;
+    c.voice[0].vca_bank[0] = 100;
+    drone_init(&twin);
+    for (n = 0, ok = 1; n < 600u; n++) {
+        int32_t now[DRONE_BANK_LFOS] = { (int32_t)(n * 997u % 65535u) - 32767 };
+        const int32_t *gain = drone_vca(&twin, &twin.voice[0], &c.voice[0], now, DRONE_BLOCK_FRAMES);
+        twin.voice[0].moving = 1;
+        for (i = 0; gain && i < DRONE_BLOCK_FRAMES; i++)
+            ok &= gain[i] >= 0 && gain[i] <= 32768;
+    }
+    check("the VCA at 100 % with an LFO at +100: never above 100 %", ok);
+
+    for (k = 0; k < 6u; k++) {                  /* no click: the knob, an LFO's amount, an envelope's amount, each jumps from one call to the next, at eight places of the wave;
+                                                 * from 3 on the other way, back to 100 % with no amount (the VCA's way out to none) */
+        drone_controls_t was, now, swap;
+        int32_t steady = 0;
+        uint32_t at;
+        was = deep();
+        was.voice[0].on = 1;
+        env_start(was.env[2]);
+        was.env[2][DRONE_ENV_SYNC] = 0;
+        was.env[2][DRONE_ENV_RATE] = 0;         /* one trig at the start, a step of a minute: held in the SUSTAIN */
+        was.env[2][DRONE_ENV_GATE] = 100;
+        was.bank[1][DRONE_BANK_OFFSET] = 200;   /* its output at the top */
+        now = was;
+        if (k % 3u == 0)
+            now.voice[0].vca_less = DRONE_VCA_TOP;
+        else if (k % 3u == 1)
+            now.voice[0].vca_bank[1] = -100;
+        else
+            now.voice[0].vca_env[2] = -100;
+        if (k >= 3u) {
+            swap = was;
+            was = now;
+            now = swap;
+        }
+        for (at = 0, jump = 0; at < 8u; at++) {     /* a call is about a quarter of the wave's cycle: one of the eight jumps comes near its top */
+            drone_init(&engine);
+            howl_was = 0;
+            for (n = 0; n < 60u + at; n++)
+                howl_jump_call(&was);
+            for (n = 0; n < 4u; n++) {
+                int32_t j = howl_jump_call(&was);
+                steady = j > steady ? j : steady;
+            }
+            for (n = 0; n < 4u; n++) {
+                int32_t j = howl_jump_call(&now);
+                jump = j > jump ? j : jump;
+            }
+            for (n = 0; n < 4u; n++) {          /* the steady steps of the louder side: after the jump, settled */
+                int32_t j = howl_jump_call(&now);
+                steady = j > steady ? j : steady;
+            }
+        }
+        printf("    VCA %s jumps: the largest step %d, steady %d\n", k == 0 ? "knob 100 to 0" : k == 1 ? "LFO amount 0 to -100" : k == 2 ? "envelope amount 0 to -100"
+               : k == 3 ? "knob 0 to 100" : k == 4 ? "LFO amount -100 to 0" : "envelope amount -100 to 0", (int)jump, (int)steady);
+        check(k == 0 ? "no click when the VCA's knob jumps from 100 % to 0 %: it glides over the call (a full sample in 256 frames is 128 a frame)"
+              : k == 1 ? "no click when an LFO's amount onto the VCA jumps" : k == 2 ? "no click when an envelope's amount onto the VCA jumps"
+              : k == 3 ? "no click when the VCA's knob jumps back to 100 %, the VCA none again" : k == 4 ? "no click when the last LFO's amount goes back to 0"
+              : "no click when the last envelope's amount goes back to 0", jump < steady + 160);
+    }
+
+    c = cases[0];                               /* the sends and the duck take the VCA'd sound; a BOW's SOURCE does not */
+    c.voice[0].send = c.voice[0].send_reverb = 64;
+    c.voice[0].duck = 100;
+    c.duck[DRONE_DUCK_DEPTH] = 127;
+    c.duck[DRONE_DUCK_ATTACK] = 5;
+    c.duck[DRONE_DUCK_HOLD] = 10;
+    c.duck[DRONE_DUCK_RELEASE] = 40;
+    c.kick.muted = 1;
+    twin_c = c;
+    c.voice[0].vca_less = DRONE_VCA_TOP / 2u;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (n = 0, ok = 1; n < 200u; n++) {
+        double mix = 0, mix_twin = 0, send = 0, send_twin = 0;
+        if (n % 40u == 10u)
+            c.kick.hits++, twin_c.kick.hits++;
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &twin_c, twin_out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+            mix += abs(engine.mix[2u * i]);
+            mix_twin += abs(twin.mix[2u * i]);
+            send += abs(engine.send[i]) + abs(engine.send_reverb[i]);
+            send_twin += abs(twin.send[i]) + abs(twin.send_reverb[i]);
+        }
+        sent_same &= !memcmp(engine.voice[0].sent, twin.voice[0].sent, sizeof engine.voice[0].sent);
+        if (n > 2u && mix_twin > 1000)
+            ok &= fabs(mix / mix_twin - 0.5) < 0.01 && fabs(send / send_twin - 0.5) < 0.01;
+    }
+    check("the VCA at 50 %: the mix and the two sends (PRE) half of them, the duck's pulls too (D26: after the HOWL, before the duck and the sends)", ok);
+    c.voice[0].post = twin_c.voice[0].post = 1;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (n = 0, ok = 1; n < 100u; n++) {
+        double send = 0, send_twin = 0;
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &twin_c, twin_out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+            send += abs(engine.send[i]);
+            send_twin += abs(twin.send[i]);
+        }
+        if (n > 2u && send_twin > 1000)
+            ok &= fabs(send / send_twin - 0.5) < 0.01;
+        sent_same &= !memcmp(engine.voice[0].sent, twin.voice[0].sent, sizeof engine.voice[0].sent);
+    }
+    check("and the POST sends half of them too", ok);
+    check("a BOW's SOURCE tap (`sent`, before the HOWL) does not take the VCA", sent_same);
+    c = howled(100);                            /* with a howl: after it */
+    twin_c = c;
+    c.voice[0].vca_less = DRONE_VCA_TOP / 2u;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (n = 0, ok = 1, ratio_sum = 0; n < 200u; n++) {
+        env_twin_call(&c, &twin_c);
+        if (n > 2u)
+            ok &= fabs(env_ratio_sum / env_ratio_twin - 0.25) < 0.005;
+    }
+    check("a voice with a HOWL at 50 %: the voice and its howl a half (a quarter of the power): the VCA is after it", ok);
+    drone_init(&engine);
+    drone_init(&twin);
+}
+/* STOP and PLAY: the envelopes start again with the bank, from their first step; in STOP their picture comes from their start */
+static void env_stop_tests(void)
+{
+    drone_controls_t c = banked();
+    uint32_t n, e;
+    int same = 1;
+    for (e = 0; e < DRONE_ENVS; e++)
+        env_start(c.env[e]);
+    c.env[4][DRONE_ENV_ATTACK] = 90;
+    c.env[4][DRONE_ENV_SUSTAIN] = 40;
+    drone_init(&engine);
+    for (n = 0; n < 300u; n++)
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    c.stopped = 1;
+    for (n = 0; n < 10u; n++)
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    drone_env_ask(&engine.bank.env_view);
+    drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    check("STOP: the envelopes' picture is given, their values as the knobs set them, from their start", !engine.bank.env_view.wanted
+          && engine.bank.env_view.value[4][DRONE_ENV_ATTACK] == 90 && engine.bank.env_view.value[4][DRONE_ENV_SUSTAIN] == 40 && engine.bank.env_view.step[4] == 0u
+          && engine.bank.env[4].trigs == 0u && engine.bank.env[4].stage == DRONE_ENV_IDLE);
+    c.stopped = 0;
+    memset(&twin, 0, sizeof twin);
+    drone_init(&twin);
+    for (n = 0; n < 50u; n++) {
+        drone_render(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &c, twin_out, DRONE_BLOCK_FRAMES);
+        for (e = 0; e < DRONE_ENVS; e++)
+            same &= env_same(&engine.bank.env[e], &twin.bank.env[e]) && engine.bank.env[e].trigs == twin.bank.env[e].trigs
+                    && engine.bank.env[e].seq.step == twin.bank.env[e].seq.step;
+    }
+    check("PLAY: the envelopes from their first step, the first a trig, as a new engine's", same && engine.bank.env[4].trigs >= 1u);
+    drone_init(&engine);
+    drone_init(&twin);
+}
+static void env_vca_tests(void)
+{
+    env_shape_tests();
+    env_steps_case(1, "synced");
+    env_steps_case(0, "free");
+    vca_tests();
+    env_stop_tests();
+}
 
 int main(void)
 {
@@ -6089,9 +6501,10 @@ int main(void)
         check("bank values, amounts and a tempo out of their range: every output in its range, every value taken in its range", ok);
         printf("drone_test: the controls are %u bytes, the bank %u\n", (unsigned)sizeof(drone_controls_t), (unsigned)sizeof(drone_bank_t));
         /* the interrupt copies them into a static of its own (main.c: not on its stack), so the bound is what that copy costs each call, not
-         * the stack's room: 4.7 KB with the kick's group, 6.0 KB with five voices (OP4 and OP5 add 656 bytes each), 6.2 KB with the kick's sequencer (158 bytes) */
-        check("the controls, copied each call into a place of the interrupt's own (not on its stack), stay below 6300 bytes",
-              sizeof(drone_controls_t) < 6300u);
+         * the stack's room: 4.7 KB with the kick's group, 6.0 KB with five voices (OP4 and OP5 add 656 bytes each), 6.2 KB with the kick's sequencer (158 bytes),
+         * 8.8 KB with the twelve envelopes (their values and the LFOs' amounts onto their sixteen knobs, 2532 bytes) and each voice's VCA (25 bytes) */
+        check("the controls, copied each call into a place of the interrupt's own (not on its stack), stay below 9000 bytes",
+              sizeof(drone_controls_t) < 9000u);
         {   /* the cables onto the MORE layer's values: PHASE, SLEW, PAD and RAND, each kept in its knob's range */
             uint8_t knob[DRONE_BANK_NPARAM], value[DRONE_BANK_NPARAM];
             int8_t amount[DRONE_BANK_NCABLED][DRONE_BANK_LFOS];
@@ -7897,6 +8310,7 @@ int main(void)
     stop_tests();
     bank_kept_tests();
     howl_tests();
+    env_vca_tests();
 #ifndef STAGE_NO_CLOCK
     stage_tests();
 #endif

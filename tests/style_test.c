@@ -1205,6 +1205,89 @@ int main(void)
         }
         check("a voice starts with its four loop macros at 0: on a FLOOR, no loop", ok);
     }
+    {   /* the VCA (D26, D27): the voice's level and its amounts, the same on every style, into the engine; a change of style, RANDOM VOICE and SET VOICE keep them, RESET LFO
+         * takes the LFOs' amounts away */
+        play_voice_t voice, kept;
+        drone_voice_controls_t patch_now;
+        style_memory_t memory[STYLE_NSTYLE];
+        uint8_t gain = 100;
+        uint32_t v, k, seed = 5, s;
+        int ok = 1;
+        memset(memory, 0, sizeof memory);
+        for (v = 0; v < DRONE_VOICES; v++) {
+            play_voice_start(&voice, v);
+            ok &= voice.vca_less == 0 && play_vca(&voice) == DRONE_VCA_TOP;
+            for (k = 0; k < DRONE_BANK_LFOS; k++)
+                ok &= !voice.vca_bank[k] && !voice.vca_env[k];
+            style_patch(&voice, &patch_now);
+            ok &= !patch_now.vca_less && drone_bank_uncabled(patch_now.vca_bank) && drone_bank_uncabled(patch_now.vca_env);
+        }
+        check("a voice starts with its VCA at 100 % and no amount onto it: the engine's VCA as none", ok);
+        for (s = 0, ok = 1; s < STYLE_NSTYLE; s++) {
+            voice = plain(s);
+            voice.vca_less = DRONE_VCA_TOP - 38u;
+            voice.vca_bank[2] = -40;
+            voice.vca_env[11] = 100;
+            style_patch(&voice, &patch_now);
+            ok &= play_vca(&voice) == 38u && patch_now.vca_less == DRONE_VCA_TOP - 38u && patch_now.vca_bank[2] == -40 && patch_now.vca_env[11] == 100 && patch_now.vca_bank[1] == 0;
+            voice.vca_less = 250;               /* past its end (a record not ours): 0 % */
+            style_patch(&voice, &patch_now);
+            ok &= play_vca(&voice) == 0u && patch_now.vca_less == DRONE_VCA_TOP;
+        }
+        check("on every style, the engine takes the VCA's level and its amounts as they are; a level past its end is 0 %", ok);
+        voice = plain(STYLE_REED);
+        voice.vca_less = 80;
+        voice.vca_bank[0] = 55;
+        voice.vca_env[3] = -70;
+        kept = voice;
+        play_style_set(&voice, &gain, memory, STYLE_METAL);
+        ok = voice.vca_less == 80 && !memcmp(voice.vca_bank, kept.vca_bank, sizeof kept.vca_bank) && !memcmp(voice.vca_env, kept.vca_env, sizeof kept.vca_env);
+        play_style_set(&voice, &gain, memory, STYLE_REED);
+        play_randomize(&voice, &seed);
+        play_random_lfo(&voice, &seed);
+        play_set_voice(&voice);
+        check("a change of style, RANDOM VOICE, RANDOM LFO and SET VOICE keep the VCA, its LFOs' and its envelopes' amounts",
+              ok && voice.vca_less == 80 && !memcmp(voice.vca_bank, kept.vca_bank, sizeof kept.vca_bank) && !memcmp(voice.vca_env, kept.vca_env, sizeof kept.vca_env));
+        play_reset_lfo(&voice);
+        check("RESET LFO: the LFOs' amounts onto the VCA go too; its level and the envelopes' amounts stay",
+              voice.vca_less == 80 && drone_bank_uncabled(voice.vca_bank) && !memcmp(voice.vca_env, kept.vca_env, sizeof kept.vca_env));
+        {   /* the VCA at 100 % with an envelope's amount up (it stays at 100 %): the styles' own patches sound as with none, to the bit: a FLOOR (its macros through drone_linked, its loop),
+             * a REED with its HOWL, and the BOW on OP5 */
+            static drone_t twin;
+            static drone_controls_t twin_controls;
+            static int32_t twin_out[2u * DRONE_BLOCK_FRAMES];
+            static const uint8_t styles[3] = { STYLE_FLOOR, STYLE_REED, STYLE_BOW };
+            uint32_t e, p, block;
+            for (s = 0, ok = 1; s < 3u; s++) {
+                voice = plain(styles[s]);
+                voice.knob[PLAY_SPEED] = 90;
+                voice.knob[PLAY_GRIT] = 70;
+                voice.howl[DRONE_HOWL_MIX] = 90;
+                voice.howl_macro[PLAY_HOWL_FBK] = 80;
+                style_patch(&voice, &patch_now);
+                memset(&controls, 0, sizeof controls);
+                controls.master = DRONE_MASTER_MAX;
+                controls.tempo = 120;
+                for (e = 0; e < DRONE_ENVS; e++)
+                    for (p = 0; p < DRONE_ENV_NPARAM; p++)
+                        controls.env[e][p] = drone_env_spec[p].start;
+                controls.voice[DRONE_STRING_VOICE] = patch_now;
+                controls.voice[DRONE_STRING_VOICE].on = 1;
+                controls.voice[DRONE_STRING_VOICE].param[DRONE_LEVEL] = 64;
+                twin_controls = controls;
+                twin_controls.voice[DRONE_STRING_VOICE].vca_env[4] = 100;
+                drone_init(&engine);
+                drone_init(&twin);
+                for (block = 0; block < 300u; block++) {
+                    drone_render(&engine, &controls, out, DRONE_BLOCK_FRAMES);
+                    drone_render(&twin, &twin_controls, twin_out, DRONE_BLOCK_FRAMES);
+                    ok &= !memcmp(out, twin_out, sizeof out);
+                }
+                ok &= loudest(&patch_now) > 0u;
+            }
+            check("a FLOOR, a REED with its HOWL and the BOW, their VCA at 100 % with an envelope's amount up: as with none, to the bit", ok);
+        }
+    }
 
     printf(failed ? "style_test: FAILED\n" : "style_test: ok\n");
     return failed;

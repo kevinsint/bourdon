@@ -103,11 +103,11 @@ static uint32_t tall_pixels(const char *text)      /* the pixels a name under a 
                 n += font_tall_glyph(*text)->row[row] >> col & 1u;
     return n;
 }
-static const char *knob_names[128];                 /* the full name of each knob that has a dial, on every page */
+static const char *knob_names[192];                 /* the full name of each knob that has a dial, on every page */
 static uint32_t knob_name_count;
 static void name_is_used(const char *name)
 {
-    if (name && *name && knob_name_count < 128u)
+    if (name && *name && knob_name_count < 192u)
         knob_names[knob_name_count++] = name;
 }
 #define SENTINEL 0x0001                         /* a colour that is in no palette */
@@ -1166,6 +1166,9 @@ int main(int argc, char **argv)
                 name_is_used(view_source_name[k][d]);
         for (k = 0; k < DRONE_BANK_NPARAM; k++)
             name_is_used(view_bank_param_name[k]);
+        for (k = DRONE_ENV_ATTACK; k < DRONE_ENV_NPARAM; k++)       /* the ENV page's sixteen; RATE and SYNC have no dial */
+            name_is_used(view_env_param_name[k]);
+        name_is_used(view_play_name(PANEL_PLAY_VCA, 0, STYLE_REED));
         for (k = 0; k < DRONE_KICK_NKNOB; k++)
             name_is_used(view_kick_name[k]);
         for (k = 0; k < KICKSEQ_NKNOB; k++)
@@ -2651,7 +2654,7 @@ int main(int argc, char **argv)
     {   /* the howl's two layers, the sixth and the seventh, on a REED, a METAL and a BOW (a FLOOR's are its loop macros, below): the dials' words, each value's text on the value line, and the MIX line when the two
          * howls are other voices'; the seven squares, the howl's two at their own places on every voice */
         static const uint8_t styles[3] = { STYLE_REED, STYLE_METAL, STYLE_BOW };
-        static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "" } };
+        static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "VCA" } };
         static const struct { uint8_t n, value; const char *text; uint8_t fine; } line[] = {
             { DRONE_HOWL_MIX, 0, "MIX OFF", 0 }, { DRONE_HOWL_MIX, 127, "MIX 100%", 0 }, { DRONE_HOWL_MIX, 64, "MIX 50%", 0 },
             { DRONE_HOWL_PITCH, 24, "PITCH 0 ST", 0 }, { DRONE_HOWL_PITCH, 36, "PITCH +12 ST", 0 }, { DRONE_HOWL_PITCH, 0, "PITCH -24 ST", 0 }, { DRONE_HOWL_PITCH, 48, "PITCH +24 ST", 0 },
@@ -2686,12 +2689,12 @@ int main(int argc, char **argv)
                 for (k = 0; k < PANEL_LAYER_KEYS; k++)      /* every voice's own layers, then the howl's two at the sixth and seventh places */
                     squares &= pixels_of(k == h.layer ? VIEW_YELLOW : VIEW_LILAC, 4, 117 + 8 * (int)k, 5, 5)
                                == (k == h.layer ? 25 : panel_play_layers(kind) >> k & 1u ? 16 : 0);
-                ok &= as_if_drawn_again(&h) && knob_line(3) == (layer ? -1 : knob_line(3));
+                ok &= as_if_drawn_again(&h) && (!layer || near(knob_line(3), VIEW_DIAL_STEPS));        /* the VCA at 100 % */
                 save(directory, st == 0u ? (layer ? "9m1_play_reed_howl_layer7" : "9m0_play_reed_howl_layer6")
                                 : st == 1u ? (layer ? "9n1_play_metal_howl_layer7" : "9n0_play_metal_howl_layer6")
                                 : (layer ? "9o1_play_bow_howl_layer7" : "9o0_play_bow_howl_layer6"));
             }
-        check("the howl's layers on a REED, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD under the dials, the fourth empty", words && ok);
+        check("the howl's layers on a REED, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD and the VCA under the dials, the VCA at its top", words && ok);
         check("seven squares: each voice's own layers and the howl's two, at their own places, the one in hand yellow", squares);
         for (k = 0; k < sizeof line / sizeof line[0]; k++) {
             h.howl[line[k].n] = line[k].value;
@@ -2755,7 +2758,7 @@ int main(int argc, char **argv)
         h.touched = PANEL_ENC_VALUES + 2;
         view_show(&h);
         view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
-        check("the seventh layer, FOLD turned last", same(text, "FOLD X5.0") && knob_line(3) == -1 && as_if_drawn_again(&h));
+        check("the seventh layer, FOLD turned last", same(text, "FOLD X5.0") && near(knob_line(3), VIEW_DIAL_STEPS) && as_if_drawn_again(&h));
         save(directory, "9p2_play_howl_fold");
         view_reset();
     }
@@ -2811,10 +2814,143 @@ int main(int argc, char **argv)
         check("PTCH turned by 1/128 semitone: its line is drawn again", same(text, "PITCH +6.26 ST") && draws > 0 && as_if_drawn_again(&h));
         h.layer = PANEL_PLAY_HOWL_LAYER + 1;
         view_show(&h);
-        for (n = 0; n < 4u; n++)
+        for (n = 0; n < 3u; n++)
             empty &= knob_line(n) == -1 && panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind) == -1 && same(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, STYLE_FLOOR), "");
-        check("a FLOOR's seventh layer holds nothing: four empty dials", empty && as_if_drawn_again(&h));
+        check("a FLOOR's seventh layer holds the VCA alone: three empty dials, VCA on the fourth", empty && near(knob_line(3), VIEW_DIAL_STEPS)
+              && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + 3u, h.layer, kind), kind, STYLE_FLOOR)), "VCA") && as_if_drawn_again(&h));
         save(directory, "9q1_play_floor_loop_layer7");
+        view_reset();
+    }
+    {   /* the ENV page and the VCA, the mock-up's five frames (local/env_mockups.png): ENV 3, synced at 120 BPM, its layers 1, 2 and 4; OP2, a REED, white key 7 with the VCA; the same
+         * with the ENV key held, ENV 3's amount +38 onto the VCA */
+        static const char *const dial_word[PANEL_ENV_NSET][4] = { { "ATK", "DCY", "SUS", "REL" }, { "PROB", "STEP", "TRIG", "SHFT" }, { "LOOP", "NAP", "WAKE", "LSHF" }, { "GATE", "PHAS", "PAD", "RAND" } };
+        static const struct { uint8_t param, value; const char *text; } env_line[] = {
+            { DRONE_ENV_ATTACK, 34, "ATTACK 12 MS" }, { DRONE_ENV_ATTACK, 0, "ATTACK 1 MS" }, { DRONE_ENV_ATTACK, 127, "ATTACK 10 S" }, { DRONE_ENV_DECAY, 73, "DECAY 0.2 S" },
+            { DRONE_ENV_SUSTAIN, 60, "SUSTAIN 60%" }, { DRONE_ENV_RELEASE, 79, "RELEASE 0.3 S" }, { DRONE_ENV_GATE, 50, "GATE 50%" }, { DRONE_ENV_TRIGS, 5, "TRIGS 5" },
+            { DRONE_ENV_STEPS, 0, "STEPS OFF" }, { DRONE_ENV_PROB, 100, "PROB 100%" }, { DRONE_ENV_LOOP, 4, "LOOP 4 BEATS" }, { DRONE_ENV_NAP, 1, "NAP 1 LOOP" },
+            { DRONE_ENV_PHASE, 64, "PHASE 180" }, { DRONE_ENV_RATIO, 13, "RATE 1 BEAT" }, { DRONE_ENV_RATIO, 25, "RATE X16" },
+        };
+        static drone_controls_t c;
+        drone_env_view_t engine_view;
+        view_model_t e = plain(), was;
+        uint32_t k, n, p, set, ok = 1, words = 1, fits = 1, squares = 1;
+        memset(&c, 0, sizeof c);
+        memset(&engine_view, 0, sizeof engine_view);
+        for (k = 0; k < DRONE_ENVS; k++)
+            for (p = 0; p < DRONE_ENV_NPARAM; p++)
+                c.env[k][p] = engine_view.value[k][p] = (uint8_t)drone_env_spec[p].start;
+        c.env[2][DRONE_ENV_STEPS] = engine_view.value[2][DRONE_ENV_STEPS] = 8;
+        c.env[2][DRONE_ENV_TRIGS] = engine_view.value[2][DRONE_ENV_TRIGS] = 5;
+        c.env[2][DRONE_ENV_RAND] = engine_view.value[2][DRONE_ENV_RAND] = 1;
+        c.env_amount[2][DRONE_ENV_GATE - DRONE_ENV_ATTACK][4] = 30;
+        c.tempo = 120;
+        engine_view.level[2] = 20000;
+        engine_view.since[2] = 900;
+        engine_view.level[4] = 32767;
+        e.page = PANEL_ENV;
+        e.tempo = 120;
+        e.env_used = 1u << 2 | 1u << 8;
+        e.touched = DRONE_ENV_ATTACK;
+        view_env_take(&e, &c, &engine_view, 2, PANEL_ENV_ADSR);
+        view_reset();
+        view_show(&e);
+        check("the ENV page: ENV 3 in yellow at the top, SYNC and 120 BPM at the right, no voice's box", pixels_of(VIEW_YELLOW, 8, 4, 60, 18) > 40 && pixels_of(VIEW_WHITE, 8, 4, 40, 18) == 0
+              && pixels_of(VIEW_WHITE, 200, 4, 32, 8) > 10 && pixels_of(VIEW_LILAC, 180, 13, 52, 8) > 10 && !outside);
+        view_env_value_text(text, &e);
+        check("its value line: ATTACK 12 MS", same(text, "ATTACK 12 MS") && pixels_of(VIEW_WHITE, 8, VIEW_BANK_VALUE_Y, 224, 14) > 100);
+        check("its shape: white lines in the picture, the yellow mark where it is", pixels_of(VIEW_WHITE, 8, VIEW_BANK_Y, 224, 64) > 300 && pixels_of(VIEW_YELLOW, 8, VIEW_BANK_Y, 224, 64) > 64);
+        check("the twelve envelopes' row at the bottom, ENV 3 in the yellow frame, its bar up", pixels_of(VIEW_YELLOW, 8 + 2 * VIEW_ROW_STEP - 1, VIEW_BANK_ROW_Y, VIEW_ROW_STEP, VIEW_ROW_H) > 40
+              && pixels_of(VIEW_YELLOW, 8 + 3 * VIEW_ROW_STEP - 1, VIEW_BANK_ROW_Y, VIEW_ROW_STEP, VIEW_ROW_H) == 0);
+        save(directory, "9r0_env_layer1");
+        for (set = 0; set < PANEL_ENV_NSET; set++) {        /* each layer: its four words under the dials, its square yellow */
+            view_env_take(&e, &c, &engine_view, 2, set);
+            e.touched = (uint8_t)(DRONE_ENV_ATTACK + 4u * set + 2u);
+            view_show(&e);
+            for (n = 0; n < 4u; n++)
+                words &= same(label_of(view_env_param_name[DRONE_ENV_ATTACK + 4u * set + n]), dial_word[set][n])
+                         && pixels_of(n == 2u ? VIEW_WHITE : VIEW_LILAC, VIEW_DIAL_X(n) - 26, 150, 52, 14) == (int)tall_pixels(dial_word[set][n]);
+            for (k = 0; k < PANEL_LAYER_KEYS; k++)
+                squares &= pixels_of(k == set ? VIEW_YELLOW : VIEW_LILAC, 4, 117 + 8 * (int)k, 5, 5) == (k == set ? 25 : k < PANEL_ENV_NSET ? 16 : 0);
+            ok &= as_if_drawn_again(&e);
+            if (set == PANEL_ENV_STEPS) {
+                view_env_value_text(text, &e);
+                check("the second layer, TRIGS turned last: TRIGS 5, and the pattern of eight cells in the row's place", same(text, "TRIGS 5") && pixels_of(VIEW_WHITE, 8, VIEW_BANK_ROW_Y, 224, 30) > 300);
+                save(directory, "9r1_env_layer2_steps");
+            }
+            if (set == PANEL_ENV_MORE) {
+                view_env_value_text(text, &e);
+                check("the fourth layer, PAD turned last; GATE's dial has the LFO's range (its twelve marks, LFO 5's up)", same(text, "PAD 0") && pixels_of(VIEW_LILAC, VIEW_DIAL_X(0) - 23 + 16, VIEW_MARKS_Y - 5, 3, 5) == 15);
+                save(directory, "9r2_env_layer4");
+            }
+        }
+        check("the ENV page's four layers: ATK DCY SUS REL, PROB STEP TRIG SHFT, LOOP NAP WAKE LSHF, GATE PHAS PAD RAND, the layer's square yellow; drawn bit by bit as all at once", words && squares && ok);
+        for (k = 0; k < sizeof env_line / sizeof env_line[0]; k++) {
+            was = e;
+            was.env_knob[DRONE_ENV_SYNC] = env_line[k].param == DRONE_ENV_RATIO || env_line[k].param == DRONE_ENV_LOOP;
+            was.env_knob[env_line[k].param] = env_line[k].value;
+            was.touched = env_line[k].param;
+            view_env_value_text(text, &was);
+            fits &= same(text, env_line[k].text) && font_text_width(text, 2) <= 224u;
+        }
+        check("the ENV page's lines: the times in MS and S, SUSTAIN and GATE in %, the sequencer's as the bank's page says them; each fits its line", fits);
+        e.lfo_held = 1;                         /* the LFO key held: LFO 5's amount onto GATE, the path at the top, the LFOs' row */
+        e.bank_source = 4;
+        e.amount_touched = PANEL_ENC_VALUES;
+        view_show(&e);
+        view_env_value_text(text, &e);
+        check("the LFO key held on the ENV page: LFO 5 > ENV 3 at the top, GATE +30, the row of the twelve LFOs with LFO 5 in turquoise", same(text, "GATE +30")
+              && pixels_of(VIEW_TURQUOISE, 8, 4, 60, 18) > 30 && pixels_of(VIEW_TURQUOISE, 8 + 4 * VIEW_ROW_STEP - 1, VIEW_BANK_ROW_Y, VIEW_ROW_STEP, VIEW_ROW_H) > 40 && as_if_drawn_again(&e));
+        save(directory, "9r3_env_lfo_held");
+        e.lfo_held = 0;
+        engine_view.since[2] = 2000000;         /* long past its release: the mark at the end, at 0 */
+        engine_view.level[2] = 0;
+        view_env_take(&e, &c, &engine_view, 2, PANEL_ENV_ADSR);
+        view_show(&e);
+        check("an envelope at rest: drawn bit by bit as all at once", as_if_drawn_again(&e));
+        view_reset();
+
+        e = plain();                            /* the play page, OP2 a REED, white key 7: the VCA at 100 % */
+        e.page = PANEL_PLAY;
+        e.selected = 1;
+        e.style = STYLE_REED;
+        e.knob[PLAY_STYLE] = STYLE_REED;
+        e.mixer[1][MIXER_LEVEL] = DRONE_FADER_UNITY;
+        e.layer = PANEL_PLAY_HOWL_LAYER + 1;
+        e.touched = PANEL_ENC_VALUES + 3;
+        for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+            e.howl[k] = drone_howl_spec[k].start;
+        view_env_take(&e, &c, &engine_view, 2, PANEL_ENV_ADSR);
+        view_show(&e);
+        view_play_value_text(text, &e, panel_play_knob(e.touched, e.layer, 0));
+        check("the play page, white key 7: VCA under KNOB4, its dial at its top, VCA 100%", same(text, "VCA 100%") && near(knob_line(3), VIEW_DIAL_STEPS)
+              && pixels_of(VIEW_WHITE, VIEW_DIAL_X(3) - 26, 150, 52, 14) == (int)tall_pixels("VCA") && font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && as_if_drawn_again(&e));
+        save(directory, "9t0_play_vca");
+        e.vca_less = 62;
+        view_show(&e);
+        view_play_value_text(text, &e, panel_play_knob(e.touched, e.layer, 0));
+        check("the VCA at 38 %: VCA 38%, its dial there", same(text, "VCA 38%") && near(knob_line(3), 38 * VIEW_DIAL_STEPS / 100) && as_if_drawn_again(&e));
+        e.vca_less = 50;                        /* at 50 %: the envelope's range, up to 88 %, shows */
+        e.vca_env[2] = 38;
+        e.vca_env[8] = -25;
+        e.env_used = 1u << 2 | 1u << 8;
+        e.env_held = 1;                         /* the ENV key held: ENV 3's amount, +38 */
+        e.amount_touched = PANEL_ENC_VALUES + 3;
+        view_show(&e);
+        view_amount_line_text(text, &e);
+        check("the ENV key held: ENV 3 in turquoise at the top, VCA +38, the VCA's dial in turquoise, the twelve envelopes' row with ENV 3 in turquoise",
+              same(text, "VCA +38") && font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && pixels_of(VIEW_TURQUOISE, 56, 4, 60, 18) > 30
+              && pixels_of(VIEW_TURQUOISE, VIEW_DIAL_X(3) - 25, VIEW_DIAL_Y - 25, 51, 51) > 20
+              && pixels_of(VIEW_TURQUOISE, 8 + 2 * VIEW_ROW_STEP - 1, VIEW_LINKS_Y, VIEW_ROW_STEP, VIEW_ROW_H) > 40 && as_if_drawn_again(&e));
+        check("and the VCA's marks: the envelopes with an amount (ENV 3 turquoise, ENV 9 lilac)", pixels_of(VIEW_TURQUOISE, VIEW_DIAL_X(3) - 23 + 8, VIEW_MARKS_Y - 5, 3, 5) == 15
+              && pixels_of(VIEW_LILAC, VIEW_DIAL_X(3) - 23 + 32, VIEW_MARKS_Y - 5, 3, 5) == 15);
+        save(directory, "9t1_play_vca_env_held");
+        e.env_held = 0;
+        e.lfo_held = 1;                         /* the LFO key held: LFO 1's amount onto the VCA */
+        e.vca_bank[0] = -40;
+        e.bank_lfo = 0;
+        view_show(&e);
+        view_amount_line_text(text, &e);
+        check("the LFO key held on the VCA: VCA -40, the LFOs' row", same(text, "VCA -40") && as_if_drawn_again(&e));
         view_reset();
     }
     /* ---- the first disruptor: the noise ---- */

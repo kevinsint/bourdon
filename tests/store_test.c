@@ -284,11 +284,16 @@ int main(void)
     values_in.howl_fine[3] = 127;
     values_in.howl_macro[0][PLAY_HOWL_PTCH] = 2176;
     values_in.howl_macro[2][PLAY_HOWL_FBK] = 51;
+    values_in.env[3][DRONE_ENV_ATTACK] = 90 ^ drone_env_spec[DRONE_ENV_ATTACK].start;
+    values_in.env_amount[11][DRONE_ENV_GATE - DRONE_ENV_ATTACK][4] = -60;
+    values_in.vca_less[2] = 62;
+    values_in.vca_bank[4][7] = 100;
+    values_in.vca_env[0][11] = -100;
     check("a record of this layout is sealed", store_seal(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 24", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 24u);
+    check("a sealed record is a saved one, with its count, of layout 25", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 25u);
     memset(&values_out, 0x55, sizeof values_out);
     store_values_take(record, &values_out);
-    check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls, their fine pitch and FLOOR's loop macros", !memcmp(&values_in, &values_out, sizeof values_in)
+    check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls, their fine pitch, FLOOR's loop macros, the envelopes and the VCAs", !memcmp(&values_in, &values_out, sizeof values_in)
           && values_out.duck_amount[0] == 127 && values_out.duck_amount[3] == 31 && values_out.duck[DRONE_DUCK_ATTACK] == 99 && values_out.duck[DRONE_DUCK_DEPTH] == 64);
     check("and the kick's sequencer: its fifteen values and the LFOs' amounts onto its twelve knobs", values_out.kick_seq[KICKSEQ_HITS] == 5 && values_out.kick_seq[KICKSEQ_GATE] == 33
           && values_out.kick_seq[KICKSEQ_SPREAD] == 127 && values_out.kick_seq[KICKSEQ_DIVISION] == 2 && values_out.kick_seq[KICKSEQ_EVERY] == 4
@@ -1508,7 +1513,7 @@ int main(void)
         }
         memset(slots, 0xFF, sizeof slots);
         memset(&taken, 0x55, sizeof taken);
-        check("a layout 24 record with two FLOORs, each knob and each amount set: a saved one, taken byte for byte", store_seal(&slots[0], &saved, 3) && slots[0].layout == 24u
+        check("a record of this layout with two FLOORs, each knob and each amount set: a saved one, taken byte for byte", store_seal(&slots[0], &saved, 3) && slots[0].layout == STORE_LAYOUT
               && store_valid(&slots[0]) && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &saved, sizeof taken));
         expected = saved;
         for (v = 0; v < 3u; v += 2u) {
@@ -1894,6 +1899,106 @@ int main(void)
         store_voices_swap(&was, 1, 4);
         check("the swap of two voices moves their loop macros, and no other's", was.howl_macro[1][0] == 40 && was.howl_macro[1][3] == 43 && was.howl_macro[4][0] == 10
               && was.howl_macro[4][2] == 12 && was.howl_macro[0][1] == 1 && was.howl_macro[2][0] == 20 && was.howl_macro[3][3] == 33);
+    }
+
+    /* ---- the envelopes and the VCA (layout 25): the twelve envelopes' values, each as its difference from its start, the LFOs' amounts onto their sixteen knobs, then each voice's VCA, its
+     * level (100 less it), the LFOs' and the envelopes' amounts onto it, after the loop macros. A record of layout 24 has the values before them: every envelope at its start, every VCA at
+     * 100 % with no amount (it sounds as before), every other value as saved ---- */
+    {
+        static store_values_t was, expected, taken;
+        static store_record_t old;
+        static const uint8_t no_env[DRONE_ENVS][DRONE_ENV_NPARAM];
+        static uint8_t knob[DRONE_ENVS][DRONE_ENV_NPARAM], back_knob[DRONE_ENVS][DRONE_ENV_NPARAM];
+        play_voice_t voice, back;
+        uint32_t v, k, e;
+        int ok = 1;
+        check("layout 24's values are the 18180 bytes before the envelopes", STORE_VALUES_V24 == 18180u && STORE_VALUES_V24 == offsetof(store_values_t, env)
+              && STORE_VALUES_V24 == offsetof(store_values_t, howl_macro) + sizeof was.howl_macro);
+        for (e = 0; e < DRONE_ENVS; e++)        /* the envelopes at their start are all zeros in the values; set, each comes back; a value past its top comes back at its top */
+            for (k = 0; k < DRONE_ENV_NPARAM; k++)
+                knob[e][k] = (uint8_t)drone_env_spec[k].start;
+        memset(&was, 0x55, sizeof was);
+        store_envs_save(&was, knob);
+        ok &= !memcmp(was.env, no_env, sizeof no_env);
+        for (e = 0; e < DRONE_ENVS; e++)
+            for (k = 0; k < DRONE_ENV_NPARAM; k++)
+                knob[e][k] = (uint8_t)((e * 7u + k * 3u) % (drone_env_spec[k].top + 1u));
+        store_envs_save(&was, knob);
+        store_envs_load(&was, back_knob);
+        ok &= !memcmp(back_knob, knob, sizeof knob);
+        was.env[5][DRONE_ENV_SUSTAIN] = (uint8_t)(200u ^ drone_env_spec[DRONE_ENV_SUSTAIN].start);
+        store_envs_load(&was, back_knob);
+        ok &= back_knob[5][DRONE_ENV_SUSTAIN] == 100u;
+        check("the envelopes: at their start all zeros in the values; set, each value comes back; past its top, at its top", ok);
+        for (v = 0, ok = 1; v < DRONE_VOICES; v++) {   /* a voice's VCA goes into the values as it is and comes back; a level past its end comes back at 0 % */
+            memset(&was, 0x55, sizeof was);
+            play_voice_start(&voice, v);
+            store_voice_save(&was, v, &voice);
+            ok &= !was.vca_less[v] && drone_bank_uncabled(was.vca_bank[v]) && drone_bank_uncabled(was.vca_env[v]);
+            voice.vca_less = (uint8_t)(10u * v);
+            voice.vca_bank[v] = -100;
+            voice.vca_env[11u - v] = 37;
+            store_voice_save(&was, v, &voice);
+            memset(&back, 0x33, sizeof back);
+            store_voice_load(&was, v, &back);
+            ok &= back.vca_less == voice.vca_less && !memcmp(back.vca_bank, voice.vca_bank, sizeof voice.vca_bank) && !memcmp(back.vca_env, voice.vca_env, sizeof voice.vca_env);
+            was.vca_less[v] = 230;
+            store_voice_load(&was, v, &back);
+            ok &= back.vca_less == DRONE_VCA_TOP;
+        }
+        check("a voice's VCA: at its start all zeros in the values; set, it comes back; a level past its end comes back at 0 %", ok);
+        real_values(&was);                      /* a save with every envelope's value and every VCA set: it fits and comes back byte for byte */
+        memories_used(&was, 4, 2);
+        for (e = 0; e < DRONE_ENVS; e++)
+            for (k = 0; k < DRONE_ENV_NPARAM; k++)
+                was.env[e][k] = (uint8_t)(1u + e + k);
+        for (e = 0; e < DRONE_ENVS; e++)
+            was.env_amount[e][e % DRONE_ENV_NCABLED][(e + 3u) % DRONE_BANK_LFOS] = (int8_t)(e * 9u) - 50;
+        for (v = 0; v < DRONE_VOICES; v++) {
+            was.vca_less[v] = (uint8_t)(20u * v);
+            for (k = 0; k < DRONE_BANK_LFOS; k++)
+                was.vca_bank[v][k] = (int8_t)(k % 3u ? 0 : 10 + (int32_t)k), was.vca_env[v][k] = (int8_t)(k % 4u ? 0 : -20 - (int32_t)v);
+        }
+        check("every envelope and every VCA set: the save fits, and comes back byte for byte", store_seal(&slots[0], &was, 12) && store_valid(&slots[0])
+              && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &was, sizeof was));
+        real_values(&was);                      /* a record of layout 24, sealed as its firmware did: its values packed, nothing after its loop macros */
+        was.howl_macro[2][PLAY_HOWL_FBK] = 90;
+        was.howl_fine[3] = 77;
+        was.play[1].knob[PLAY_TONE] = 9;
+        memories_used(&was, 4, 2);
+        expected = was;
+        memset(was.env, 0x6B, (size_t)(sizeof was - offsetof(store_values_t, env)));
+        memset(&old, 0, sizeof old);
+        ok = store_pack(&was, STORE_VALUES_V24, old.values, sizeof old.values) > 0;
+        old.magic = STORE_MAGIC;
+        old.layout = 24;
+        old.count = 4;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[1], &old, sizeof old);
+        memset(&taken, 0x55, sizeof taken);
+        store_values_take(&slots[1], &taken);
+        ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && !memcmp(taken.env, no_env, sizeof no_env);
+        for (v = 0; v < DRONE_VOICES; v++)
+            ok &= !taken.vca_less[v] && drone_bank_uncabled(taken.vca_bank[v]) && drone_bank_uncabled(taken.vca_env[v]);
+        check("a layout 24 record is a saved one: every envelope at its start, every VCA at 100 % with no amount, every other value as saved, byte for byte", ok && !memcmp(&taken, &expected, sizeof taken));
+        memset(&old, 0, sizeof old);            /* a layout 24 record whose zeros run past its values' end (into the envelopes): no saved one */
+        for (v = 1, k = 0; k + 255u <= STORE_VALUES_V24; k += 255u, v += 2u)
+            old.values[v] = 255u;
+        old.values[v] = 255u;
+        old.magic = STORE_MAGIC;
+        old.layout = 24;
+        old.check = store_crc(&old, sizeof old);
+        check("a layout 24 record whose zeros say more than its values hold: not a saved one", !store_valid(&old));
+        real_values(&was);                      /* the swap of two voices takes their VCA with them */
+        for (v = 0; v < DRONE_VOICES; v++) {
+            was.vca_less[v] = (uint8_t)(10u * v);
+            was.vca_bank[v][0] = (int8_t)(v + 1u);
+            was.vca_env[v][5] = (int8_t)(-1 - (int32_t)v);
+        }
+        store_voices_swap(&was, 1, 4);
+        check("the swap of two voices moves their VCA, its level and its amounts, and no other's", was.vca_less[1] == 40 && was.vca_less[4] == 10 && was.vca_bank[1][0] == 5
+              && was.vca_bank[4][0] == 2 && was.vca_env[1][5] == -5 && was.vca_env[4][5] == -2 && was.vca_less[0] == 0 && was.vca_less[2] == 20 && was.vca_bank[3][0] == 4);
     }
 
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");

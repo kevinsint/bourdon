@@ -13,7 +13,9 @@
  *   - a press of the voice's key selects it, on every page (in the end of the chain the mixer opens on its channel); a muted voice rests, except while the BOW (OP5) that is heard takes it as its SOURCE
  *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks while its voice is muted
- *   - ENV, ARP and REC mute all the voices and the kick (panel_mutes_all); the other buttons have a use; the MASTER knob is the level
+ *   - ARP and REC mute all the voices and the kick (panel_mutes_all); the other buttons have a use; the MASTER knob is the level
+ *   - the ENV key, pressed and let go, opens the ENV page, the twelve envelopes (drone.h), and again goes back; held on the play page, SELECT chooses the envelope and the VCA's knob
+ *     (white key 7, KNOB4) is its amount onto the selected voice's VCA
  *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP5 on the play page, selects it and opens its page (in the end of the chain the mixer on its channel); its white keys hit it, or its
  *     sequencer (kickseq.h): the SEQ key opens its page, twelve knobs on three layers that make its loop, and again goes back; OCT- and OP6 mute it; its channel is
  *     the mixer's sixth strip
@@ -132,7 +134,7 @@ void fm1_alnk0_irq(void)
     fm1_audio_ack_aux(pending);
     if (pending & FM1_AUDIO_HALF) {
         uint32_t started = fm1_ticks(), took, stage;
-        static drone_controls_t controls_now;   /* not on the interrupt's stack: 4.6 KB. This interrupt does not come inside itself */
+        static drone_controls_t controls_now;   /* not on the interrupt's stack: 8.8 KB. This interrupt does not come inside itself */
         controls_now = drone_controls;
         drone_render(&drone_engine, &controls_now, audio_buffer + fm1_audio_free_half() * AUDIO_HALF_WORDS,
                      DRONE_BLOCK_FRAMES);
@@ -250,6 +252,8 @@ static uint32_t lfo_chosen_at;                  /* ms: SELECT's last click with 
 static drone_bank_view_t bank_now, bank_shown;  /* the bank as the engine gave it last: the key lights follow it, the screen
                                                  * takes it ten times a second */
 static uint32_t bank_shown_at;                  /* ms */
+static uint32_t env_shown;                      /* the envelope on the ENV page, and the one the ENV key's amount is of on the play page */
+static drone_env_view_t env_now, env_seen;      /* the envelopes as the engine gave them last, and as the screen takes them, ten times a second with the bank */
 static uint8_t dj_knob[DRONE_DJ_NKNOB];         /* the DJ filter's knobs (drone_dj_knob_spec); drone_dj_of_knobs puts them into the engine's controls */
 static uint32_t dj_turned_ms;                   /* FILTER's last click; 0: none since the start. It leaves its middle after a rest */
 /* FILTER's time since its last click, for panel_dj_filter_turned and the padlock: a rest when there has been none since the start */
@@ -268,7 +272,7 @@ static panel_t panel = { .page = PANEL_PLAY, .before_bank = PANEL_PLAY, .before_
 static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [PANEL_DUCK] = PANEL_ENC_VALUES, [PANEL_DELAY] = PANEL_ENC_VALUES + 3u, [PANEL_FILTER] = PANEL_ENC_VALUES, [PANEL_PLAY] = PANEL_ENC_VALUES,
                                         [PANEL_NOISE] = PANEL_ENC_VALUES + 3u, [PANEL_CHOP] = PANEL_ENC_VALUES + 3u, [PANEL_RING] = PANEL_ENC_VALUES + 3u,
                                         [PANEL_BANK] = DRONE_BANK_RATE, [PANEL_SEL] = PANEL_ENC_VALUES, [PANEL_KICK] = PANEL_ENC_VALUES,
-                                        [PANEL_SEQ] = PANEL_ENC_VALUES };      /* the encoder turned last on each page; the bank's: its value */
+                                        [PANEL_SEQ] = PANEL_ENC_VALUES, [PANEL_ENV] = DRONE_ENV_ATTACK };     /* the encoder turned last on each page; the bank's and the ENV page's: its value */
 static uint32_t load_percent;                   /* the processor's time on the sound; 100: it breaks up */
 static uint32_t stage_mean_tenths[DRONE_NSTAGE];        /* each stage's mean and longest time in the last quarter second, in tenths of a percent of a half's time */
 static uint32_t stage_peak_tenths[DRONE_NSTAGE];
@@ -504,6 +508,12 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
             changed = 1;
             continue;
         }
+        if (knob == PANEL_PLAY_VCA) {           /* its VCA's level: the voice's, whatever the style */
+            play->vca_less = (uint8_t)(DRONE_VCA_TOP - value_turned(i, &drone_vca_spec, play_vca(play), clicks, snap));
+            touched[PANEL_PLAY] = (uint8_t)i;
+            changed = 1;
+            continue;
+        }
         if (knob == PANEL_PLAY_GAIN) {          /* the voice's level: its channel's in the mixer, the same value */
             uint8_t *level = &mixer_channels[v].value[MIXER_LEVEL];
             *level = (uint8_t)mixer_fader_turned(*level, snap ? clicks : enc_steps(i, clicks, mixer_spec[MIXER_LEVEL].per_click), snap);
@@ -558,9 +568,11 @@ static void amount_controls(uint32_t v, int layer, int snap)
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
         int32_t clicks = fm1_enc_take(i), banked = panel_banked(i, layer, panel_play_kind(style_now(play)));
         int8_t *amount;
+        if (clicks && panel_play_knob(i, layer, panel_play_kind(style_now(play))) == PANEL_PLAY_VCA)
+            banked = PLAY_NBANKED;              /* the VCA: its own amounts, not a PLAY_BANKED_ place */
         if (!clicks || banked < 0)
             continue;
-        amount = &play->bank_amount[banked][bank_lfo];
+        amount = banked == PLAY_NBANKED ? &play->vca_bank[bank_lfo] : &play->bank_amount[banked][bank_lfo];
         *amount = amount_turned(i, *amount, clicks, snap);
         amount_touched = (uint8_t)i;
         if (banked >= PLAY_BANKED_HP && banked <= PLAY_BANKED_LP)    /* an LFO's amount onto the band: its graph too */
@@ -569,6 +581,57 @@ static void amount_controls(uint32_t v, int layer, int snap)
     }
     if (changed)
         play_apply(v);
+}
+
+/* the ENV key held on the play page: SELECT chooses the envelope, and the VCA's knob (white key 7, KNOB4) is its amount onto the selected voice's VCA, as any amount, 1 a click notch by
+ * notch, with OCT- held to the next of -100, -50, 0, 50, 100. The other encoders hold nothing: their clicks are dropped, or they would come after the key is let go */
+static void env_amount_controls(uint32_t v, int layer, int snap)
+{
+    play_voice_t *play = &play_voice[v];
+    uint32_t i;
+    int changed = 0;
+    env_shown = panel_bank_select(env_shown, fm1_enc_take(ENC_SELECT));
+    for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
+        int32_t clicks = fm1_enc_take(i);
+        if (!clicks || panel_play_knob(i, layer, panel_play_kind(style_now(play))) != PANEL_PLAY_VCA)
+            continue;
+        play->vca_env[env_shown] = amount_turned(i, play->vca_env[env_shown], clicks, snap);
+        amount_touched = (uint8_t)i;
+        changed = 1;
+    }
+    if (changed)
+        play_apply(v);
+}
+
+/* the ENV page: SELECT shows an envelope, white keys 1 to 4 choose the layer (panel_env_holds), ALGORITHM is its RATE (free) or its RATIO (synced), OCT+ its SYNC, PRESETS holds nothing;
+ * OCT- held (`snap`): a knob snaps. The LFO key held or latched (`held`): SELECT chooses the source LFO and the encoders are its amounts onto the shown envelope's values; ALGORITHM's
+ * clicks and OCT+ are dropped. The white keys do not choose a layer while the LFO key itself is down (`key_held`), and do in assign mode, as on the bank's page */
+static void env_controls(int snap, int held, int key_held, int oct_up_pressed, int32_t key_set)
+{
+    volatile uint8_t *knob;
+    uint32_t i;
+    panel_bank_choose(&env_shown, &bank_source, held, held ? lfo_select_take() : fm1_enc_take(ENC_SELECT));
+    knob = drone_controls.env[env_shown];
+    if (!key_held && key_set >= 0) {            /* a new layer: its first value is the one on the value line */
+        panel.env_set = (uint8_t)key_set;
+        touched[PANEL_ENV] = (uint8_t)(DRONE_ENV_ATTACK + panel_env_cable((uint32_t)key_set, 0));
+    }
+    if (!held && oct_up_pressed) {
+        knob[DRONE_ENV_SYNC] ^= 1u;
+        touched[PANEL_ENV] = DRONE_ENV_SYNC;
+    }
+    for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
+        panel_bank_holds_t holds = panel_env_holds(panel.env_set, i, held, knob[DRONE_ENV_SYNC] != 0);
+        uint32_t per_click = holds.kind == PANEL_HOLDS_VALUE ? drone_env_spec[holds.which].per_click : PANEL_AMOUNT_STEP;
+        int32_t clicks = fm1_enc_take(i);
+        if (!clicks || holds.kind == PANEL_HOLDS_NOTHING)
+            continue;
+        panel_env_apply(&drone_controls, env_shown, bank_source, holds, snap || per_click <= 1u ? clicks : enc_steps(i, clicks, per_click), snap && i != PANEL_ENC_KIND);
+        if (held)
+            amount_touched = (uint8_t)i;
+        else
+            touched[PANEL_ENV] = holds.which;
+    }
 }
 
 /* the bank's page: SELECT shows an LFO, white keys 1 to 4 choose the layer, the set of its values the right
@@ -647,8 +710,17 @@ static void bank_take(uint32_t now_ms)
         if (style_now(&play_voice[v]) != style)
             play_apply(v);
     }
+    {   /* the envelopes' picture, the same way */
+        drone_env_view_t *env_view = &drone_engine.bank.env_view;
+        if (!env_view->wanted) {
+            __asm__ volatile("" ::: "memory");
+            env_now = *env_view;
+            drone_env_ask(env_view);
+        }
+    }
     if (now_ms - bank_shown_at >= PICTURE_EVERY_MS) {
         bank_shown = bank_now;
+        env_seen = env_now;
         bank_shown_at = now_ms;
     }
 }
@@ -775,7 +847,7 @@ static void mixer_controls(int snap, int oct_up)
 static uint8_t update_allowed;                  /* the flash part is one the flash driver is known to work with */
 static store_record_t store_record[STORE_SLOTS];        /* in RAM, as the flash driver wants: at a start the two slots; at a save
                                                          * the record to write, and what is read back */
-static store_values_t store_values;             /* the values, not packed: taken out of the newest record at a start, put into one at a save (18 KB, 13 KB of them the styles' memories) */
+static store_values_t store_values;             /* the values, not packed: taken out of the newest record at a start, put into one at a save (20 KB, 13 KB of them the styles' memories) */
 static int32_t store_slot = -1;                 /* the slot of the newest record in the flash; -1: none */
 static uint32_t store_count;                    /* that record's count */
 static int store_error;                         /* not 0: the last save failed (FL_ERR_..., STORE_ERR_VERIFY) */
@@ -806,7 +878,8 @@ static void values_move(store_values_t *values, int give)
                    && sizeof values->kick == STORE_KICK_KNOBS && sizeof drone_controls.kick.knob == DRONE_KICK_NKNOB
                    && sizeof drone_controls.kick.bank_amount == DRONE_KICK_NKNOB * DRONE_BANK_LFOS
                    && sizeof values->kick_seq == sizeof drone_controls.kick.seq && sizeof values->kick_seq_amount == sizeof drone_controls.kick.seq_amount
-                   && sizeof values->style_memory == sizeof style_memory,
+                   && sizeof values->style_memory == sizeof style_memory && sizeof values->env == sizeof drone_controls.env && sizeof values->env_amount == sizeof drone_controls.env_amount
+                   && sizeof values->vca_less[0] == sizeof play_voice[0].vca_less && sizeof values->vca_bank[0] == sizeof play_voice[0].vca_bank && sizeof values->vca_env[0] == sizeof play_voice[0].vca_env,
                    "the saved values are as the instrument has them");
     for (v = 0; v < DRONE_VOICES; v++)         /* a voice but its howl as it is, its howl apart (store.h) */
         if (give)
@@ -831,6 +904,11 @@ static void values_move(store_values_t *values, int give)
     STORE_BOTH_WAYS(values->kick_seq, drone_controls.kick.seq);
     STORE_BOTH_WAYS(values->kick_seq_amount, drone_controls.kick.seq_amount);
     STORE_BOTH_WAYS(values->style_memory, style_memory);
+    if (give)                                   /* the envelopes: each value as its difference from its start (store_envs_save) */
+        store_envs_load(values, drone_controls.env);
+    else
+        store_envs_save(values, drone_controls.env);
+    STORE_BOTH_WAYS(values->env_amount, drone_controls.env_amount);
     if (give)                                   /* a struct, not an array: its own size */
         bytes_copy(&kick_channel, &values->kick_mixer, sizeof values->kick_mixer);
     else
@@ -929,10 +1007,12 @@ static void controls_show(uint32_t now_ms)
     int32_t key_layer;                                          /* or of the play page: white keys 1 to 3, and 4 and 5 on a BOW voice, 4 on a RUNGLER, METAL or FORMULA; 6 and 7 the howl's */
     int32_t kick_layer = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS));     /* or of the kick's page: white keys 1 and 2 */
     int32_t seq_layer = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS));       /* or of its sequencer's: white keys 1 to 3 */
+    int32_t env_set = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_ENV_NSET));           /* or of the ENV page: white keys 1 to 4 */
     int play_kind;                                              /* the selected voice's kind (panel_play_kind): what layers it has */
     uint32_t keys_on = 0, blink_ms = blink_now(now_ms);
     uint32_t snap = buttons >> FM1_BTN_OCT_DOWN & 1u, lfo_key = buttons >> BTN_LFO & 1u;      /* OCT- held: a knob snaps to its places */
     uint32_t lfo_down = (uint32_t)panel_lfo_on(&panel, (int)lfo_key);   /* the LFO key is down, or assign mode (OCT- and a press of LFO) holds it for us: the amounts' mode */
+    uint32_t env_key = buttons >> PANEL_BTN_ENV & 1u;           /* held on the play page: the envelope's amount onto the VCA */
     uint32_t oct_up = buttons >> FM1_BTN_OCT_UP & 1u;           /* held: the FREQ knob moves the frequency by octaves */
     int32_t op = panel_op_selects(notes_pressed, (int)snap);   /* an OP key pressed: a voice, or the kick */
     /* a press of OCT+ on a patch's page: its oscillator an octave up, with OCT- down; on the mixer's: PRE or POST */
@@ -966,6 +1046,8 @@ static void controls_show(uint32_t now_ms)
         panel_fx_key(&panel);
     if (pressed >> BTN_SEQ & 1u)               /* the kick's sequencer, and back to the page before */
         panel_seq_key(&panel);
+    /* the ENV key let go with nothing turned while it was down: the ENV page, or back */
+    panel_env_key(&panel, (int)(pressed >> PANEL_BTN_ENV & 1u), (int)(released >> PANEL_BTN_ENV & 1u), env_key && turned);
     lfo_down = (uint32_t)panel_lfo_on(&panel, (int)lfo_key);    /* after the latch and HOME have said if assign mode is on */
     {   /* EDIT: a menu of what to do on the selected voice; another button or an OP key closes it, and nothing is done */
         static uint32_t random_seed;
@@ -981,7 +1063,7 @@ static void controls_show(uint32_t now_ms)
     }
     /* on the play page and the kick's SELECT chooses the voice or the kick, as the OP keys do, unless the LFO key (held or latched) has it for the bank's LFO or EDIT's menu
      * (which took it above) is open */
-    if ((panel.page == PANEL_PLAY || panel.page == PANEL_KICK) && !lfo_down && !panel.edit_open) {
+    if ((panel.page == PANEL_PLAY || panel.page == PANEL_KICK) && !lfo_down && !(panel.page == PANEL_PLAY && env_key) && !panel.edit_open) {
         uint32_t now_op = panel.kick ? PANEL_KICK_OP : selected_voice, to_op = panel_voice_select(now_op, fm1_enc_take(ENC_SELECT));
         if (to_op != now_op)
             panel_select_op(&panel, &selected_voice, &mixer_selected, to_op);
@@ -1005,10 +1087,14 @@ static void controls_show(uint32_t now_ms)
     panel.play_layer = (uint8_t)panel_play_layer_in(panel.play_layer, play_kind);     /* a voice whose style has fewer layers (its style changed, or another voice is selected): the first */
     if (panel.page == PANEL_PLAY && lfo_down)
         amount_controls(selected_voice, panel.play_layer, (int)snap);
+    else if (panel.page == PANEL_PLAY && env_key)
+        env_amount_controls(selected_voice, panel.play_layer, (int)snap);
     else if (panel.page == PANEL_PLAY)
         play_controls(selected_voice, panel.play_layer, (int)snap, (int)oct_up);
     else if (panel.page == PANEL_BANK)
         bank_controls((int)snap, (int)lfo_down, (int)lfo_key, octaves != 0, key_set);
+    else if (panel.page == PANEL_ENV)
+        env_controls((int)snap, (int)lfo_down, (int)lfo_key, octaves != 0, env_set);
     else if (panel.page == PANEL_SEL)
         sel_controls((int)snap, (int)lfo_down);
     else if (panel.page == PANEL_KICK)
@@ -1154,6 +1240,14 @@ static void controls_show(uint32_t now_ms)
     model.clipped = (uint8_t)(cut_at && now_ms - cut_at < MIX_LIGHT_MS);
     bank_take(now_ms);                          /* the bank: the shown LFO as the engine gave it, its cables, the selected voice's amounts */
     view_bank_take(&model, &drone_controls, &bank_shown, bank_lfo, bank_source, panel.bank_set);
+    view_env_take(&model, &drone_controls, &env_seen, env_shown, panel.env_set);
+    model.env_held = (uint8_t)(panel.page == PANEL_PLAY && env_key);
+    model.env_used = (uint16_t)panel_env_used(play_voice);
+    model.vca_less = play_voice[selected_voice].vca_less;
+    for (i = 0; i < DRONE_BANK_LFOS; i++)
+        model.vca_bank[i] = play_voice[selected_voice].vca_bank[i];
+    for (i = 0; i < DRONE_ENVS; i++)
+        model.vca_env[i] = play_voice[selected_voice].vca_env[i];
     model.amount_touched = amount_touched;
     if (!lfo_down)                              /* the key let go: the preview is over, and the next press starts without it */
         lfo_chosen_at = 0;
@@ -1163,6 +1257,8 @@ static void controls_show(uint32_t now_ms)
         model.bank_used |= (uint16_t)((drone_controls.kick.bank_amount[i / DRONE_BANK_LFOS][i % DRONE_BANK_LFOS] != 0) << (i % DRONE_BANK_LFOS));
     for (i = 0; i < KICKSEQ_NKNOB * DRONE_BANK_LFOS; i++)       /* and its sequencer's */
         model.bank_used |= (uint16_t)((drone_controls.kick.seq_amount[i / DRONE_BANK_LFOS][i % DRONE_BANK_LFOS] != 0) << (i % DRONE_BANK_LFOS));
+    for (i = 0; i < DRONE_ENVS * DRONE_ENV_NCABLED * DRONE_BANK_LFOS; i++)      /* and the envelopes' */
+        model.bank_used |= (uint16_t)((drone_controls.env_amount[i / (DRONE_ENV_NCABLED * DRONE_BANK_LFOS)][i / DRONE_BANK_LFOS % DRONE_ENV_NCABLED][i % DRONE_BANK_LFOS] != 0) << (i % DRONE_BANK_LFOS));
     for (i = 0; i < PLAY_NBANKED * DRONE_BANK_LFOS; i++)
         model.bank_amount[i / DRONE_BANK_LFOS][i % DRONE_BANK_LFOS] = play_voice[selected_voice].bank_amount[i / DRONE_BANK_LFOS][i % DRONE_BANK_LFOS];
     model.clock_phase = bank_now.clock_phase;   /* the beat's square: taken ten times a second it would miss beats at a fast tempo */
@@ -1177,6 +1273,8 @@ static void controls_show(uint32_t now_ms)
         buttons &= ~(1u << BTN_LFO);            /* LFO's blinks in assign mode, on every page */
     if (panel.page == PANEL_BANK && !lfo_key)   /* the layers' keys (they work in assign mode, not while the key is down); the one in hand's blinks */
         keys_on |= panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), panel.bank_set, blink_ms);
+    if (panel.page == PANEL_ENV && !lfo_key)    /* the same on the ENV page */
+        keys_on |= panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_ENV_NSET), panel.env_set, blink_ms);
     if (panel.page == PANEL_PLAY)
         keys_on |= panel_layer_lights(panel_play_layers(play_kind), panel.play_layer, blink_ms);
     if (panel.page == PANEL_KICK)
@@ -1317,7 +1415,7 @@ static void serial_status(uint32_t flash_id)
         for (i = 0; i < stage_chars; i++)
             serial_put(stage_text[i]);
     }
-    serial_text(" part=");                      /* the BANK's CLEAR, LFOS, SEQ, DUCK, PRE, then the KICK's VALUES, ENGINE, SCAN, FILTER, DRIVE, OUT: the same format */
+    serial_text(" part=");                      /* the BANK's CLEAR, LFOS, ENVS, SEQ, DUCK, PRE, then the KICK's VALUES, ENGINE, SCAN, FILTER, DRIVE, OUT: the same format */
     {
         char part_text[DRONE_NPART * SERIAL_STAGE_DIGITS];
         uint32_t part_chars = serial_stage_hex(part_text, part_mean_tenths, part_peak_tenths, DRONE_NPART);
@@ -1431,6 +1529,8 @@ static void app_main(void)
         drone_controls.dis[i / DRONE_DIS_NPARAM][i % DRONE_DIS_NPARAM] = drone_dis_spec[i / DRONE_DIS_NPARAM][i % DRONE_DIS_NPARAM].start;
     for (i = 0; i < DRONE_BANK_LFOS * DRONE_BANK_NPARAM; i++)
         drone_controls.bank[i / DRONE_BANK_NPARAM][i % DRONE_BANK_NPARAM] = drone_bank_spec[i % DRONE_BANK_NPARAM].start;
+    for (i = 0; i < DRONE_ENVS * DRONE_ENV_NPARAM; i++)         /* the envelopes at their start: no voice takes them yet */
+        drone_controls.env[i / DRONE_ENV_NPARAM][i % DRONE_ENV_NPARAM] = drone_env_spec[i % DRONE_ENV_NPARAM].start;
     drone_controls.tempo = DRONE_TEMPO_START;
     drone_controls.key.mode = 1;                /* C major: the root and the scale are 0 */
     store_load();                               /* what SAVE wrote, over the values at their start */
