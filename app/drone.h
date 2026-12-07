@@ -80,7 +80,7 @@
  * of the call before. drone_bank_view_t is what the main loop reads of it.
  *
  * A voice can have a HOWL (drone_howl_frame), a feedback effect after its GAIN and before its mute, duck, pan and sends: a tuned loop of the voice's FREQ and PITCH, with a low-pass,
- * a wave folder and a soft limit, which MIX puts in the voice's place. The engine has two, which the voices take while their MIX is up (drone_howls_give).
+ * a wave folder and a soft limit, which MIX adds over the voice, kept no louder than the voice. The engine has two, which the voices take while their MIX is up (drone_howls_give).
  *
  * After the voices comes the end of the chain. Each voice sends to it from after its fade and before its level, so
  * a voice with its level down can sound in the effects alone. The sends go into the delay (one line, up to a second,
@@ -410,7 +410,7 @@ static const param_spec_t drone_dj_knob_spec[DRONE_DJ_NKNOB] = {
     [DRONE_DJ_KNOB_LOW_RES] = { 127, 4, 0 },    /* the low-pass's resonance: flat (a Butterworth's) .. a wide peak of 22 dB at the cut */
     [DRONE_DJ_KNOB_HIGH_RES] = { 127, 4, 0 },   /* the high-pass's */
 };
-/* a voice's HOWL (drone_voice_controls_t's `howl`, drone_howl_frame): a feedback effect after its GAIN. MIX (0: no howl; then how much of the howl takes the voice's place), PITCH
+/* a voice's HOWL (drone_voice_controls_t's `howl`, drone_howl_frame): a feedback effect after its GAIN. MIX (0: no howl; then how much of the howl is added over the voice), PITCH
  * (-24 .. +24 semitones from the voice's FREQ, the whole semitones in `howl`, and the part of a semitone above them in `howl_fine`, 1/128 of one, as FREQ is turned), FEEDBACK (0 .. 127 %: over 100 it sings with no end), DETUNE (a second read of its line, up to 50 cents higher), CUTOFF (its
  * low-pass, 20 Hz * 2^(value / 15), the filters' law), RESONANCE and FOLD (a wave folder, drone_folded's) */
 enum { DRONE_HOWL_MIX, DRONE_HOWL_PITCH, DRONE_HOWL_FEEDBACK, DRONE_HOWL_DETUNE, DRONE_HOWL_CUTOFF, DRONE_HOWL_RESONANCE, DRONE_HOWL_FOLD, DRONE_HOWL_NPARAM };
@@ -841,6 +841,9 @@ typedef struct {                        /* a HOWL (drone_howl_frame): what it ke
     drone_glide_t level;                /* the voice's GAIN before the howl, as drone_out's level but with no duck (drone_out_howled) */
     drone_glide_t duck;                 /* and its duck, after the howl: 32768 none */
     drone_comp_t comp;                  /* its compressor, on what it gives after its line (drone_out_howled) */
+    drone_glide_t tame;                 /* the gain that keeps what it gives no louder than the voice, 32768 is one, down to 90 dB under (drone_howl_tame) */
+    int32_t voice_loud_q16, wet_loud_q16;   /* the log of the voice's peak into it, and of its own after the line: the compressor's log, 65536 is 6 dB */
+    uint8_t tame_moving;                /* its tame gain has been found once since it was taken */
     int32_t low, band;                  /* the low-pass's two states, 16 times a sample */
     uint32_t lfo_phase;                 /* its LFO's place in its cycle, 2^32 a cycle: from 0 when it is taken */
     int32_t dc_in, dc_out;              /* the cut under 7 Hz: its sound the frame before; what it gave, 256 times a sample */
@@ -3338,11 +3341,12 @@ static void drone_out_silent(drone_out_t *o, int32_t level_q8, int level_log, in
  * What the voice gives, by its GAIN, and what the howl gave one cycle of its pitch ago (read between two frames of its line; with DETUNE above 0, the mean of that and a
  * second read up to 50 cents higher) go through a low-pass of two poles with its resonance (a state-variable filter, run two times a frame: CUTOFF on the filters' law,
  * RESONANCE), the wave folder (drone_folded, FOLD), a soft limit x / (1 + |x|) and a cut of what is under 7 Hz: that is the howl's sound, and what its line keeps. MIX
- * puts it in the voice's place. FOLD and RESONANCE are inside the loop: their gain makes it louder and lets it sing by itself under 100 % of FEEDBACK (Kevin, 2026-12-05:
+ * adds what it gives over the whole voice (heard = voice + howl * MIX), and what it gives is kept no louder than the voice (drone_howl_tame), so a loop that sings by itself at the
+ * soft limit does not bury the voice, and a silent voice gives a silent howl; the line itself is not tamed, so the loop sings as it did. FOLD and RESONANCE are inside the loop: their gain makes it louder and lets it sing by itself under 100 % of FEEDBACK (Kevin, 2026-12-05:
  * with FOLD outside and RESONANCE held, "mix 100% on feedback = no sound": he wants them in). It is after the voice's GAIN and before its mute, its duck, its pan and its sends (drone_out_howled), so the sends take it and the GAIN
  * says how hard the voice pushes it; a BOW that takes the voice hears it without the howl (`sent` is before it). A PRE send takes the voice before its GAIN, with the howl
- * in its place by MIX, so that MIX 0 sends what a voice with no howl sends. Its pitch is the voice's FREQ (its first oscillator's
- * pitch and fine tuning as the knob sets them: no LFO moves it) and PITCH. Over 100 % of FEEDBACK it sings with no end, as loud as the soft limit lets it; under, it is
+ * added by MIX, so that MIX 0 sends what a voice with no howl sends. Its pitch is the voice's FREQ (its first oscillator's
+ * pitch and fine tuning as the knob sets them: no LFO moves it) and PITCH. Over 100 % of FEEDBACK it sings with no end, as loud as the voice (never louder); under, it is
  * a tuned echo. Its values glide over a call, from where they are; MIX 0 and glided out: no howl at all, the voice's samples are as with none.
  * The engine has two (DRONE_HOWLS). A voice with its MIX above 0 takes a free one, OP1 first, and it starts clear; the voice keeps it until its MIX is 0 and glided out,
  * or it rests. A voice that finds both taken has none (drone_howl_full): it sounds as with MIX 0 */
@@ -3417,6 +3421,9 @@ static void drone_howl_take(drone_howl_t *h, uint32_t voice)   /* the voice take
     h->low = h->band = h->dc_in = h->dc_out = 0;
     h->lfo_phase = 0;
     h->comp = (drone_comp_t){ 0 };
+    h->tame = (drone_glide_t){ 0, 0 };
+    h->voice_loud_q16 = h->wet_loud_q16 = 0;
+    h->tame_moving = 0;
     h->mix = (drone_glide_t){ 0, 0 };
     h->moving = 0;
     h->voice = (uint8_t)voice;
@@ -3480,9 +3487,24 @@ static inline int32_t drone_howl_frame(drone_howl_t *h, int32_t in, int two)
     h->at = h->at + 1u < DRONE_HOWL_LINE ? h->at + 1u : 0u;
     return wet;
 }
-/* drone_out for a voice that has a howl: its GAIN (drone_out's boost, then the level with no duck: the howl's own glide), the howl through its compressor (howl_comp, the
- * master's law: what the line keeps does not go through it, so the loop sings as with none; Macro Craft's for now, the FM-1 has it at 0: as with none, to the bit) in its place by MIX, then the mute's fade, the duck
- * (the howl's glide, 32768 none), the pan and the two sends. A POST send takes that; a PRE send the voice before its GAIN, with the howl in its place by MIX, its mute and its duck as
+/* how fast the howl's and the voice's loudness fall, a piece: 20 dB in 150 ms (the compressor's law, drone_comp_law). They go up at once */
+#define DRONE_HOWL_TAME_FALL ((int32_t)(157900u * DRONE_COMP_PIECE / 32u / 150u))
+/* where the howl's gain goes along a piece: the voice's loudness over the howl's (never over 1), from the loudest frame of each. A voice with no sound gives none, and so does a howl
+ * 48 dB over it. Found once a piece, from logs: no divide a frame */
+static void drone_howl_tame(drone_howl_t *h, int32_t voice_peak, int32_t wet_peak, uint32_t piece)
+{
+    int32_t voice_loud = drone_log_q12((uint32_t)voice_peak) << 4, wet_loud = drone_log_q12((uint32_t)wet_peak) << 4, under;
+    h->voice_loud_q16 = voice_loud > h->voice_loud_q16 - DRONE_HOWL_TAME_FALL ? voice_loud : h->voice_loud_q16 - DRONE_HOWL_TAME_FALL;
+    h->wet_loud_q16 = wet_loud > h->wet_loud_q16 - DRONE_HOWL_TAME_FALL ? wet_loud : h->wet_loud_q16 - DRONE_HOWL_TAME_FALL;
+    under = (h->voice_loud_q16 - h->wet_loud_q16) >> 4;         /* the log of the gain, in 1/4096 of 6 dB */
+    under = under > 0 ? 0 : under;
+    /* in 1/32768, so a loop far over a quiet voice (57 dB on Kevin's OP1) is brought down to it, not cut to silence: 0 only for a silent voice or 90 dB under */
+    drone_glide_to(&h->tame, h->voice_loud_q16 > 0 && under > -(15 << 12) ? drone_exp_q12((15 << 12) + under) : 0, piece, !h->tame_moving);
+    h->tame_moving = 1;
+}
+/* drone_out for a voice that has a howl: its GAIN (drone_out's boost, then the level with no duck: the howl's own glide), the howl kept no louder than the voice (drone_howl_tame),
+ * then through its compressor (howl_comp, the master's law: what the line keeps goes through neither, so the loop sings as with none; Macro Craft's for now, the FM-1 has it at 0: as with none, to the bit), added over the voice by MIX, then the mute's fade, the duck
+ * (the howl's glide, 32768 none), the pan and the two sends. A POST send takes that; a PRE send the voice before its GAIN, with the howl added by MIX, its mute and its duck as
  * drone_out has them. drone_out's own glides move as there, so that the voice goes on from where they are when it gives the howl back */
 static void drone_out_howled(drone_t *d, drone_out_t *o, drone_howl_t *h, const drone_voice_controls_t *c, const int32_t *sample, int32_t level_q8, int32_t send_q8,
                              int32_t send_reverb_q8, uint32_t fade_step, int from_rest, int32_t duck_q8, uint32_t frames)
@@ -3499,16 +3521,20 @@ static void drone_out_howled(drone_t *d, drone_out_t *o, drone_howl_t *h, const 
     boosted = g.boost.step || g.boost.now >> 15 != 4096;
     for (at = 0; at < frames; at += DRONE_COMP_PIECE) {         /* a piece at a time: the howl, then its compressor by the piece's loudest frame, then the rest */
         uint32_t piece = frames - at < DRONE_COMP_PIECE ? frames - at : DRONE_COMP_PIECE;
-        int32_t gained[DRONE_COMP_PIECE], wet[DRONE_COMP_PIECE], peak = 0;
+        int32_t gained[DRONE_COMP_PIECE], wet[DRONE_COMP_PIECE], peak = 0, voice_peak = 0;
         for (i = 0; i < piece; i++) {
+            int32_t voice_abs;
             gained[i] = ((boosted ? drone_boosted(sample[at + i], DRONE_GLIDE(g.boost)) : sample[at + i]) * DRONE_GLIDE(h->level)) >> 15;
             wet[i] = drone_howl_frame(h, gained[i], two);
             peak = (wet[i] < 0 ? -wet[i] : wet[i]) > peak ? (wet[i] < 0 ? -wet[i] : wet[i]) : peak;
+            voice_abs = gained[i] < 0 ? -gained[i] : gained[i];
+            voice_peak = voice_abs > voice_peak ? voice_abs : voice_peak;
         }
-        drone_comp_follow(&h->comp, &law, peak, piece);     /* after the line, so the loop is as with none; before MIX, so MIX 0 is the voice whatever the gain */
+        drone_howl_tame(h, voice_peak, peak, piece);        /* after the line, so the loop is as with none: only what it gives is kept under the voice */
+        drone_comp_follow(&h->comp, &law, (peak * ((h->tame.now + h->tame.step * (int32_t)piece) >> 15)) >> 15, piece);   /* before MIX, so MIX 0 is the voice whatever the gain */
         for (i = 0; i < piece; i++) {
-            int32_t squeezed = drone_limited((wet[i] * DRONE_GLIDE(h->comp.gain)) >> 8, 32767), mix = DRONE_GLIDE(h->mix);  /* a gain of 2^12 at most: below 2^28 */
-            int32_t heard = gained[i] + (((squeezed - gained[i]) * mix) >> 15), sent = post ? 0 : sample[at + i] + (((squeezed - sample[at + i]) * mix) >> 15);
+            int32_t tamed = (wet[i] * DRONE_GLIDE(h->tame)) >> 15, squeezed = drone_limited((tamed * DRONE_GLIDE(h->comp.gain)) >> 8, 32767), mix = DRONE_GLIDE(h->mix);  /* a gain of 2^12 at most: below 2^28 */
+            int32_t heard = gained[i] + ((squeezed * mix) >> 15), sent = post ? 0 : sample[at + i] + ((squeezed * mix) >> 15);
             if (muted)
                 g.heard_q16 = g.heard_q16 > fade_step ? g.heard_q16 - fade_step : 0;
             else

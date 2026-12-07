@@ -3197,6 +3197,43 @@ static void howl_calls(drone_t *e, const drone_controls_t *c, uint32_t calls)
     }
     howl_mix_rms = sqrt(sum / (2.0 * calls * DRONE_BLOCK_FRAMES));
 }
+/* the howl's own part: `calls` calls of the engine with `c`, and of the twin with the same but MIX 0 (the voice alone), the mix's difference: howl_part_peak, howl_part_rms. MIX adds the howl
+ * over the voice, so what the howl gives is what is heard less the voice. howl_mix_peak and howl_mix_rms are the whole mix's, as in howl_calls. Both engines are cleared by the caller */
+static int32_t howl_part_peak;
+static double howl_part_rms;
+static void howl_part_calls(const drone_controls_t *c, uint32_t calls)
+{
+    drone_controls_t voice_c = *c;
+    uint32_t n, i;
+    double sum = 0, whole = 0;
+    voice_c.voice[0].howl[DRONE_HOWL_MIX] = 0;
+    howl_mix_peak = howl_part_peak = 0;
+    for (n = 0; n < calls; n++) {
+        drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &voice_c, twin_out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++) {
+            int32_t part = engine.mix[i] - twin.mix[i];
+            howl_mix_peak = abs(engine.mix[i]) > howl_mix_peak ? abs(engine.mix[i]) : howl_mix_peak;
+            howl_part_peak = abs(part) > howl_part_peak ? abs(part) : howl_part_peak;
+            sum += (double)part * part;
+            whole += (double)engine.mix[i] * engine.mix[i];
+        }
+    }
+    howl_part_rms = sqrt(sum / (2.0 * calls * DRONE_BLOCK_FRAMES));
+    howl_mix_rms = sqrt(whole / (2.0 * calls * DRONE_BLOCK_FRAMES));
+}
+static void howl_part_into_mono(const drone_controls_t *c, uint32_t frames)   /* the howl's part of the mix's left side (howl_part_calls), `frames` of it, into mono[] */
+{
+    drone_controls_t voice_c = *c;
+    uint32_t at, i;
+    voice_c.voice[0].howl[DRONE_HOWL_MIX] = 0;
+    for (at = 0; at < frames; at += DRONE_BLOCK_FRAMES) {
+        drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+        drone_render(&twin, &voice_c, twin_out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
+            mono[at + i] = engine.mix[2u * i] - twin.mix[2u * i];
+    }
+}
 /* the engine and the twin, `calls` calls, each with its own controls: 1 when every call gave the same samples, the mix, the sends and each voice's `sent`, to the bit */
 static int howl_twins_same(const drone_controls_t *c, const drone_controls_t *twin_c, uint32_t calls)
 {
@@ -3298,16 +3335,17 @@ static void howl_lfo_tests(void)
     for (n = 0; n < DRONE_HOWL_NPARAM; n++)
         c.voice[0].howl[n] = n == DRONE_HOWL_PITCH ? DRONE_HOWL_PITCH_MIDDLE : (uint8_t)drone_howl_spec[n].top;
     drone_init(&engine);
-    howl_calls(&engine, &c, 600);
-    same = howl_mix_peak <= 32767;
-    check("with its LFO at the top too, never over a full sample", same);
+    drone_init(&twin);
+    howl_part_calls(&c, 600);
+    same = howl_part_peak <= 32767;
+    check("with its LFO at the top too, the howl is never over a full sample", same);
 }
 /* the howl's compressor (howl_comp, the master's four values): on what the howl gives after its line, before MIX. Macro Craft's for now: the panel and the save have no
  * place for it, so a voice of the FM-1 has it at 0 */
 static double view_like_threshold_db(uint32_t threshold) { return (127.0 - threshold) * 6.0206 / 16.0; }   /* 1/16 of 6 dB a step, the law's */
-static double howl_comp_heard(void)             /* the peak of the mix's left side in the last howl_calls, as the howl gives it: before OP1's pan */
+static double howl_comp_heard(void)             /* the peak of the howl's part of the mix in the last howl_part_calls, as it gives it: before OP1's pan */
 {
-    return (double)howl_mix_peak * 32768.0 / (double)(engine.voice[0].out.left.now >> 15);
+    return (double)howl_part_peak * 32768.0 / (double)(engine.voice[0].out.left.now >> 15);
 }
 static void howl_comp_tests(void)
 {
@@ -3325,16 +3363,18 @@ static void howl_comp_tests(void)
 
     /* a limiter: RATIO 127 at -12 dB (THRESHOLD 95) holds the howl there, within 1 dB */
     drone_init(&engine);
-    howl_calls(&engine, &off, 400);
-    howl_calls(&engine, &off, 200);
+    drone_init(&twin);
+    howl_part_calls(&off, 400);
+    howl_part_calls(&off, 200);
     free_peak = howl_comp_heard();
     c = off;
     c.voice[0].howl_comp[DRONE_COMP_THRESHOLD] = 95;
     c.voice[0].howl_comp[DRONE_COMP_RATIO] = 127;
     c.voice[0].howl_comp[DRONE_COMP_RELEASE] = 64;
     drone_init(&engine);
-    howl_calls(&engine, &c, 400);
-    howl_calls(&engine, &c, 200);
+    drone_init(&twin);
+    howl_part_calls(&c, 400);
+    howl_part_calls(&c, 200);
     held_peak = howl_comp_heard();
     want = 32768.0 * pow(10.0, -(double)view_like_threshold_db(95) / 20.0);
     printf("    howl compressor: peak with none %.0f, with a limiter at -%.1f dB %.0f (want %.0f)\n", free_peak, view_like_threshold_db(95), held_peak, want);
@@ -3345,16 +3385,18 @@ static void howl_comp_tests(void)
     c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 0;
     off = c;
     drone_init(&engine);
-    howl_calls(&engine, &off, 200);
-    howl_calls(&engine, &off, 200);
-    free_rms = howl_mix_rms;
+    drone_init(&twin);
+    howl_part_calls(&off, 200);
+    howl_part_calls(&off, 200);
+    free_rms = howl_part_rms;
     c.voice[0].howl_comp[DRONE_COMP_GAIN] = 16;
     drone_init(&engine);
-    howl_calls(&engine, &c, 200);
-    howl_calls(&engine, &c, 200);
+    drone_init(&twin);
+    howl_part_calls(&c, 200);
+    howl_part_calls(&c, 200);
     want = pow(2.0, 16.0 * 129.0 / 4096.0);
-    printf("    howl compressor: GAIN 16, %.4f times louder (want %.4f)\n", howl_mix_rms / free_rms, want);
-    check("GAIN makes the howl louder by its dB", fabs(howl_mix_rms / free_rms / want - 1.0) < 0.01);
+    printf("    howl compressor: GAIN 16, %.4f times louder (want %.4f)\n", howl_part_rms / free_rms, want);
+    check("GAIN makes the howl louder by its dB", fabs(howl_part_rms / free_rms / want - 1.0) < 0.01);
 
     /* no click: RATIO from 0 to 127 and back every 50 calls, at -25 dB, and MIX out and in under it; then MIX at OFF gives the howl back */
     c = howled(127);
@@ -3395,8 +3437,134 @@ static void howl_comp_tests(void)
     c.voice[0].howl_comp[DRONE_COMP_RATIO] = 0;
     c.voice[0].howl_comp[DRONE_COMP_GAIN] = 127;
     drone_init(&engine);
-    howl_calls(&engine, &c, 600);
-    check("with its GAIN at the top, never over a full sample", howl_mix_peak <= 32767);
+    drone_init(&twin);
+    howl_part_calls(&c, 600);
+    check("with its GAIN at the top, the howl is never over a full sample", howl_part_peak <= 32767);
+}
+/* the howl's level follows the voice's: MIX adds the howl over the whole voice (heard = voice + howl * MIX), and the howl is never louder than the voice (drone_out_howled's
+ * `tame`): a loop that sings by itself at the soft limit does not bury a quiet voice */
+static int32_t tame_heard[2u * SECOND], tame_dry[2u * SECOND];    /* the mix's left side, 2 seconds: with the howl, and with MIX 0 */
+static void tame_record(const drone_controls_t *c, int32_t *into)  /* 1 s of warm-up, then 2 s into `into` */
+{
+    uint32_t at, i;
+    drone_init(&engine);
+    howl_calls(&engine, c, CALLS(1));
+    for (at = 0; at < 2u * SECOND; at += DRONE_BLOCK_FRAMES) {
+        drone_render(&engine, c, out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES && at + i < 2u * SECOND; i++)
+            into[at + i] = engine.mix[2u * i];
+    }
+}
+static double tame_rms(const int32_t *x, uint32_t from, uint32_t to)
+{
+    double sum = 0;
+    uint32_t i;
+    for (i = from; i < to; i++)
+        sum += (double)x[i] * x[i];
+    return sqrt(sum / (to - from));
+}
+static int32_t tame_peak(const int32_t *x, uint32_t from, uint32_t to)
+{
+    int32_t peak = 0;
+    uint32_t i;
+    for (i = from; i < to; i++)
+        peak = abs(x[i]) > peak ? abs(x[i]) : peak;
+    return peak;
+}
+static drone_controls_t tame_singing(uint32_t level)    /* the loop sings by itself: FEEDBACK, FOLD and RESONANCE at 127 */
+{
+    drone_controls_t c = howled(127);
+    c.voice[0].param[DRONE_LEVEL] = (uint8_t)level;
+    c.voice[0].howl[DRONE_HOWL_FEEDBACK] = c.voice[0].howl[DRONE_HOWL_FOLD] = c.voice[0].howl[DRONE_HOWL_RESONANCE] = 127;
+    return c;
+}
+/* e: a loop far over the voice (his OP1: 57 dB) keeps the voice's level, it is not cut to silence: drone_howl_tame on a voice peak of 10 and a loop's of 16000 (64 dB) */
+static void howl_tame_far_tests(void)
+{
+    drone_howl_t h = { 0 };
+    uint32_t n, i;
+    int32_t gain = 0, want = (int32_t)(10.0 / 16000.0 * 32768.0);   /* the loop at the voice's peak: about 20 in 32768 */
+    drone_howl_tame(&h, 25000, 16000, DRONE_COMP_PIECE);           /* it starts from a loud voice, gain one, and must come down to it */
+    for (n = 0; n < 2000u; n++) {                                   /* 1.3 s, the glide moved frame by frame as drone_out_howled does */
+        drone_howl_tame(&h, 10, 16000, DRONE_COMP_PIECE);
+        for (i = 0; i < DRONE_COMP_PIECE; i++)
+            gain = DRONE_GLIDE(h.tame);
+    }
+    printf("    howl tame: a loop 64 dB over the voice: gain %d in 32768, want about %d\n", (int)gain, (int)want);
+    check("a loop 64 dB over the voice is kept at the voice's level, not cut to silence", gain * 10 >= want * 8 && gain * 10 <= want * 12);
+    for (n = 0; n < 2000u; n++) {        /* 1.3 s: the voice's loudness falls at the release, 20 dB in 150 ms */
+        drone_howl_tame(&h, 0, 16000, DRONE_COMP_PIECE);
+        for (i = 0; i < DRONE_COMP_PIECE; i++)
+            gain = DRONE_GLIDE(h.tame);
+    }
+    check("a silent voice: a silent howl, once the release has passed", gain == 0);
+}
+static void howl_tame_tests(void)
+{
+    drone_controls_t c = tame_singing(127), dry_c = c, quiet;
+    const uint32_t half = SECOND, all = 2u * SECOND;
+    double dot = 0, dry_sq, heard_sq, share, loud_rms, quiet_rms, loud_dry_rms, quiet_dry_rms;
+    int32_t dry_peak, extra = 0, jump, still;
+    uint32_t i, level, n;
+    dry_c.voice[0].howl[DRONE_HOWL_MIX] = 0;
+    tame_record(&c, tame_heard);
+    tame_record(&dry_c, tame_dry);
+    /* a: the voice's share of what is heard, by projecting it onto the same voice with MIX 0 */
+    for (i = half; i < all; i++)
+        dot += (double)tame_heard[i] * tame_dry[i];
+    dry_sq = tame_rms(tame_dry, half, all);
+    dry_sq *= dry_sq * (all - half);
+    heard_sq = tame_rms(tame_heard, half, all);
+    heard_sq *= heard_sq * (all - half);
+    share = dot * dot / dry_sq / heard_sq;
+    printf("    howl tame: the voice's share of a singing loop at MIX 127: %.1f %%\n", share * 100.0);
+    check("a singing loop at MIX 127: the voice is at least 40 % of what is heard", share >= 0.40);
+    /* c: the howl's part, heard less the voice, is never louder than the voice (1 dB) */
+    dry_peak = tame_peak(tame_dry, half, all);
+    for (i = half; i < all; i++)
+        extra = abs(tame_heard[i] - tame_dry[i]) > extra ? abs(tame_heard[i] - tame_dry[i]) : extra;
+    printf("    howl tame: the howl's peak %d, the voice's %d\n", (int)extra, (int)dry_peak);
+    check("the howl's part is never louder than the voice, within 1 dB", extra * 100 <= dry_peak * 112);
+    /* b: the voice 40 dB quieter: what is heard falls 30 dB at least (the loop was at the soft limit whatever the voice gave) */
+    loud_rms = tame_rms(tame_heard, half, all);
+    loud_dry_rms = tame_rms(tame_dry, half, all);
+    for (level = 127, quiet_dry_rms = loud_dry_rms; level > 0 && quiet_dry_rms > loud_dry_rms * 0.01; level--) {
+        quiet = tame_singing(level - 1u);
+        quiet.voice[0].howl[DRONE_HOWL_MIX] = 0;
+        tame_record(&quiet, tame_dry);
+        quiet_dry_rms = tame_rms(tame_dry, half, all);
+    }
+    quiet = tame_singing(level);
+    tame_record(&quiet, tame_heard);
+    quiet_rms = tame_rms(tame_heard, half, all);
+    printf("    howl tame: GAIN %u, the voice %.1f dB down, heard %.1f dB down\n", (unsigned)level, 20.0 * log10(quiet_dry_rms / loud_dry_rms), 20.0 * log10(quiet_rms / loud_rms));
+    check("the voice 40 dB down: the voice is near 40 dB down", quiet_dry_rms < loud_dry_rms * 0.012 && quiet_dry_rms > loud_dry_rms * 0.004);
+    check("and what is heard falls 30 dB at least", quiet_rms < loud_rms * 0.0316);
+    /* d: no click when MIX turns 0, 127, 0, and when the voice's level jumps 40 dB (the largest step within 3 times the still sound's) */
+    c = tame_singing(127);
+    drone_init(&engine);
+    howl_was = 0;
+    for (n = 0, still = 0; n < 400u; n++) {
+        jump = howl_jump_call(&c);
+        still = n > 200u && jump > still ? jump : still;
+    }
+    for (n = 0, jump = 0; n < 800u; n++) {
+        int32_t now;
+        c.voice[0].howl[DRONE_HOWL_MIX] = (uint8_t)((n / 50u) & 1u ? 0 : 127);
+        now = howl_jump_call(&c);
+        jump = n > 10u && now > jump ? now : jump;
+    }
+    printf("    howl tame: MIX 0 to 127 and back, the largest step %d, still %d\n", (int)jump, (int)still);
+    check("MIX turning 0 to 127 and back under a singing loop makes no click", still > 0 && jump <= 3 * still);
+    c.voice[0].howl[DRONE_HOWL_MIX] = 127;
+    for (n = 0, jump = 0; n < 800u; n++) {
+        int32_t now;
+        c.voice[0].param[DRONE_LEVEL] = (uint8_t)((n / 100u) & 1u ? level : 127);
+        now = howl_jump_call(&c);
+        jump = n > 10u && now > jump ? now : jump;
+    }
+    printf("    howl tame: the voice's level 40 dB down and up, the largest step %d, still %d\n", (int)jump, (int)still);
+    check("the voice's level jumping 40 dB makes no click", jump <= 3 * still);
 }
 static void howl_tests(void)
 {
@@ -3465,12 +3633,13 @@ static void howl_tests(void)
         for (k = 0; k < DRONE_HOWL_NPARAM; k++)
             c.voice[0].howl[k] = drone_howl_spec[k].top;
         drone_init(&engine);
-        howl_calls(&engine, &c, 600);
-        printf("howl, all at its top, GAIN +24 dB, wave %u: the mix's top %d\n", (unsigned)n, (int)howl_mix_peak);
-        check("a howl with all at its top and the GAIN at +24 dB is never past a full sample", howl_mix_peak <= 32767 && howl_mix_peak > 16000);
+        drone_init(&twin);
+        howl_part_calls(&c, 600);
+        printf("howl, all at its top, GAIN +24 dB, wave %u: the howl's top %d, the mix's top %d\n", (unsigned)n, (int)howl_part_peak, (int)howl_mix_peak);
+        check("a howl with all at its top and the GAIN at +24 dB gives never more than a full sample", howl_part_peak <= 32767 && howl_mix_peak > 16000);
     }
 
-    /* above 100 % it sings on after the voice's GAIN goes OFF; at 80 % it ends */
+    /* the howl's level follows the voice's: when the voice's GAIN goes OFF it goes quiet too, above 100 % of FEEDBACK or under (it cannot sing on by itself) */
     for (n = 0; n < 2u; n++) {
         c = howled(127);
         c.voice[0].howl[DRONE_HOWL_FEEDBACK] = n ? 80 : 127;
@@ -3480,13 +3649,10 @@ static void howl_tests(void)
         howl_calls(&engine, &c, CALLS(2));
         howl_calls(&engine, &c, CALLS(0.5));
         printf("howl, FEEDBACK %u, two seconds after the GAIN went OFF: rms %.1f, top %d\n", (unsigned)c.voice[0].howl[DRONE_HOWL_FEEDBACK], howl_mix_rms, (int)howl_mix_peak);
-        if (n)
-            check("FEEDBACK 80: the howl ends when the voice's GAIN goes OFF", howl_mix_peak < 16);
-        else
-            check("FEEDBACK 127: the howl sings on long after the voice's GAIN goes OFF", howl_mix_rms > 3000.0);
+        check(n ? "FEEDBACK 80: the howl ends when the voice's GAIN goes OFF" : "FEEDBACK 127: the howl goes quiet with the voice when its GAIN goes OFF", howl_mix_peak < 16);
     }
 
-    /* alone (the GAIN OFF), it sings at the voice's FREQ and PITCH: the wave repeats after one cycle of that pitch */
+    /* the howl's own part (the mix less the voice alone) sings at the voice's FREQ and PITCH: the wave repeats after one cycle of that pitch */
     for (n = 0; n < 2u; n++) {
         static const uint8_t freq[2] = { 36, 45 }, pitch[2] = { 24, 36 };
         double hz = 440.0 * pow(2.0, ((double)freq[n] + pitch[n] - DRONE_HOWL_PITCH_MIDDLE - 69.0) / 12.0);
@@ -3497,14 +3663,13 @@ static void howl_tests(void)
         c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 127;
         c.voice[0].howl[DRONE_HOWL_CUTOFF] = 127;
         drone_init(&engine);
-        howl_calls(&engine, &c, CALLS(1));
-        c.voice[0].param[DRONE_LEVEL] = 0;
-        howl_calls(&engine, &c, CALLS(1));
-        howl_into_mono(&c, SECOND / 4u);
+        drone_init(&twin);
+        howl_part_calls(&c, CALLS(2));
+        howl_part_into_mono(&c, SECOND / 4u);
         lag = howl_repeats_after(0, SECOND / 8u, want);
-        printf("howl alone at FREQ %u, PITCH %+d: it repeats after %u frames, one cycle is %.1f\n", (unsigned)freq[n], (int)pitch[n] - DRONE_HOWL_PITCH_MIDDLE, (unsigned)lag, RATE / hz);
+        printf("howl's part at FREQ %u, PITCH %+d: it repeats after %u frames, one cycle is %.1f\n", (unsigned)freq[n], (int)pitch[n] - DRONE_HOWL_PITCH_MIDDLE, (unsigned)lag, RATE / hz);
         /* within 1.5 %: the cut under 7 Hz in the loop puts its lowest partial a little early, so a low howl is a little sharp (65 Hz: 1.1 %, 667 frames for 674.5), as the page's is */
-        check("alone, the howl sings at the voice's FREQ and PITCH: it repeats after one cycle of that pitch", fabs((double)lag - RATE / hz) <= 1.0 + RATE / hz * 0.015);
+        check("its part sings at the voice's FREQ and PITCH: it repeats after one cycle of that pitch", fabs((double)lag - RATE / hz) <= 1.0 + RATE / hz * 0.015);
     }
 
     /* no click: a turn of FREQ, and MIX coming in and going out; the largest step from one frame to the next within 3 times the still sound's */
@@ -3742,6 +3907,8 @@ static void howl_tests(void)
     check("and the BOW has a howl of its own", drone_howl_has(&engine, DRONE_STRING_VOICE) && drone_howl_has(&engine, 0));
     howl_lfo_tests();
     howl_comp_tests();
+    howl_tame_tests();
+    howl_tame_far_tests();
 }
 
 #ifndef STAGE_NO_CLOCK
