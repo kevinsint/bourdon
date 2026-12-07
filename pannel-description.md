@@ -87,7 +87,7 @@ FLOOR's macros (layout 20). FLOOR is the one style whose knobs are macros (`styl
 | Macro | What it moves |
 |---|---|
 | FREQ (KNOB1 of layer 2) | the voice's frequency, and from 8.2 to 440 Hz with it: the band's low cut, none to 170 Hz, added to the voice's HP; the filter's cutoff, 1.2 kHz to 320 Hz; the level, -3 to +4 dB, added to the voice's GAIN (a GAIN that is OFF stays OFF). Above 440 Hz the three stay at their end. The value line of HP and of GAIN and the band's graph show the real value, with what FREQ adds (HP 0 can say 170 HZ); the dials and the mixer show the knob's own place. A bank LFO on FREQ moves the pitch alone |
-| MOV (KNOB2, `PLAY_SPEED`'s place; 0 at power-on) | the second oscillator's detune, 0 to 32 cents; a cycle of LFO 1, 6.2 to 0.1 s; of LFO 2, 7 s to 72 ms; how far the two go; and how far LFO 1 slows LFO 2 down, to half its speed at most |
+| MOV (KNOB2, `PLAY_SPEED`'s place; 0 at power-on) | the second oscillator's detune, 0 to 32 cents; a cycle of LFO 1, 6.2 to 0.1 s; of LFO 2, 0.3 s to 72 ms; how far the two go; and how far LFO 1 slows LFO 2 down, to half its speed at most |
 | GRIT (KNOB3; 0 at power-on) | a wave folder (off, then up to about 5.8 times higher, what is over the top folded back); a noise of the voice's own, 12 to 5 bits, 0.7 to 86 values a second; a little resonance |
 
 The bank's LFOs move MOV and GRIT as their knob, its whole range each way and no further than its ends. KNOB4 holds nothing, and PLAY_TONE, with the amounts onto it, does nothing on a FLOOR. A voice whose STYLE turns to FLOOR keeps its knobs' places: its SPEED is the MOV.

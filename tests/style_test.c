@@ -334,8 +334,8 @@ int main(void)
         patch.param[DRONE_LEVEL] = DRONE_FADER_UNITY;
         now = drone_linked(&engine, &patch, no_bank);
         check("the three at 0: the design's left ends", now != &patch && now->band_low == 0 && now->block[2].param[DRONE_VCF_CUTOFF] == 88 && now->param[DRONE_LEVEL] == 119
-              && now->block[1].param[DRONE_VCO_PITCH] == 0 && now->block[1].param[DRONE_VCO_FINE] == 64 && now->lfo[1][DRONE_LFO_SPEED] == 38 && now->lfo[0][DRONE_LFO_SPEED] == 40
-              && now->block[3].amount[DRONE_VCA_LEVEL][0] == -1 && now->block[1].amount[DRONE_VCO_PITCH][1] == 4 && now->lfo_amount[1][DRONE_LFO_TO_SPEED][0] == 0
+              && now->block[1].param[DRONE_VCO_PITCH] == 0 && now->block[1].param[DRONE_VCO_FINE] == 64 && now->lfo[1][DRONE_LFO_SPEED] == 90 && now->lfo[0][DRONE_LFO_SPEED] == 40
+              && now->block[3].amount[DRONE_VCA_LEVEL][0] == 1 && now->block[1].amount[DRONE_VCO_PITCH][1] == 0 && now->lfo_amount[1][DRONE_LFO_TO_SPEED][0] == 0
               && now->block[2].param[DRONE_VCF_RESONANCE] == 0 && now->fold == 0 && now->noise == 0);
         play.freq = STYLE_MACRO_FREQ_TOP, play.knob[PLAY_SPEED] = play.knob[PLAY_GRIT] = 127;
         style_patch(&play, &patch);
@@ -361,11 +361,11 @@ int main(void)
         play.bank_amount[PLAY_BANKED_SPEED][3] = 50, play.bank_amount[PLAY_BANKED_GRIT][3] = 100, play.bank_amount[PLAY_BANKED_TONE][3] = 100;
         style_patch(&play, &patch);
         now = drone_linked(&engine, &patch, bank_up);
-        check("an LFO on MOV and on GRIT moves every value of the knob, and the LFOs' speed no second time", now->lfo[1][DRONE_LFO_SPEED] >= 77 && now->lfo[1][DRONE_LFO_SPEED] <= 78 && now->fold == 77 && now->noise == 65
+        check("an LFO on MOV and on GRIT moves every value of the knob, and the LFOs' speed no second time", now->lfo[1][DRONE_LFO_SPEED] >= 103 && now->lfo[1][DRONE_LFO_SPEED] <= 104 && now->fold == 77 && now->noise == 65
               && now->bank_amount[DRONE_BANKED_LFO_SPEED][3] == 0);
         bank_up[3] = -32767;
         now = drone_linked(&engine, &patch, bank_up);
-        check("and down no further than its 0", now->lfo[1][DRONE_LFO_SPEED] == 38 && now->fold == 0);
+        check("and down no further than its 0", now->lfo[1][DRONE_LFO_SPEED] == 90 && now->fold == 0);
         check("a style with no macro: its controls as they are", (play = plain(STYLE_REED), style_patch(&play, &patch), drone_linked(&engine, &patch, bank_up) == &patch));
         check("MOV and GRIT start at 0 on FLOOR, SPEED and GRIT in their middle on the others", play_knob_start(STYLE_FLOOR, PLAY_SPEED) == 0 && play_knob_start(STYLE_FLOOR, PLAY_GRIT) == 0
               && play_knob_start(STYLE_FLOOR, PLAY_HP) == 0 && play_knob_start(STYLE_FLOOR, PLAY_LP) == 127 && play_knob_start(STYLE_REED, PLAY_SPEED) == PLAY_KNOB_MIDDLE);

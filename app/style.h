@@ -214,9 +214,9 @@ static const drone_link_t style_floor_links[] = {
     STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_SET,    0, 127, 88, 60, block[2].param[DRONE_VCF_CUTOFF]),      /* 1.2 kHz .. 320 Hz */
     STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_ADD_ON, 0, DRONE_FADER_TOP, 119 - 127, 136 - 127, param[DRONE_LEVEL]),      /* -3 .. +4 dB of the GAIN that it has */
     STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_FINE, 0, 0, 64 - 72, 105 - 72, block[1].param[DRONE_VCO_PITCH]),             /* 0 .. 32 cents over the first, in the patch 6 */
-    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 38, 117, lfo[1][DRONE_LFO_SPEED]),                    /* 7 s .. 72 ms */
-    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, -1, 15, block[3].amount[DRONE_VCA_LEVEL][0]),
-    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 4, 55, block[1].amount[DRONE_VCO_PITCH][1]),          /* 24 .. 330 cents */
+    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 90, 117, lfo[1][DRONE_LFO_SPEED]),                    /* 0.3 s .. 72 ms */
+    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 1, 15, block[3].amount[DRONE_VCA_LEVEL][0]),        /* +0 .. +7 % */
+    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 0, 55, block[1].amount[DRONE_VCO_PITCH][1]),          /* 0 .. 330 cents */
     STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 40, 108, lfo[0][DRONE_LFO_SPEED]),                    /* 6.2 s .. 0.1 s */
     STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 0, -100, lfo_amount[1][DRONE_LFO_TO_SPEED][0]),       /* LFO 1 at its top: LFO 2 as it is .. half as fast */
     STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 0, 14, block[2].param[DRONE_VCF_RESONANCE]),
