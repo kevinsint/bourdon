@@ -456,6 +456,7 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
  * BOW's BRIGHT, and nothing on another style. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string); and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click.
  * Every voice has its howl in the sixth and seventh: MIX, PITCH (turned as FREQ is: 1/128 semitone a click, fast up to 2; OCT- held: whole semitones; OCT+ held: octaves), FEEDBACK, DETUNE, then CUTOFF, RESONANCE, FOLD. OCT- held (`snap`): a knob snaps.
+ * A FLOOR has its loop macros in the sixth instead, FBK, PTCH, GRIT and FLD (PTCH turned as the howl's PITCH is, over +17 semitones), and nothing in the seventh.
  * SELECT has been taken before this (controls_show: it chooses the voice here). A turn of HP or LP that opens the band puts POSITION at its start */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
@@ -477,6 +478,18 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
             continue;
         if (knob == PANEL_PLAY_BOW_SOURCE) {    /* a choice of a voice: one stop a click, and OCT- does not snap it */
             play->bow_source = (uint8_t)panel_bow_source_turned(v, play->bow_source, clicks);
+            touched[PANEL_PLAY] = (uint8_t)i;
+            changed = 1;
+            continue;
+        }
+        if (panel_play_howl_macro(knob) >= 0) {         /* a FLOOR's loop macro: the voice's, whatever the style */
+            static const param_spec_t howl_macro_spec = { 127, 4, 0 };      /* FBK, GRIT and FLD: as a knob */
+            uint16_t *place = &play->howl_macro[panel_play_howl_macro(knob)];
+            if (panel_play_howl_macro(knob) == PLAY_HOWL_PTCH)      /* as the howl's PITCH: 1/128 semitone a slow click, no step of a semitone */
+                *place = (uint16_t)panel_pitch_turned(*place < PLAY_HOWL_PTCH_TOP ? *place : PLAY_HOWL_PTCH_TOP, PLAY_HOWL_PTCH_TOP, clicks, panel_freq_steps(clicks, loop_ms, &enc_turned_ms[i]),
+                                                      oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE);
+            else
+                *place = value_turned(i, &howl_macro_spec, *place, clicks, snap);
             touched[PANEL_PLAY] = (uint8_t)i;
             changed = 1;
             continue;
@@ -788,7 +801,7 @@ static void values_move(store_values_t *values, int give)
                    && sizeof values->bank == sizeof drone_controls.bank && sizeof values->bank_amount == sizeof drone_controls.bank_amount
                    && sizeof values->tempo_amount == sizeof drone_controls.tempo_amount && sizeof values->play[0] == offsetof(play_voice_t, howl)
                    && sizeof values->play / sizeof values->play[0] == DRONE_VOICES && sizeof values->howl[0] == sizeof play_voice[0].howl
-                   && sizeof values->howl_fine[0] == sizeof play_voice[0].howl_fine
+                   && sizeof values->howl_fine[0] == sizeof play_voice[0].howl_fine && sizeof values->howl_macro[0] == sizeof play_voice[0].howl_macro
                    && sizeof values->mixer == sizeof mixer_channels && sizeof values->duck_amount == sizeof mixer_duck && sizeof values->duck == sizeof drone_controls.duck && sizeof values->dj == sizeof dj_knob && sizeof values->muted * 8u > MIXER_KICK
                    && sizeof values->kick == STORE_KICK_KNOBS && sizeof drone_controls.kick.knob == DRONE_KICK_NKNOB
                    && sizeof drone_controls.kick.bank_amount == DRONE_KICK_NKNOB * DRONE_BANK_LFOS
@@ -1103,8 +1116,10 @@ static void controls_show(uint32_t now_ms)
     for (i = 0; i < DRONE_HOWL_NPARAM; i++)
         model.howl[i] = play_voice[selected_voice].howl[i];
     model.howl_fine = play_voice[selected_voice].howl_fine;
-    /* its MIX up and no howl, as the two are other voices' (a free one, which the next call takes, is not "full") */
-    model.howl_full = (uint8_t)(play_voice[selected_voice].howl[DRONE_HOWL_MIX] && drone_howl_full(&drone_engine, selected_voice));
+    for (i = 0; i < PLAY_NHOWL_MACRO; i++)
+        model.howl_macro[i] = play_voice[selected_voice].howl_macro[i];
+    /* the MIX it sounds with up (the engine's: a FLOOR's is its FBK's) and no howl, as the two are other voices' (a free one, which the next call takes, is not "full") */
+    model.howl_full = (uint8_t)(drone_controls.voice[selected_voice].howl[DRONE_HOWL_MIX] && drone_howl_full(&drone_engine, selected_voice));
     for (i = 0; i < DRONE_DISRUPTORS; i++) {
         for (v = 0; v < DRONE_VOICES; v++) {
             model.dis_send[i][v] = play_voice[v].dis[i];

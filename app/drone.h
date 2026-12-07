@@ -517,13 +517,15 @@ typedef struct {                        /* a cable from the bank to one value of
 } drone_bank_route_t;
 
 /* a macro: one knob of the player's that moves many values of a voice, each by a link. The engine works them out one time a render call (drone_linked), so that the bank's LFOs move the knob itself.
- * A link's value goes from `left`, with its macro at 0, to `right`, with it at its top: straight, or `late` (the square of the knob's place: little at first). SET: the value itself. ADD: on top of what the
- * controls have, from 0 to `top` (a value that is 0 stays 0: a GAIN that is OFF). FINE: on top of an oscillator's pitch, in 1/128 of a semitone */
+ * A link's value goes from `left`, with its macro at 0, to `right`, with it at its top, by its `curve`: EVEN (straight), LATE (the square of the knob's place x: little at first) or EARLY (1 - (1 - x)^2:
+ * much at first). SET: the value itself. ADD: on top of what the controls have, from 0 to `top`; ADD_ON the same, and a value that is 0 stays 0 (a GAIN that is OFF). FINE: on top of an oscillator's pitch,
+ * in 1/128 of a semitone. HOWL_PITCH: the howl's PITCH itself, in 1/128 semitone (0 .. DRONE_HOWL_PITCH_TOP): its whole semitones in `howl`, the part of one in `howl_fine` */
 enum { DRONE_MACRO_FREQ, DRONE_MACRO_MOV, DRONE_MACRO_GRIT, DRONE_NMACRO };     /* FREQ is the place of the voice's own frequency: no amount of the bank's moves it */
 #define DRONE_MACRO_TOP (127 * 256)
-enum { DRONE_LINK_SET, DRONE_LINK_ADD, DRONE_LINK_ADD_ON, DRONE_LINK_FINE };    /* ADD_ON: as ADD, and a value that is 0 stays 0 */
+enum { DRONE_LINK_SET, DRONE_LINK_ADD, DRONE_LINK_ADD_ON, DRONE_LINK_FINE, DRONE_LINK_HOWL_PITCH };    /* ADD_ON: as ADD, and a value that is 0 stays 0 */
+enum { DRONE_LINK_EVEN, DRONE_LINK_LATE, DRONE_LINK_EARLY };       /* a link's curve */
 typedef struct {
-    uint8_t macro, kind, late, top;
+    uint8_t macro, kind, curve, top;
     int16_t left, right;
     uint16_t at;                        /* the byte of drone_voice_controls_t that it moves (FINE: an oscillator's pitch, its fine tuning the next one) */
 } drone_link_t;
@@ -2994,9 +2996,32 @@ static void drone_bank_ask(drone_bank_view_t *view)
 /* a link's value with its macro at `at` (0 .. DRONE_MACRO_TOP): to the nearest whole step, a half goes up */
 static int32_t drone_link_value(const drone_link_t *link, int32_t at)
 {
-    int32_t place = link->late ? (at * at + DRONE_MACRO_TOP / 2) / DRONE_MACRO_TOP : at;       /* 15 bits each: 30 */
-    int32_t moved = 2 * (link->right - link->left) * place + DRONE_MACRO_TOP;                  /* the halves, then down: no link goes 255 steps or more */
+    int32_t rest = DRONE_MACRO_TOP - at;
+    int32_t place = link->curve == DRONE_LINK_LATE ? (at * at + DRONE_MACRO_TOP / 2) / DRONE_MACRO_TOP                     /* 15 bits each: 30 */
+                  : link->curve == DRONE_LINK_EARLY ? DRONE_MACRO_TOP - (rest * rest + DRONE_MACRO_TOP / 2) / DRONE_MACRO_TOP : at;
+    int32_t moved = 2 * (link->right - link->left) * place + DRONE_MACRO_TOP;                  /* the halves, then down: no link goes 33000 steps or more */
     return link->left + (moved >= 0 ? moved / (2 * DRONE_MACRO_TOP) : -((2 * DRONE_MACRO_TOP - 1 - moved) / (2 * DRONE_MACRO_TOP)));
+}
+/* a link's value with its macro at `at` into a voice's controls, as its kind puts it there */
+static void drone_link_apply(drone_voice_controls_t *controls, const drone_link_t *link, int32_t at)
+{
+    uint8_t *to = (uint8_t *)controls + link->at;
+    int32_t value = drone_link_value(link, at);
+    if (link->kind == DRONE_LINK_SET) {
+        *to = (uint8_t)value;
+    } else if (link->kind == DRONE_LINK_FINE) {
+        value += to[0] * 128 + to[1];
+        value = value < 0 ? 0 : value > 127 * 128 + 127 ? 127 * 128 + 127 : value;
+        to[0] = (uint8_t)(value / 128);
+        to[1] = (uint8_t)(value % 128);
+    } else if (link->kind == DRONE_LINK_HOWL_PITCH) {
+        value = value < 0 ? 0 : value > (int32_t)DRONE_HOWL_PITCH_TOP ? (int32_t)DRONE_HOWL_PITCH_TOP : value;
+        controls->howl[DRONE_HOWL_PITCH] = (uint8_t)(value / 128);
+        controls->howl_fine = (uint8_t)(value % 128);
+    } else if (*to || link->kind == DRONE_LINK_ADD) {
+        value += *to;
+        *to = (uint8_t)(value < 0 ? 0 : value > link->top ? link->top : value);
+    }
 }
 /* the controls of a voice in this call: as they are, or of a voice with macros a copy (d->linked) with each link's value in it. The bank moves MOV and GRIT as their knob, its whole range each way and
  * no further than its ends: the amounts are in the places of the style's routes, which such a style does not have */
@@ -3011,22 +3036,8 @@ static const drone_voice_controls_t *drone_linked(drone_t *d, const drone_voice_
         at[n] = controls->macro[n] + (n == DRONE_MACRO_FREQ ? 0 : drone_bank_cabled_q8(bank_now, controls->bank_amount[DRONE_BANKED_ROUTE + n - 1u], 127));
         at[n] = at[n] < 0 ? 0 : at[n] > DRONE_MACRO_TOP ? DRONE_MACRO_TOP : at[n];
     }
-    for (n = 0; n < controls->links; n++) {
-        const drone_link_t *link = &controls->link[n];
-        uint8_t *to = (uint8_t *)&d->linked + link->at;
-        int32_t value = drone_link_value(link, at[link->macro]);
-        if (link->kind == DRONE_LINK_SET) {
-            *to = (uint8_t)value;
-        } else if (link->kind == DRONE_LINK_FINE) {
-            value += to[0] * 128 + to[1];
-            value = value < 0 ? 0 : value > 127 * 128 + 127 ? 127 * 128 + 127 : value;
-            to[0] = (uint8_t)(value / 128);
-            to[1] = (uint8_t)(value % 128);
-        } else if (*to || link->kind == DRONE_LINK_ADD) {
-            value += *to;
-            *to = (uint8_t)(value < 0 ? 0 : value > link->top ? link->top : value);
-        }
-    }
+    for (n = 0; n < controls->links; n++)
+        drone_link_apply(&d->linked, &controls->link[n], at[controls->link[n].macro]);
     return &d->linked;
 }
 

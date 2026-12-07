@@ -91,7 +91,8 @@ typedef struct {                        /* all that the screen shows */
     uint8_t bow_source;                 /* the selected voice's SOURCE (play_voice_t's): a BOW's fourth layer shows it, SELF or a voice, OP1 .. OP5 */
     uint8_t howl[DRONE_HOWL_NPARAM];    /* its howl's seven values (play_voice_t's): the play page's sixth and seventh layers */
     uint8_t howl_fine;                  /* its howl's PITCH above the whole semitones in `howl`, 1/128 semitone (play_voice_t's) */
-    uint8_t howl_full;                  /* its MIX is up and the two howls are other voices' (drone_howl_full): it has none */
+    uint8_t howl_full;                  /* the MIX it sounds with is up (a FLOOR's: its FBK's) and the two howls are other voices' (drone_howl_full): it has none */
+    uint16_t howl_macro[PLAY_NHOWL_MACRO];      /* its loop macros (play_voice_t's): a FLOOR's sixth layer */
     uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK). A voice's level goes to DRONE_FADER_TOP, the kick's to 127 */
     uint8_t post[PANEL_CHANNELS];       /* its sends are taken after its level */
     uint8_t channel;                    /* the channel selected there: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
@@ -1223,6 +1224,8 @@ static const char *const view_knob_name[PLAY_NKNOB] = {
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
 /* the howl's seven values under their dials (PANEL_PLAY_HOWL + DRONE_HOWL_...): FEEDBACK, CUTOFF and RESO as a BOW's loop calls its own */
 static const char *const view_howl_name[DRONE_HOWL_NPARAM] = { "MIX", "PITCH", "FEEDBACK", "DETUNE", "CUTOFF", "RESO", "FOLD" };
+/* a FLOOR's four loop macros under their dials (PANEL_PLAY_HOWL_MACRO + PLAY_HOWL_...), and on the value line */
+static const char *const view_howl_macro_name[PLAY_NHOWL_MACRO] = { "FBK", "PITCH", "GRIT", "FLD" };     /* PITCH: PTCH under its dial, as the howl's (labels.h) */
 /* what a FLOOR calls its SPEED (PANEL_PLAY_MACRO): how much it moves. Its TONE is on no knob: KNOB1 of its first layer is empty */
 #define VIEW_MOV_NAME "MOV"
 /* what RUNGLER, METAL and FORMULA call their four SOURCE knobs (drone.h's DRONE_SOURCE_...): each engine's own four. RUNGLER's TONE is XOR here, as TONE is the first layer's */
@@ -2291,6 +2294,7 @@ static const char *view_play_name(int32_t knob, int kind, uint32_t style)  /* wh
 {
     return knob < 0 ? "" : knob == PANEL_PLAY_FREQ ? "FREQ" : knob == PANEL_PLAY_GAIN ? "GAIN" : knob == PANEL_PLAY_BOW_SOURCE ? "SOURCE"
            : panel_play_howl(knob) >= 0 ? view_howl_name[panel_play_howl(knob)]
+           : panel_play_howl_macro(knob) >= 0 ? view_howl_macro_name[panel_play_howl_macro(knob)]
            : knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4 ? view_source_name[view_source_of(style)][knob - PLAY_SOURCE1]
            : kind & PANEL_PLAY_MACRO && knob == PLAY_SPEED ? VIEW_MOV_NAME
            : kind & PANEL_PLAY_BOW && view_bow_knob_name[knob] ? view_bow_knob_name[knob] : view_knob_name[knob];
@@ -2304,14 +2308,20 @@ static uint32_t view_howl_pitch(const view_model_t *m)     /* the howl's PITCH i
     uint32_t whole = m->howl[DRONE_HOWL_PITCH] < drone_howl_spec[DRONE_HOWL_PITCH].top ? m->howl[DRONE_HOWL_PITCH] : drone_howl_spec[DRONE_HOWL_PITCH].top;
     return whole * 128u + (whole < drone_howl_spec[DRONE_HOWL_PITCH].top ? m->howl_fine & 127u : 0u);
 }
+static uint32_t view_howl_macro(const view_model_t *m, uint32_t n)     /* a loop macro's place, held to its top */
+{
+    return m->howl_macro[n] < play_howl_macro_top[n] ? m->howl_macro[n] : play_howl_macro_top[n];
+}
 static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
 {
     int32_t knob = panel_play_knob(PANEL_ENC_VALUES + n, m->layer, kind), banked = panel_banked(PANEL_ENC_VALUES + n, m->layer, kind);
-    int32_t howl = panel_play_howl(knob);
+    int32_t howl = panel_play_howl(knob), macro = panel_play_howl_macro(knob);
     uint32_t top = knob == PANEL_PLAY_FREQ ? PLAY_FREQ_TOP : knob == PANEL_PLAY_GAIN ? DRONE_FADER_TOP : knob >= 0 && knob < PLAY_NKNOB ? play_knob_spec[knob].top
-                 : howl >= 0 ? drone_howl_spec[howl].top : 127u;
+                 : howl >= 0 ? drone_howl_spec[howl].top : macro == PLAY_HOWL_PTCH ? PLAY_HOWL_PTCH_TOP / 128u : 127u;
     int32_t value = knob == PANEL_PLAY_FREQ ? (int32_t)m->freq * 256 : knob == PANEL_PLAY_GAIN ? (int32_t)view_play_gain(m) * 256
                   : howl == DRONE_HOWL_PITCH ? (int32_t)view_howl_pitch(m) * 2     /* the dial's 1/256 of a semitone: its fine place is shown too */
+                  : macro == PLAY_HOWL_PTCH ? (int32_t)view_howl_macro(m, PLAY_HOWL_PTCH) * 2      /* the same: semitones over the voice's FREQ */
+                  : macro >= 0 ? (int32_t)view_howl_macro(m, (uint32_t)macro) * 256
                   : howl >= 0 ? (int32_t)(m->howl[howl] < top ? m->howl[howl] : top) * 256 : knob < 0 ? 0 : (m->knob[knob] & 127) * 256;
     view_dial_t none = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_YELLOW };
     view_moved_t moved;
@@ -2524,6 +2534,17 @@ static void view_bow_source_text(char *to, const view_model_t *m)      /* "SELF"
  * "PITCH 0 ST" on it; `fine`, the 1/128 semitone above a whole one, is for PITCH alone, and none at its top: between two semitones, hundredths of one from the nearest, "PITCH +7.25 ST",
  * "PITCH -0.50 ST", the sign that of the way from the voice's FREQ); "FEEDBACK 90%" (the percent itself: over 100 it sings on); "DETUNE OFF" or "DETUNE +20 CENTS" (the second read, 0.4 .. 50 cents higher); "CUTOFF 2.0 KHZ" (the
  * filters' law); "RESONANCE 50%"; "FOLD OFF" or "FOLD X5.0" (how many times higher the wave goes before it is folded back) */
+static void view_semitones_text(char *to, int32_t away)     /* `away` from the voice's FREQ, in 1/128 semitone: "+12 ST", "0 ST", "-0.50 ST" (see view_howl_text) */
+{
+    uint32_t whole = (uint32_t)(away < 0 ? -away : away) / 128u, part = (uint32_t)(away < 0 ? -away : away) % 128u, hundredths = (part * 100u + 64u) / 128u;
+    to = view_put(to, away > 0 ? "+" : away < 0 ? "-" : "");
+    to = view_put_number(to, whole);
+    if (part) {                                 /* never a round up to a whole semitone: 127 / 128 is 99 hundredths */
+        to = view_put(to, ".");
+        to = view_put_number(view_put(to, hundredths < 10u ? "0" : ""), hundredths);
+    }
+    view_put(to, " ST");
+}
 static void view_howl_text(char *to, uint32_t n, uint32_t value, uint32_t fine)
 {
     static const char *const name[DRONE_HOWL_NPARAM] = { "MIX ", "PITCH ", "FEEDBACK ", "DETUNE ", "CUTOFF ", "RESONANCE ", "FOLD " };
@@ -2533,15 +2554,7 @@ static void view_howl_text(char *to, uint32_t n, uint32_t value, uint32_t fine)
     if (!value && (n == DRONE_HOWL_MIX || n == DRONE_HOWL_DETUNE || n == DRONE_HOWL_FOLD)) {
         view_put(to, "OFF");
     } else if (n == DRONE_HOWL_PITCH) {
-        int32_t away = ((int32_t)value - DRONE_HOWL_PITCH_MIDDLE) * 128 + (int32_t)(value < drone_howl_spec[n].top ? fine & 127u : 0u);     /* from the voice's FREQ, in 1/128 semitone */
-        uint32_t whole = (uint32_t)(away < 0 ? -away : away) / 128u, part = (uint32_t)(away < 0 ? -away : away) % 128u, hundredths = (part * 100u + 64u) / 128u;
-        to = view_put(to, away > 0 ? "+" : away < 0 ? "-" : "");
-        to = view_put_number(to, whole);
-        if (part) {                             /* never a round up to a whole semitone: 127 / 128 is 99 hundredths */
-            to = view_put(to, ".");
-            to = view_put_number(view_put(to, hundredths < 10u ? "0" : ""), hundredths);
-        }
-        view_put(to, " ST");
+        view_semitones_text(to, ((int32_t)value - DRONE_HOWL_PITCH_MIDDLE) * 128 + (int32_t)(value < drone_howl_spec[n].top ? fine & 127u : 0u));     /* from the voice's FREQ, in 1/128 semitone */
     } else if (n == DRONE_HOWL_FEEDBACK) {
         view_put(view_put_number(to, value), "%");
     } else if (n == DRONE_HOWL_DETUNE) {
@@ -2562,6 +2575,12 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
     char *value = view_put(view_put(to, view_play_name(touched, kind, m->style)), " ");
     if (touched >= PLAY_SOURCE1 && touched <= PLAY_SOURCE4 && style_source(m->style)) {
         view_source_text(to, m->style, (uint32_t)(touched - PLAY_SOURCE1), m->knob[touched]);
+    } else if (panel_play_howl_macro(touched) == PLAY_HOWL_FBK && m->howl_full) {
+        view_put(to, "MIX FULL: 2 LOOPS");      /* FBK opened its loop, but the two howls are other voices': it has none */
+    } else if (panel_play_howl_macro(touched) == PLAY_HOWL_PTCH) {
+        view_semitones_text(value, (int32_t)view_howl_macro(m, PLAY_HOWL_PTCH));       /* the loop's pitch over the voice's FREQ: "PTCH +6.25 ST" */
+    } else if (panel_play_howl_macro(touched) >= 0) {
+        view_percent_text(value, view_howl_macro(m, (uint32_t)panel_play_howl_macro(touched)), 127u);      /* FBK, GRIT and FLD each move more than one value: a part of the whole knob */
     } else if (panel_play_howl(touched) == DRONE_HOWL_MIX && m->howl[DRONE_HOWL_MIX] && m->howl_full) {
         view_put(to, "MIX FULL: 2 LOOPS");      /* its MIX is up, but the two howls are other voices': it has none */
     } else if (panel_play_howl(touched) >= 0) {
@@ -2808,6 +2827,7 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
     int value_new = touched == PANEL_PLAY_FREQ ? m->freq != shown->freq : touched == PANEL_PLAY_GAIN ? view_play_gain(m) != view_play_gain(shown)
                   : touched == PANEL_PLAY_BOW_SOURCE ? view_bow_voice(m) != view_bow_voice(shown)
                   : panel_play_howl(touched) >= 0 ? m->howl[panel_play_howl(touched)] != shown->howl[panel_play_howl(touched)] || m->howl_fine != shown->howl_fine || m->howl_full != shown->howl_full
+                  : panel_play_howl_macro(touched) >= 0 ? m->howl_macro[panel_play_howl_macro(touched)] != shown->howl_macro[panel_play_howl_macro(touched)] || m->howl_full != shown->howl_full
                   : touched >= 0 && m->knob[touched] != shown->knob[touched];
     int held = m->lfo_held != 0, held_new = all || held != (shown->lfo_held != 0);
     int amounts_new = held_new || view_bank_lfo(m) != view_bank_lfo(shown) || !view_same(m->bank_amount, shown->bank_amount, sizeof m->bank_amount);

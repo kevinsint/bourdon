@@ -679,6 +679,7 @@ static uint32_t panel_band_position(uint32_t position, uint32_t was_low, uint32_
  * 2026-12-06), KNOB2 its MOV (PLAY_SPEED) and KNOB3 its GRIT; its other layers are as any voice's.
  * HOWL: every voice, of any kind, has its howl (drone.h: a feedback effect after its GAIN, the voice's seven values `howl`) in the two layers after the most a style has, the same two on every voice
  * (white keys 6 and 7): the first MIX, PITCH, FEEDBACK and DETUNE on KNOB1 to KNOB4, the second CUTOFF, RESONANCE and FOLD on KNOB1 to KNOB3, KNOB4 empty. No LFO amount onto them.
+ * But on a FLOOR (MACRO): the first holds its four loop macros, FBK, PTCH, GRIT and FLD (PANEL_PLAY_HOWL_MACRO + PLAY_HOWL_...), which set its howl's seven, and the second nothing (Kevin, D15, 2026-12-06).
  * ALGORITHM is one thing on a voice, whatever the layer is: its STYLE, or a BOW's SOURCE (a BOW is OP5's, and OP5 has no STYLE to turn).
  * The first layer is the one to play; the frequency is in the second, away from the hand */
 #define PANEL_PLAY_LAYERS 5u            /* the most a style has: a BOW's */
@@ -694,6 +695,11 @@ static int32_t panel_play_howl(int32_t held)   /* the howl's value (DRONE_HOWL_.
 {
     return held >= PANEL_PLAY_HOWL && held < PANEL_PLAY_HOWL + (int32_t)DRONE_HOWL_NPARAM ? held - PANEL_PLAY_HOWL : -1;
 }
+#define PANEL_PLAY_HOWL_MACRO (PANEL_PLAY_HOWL + DRONE_HOWL_NPARAM)      /* a FLOOR's loop macros, PANEL_PLAY_HOWL_MACRO + PLAY_HOWL_...: no knob (the voice's `howl_macro`), no amount */
+static int32_t panel_play_howl_macro(int32_t held)     /* the loop macro (PLAY_HOWL_...) that an encoder holds, or -1: none */
+{
+    return held >= PANEL_PLAY_HOWL_MACRO && held < PANEL_PLAY_HOWL_MACRO + (int32_t)PLAY_NHOWL_MACRO ? held - PANEL_PLAY_HOWL_MACRO : -1;
+}
 #define PANEL_PLAY_BOW 1
 #define PANEL_PLAY_SOURCE 2
 #define PANEL_PLAY_MACRO 4
@@ -708,6 +714,8 @@ static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
     int values = encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u;
     int32_t held = encoder == PANEL_ENC_KIND ? (kind & PANEL_PLAY_BOW ? PANEL_PLAY_BOW_SOURCE : PLAY_STYLE)
                  : !values ? -1
+                 : kind & PANEL_PLAY_MACRO && (layer == PANEL_PLAY_HOWL_LAYER || layer == PANEL_PLAY_HOWL_LAYER + 1)
+                   ? (layer == PANEL_PLAY_HOWL_LAYER ? PANEL_PLAY_HOWL_MACRO + (int32_t)(encoder - PANEL_ENC_VALUES) : -1)
                  : layer == PANEL_PLAY_HOWL_LAYER || layer == PANEL_PLAY_HOWL_LAYER + 1
                    ? (howl_knob[layer - PANEL_PLAY_HOWL_LAYER][encoder - PANEL_ENC_VALUES] < 0 ? -1 : PANEL_PLAY_HOWL + howl_knob[layer - PANEL_PLAY_HOWL_LAYER][encoder - PANEL_ENC_VALUES])
                  : kind & PANEL_PLAY_MACRO && encoder == PANEL_ENC_VALUES && layer == 0 ? -1

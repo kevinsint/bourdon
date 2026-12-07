@@ -417,14 +417,14 @@ int main(void)
               && panel_play_layer_in(4, 0) == 0 && panel_play_layer_in(4, PANEL_PLAY_BOW) == 4 && panel_play_layer_in(5, PANEL_PLAY_BOW) == 5 && panel_play_layer_in(5, 0) == 5
               && panel_play_layer_in(7, PANEL_PLAY_BOW) == 0
               && panel_play_layer_in(2, 0) == 2 && panel_play_layer_in(1, 0) == 1 && panel_play_layer_in(0, 0) == 0 && panel_play_layer_in(2, PANEL_PLAY_BOW) == 2);
-        {   /* the howl: its two layers on white keys 6 and 7 (keys 9 and 11) on every voice, a FLOOR, a METAL and a BOW as any other; MIX, PITCH, FEEDBACK, DETUNE, then CUTOFF,
-             * RESONANCE, FOLD and nothing; no LFO amount onto them; ALGORITHM is still the STYLE (a BOW's SOURCE) and PRESETS the FREQ's amount */
+        {   /* the howl: its two layers on white keys 6 and 7 (keys 9 and 11) on every voice, a METAL and a BOW as any other (a FLOOR's are its loop macros, below); MIX, PITCH, FEEDBACK, DETUNE,
+             * then CUTOFF, RESONANCE, FOLD and nothing; no LFO amount onto them; ALGORITHM is still the STYLE (a BOW's SOURCE) and PRESETS the FREQ's amount */
             enum { H = PANEL_PLAY_HOWL };
-            static const int kinds[4] = { PANEL_PLAY_MACRO, PANEL_PLAY_SOURCE, PANEL_PLAY_BOW, 0 };
+            static const int kinds[3] = { PANEL_PLAY_SOURCE, PANEL_PLAY_BOW, 0 };
             static const int32_t want[2][4] = { { H + DRONE_HOWL_MIX, H + DRONE_HOWL_PITCH, H + DRONE_HOWL_FEEDBACK, H + DRONE_HOWL_DETUNE },
                                                 { H + DRONE_HOWL_CUTOFF, H + DRONE_HOWL_RESONANCE, H + DRONE_HOWL_FOLD, -1 } };
             uint32_t k, n, layer, held_ok = 1, keys_ok = 1, none = 1, codes = 1;
-            for (k = 0; k < 4u; k++) {
+            for (k = 0; k < 3u; k++) {
                 for (layer = 0; layer < 2u; layer++) {
                     for (n = 0; n < 4u; n++) {
                         held_ok &= panel_play_knob(PANEL_ENC_VALUES + n, PANEL_PLAY_HOWL_LAYER + (int)layer, kinds[k]) == want[layer][n];
@@ -439,7 +439,7 @@ int main(void)
             }
             for (n = 0; n < DRONE_HOWL_NPARAM; n++)
                 codes &= panel_play_howl(PANEL_PLAY_HOWL + (int32_t)n) == (int32_t)n;
-            check("the howl's first layer holds MIX, PITCH, FEEDBACK and DETUNE, its second CUTOFF, RESONANCE and FOLD, on a FLOOR, a METAL, a BOW and any other; ALGORITHM and PRESETS as in every layer",
+            check("the howl's first layer holds MIX, PITCH, FEEDBACK and DETUNE, its second CUTOFF, RESONANCE and FOLD, on a METAL, a BOW and any other; ALGORITHM and PRESETS as in every layer",
                   held_ok && PANEL_PLAY_HOWL_LAYER == 5);
             check("white keys 6 and 7 (keys 9 and 11) are the howl's two layers on every voice, and they stay in hand when the style changes", keys_ok);
             check("no LFO amount onto the howl's values", none);
@@ -447,6 +447,35 @@ int main(void)
                   && panel_play_howl(PANEL_PLAY_HOWL + DRONE_HOWL_NPARAM) < 0 && panel_play_howl(PLAY_TONE) < 0);
             check("on the kick's page and its sequencer's, keys 9 and 11 still hit the kick", panel_kick_hit(1u << 9, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS))
                   && panel_kick_hit(1u << 11, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS)) && panel_layer_of_keys(1u << 9, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0);
+        }
+        {   /* a FLOOR's loop (Kevin, D14, D15, D18, 2026-12-06): white key 6 holds its four loop macros, FBK, PTCH, GRIT and FLD, in the place of the howl's MIX .. DETUNE; white key 7 holds
+             * nothing (its key stays a layer, its four encoders empty); no LFO amount onto them; ALGORITHM is still the STYLE and PRESETS the FREQ's amount */
+            enum { M = PANEL_PLAY_HOWL_MACRO };
+            static const int32_t want[4] = { M + PLAY_HOWL_FBK, M + PLAY_HOWL_PTCH, M + PLAY_HOWL_GRIT, M + PLAY_HOWL_FLD };
+            const uint32_t top = PLAY_HOWL_PTCH_TOP;
+            uint32_t n, held_ok = 1, empty = 1, none = 1, codes = 1;
+            for (n = 0; n < 4u; n++) {
+                held_ok &= panel_play_knob(PANEL_ENC_VALUES + n, PANEL_PLAY_HOWL_LAYER, PANEL_PLAY_MACRO) == want[n];
+                empty &= panel_play_knob(PANEL_ENC_VALUES + n, PANEL_PLAY_HOWL_LAYER + 1, PANEL_PLAY_MACRO) == -1;
+                none &= panel_banked(PANEL_ENC_VALUES + n, PANEL_PLAY_HOWL_LAYER, PANEL_PLAY_MACRO) < 0 && panel_banked(PANEL_ENC_VALUES + n, PANEL_PLAY_HOWL_LAYER + 1, PANEL_PLAY_MACRO) < 0;
+            }
+            for (n = 0; n < PLAY_NHOWL_MACRO; n++)
+                codes &= panel_play_howl_macro(M + (int32_t)n) == (int32_t)n && panel_play_howl(M + (int32_t)n) < 0;
+            check("a FLOOR's white key 6 holds FBK, PTCH, GRIT and FLD on KNOB1 to KNOB4", held_ok);
+            check("a FLOOR's white key 7 holds nothing, and both keys stay layers when the style changes", empty && panel_layer_of_keys(1u << 9, panel_play_layers(PANEL_PLAY_MACRO)) == PANEL_PLAY_HOWL_LAYER
+                  && panel_layer_of_keys(1u << 11, panel_play_layers(PANEL_PLAY_MACRO)) == PANEL_PLAY_HOWL_LAYER + 1 && panel_play_layer_in(PANEL_PLAY_HOWL_LAYER + 1, PANEL_PLAY_MACRO) == PANEL_PLAY_HOWL_LAYER + 1);
+            check("no LFO amount onto the loop macros", none);
+            check("ALGORITHM and PRESETS as in every layer", panel_play_knob(PANEL_ENC_KIND, PANEL_PLAY_HOWL_LAYER, PANEL_PLAY_MACRO) == PLAY_STYLE
+                  && panel_banked(PANEL_ENC_MOVE, PANEL_PLAY_HOWL_LAYER, PANEL_PLAY_MACRO) == PLAY_BANKED_FREQ && panel_play_knob(PANEL_ENC_KIND, PANEL_PLAY_HOWL_LAYER + 1, PANEL_PLAY_MACRO) == PLAY_STYLE);
+            check("the loop macros have codes of their own, past the howl's, one for each", codes && M == PANEL_PLAY_HOWL + DRONE_HOWL_NPARAM && panel_play_howl_macro(M - 1) < 0
+                  && panel_play_howl_macro(M + PLAY_NHOWL_MACRO) < 0 && panel_play_howl_macro(PLAY_TONE) < 0 && panel_play_howl(M) < 0);
+            check("PTCH turns as the frequency does: a slow click 1/128 semitone, a fast one up to 2 semitones", panel_pitch_turned(640, top, 1, 1, PANEL_FREQ_FREE) == 641
+                  && panel_pitch_turned(640, top, -1, -1, PANEL_FREQ_FREE) == 639 && panel_pitch_turned(640, top, 3, 3 * 256, PANEL_FREQ_FREE) == 640 + 6 * 128);
+            check("PTCH by notes (OCT- held): whole semitones over the voice's FREQ; by octaves (OCT+ held): an octave a click that fits",
+                  panel_pitch_turned(640 + 40, top, 1, 1, PANEL_FREQ_NOTES) == 768 && panel_pitch_turned(40, top, 1, 1, PANEL_FREQ_OCTAVES) == 40 + 12 * 128
+                  && panel_pitch_turned(700, top, 1, 1, PANEL_FREQ_OCTAVES) == 700);
+            check("PTCH stops at 0 and at +17 semitones", panel_pitch_turned(10, top, -5, -40, PANEL_FREQ_FREE) == 0 && panel_pitch_turned(top - 10, top, 5, 40, PANEL_FREQ_FREE) == top
+                  && panel_pitch_turned(top - 5, top, 3, 3, PANEL_FREQ_NOTES) == top);
         }
         {   /* SYMPA and TUNE: no knob holds them, nor their amounts, in any layer, on any voice */
             uint32_t layer, n, kind, ok = 1;

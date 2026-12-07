@@ -26,6 +26,8 @@
  * FLOOR is not as the others: its three knobs are macros (drone.h: drone_link_t), as Kevin designed them in Macro Craft. KNOB1 is the voice's FREQ, the one knob and the same value everywhere, and its HP, its cutoff
  * and its GAIN go with it: they are added to the HP and the GAIN that the voice has. MOV (PLAY_SPEED's place) is how much it moves: the second oscillator's detune, the two LFOs' speeds, how far they go, and how far LFO 1
  * bends the speed of LFO 2. GRIT (PLAY_GRIT) is the resonance, a wave folder and a noise of its own. Each starts at 0 (play_knob_start). It has no TONE: PLAY_TONE does nothing on it.
+ * A FLOOR's HOWL is four macros too, its loop (Kevin's D14, D15, D18 to D20, 2026-12-06): FBK, PTCH, GRIT and FLD (`howl_macro`) set its seven values by links (style_floor_howl_links), in the place of the
+ * seven knobs every other style has. style_patch works them out (no LFO moves them, so once is enough): the voice's own seven stay as they are, for a style that is not FLOOR.
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
  * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
  * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way),
@@ -73,6 +75,11 @@ enum { PLAY_BANKED_FREQ, PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, 
        PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE,
        PLAY_BANKED_SOURCE1, PLAY_BANKED_SOURCE2, PLAY_BANKED_SOURCE3, PLAY_BANKED_SOURCE4, PLAY_NBANKED };  /* what the bank moves */
 
+/* a FLOOR's loop macros, the places of `howl_macro`: FBK, GRIT and FLD 0 .. 127, as a knob; PTCH 0 .. PLAY_HOWL_PTCH_TOP, in 1/128 semitone over the voice's FREQ, turned as FREQ is (no step of a semitone) */
+enum { PLAY_HOWL_FBK, PLAY_HOWL_PTCH, PLAY_HOWL_GRIT, PLAY_HOWL_FLD, PLAY_NHOWL_MACRO };
+#define PLAY_HOWL_PTCH_TOP (17u * 128u)         /* +17 semitones */
+static const uint16_t play_howl_macro_top[PLAY_NHOWL_MACRO] = { 127, PLAY_HOWL_PTCH_TOP, 127, 127 };
+
 typedef struct {
     uint8_t bow_source;                 /* a BOW's SOURCE: what its loop takes, DRONE_LOOP_SELF or a voice, 1 .. DRONE_VOICES (OP1 .. OP5) */
     int8_t style_push;                  /* what the bank's LFOs add to its STYLE knob now, in styles (style_pushed) */
@@ -83,6 +90,7 @@ typedef struct {
     int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];      /* the bank's cables onto it, -100 .. 100; 0: none */
     uint8_t howl[DRONE_HOWL_NPARAM];    /* its HOWL (drone.h: DRONE_HOWL_...), whatever the style; no LFO moves them. Last: the saved record has them apart (store.h) */
     uint8_t howl_fine;                  /* its howl's PITCH above the whole semitones of `howl`, 1/128 semitone (0 .. 127; 0 at PITCH's top): the saved record has it apart too, after the howls */
+    uint16_t howl_macro[PLAY_NHOWL_MACRO];      /* its loop macros, heard on a FLOOR alone (PLAY_HOWL_...), whatever the style; no LFO moves them. The saved record has them apart too, after the fines */
 } play_voice_t;
 /* the pitch of a voice's howl in 1/128 semitone, 0 .. DRONE_HOWL_PITCH_TOP (3072 is the voice's FREQ): its whole semitones and the part of one above them (a fine past 127, or a whole PITCH past its top, is held to its range); and the voice's howl set to a pitch */
 static uint32_t play_howl_pitch(const play_voice_t *play)
@@ -208,7 +216,7 @@ _Static_assert(STYLE_ROUTES == DRONE_BANK_ROUTES && STYLE_TO_FB == DRONE_SLOTS, 
 #define STYLE_SOURCE_CUTOFF 112         /* 3.5 kHz */
 /* FLOOR's links, the values of Kevin's design in Macro Craft (2026-12-04). FREQ's 0 is the lowest frequency and its top STYLE_MACRO_FREQ_TOP, 440 Hz; above that they stay at their end */
 #define STYLE_MACRO_FREQ_TOP 8834
-#define STYLE_LINK(macro, kind, late, top, left, right, ...) { macro, kind, late, top, left, right, (uint16_t)offsetof(drone_voice_controls_t, __VA_ARGS__) }
+#define STYLE_LINK(macro, kind, curve, top, left, right, ...) { macro, kind, curve, top, left, right, (uint16_t)offsetof(drone_voice_controls_t, __VA_ARGS__) }
 static const drone_link_t style_floor_links[] = {
     STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_ADD,    1, 127, 0, 39, band_low),                               /* none .. 170 Hz */
     STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_SET,    0, 127, 88, 60, block[2].param[DRONE_VCF_CUTOFF]),      /* 1.2 kHz .. 320 Hz */
@@ -225,6 +233,17 @@ static const drone_link_t style_floor_links[] = {
     STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 11, 4, noise_own[DRONE_NOISE_BITS]),                 /* 12 .. 5 bits */
     STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 0, 0, 127, 87, noise_own[DRONE_NOISE_DUST]),
     STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 0, 55, noise_own[DRONE_NOISE_RATE]),                 /* 0.7 .. 86 values a second */
+};
+/* FLOOR's loop: the links of its four loop macros (PLAY_HOWL_..., `macro` is their place) onto its howl, Kevin's design in Macro Craft (D14, 2026-12-06). DETUNE takes two: PTCH's, then FLD's added to it */
+static const drone_link_t style_floor_howl_links[] = {
+    STYLE_LINK(PLAY_HOWL_FBK, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 0, 127, howl[DRONE_HOWL_FEEDBACK]),        /* 0 .. 127 % */
+    STYLE_LINK(PLAY_HOWL_FBK, DRONE_LINK_SET, DRONE_LINK_EARLY, 0, 0, 127, howl[DRONE_HOWL_MIX]),           /* none .. all of it */
+    STYLE_LINK(PLAY_HOWL_PTCH, DRONE_LINK_HOWL_PITCH, DRONE_LINK_EVEN, 0, DRONE_HOWL_PITCH_MIDDLE * 128, DRONE_HOWL_PITCH_MIDDLE * 128 + PLAY_HOWL_PTCH_TOP, howl[DRONE_HOWL_PITCH]),   /* 0 .. +17 semitones */
+    STYLE_LINK(PLAY_HOWL_PTCH, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 92, 0, howl[DRONE_HOWL_DETUNE]),
+    STYLE_LINK(PLAY_HOWL_GRIT, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 56, 107, howl[DRONE_HOWL_CUTOFF]),
+    STYLE_LINK(PLAY_HOWL_GRIT, DRONE_LINK_SET, DRONE_LINK_EARLY, 0, 0, 127, howl[DRONE_HOWL_RESONANCE]),
+    STYLE_LINK(PLAY_HOWL_FLD, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 0, 127, howl[DRONE_HOWL_FOLD]),
+    STYLE_LINK(PLAY_HOWL_FLD, DRONE_LINK_ADD, DRONE_LINK_EVEN, 127, 0, 78, howl[DRONE_HOWL_DETUNE]),
 };
 static const style_t style_list[STYLE_NSTYLE] = {
     [STYLE_FLOOR] = { "FLOOR", {                /* two saws a little apart, slow: a deep, wide drone */
@@ -374,6 +393,12 @@ static void style_knob_room(drone_voice_controls_t *patch, uint32_t banked, int3
     patch->bank_high[banked] = (int16_t)((bottom < top ? top : bottom) - at);
 }
 
+/* where a voice's loop macro `n` (PLAY_HOWL_...) is, 0 .. DRONE_MACRO_TOP, for its links: its place over its top, to the nearest (a place past its top is the top) */
+static int32_t style_howl_macro_at(const play_voice_t *play, uint32_t n)
+{
+    uint32_t top = play_howl_macro_top[n], place = play->howl_macro[n] < top ? play->howl_macro[n] : top;
+    return (int32_t)((place * 2u * DRONE_MACRO_TOP + top) / (2u * top));
+}
 /* where a frequency puts a style's FREQ macro: 0 at the lowest, its top at STYLE_MACRO_FREQ_TOP (440 Hz) and above */
 static int32_t style_macro_freq(uint32_t freq)
 {
@@ -494,6 +519,8 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
     for (s = 0; s < DRONE_HOWL_NPARAM; s++)     /* the voice's, on any style */
         patch->howl[s] = play->howl[s] > drone_howl_spec[s].top ? drone_howl_spec[s].top : play->howl[s];
     patch->howl_fine = (uint8_t)(play_howl_pitch(play) % 128u);     /* with the pitch at its top, 0 */
+    for (s = 0; s < sizeof style_floor_howl_links / sizeof style_floor_howl_links[0] && style_macros(style_now(play)); s++)  /* a FLOOR's: its loop macros' */
+        drone_link_apply(patch, &style_floor_howl_links[s], style_howl_macro_at(play, style_floor_howl_links[s].macro));
     patch->on = 0;
 }
 

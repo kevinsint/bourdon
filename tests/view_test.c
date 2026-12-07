@@ -1153,6 +1153,8 @@ int main(int argc, char **argv)
         name_is_used("GAIN");
         for (k = 0; k < DRONE_HOWL_NPARAM; k++)
             name_is_used(view_play_name(PANEL_PLAY_HOWL + (int32_t)k, 0, STYLE_REED));
+        for (k = 0; k < PLAY_NHOWL_MACRO; k++)
+            name_is_used(view_play_name(PANEL_PLAY_HOWL_MACRO + (int32_t)k, PANEL_PLAY_MACRO, STYLE_FLOOR));
         for (k = 0; k < PLAY_NKNOB; k++)
             if (k != PLAY_STYLE) {              /* ALGORITHM's: it has no dial */
                 name_is_used(view_knob_name[k]);
@@ -2640,13 +2642,15 @@ int main(int argc, char **argv)
         for (p = 0; p < DRONE_HOWL_NPARAM; p++)
             m.howl[p] = (uint8_t)(r >> (p + 3u));
         m.howl_full = (uint8_t)(r >> 30 & 1u);
+        for (p = 0; p < PLAY_NHOWL_MACRO; p++)
+            m.howl_macro[p] = (uint16_t)(r >> (p + 7u));      /* past their tops too: held */
         m.bow_source = (uint8_t)(r >> 2);
         view_show(&m);
     }
     check("the play page with any values: nothing drawn outside the screen", !outside);
-    {   /* the howl's two layers, the sixth and the seventh, on a FLOOR, a METAL and a BOW: the dials' words, each value's text on the value line, and the MIX line when the two
+    {   /* the howl's two layers, the sixth and the seventh, on a REED, a METAL and a BOW (a FLOOR's are its loop macros, below): the dials' words, each value's text on the value line, and the MIX line when the two
          * howls are other voices'; the seven squares, the howl's two at their own places on every voice */
-        static const uint8_t styles[3] = { STYLE_FLOOR, STYLE_METAL, STYLE_BOW };
+        static const uint8_t styles[3] = { STYLE_REED, STYLE_METAL, STYLE_BOW };
         static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "" } };
         static const struct { uint8_t n, value; const char *text; uint8_t fine; } line[] = {
             { DRONE_HOWL_MIX, 0, "MIX OFF", 0 }, { DRONE_HOWL_MIX, 127, "MIX 100%", 0 }, { DRONE_HOWL_MIX, 64, "MIX 50%", 0 },
@@ -2683,11 +2687,11 @@ int main(int argc, char **argv)
                     squares &= pixels_of(k == h.layer ? VIEW_YELLOW : VIEW_LILAC, 4, 117 + 8 * (int)k, 5, 5)
                                == (k == h.layer ? 25 : panel_play_layers(kind) >> k & 1u ? 16 : 0);
                 ok &= as_if_drawn_again(&h) && knob_line(3) == (layer ? -1 : knob_line(3));
-                save(directory, st == 0u ? (layer ? "9m1_play_floor_howl_layer7" : "9m0_play_floor_howl_layer6")
+                save(directory, st == 0u ? (layer ? "9m1_play_reed_howl_layer7" : "9m0_play_reed_howl_layer6")
                                 : st == 1u ? (layer ? "9n1_play_metal_howl_layer7" : "9n0_play_metal_howl_layer6")
                                 : (layer ? "9o1_play_bow_howl_layer7" : "9o0_play_bow_howl_layer6"));
             }
-        check("the howl's layers on a FLOOR, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD under the dials, the fourth empty", words && ok);
+        check("the howl's layers on a REED, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD under the dials, the fourth empty", words && ok);
         check("seven squares: each voice's own layers and the howl's two, at their own places, the one in hand yellow", squares);
         for (k = 0; k < sizeof line / sizeof line[0]; k++) {
             h.howl[line[k].n] = line[k].value;
@@ -2753,6 +2757,64 @@ int main(int argc, char **argv)
         view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
         check("the seventh layer, FOLD turned last", same(text, "FOLD X5.0") && knob_line(3) == -1 && as_if_drawn_again(&h));
         save(directory, "9p2_play_howl_fold");
+        view_reset();
+    }
+    {   /* a FLOOR's loop (Kevin, D14, D15, D18): its sixth layer FBK, PTCH, GRIT and FLD under the dials, its seventh nothing; each value line; MIX FULL when FBK opens a loop and the two
+         * howls are other voices' */
+        static const char *const word[4] = { "FBK", "PTCH", "GRIT", "FLD" };
+        static const struct { uint8_t n; uint16_t value; const char *text; } line[] = {
+            { PLAY_HOWL_FBK, 51, "FBK 40%" }, { PLAY_HOWL_FBK, 0, "FBK 0%" }, { PLAY_HOWL_FBK, 127, "FBK 100%" },
+            { PLAY_HOWL_PTCH, 800, "PITCH +6.25 ST" }, { PLAY_HOWL_PTCH, 0, "PITCH 0 ST" }, { PLAY_HOWL_PTCH, 768, "PITCH +6 ST" }, { PLAY_HOWL_PTCH, 1, "PITCH +0.01 ST" },
+            { PLAY_HOWL_PTCH, PLAY_HOWL_PTCH_TOP, "PITCH +17 ST" }, { PLAY_HOWL_PTCH, 60000, "PITCH +17 ST" },
+            { PLAY_HOWL_GRIT, 51, "GRIT 40%" }, { PLAY_HOWL_FLD, 51, "FLD 40%" }, { PLAY_HOWL_FLD, 0, "FLD 0%" },
+        };
+        view_model_t h = plain();
+        uint32_t n, k, words = 1, empty = 1, lines = 1;
+        int kind = panel_play_kind(STYLE_FLOOR);
+        h.page = PANEL_PLAY;
+        h.mixer[0][MIXER_LEVEL] = DRONE_FADER_UNITY;
+        h.style = STYLE_FLOOR;
+        h.knob[PLAY_STYLE] = STYLE_FLOOR;
+        h.layer = PANEL_PLAY_HOWL_LAYER;
+        h.touched = PANEL_ENC_VALUES;
+        h.howl_macro[PLAY_HOWL_FBK] = 51, h.howl_macro[PLAY_HOWL_PTCH] = 800, h.howl_macro[PLAY_HOWL_GRIT] = 51, h.howl_macro[PLAY_HOWL_FLD] = 127;
+        view_reset();
+        view_show(&h);
+        for (n = 0; n < 4u; n++)
+            words &= pixels_of(n ? VIEW_LILAC : VIEW_WHITE, VIEW_DIAL_X(n) - 26, 150, 52, 14) == (int)tall_pixels(word[n])
+                     && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, STYLE_FLOOR)), word[n]);
+        check("a FLOOR's sixth layer: FBK, PTCH, GRIT and FLD under the dials", words && as_if_drawn_again(&h));
+        check("their dials at their places: FBK 51 of 127, PTCH 800 of 2176, FLD at its top", near(knob_line(0), 51 * VIEW_DIAL_STEPS / 127)
+              && near(knob_line(1), 800 * VIEW_DIAL_STEPS / PLAY_HOWL_PTCH_TOP) && near(knob_line(3), VIEW_DIAL_STEPS));
+        save(directory, "9q0_play_floor_loop_layer6");
+        for (k = 0; k < sizeof line / sizeof line[0]; k++) {
+            uint16_t was = h.howl_macro[line[k].n];
+            h.howl_macro[line[k].n] = line[k].value;
+            view_play_value_text(text, &h, PANEL_PLAY_HOWL_MACRO + line[k].n);
+            lines &= same(text, line[k].text);
+            h.howl_macro[line[k].n] = was;
+        }
+        check("each loop macro's text: FBK, GRIT and FLD in percent, PTCH the pitch over the voice's FREQ in semitones, hundredths between", lines);
+        h.howl_full = 1;
+        watch();
+        view_show(&h);
+        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, kind));
+        check("FBK opens a loop and the two howls are other voices': its line says so, and is drawn again", same(text, "MIX FULL: 2 LOOPS") && draws > 0 && as_if_drawn_again(&h));
+        h.howl_full = 0;
+        view_show(&h);
+        h.touched = PANEL_ENC_VALUES + 1;
+        view_show(&h);
+        h.howl_macro[PLAY_HOWL_PTCH] = 801;     /* a slow click: the line is drawn again */
+        watch();
+        view_show(&h);
+        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, kind));
+        check("PTCH turned by 1/128 semitone: its line is drawn again", same(text, "PITCH +6.26 ST") && draws > 0 && as_if_drawn_again(&h));
+        h.layer = PANEL_PLAY_HOWL_LAYER + 1;
+        view_show(&h);
+        for (n = 0; n < 4u; n++)
+            empty &= knob_line(n) == -1 && panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind) == -1 && same(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, STYLE_FLOOR), "");
+        check("a FLOOR's seventh layer holds nothing: four empty dials", empty && as_if_drawn_again(&h));
+        save(directory, "9q1_play_floor_loop_layer7");
         view_reset();
     }
     /* ---- the first disruptor: the noise ---- */
