@@ -373,17 +373,23 @@ static const uint8_t style_loop_knob[DRONE_LOOP_NCTL] = { PLAY_FEEDBACK, PLAY_CO
 static const uint8_t style_loop_banked[DRONE_LOOP_NCTL] = { PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE };
 
 /* what a voice of a designed style is heard with (Kevin, 2026-12-07: "if not done in craft, it's not showing in the fm1 app"): Macro Craft plays its design on the style's own patch, so what the
- * play page does not show is at its start: its knobs (its STYLE as it is), its band open, its howl at its start (MIX 0: none), and no LFO amount onto them. Its FREQ, the amounts onto its FREQ and
- * its STYLE (PRESETS and ALGORITHM still hold them), its disruptors and its VCA (white key 7 still, Kevin's D5) are the voice's. The voice itself is not changed: another style finds its values */
+ * play page does not show is at its start: its knobs (its STYLE as it is), its howl at its start (MIX 0: none), and no LFO amount onto them. Its FREQ, the amounts onto its FREQ and its STYLE
+ * (PRESETS and ALGORITHM still hold them), its disruptors, and the two defaults of every voice (Kevin, 2026-12-08: "the vca and the filter are 2 default for each voices"), its band (HP, POSITION,
+ * LP, white key 3) with the amounts onto it and its VCA (white key 7), are the voice's: the design's LOW and HIGH move from the player's band, as its GAIN from the player's level. The voice itself
+ * is not changed: another style finds its values */
+static int style_heard_kept(uint32_t knob)     /* a knob of the band: the voice's own on a designed style */
+{
+    return knob == PLAY_STYLE || knob == PLAY_HP || knob == PLAY_POS || knob == PLAY_LP;
+}
 static void style_heard(const play_voice_t *play, play_voice_t *heard)
 {
     uint32_t k, l;
     *heard = *play;
     for (k = 0; k < PLAY_NKNOB; k++)
-        if (k != PLAY_STYLE)
+        if (!style_heard_kept(k))
             heard->knob[k] = (uint8_t)play_knob_spec[k].start;
     for (k = 0; k < PLAY_NBANKED; k++)
-        for (l = 0; l < DRONE_BANK_LFOS && k != PLAY_BANKED_FREQ && k != PLAY_BANKED_STYLE; l++)
+        for (l = 0; l < DRONE_BANK_LFOS && k != PLAY_BANKED_FREQ && k != PLAY_BANKED_STYLE && !(k >= PLAY_BANKED_HP && k <= PLAY_BANKED_LP); l++)
             heard->bank_amount[k][l] = 0;
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         heard->howl[k] = drone_howl_spec[k].start;

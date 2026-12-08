@@ -1438,8 +1438,8 @@ int main(int argc, char **argv)
               pixels_of(VIEW_NIGHT, VIEW_DIAL_X(3) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_ROWS + FONT_TALL_H + 7)
               == (int)VIEW_DIAL_SIZE * (VIEW_DIAL_ROWS + FONT_TALL_H + 7));
         check("no marks under its dials: a designed knob takes no LFO", pixels_of(VIEW_LILAC, 13, 166, 4 * 56, 5) == 0 && pixels_of(VIEW_TURQUOISE, 13, 166, 4 * 56, 5) == 0);
-        check("its squares: white keys 1, 2 and 7, the first in hand", pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 125, 5, 5) == 16
-              && pixels_of(VIEW_LILAC, 4, 133, 5, 5) == 0 && pixels_of(VIEW_LILAC, 4, 165, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 141, 5, 22) == 0);
+        check("its squares: white keys 1, 2, 3 (the band) and 7 (the VCA), the first in hand", pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 125, 5, 5) == 16
+              && pixels_of(VIEW_LILAC, 4, 133, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 165, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 141, 5, 22) == 0);
         save(directory, "9c0_play_designed_key1");
         for (at = 0; at < 3u; at++) {
             d.design_place[1] = place[at];
@@ -1482,6 +1482,18 @@ int main(int argc, char **argv)
               && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == (int)tall_pixels("TONE") && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == (int)tall_pixels("GRIT")
               && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == (int)tall_pixels("POL") && same(text, "POL 100%") && near(knob_line(3), VIEW_DIAL_STEPS) && as_if_drawn_again(&d));
         save(directory, "9c1_play_designed_key2");
+        d.layer = PANEL_PLAY_BAND_LAYER;        /* white key 3: the band, as on every voice (Kevin, 2026-12-08) */
+        d.touched = PANEL_ENC_VALUES;
+        d.knob[PLAY_HP] = 40;
+        d.bank_amount[PLAY_BANKED_HP][3] = 50;
+        view_show(&d);
+        view_play_value_text(text, &d, panel_voice_knob(d.touched, d.layer, 0, d.design));
+        check("its white key 3: the band, HP, POS and LP under the dials, HP's line in hertz, and the LFO's marks under HP", same(text, "HP 180 HZ")
+              && pixels_of(VIEW_WHITE, 10, 150, 52, 14) == (int)tall_pixels("HP") && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == (int)tall_pixels("POS")
+              && pixels_of(VIEW_LILAC, 178, 150, 52, 14) == (int)tall_pixels("LP") && pixels_of(VIEW_LILAC, 13, 166, 48, 5) > 0 && as_if_drawn_again(&d));
+        save(directory, "9c4_play_designed_band");
+        d.knob[PLAY_HP] = 0;
+        d.bank_amount[PLAY_BANKED_HP][3] = 0;
         d.layer = PANEL_PLAY_VCA_LAYER;
         d.touched = PANEL_ENC_VALUES + 3;
         view_show(&d);
@@ -1497,9 +1509,9 @@ int main(int argc, char **argv)
         d.touched = PANEL_ENC_VALUES;
         d.design_place[40] = 30;
         view_show(&d);
-        check("a key past the seventh (white key 11): the sixteen places at half size, its own in yellow, keys 1, 2 and 7 in lilac", pixels_of(VIEW_YELLOW, 4, 106 + 4 * 10, 3, 3) == 9
-              && pixels_of(VIEW_LILAC, 4, 106, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 110, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 106 + 4 * 6, 3, 3) == 8
-              && pixels_of(VIEW_LILAC, 4, 114, 5, 16) == 0 && pixels_of(VIEW_LILAC, 4, 134, 5, 12) == 0 && pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 0 && as_if_drawn_again(&d));
+        check("a key past the seventh (white key 11): the sixteen places at half size, its own in yellow, keys 1, 2, 3 and 7 in lilac", pixels_of(VIEW_YELLOW, 4, 106 + 4 * 10, 3, 3) == 9
+              && pixels_of(VIEW_LILAC, 4, 106, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 110, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 114, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 106 + 4 * 6, 3, 3) == 8
+              && pixels_of(VIEW_LILAC, 4, 118, 5, 12) == 0 && pixels_of(VIEW_LILAC, 4, 134, 5, 12) == 0 && pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 0 && as_if_drawn_again(&d));
         check("a name wider than its place, SHIMMER: cut to its first letters that fit, drawn in its place", pixels_of(VIEW_WHITE, 10, 150, 52, 14) > 0
               && pixels_of(VIEW_WHITE, 10, 150, 52, 14) < (int)tall_pixels("SHIMMER") && pixels_of(VIEW_WHITE, 10, 150, 6, 14) == 0 && pixels_of(VIEW_WHITE, 56, 150, 6, 14) == 0);
         view_play_value_text(text, &d, PANEL_PLAY_DESIGN + 40);

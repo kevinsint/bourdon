@@ -357,7 +357,10 @@ int main(void)
             for (l = 0; l < DRONE_BANK_LFOS; l++) {
                 heard.bank_amount[PLAY_BANKED_FREQ][l] = moved.bank_amount[PLAY_BANKED_FREQ][l];
                 heard.bank_amount[PLAY_BANKED_STYLE][l] = moved.bank_amount[PLAY_BANKED_STYLE][l];
+                for (k = PLAY_BANKED_HP; k <= PLAY_BANKED_LP; k++)       /* the band is every voice's (Kevin, 2026-12-08): its knobs and their amounts the voice's */
+                    heard.bank_amount[k][l] = moved.bank_amount[k][l];
             }
+            heard.knob[PLAY_HP] = moved.knob[PLAY_HP], heard.knob[PLAY_POS] = moved.knob[PLAY_POS], heard.knob[PLAY_LP] = moved.knob[PLAY_LP];
             style_patch_with(&moved, &designed, &patch);
             style_patch_with(&heard, 0, &other);
             for (k = 0; k < DRONE_DIS_NPARAM; k++)     /* and the values a design may move that no knob of the voice holds, where Macro Craft's page starts them */
@@ -368,12 +371,12 @@ int main(void)
                 other.howl_comp[k] = (uint8_t)drone_comp_spec[k].start;
             ok &= !memcmp(&patch, &other, sizeof patch);
         }
-        check("a designed style is heard with its knobs, its band and its howl at their start and no LFO on them, its own noise, its howl's LFO and compressor at Macro Craft's start; its FREQ, the amounts onto FREQ and STYLE, its disruptors and its VCA the voice's", ok);
+        check("a designed style is heard with its knobs and its howl at their start and no LFO on them, its own noise, its howl's LFO and compressor at Macro Craft's start; its FREQ, its band, the amounts onto FREQ, STYLE and the band, its disruptors and its VCA the voice's", ok);
         moved = plain(STYLE_FLOOR);
         moved.knob[PLAY_SPEED] = 0, moved.howl[DRONE_HOWL_MIX] = 100, moved.knob[PLAY_HP] = 90;
         heard = moved;
         style_patch_with(&moved, &designed, &patch);
-        check("and the voice's own values stay as they are, for a style with no design", !memcmp(&moved, &heard, sizeof moved) && patch.howl[DRONE_HOWL_MIX] == 0 && patch.band_low == 0);
+        check("and the voice's own values stay as they are, for a style with no design; its band is heard (HP 90)", !memcmp(&moved, &heard, sizeof moved) && patch.howl[DRONE_HOWL_MIX] == 0 && patch.band_low == 90);
         {   /* the one path of a voice into the engine, the FM-1's (main.c's play_apply) and the proof's (local/voice_test/engine.c): its style, its channel, then its design's moves, on */
             mixer_channel_t channel = mixer_channel_new();
             drone_voice_controls_t by_hand;

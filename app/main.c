@@ -458,7 +458,7 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
  * BOW's BRIGHT, and nothing on another style. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string); and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click.
  * Every voice has its howl in the sixth and seventh: MIX, PITCH (turned as FREQ is: 1/128 semitone a click, fast up to 2; OCT- held: whole semitones; OCT+ held: octaves), FEEDBACK, DETUNE, then CUTOFF, RESONANCE, FOLD. OCT- held (`snap`): a knob snaps.
- * A voice of a designed style has its design's keys and knobs instead, and the VCA on the seventh (panel_voice_knob): a designed knob turns its place 0 .. 127 as a knob does, its design's FREQ knob the voice's FREQ as KNOB1 of the second layer does.
+ * A voice of a designed style has its design's keys and knobs instead, and the band on the third and the VCA on the seventh, as every voice (panel_voice_knob): a designed knob turns its place 0 .. 127 as a knob does, its design's FREQ knob the voice's FREQ as KNOB1 of the second layer does.
  * SELECT has been taken before this (controls_show: it chooses the voice here). A turn of HP or LP that opens the band puts POSITION at its start */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
@@ -549,7 +549,7 @@ static int32_t lfo_select_take(void)
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, and the STYLE on ALGORITHM, but OP5's, the BOW's: it has no amount onto its STYLE; in the second layer the FREQ, the
- * GAIN, and a BOW's RING and BOUNCE; in the third the band's HP, POSITION and LP, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four; on a designed voice the STYLE and the VCA alone: a designed knob takes none), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
+ * GAIN, and a BOW's RING and BOUNCE; in the third the band's HP, POSITION and LP, and a BOW's BRIGHT; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four; on a designed voice the STYLE, the band and the VCA alone: a designed knob takes none), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
  * 100. An encoder with no amount (the BOW's SOURCE): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)
@@ -1193,7 +1193,8 @@ static void controls_show(uint32_t now_ms)
     for (i = 0; i < PLAY_NKNOB; i++)
         model.knob[i] = play_voice[selected_voice].knob[i];
     model.layer = panel.play_layer;
-    model.band_graph = (uint8_t)(panel.page == PANEL_PLAY && panel.play_layer == 2u && !play_design && panel_band_graph(band_turned_at, now_ms));     /* a designed voice's third key is its design's */
+    model.band_graph = (uint8_t)(panel.page == PANEL_PLAY && panel.play_layer == PANEL_PLAY_BAND_LAYER && panel_band_graph(band_turned_at, now_ms)      /* the band's layer: a design with a knob on key 3 has it as its own */
+                                 && panel_voice_knob(PANEL_ENC_VALUES, PANEL_PLAY_BAND_LAYER, play_kind, play_design) == PLAY_HP);
     model.bow_source = play_voice[selected_voice].bow_source;
     for (i = 0; i < DRONE_HOWL_NPARAM; i++)
         model.howl[i] = play_voice[selected_voice].howl[i];
