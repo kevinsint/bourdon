@@ -1455,6 +1455,11 @@ static void view_dial(uint32_t n, const view_dial_t *d)     /* the dial of the k
     view_ring(block, n, d->from, d->to, d->dot, d->ink);
     VIEW_BLIT(VIEW_DIAL_X(n) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, (uint32_t)VIEW_DIAL_ROWS, block);
 }
+/* no dial at all in knob n's place (a designed voice's knob that its design does not have: Kevin, 2026-12-07, "if not done in craft, it's not showing"): the ground */
+static void view_dial_blank(uint32_t n)
+{
+    FONT_RECT(VIEW_DIAL_X(n) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, (uint32_t)VIEW_DIAL_ROWS, VIEW_NIGHT);   /* a rect: no block of its own in the RAM */
+}
 /* its name under it, as its short word (labels.h), in the tall font: white for the knob turned last, lilac for the others. A block of pixels too, sent at once.
  * A word wider than its place (a designed knob's name, as Kevin wrote it in Macro Craft) is cut to its first letters that fit */
 static void view_dial_name(uint32_t n, const char *name, int bright)
@@ -3189,7 +3194,10 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
         if (!all && !held_new && m->layer == shown->layer && m->touched == shown->touched && kind == was_kind && m->style == shown->style
             && m->amount_touched == shown->amount_touched && view_same(&now, &before, sizeof now))
             continue;
-        view_dial(n, &now);
+        if (m->design && knob < 0)
+            view_dial_blank(n);
+        else
+            view_dial(n, &now);
         view_dial_name(n, name, bright);
     }
     line_new = all || held_new || m->layer != shown->layer || m->touched != shown->touched || kind != was_kind || m->style != shown->style || m->design != shown->design

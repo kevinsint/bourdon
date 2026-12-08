@@ -405,12 +405,7 @@ static void patch_controls(volatile drone_voice_controls_t *voice, uint8_t *plac
 static void play_apply(uint32_t v)
 {
     drone_voice_controls_t patch;
-    const design_t *design = style_design(style_now(&play_voice[v]));
-    style_patch(&play_voice[v], &patch);
-    mixer_apply(&mixer_channels[v], mixer_duck[v], (int)(mixer_muted >> v & 1u), &patch);
-    if (design)
-        design_apply(design, play_voice[v].design_place, play_voice[v].freq, &patch);
-    patch.on = 1;
+    play_voice_patch(&play_voice[v], &mixer_channels[v], mixer_duck[v], (int)(mixer_muted >> v & 1u), &patch);
     drone_controls.voice[v] = patch;
 }
 

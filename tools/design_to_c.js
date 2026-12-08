@@ -58,15 +58,30 @@ function convert(file, saved, params) {
     if (mode !== 'add' && !(mode in MODES) && mode !== 'last') refuse(at(`Together "${name}"`), `mode ${JSON.stringify(mode)} is not one that Macro Craft has`);
     if (mode === 'last' && byName.has(name)) refuse(at(`Together "${name}"`), 'Last Turned Wins: the FM-1 does not know which knob was turned last');
   }
-  const rest = design.rest && design.rest[style] && typeof design.rest[style] === 'object' ? design.rest[style] : {};
+  // the design's rests (Make It the Rest): where a value is when no link moves it, held to its range as the page holds it (macro.js: params()). The links' moves are from the rest, and the rest's
+  // own move from the style's value is the target's `rest` (a value with a rest and no link is a target too). A name the style does not have is not a value of this voice: the page leaves it too
+  const rest = design.rest && design.rest[style] && typeof design.rest[style] === 'object' ? design.rest[style] : {}, restOf = new Map();
   for (const [name, value] of Object.entries(rest)) {
     const param = byName.get(name);
-    if (param && held(value, param.low, param.high) !== param.home)
-      refuse(at(`rest of "${name}"`), `it rests at ${value}, and the style's own value is ${param.home}: the FM-1 moves a value from its own, so the rest must be that value`);
+    if (!param) continue;
+    if (!whole(value)) refuse(at(`rest of "${name}"`), `it rests at ${value}, which is not a whole number`);
+    restOf.set(name, held(value, param.low, param.high));
   }
+  const restValue = param => restOf.has(param.name) ? restOf.get(param.name) : param.home;
 
   const out = { style, keyName: Array(KEYS).fill(''), knobName: Array(KEYS * KNOBS).fill(''), designed: 0n, freqSlot: 255, freqLeft: 0, freqRight: 0, targets: [], links: [] };
   const targetOf = new Map(), freqKnobs = [];
+  const targetFor = param => {             // the place of a value in the table's targets, made the first time
+    let target = targetOf.get(param.name);
+    if (target === undefined) {
+      const oscillator = param.kind === 'OSC_PITCH' || param.kind === 'OSC_FINE', mode = together[param.name] || 'add';
+      target = out.targets.length;
+      targetOf.set(param.name, target);
+      out.targets.push({ field: param.field, kind: param.kind, mode, low: oscillator ? param.low - param.home : param.low, high: oscillator ? param.high - param.home : param.high,
+        rest: restValue(param) - param.home, name: param.name });
+    }
+    return target;
+  };
   const buttons = layers[0].buttons || [];
   if (buttons.length > KEYS) refuse(file, `more than ${KEYS} buttons`);
   buttons.forEach((button, b) => {
@@ -95,21 +110,26 @@ function convert(file, saved, params) {
           freqKnobs.push({ slot, where, link });
           continue;
         }
-        let target = targetOf.get(param.name);
-        if (target === undefined) {
-          const oscillator = param.kind === 'OSC_PITCH' || param.kind === 'OSC_FINE', mode = together[param.name] || 'add';
-          target = out.targets.length;
-          targetOf.set(param.name, target);
-          out.targets.push({ field: param.field, kind: param.kind, mode, low: oscillator ? param.low - param.home : param.low, high: oscillator ? param.high - param.home : param.high, name: param.name });
-        }
-        out.links.push({ slot, target, curve: link.response, left: link.left - param.home, right: link.right - param.home, name: param.name });
+        const target = targetFor(param);
+        out.links.push({ slot, target, curve: link.response, left: link.left - restValue(param), right: link.right - restValue(param), name: param.name });
       }
     });
   });
+  for (const [name, value] of restOf) {    // a rest with no link: the value is the rest
+    const param = byName.get(name);
+    if (value === param.home) continue;
+    if (param.kind === 'FREQ') {
+      if (!freqKnobs.length) refuse(at(`rest of "${name}"`), `it rests at ${value}, and the style's own is ${param.home}: the FM-1's FREQ is the voice's own, played, with no FREQ knob in the design`);
+      continue;                             // a FREQ knob sets FREQ itself: its rest is not heard
+    }
+    targetFor(param);
+  }
   if (freqKnobs.length > 1) refuse(at(`${freqKnobs[1].where}, "FREQ"`), `FREQ is on two knobs (${freqKnobs[0].where} too): the FM-1 has one FREQ knob`);
   if (freqKnobs.length) [out.freqSlot, out.freqLeft, out.freqRight] = [freqKnobs[0].slot, freqKnobs[0].link.left, freqKnobs[0].link.right];
   if (out.links.length > MOST_LINKS) refuse(file, `${out.links.length} links: the table keeps ${MOST_LINKS}`);
   if (out.targets.length > MOST_LINKS) refuse(file, `${out.targets.length} values moved: the table keeps ${MOST_LINKS}`);
+  for (const t of out.targets)
+    if (t.rest < -32768 || t.rest > 32767) refuse(at(`rest of "${t.name}"`), `its move ${t.rest} does not fit the table`);
   for (const link of out.links) for (const end of ['left', 'right'])
     if (link[end] < -32768 || link[end] > 32767) refuse(at(`"${link.name}"`), `its move ${link[end]} does not fit the table`);
   return out;
@@ -123,7 +143,7 @@ function emit(designs) {
   for (const d of designs) {
     const p = `design_${d.style}`;
     lines.push(`/* style ${d.style} */`, `static const design_target_t ${p}_target[] = {`);
-    d.targets.forEach(t => lines.push(`    { (uint16_t)offsetof(drone_voice_controls_t, ${t.field}), ${KINDS[t.kind]}, ${MODES[t.mode]}, ${t.low}, ${t.high} },    /* ${t.name} */`));
+    d.targets.forEach(t => lines.push(`    { (uint16_t)offsetof(drone_voice_controls_t, ${t.field}), ${KINDS[t.kind]}, ${MODES[t.mode]}, ${t.low}, ${t.high}, ${t.rest} },    /* ${t.name} */`));
     if (!d.targets.length) lines.push('    { 0 },');
     lines.push('};', `static const design_link_t ${p}_link[] = {`);
     d.links.forEach(l => lines.push(`    { ${l.slot}, ${l.target}, ${CURVES[l.curve]}, ${l.left}, ${l.right} },    /* ${l.name} */`));
@@ -160,6 +180,9 @@ function main(argv) {
     let saved;
     try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { refuse(name, `it is not JSON (${error.message})`); }
     const design = convert(name, saved, params);
+    const tries = saved.view && saved.view.tries && saved.view.tries[design.style];
+    if (tries && typeof tries === 'object' && Object.keys(tries).length)       // a try is held on the page, and is no part of the design: the FM-1 does not play it
+      console.warn(`design_to_c: WARNING: ${name}: the page held ${Object.keys(tries).map(key => `"${key}" at ${tries[key]}`).join(', ')} as a try; a try is not in the design, so the FM-1 does not play it (Make It the Rest keeps it)`);
     if (designs.some(d => d.style === design.style)) refuse(name, `style ${design.style} is designed by another file too`);
     designs.push(design);
   }

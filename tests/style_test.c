@@ -374,6 +374,27 @@ int main(void)
         heard = moved;
         style_patch_with(&moved, &designed, &patch);
         check("and the voice's own values stay as they are, for a style with no design", !memcmp(&moved, &heard, sizeof moved) && patch.howl[DRONE_HOWL_MIX] == 0 && patch.band_low == 0);
+        {   /* the one path of a voice into the engine, the FM-1's (main.c's play_apply) and the proof's (local/voice_test/engine.c): its style, its channel, then its design's moves, on */
+            mixer_channel_t channel = mixer_channel_new();
+            drone_voice_controls_t by_hand;
+            uint32_t st, muted;
+            for (st = 0, ok = 1; st < STYLE_NSTYLE; st++)
+                for (muted = 0; muted < 2u; muted++) {
+                    moved = plain(st);
+                    for (k = 0; k < DESIGN_SLOTS; k++)
+                        moved.design_place[k] = (uint8_t)(k * 7u % 128u);
+                    moved.freq = 6000;
+                    channel.value[MIXER_LEVEL] = 140;
+                    style_patch(&moved, &by_hand);
+                    mixer_apply(&channel, 30, (int)muted, &by_hand);
+                    if (style_design(st))
+                        design_apply(style_design(st), moved.design_place, moved.freq, &by_hand);
+                    by_hand.on = 1;
+                    play_voice_patch(&moved, &channel, 30, (int)muted, &patch);
+                    ok &= !memcmp(&patch, &by_hand, sizeof patch);
+                }
+            check("play_voice_patch: the style's patch, the channel (its level, DUCK and mute), the design's moves on a designed style, and the voice on", ok && style_design(STYLE_FLOOR));
+        }
     }
     /* GRIT on a style with a feedback cable: its level */
     play = plain(STYLE_GROWL);

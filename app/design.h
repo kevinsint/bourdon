@@ -5,7 +5,7 @@
  * the voice's controls, each by a link, from its place 0 (the knob at 0) to its top, by a curve. The links come from his design, exported as JSON (tools/designs/<style>.json),
  * made into app/design_table.h by tools/design_to_c.js: no hand-made values here.
  * What it does is what Macro Craft plays (its macro.js, program() and together()): each link's move from the page's rest value, at the knob's place, all the moves of one
- * value put together by its Together mode, then added to the value the controls have (the style's own value, or the player's own for GAIN, LOW, HIGH and the howl), rounded once
+ * value put together by its Together mode, then the rest's own move from the style's value and those moves added to the value the controls have (the style's own value, or the player's own for GAIN, LOW, HIGH and the howl), rounded once
  * to the nearest whole step (a half goes up, as Math.round) and held within the value's range. A move is in the value's own units: a byte, an LFO amount, the GAIN, the howl's PITCH.
  * The bank's LFOs, the envelopes and the sequencers are not a part of a design (Kevin, 2026-12-07: "lfo, env, seq are out of scope"): they move the voice after it, as on any style. */
 #pragma once
@@ -36,6 +36,8 @@ typedef struct {
     uint16_t at;                        /* offsetof(drone_voice_controls_t, ...) */
     uint8_t kind, mode;
     int16_t low, high;
+    int16_t rest;                       /* the design's rest (Macro Craft's Make It the Rest) as its move from the style's own value, in the target's units; 0: the style's own. A target may have
+                                         * a rest and no link: the value is then the rest */
 } design_target_t;
 typedef struct {
     uint8_t slot, target, curve;        /* target: its place in the design's `target` list */
@@ -92,7 +94,7 @@ static int64_t design_link_move(const design_link_t *link, int32_t at)
     int32_t curve = link->curve == DESIGN_LATE ? at * at : link->curve == DESIGN_EARLY ? at * (2 * top - at) : at * top;       /* 0 .. DESIGN_ONE: 30 bits */
     return (int64_t)link->left * (int32_t)DESIGN_ONE + (int64_t)((int32_t)link->right - link->left) * curve;
 }
-/* what the links of a target move it by, all put together by its mode, to the nearest whole step (a half goes up, as Math.round) */
+/* what a target is moved by: its rest's move, then its links' moves from the rest, all put together by its mode, to the nearest whole step (a half goes up, as Math.round; the rest is whole) */
 static int32_t design_target_move(const design_t *design, uint32_t target, const uint8_t *place, int32_t freq_at)
 {
     int64_t sum = 0, strongest = 0, one;
@@ -110,10 +112,10 @@ static int32_t design_target_move(const design_t *design, uint32_t target, const
     }
     if (design->target[target].mode == DESIGN_STRONGEST)
         sum = strongest, count = 1;
-    else if (design->target[target].mode == DESIGN_ADD)
+    else if (design->target[target].mode == DESIGN_ADD || !count)        /* no link: no move but the rest's */
         count = 1;
     size = (uint64_t)(uint32_t)DESIGN_ONE * count;
-    return (int32_t)design_div_down(2 * sum + (int64_t)size, 2 * size);
+    return design->target[target].rest + (int32_t)design_div_down(2 * sum + (int64_t)size, 2 * size);
 }
 static void design_apply_howl_pitch(const design_target_t *target, int32_t move, drone_voice_controls_t *controls)
 {

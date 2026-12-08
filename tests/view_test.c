@@ -152,7 +152,7 @@ static uint16_t knob_scaled(uint32_t n, int much)
     int r = knob_rgb[n][0] * much / 255, g = knob_rgb[n][1] * much / 255, b = knob_rgb[n][2] * much / 255;
     return (uint16_t)((r >> 3) << 11 | (g >> 2) << 5 | b >> 3);
 }
-/* every page with dials shows four different faces: dial n's centre is knob n's colour, whichever page it is on */
+/* every page with dials shows four different faces: dial n's centre is knob n's colour, whichever page it is on (a designed voice's knob that its design does not have: no dial at all) */
 static void dials_have_faces(const char *name)
 {
     uint32_t n, page = view_shown.page;
@@ -160,7 +160,8 @@ static void dials_have_faces(const char *name)
     if (view_shown.edit_open || !(page == PANEL_PLAY || page == PANEL_BANK || page == PANEL_KICK || page == PANEL_SEQ || page == PANEL_SEL || panel_page_dis(page) >= 0))
         return;
     for (n = 0; n < 4u; n++)
-        ok &= screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 205);
+        ok &= page == PANEL_PLAY && view_shown.design && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) < 0
+              ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT : screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 205);
     if (!ok)
         printf("  %s: the faces are not the knobs' own\n", name);
     check("each page with dials shows the four faces: pink, yellow, turquoise, violet", ok);
@@ -1431,8 +1432,11 @@ int main(int argc, char **argv)
         view_show(&d);
         check("its white key 1: FREQ, MOV (turned last, white) and GRIT under the dials, KNOB4 empty", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("FREQ")
               && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV") && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == (int)tall_pixels("GRIT")
-              && pixels_of(VIEW_LILAC, 178, 150, 52, 14) == 0 && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == 0 && knob_line(3) == -1
+              && pixels_of(VIEW_LILAC, 178, 150, 52, 14) == 0 && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == 0
               && near(knob_line(1), 64 * 192 / 127) && near(knob_line(2), 0) && knob_line(0) >= 0 && as_if_drawn_again(&d));
+        check("its KNOB4, which the design does not have, draws nothing: no ring, no name, no marks (Kevin: \"if not done in craft, it's not showing\")",
+              pixels_of(VIEW_NIGHT, VIEW_DIAL_X(3) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_ROWS + FONT_TALL_H + 7)
+              == (int)VIEW_DIAL_SIZE * (VIEW_DIAL_ROWS + FONT_TALL_H + 7));
         check("no marks under its dials: a designed knob takes no LFO", pixels_of(VIEW_LILAC, 13, 166, 4 * 56, 5) == 0 && pixels_of(VIEW_TURQUOISE, 13, 166, 4 * 56, 5) == 0);
         check("its squares: white keys 1, 2 and 7, the first in hand", pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 125, 5, 5) == 16
               && pixels_of(VIEW_LILAC, 4, 133, 5, 5) == 0 && pixels_of(VIEW_LILAC, 4, 165, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 141, 5, 22) == 0);
@@ -1482,9 +1486,10 @@ int main(int argc, char **argv)
         d.touched = PANEL_ENC_VALUES + 3;
         view_show(&d);
         for (n = 0, ok = 1; n < 3u; n++)
-            ok &= knob_line(n) == -1 && pixels_of(VIEW_LILAC, VIEW_DIAL_X(n) - 26, 150, 52, 14) == 0;
+            ok &= pixels_of(VIEW_NIGHT, VIEW_DIAL_X(n) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_ROWS + FONT_TALL_H + 7)
+                  == (int)VIEW_DIAL_SIZE * (VIEW_DIAL_ROWS + FONT_TALL_H + 7);
         view_play_value_text(text, &d, panel_voice_knob(d.touched, d.layer, 0, d.design));
-        check("its white key 7: the VCA on KNOB4 alone (Kevin's D5), the howl's CUTOFF, RESO and FOLD not shown", ok && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == (int)tall_pixels("VCA")
+        check("its white key 7: the VCA on KNOB4 alone (Kevin's D5), nothing drawn for the three others (the howl's CUTOFF, RESO and FOLD)", ok && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == (int)tall_pixels("VCA")
               && same(text, "VCA 100%") && as_if_drawn_again(&d));
         save(directory, "9c2_play_designed_key7");
         d.design = &view_test_design;      /* a knob on key 11 too */

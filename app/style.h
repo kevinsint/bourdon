@@ -487,6 +487,17 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
 {
     style_patch_with(play, style_design(style_now(play)), patch);
 }
+/* a voice into the engine's controls, the one path for it (main.c's play_apply, and local/voice_test/engine.c's FM-1 path, which the proof that the FM-1 plays what Macro Craft plays runs): the patch
+ * of its style (style_patch), its channel of the mixer with its DUCK and its mute (mixer_apply: the GAIN is the mixer's), then on a designed style its design's moves (design_apply, after the GAIN); the voice on */
+static void play_voice_patch(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch)
+{
+    const design_t *design = style_design(style_now(play));
+    style_patch(play, patch);
+    mixer_apply(channel, duck, muted, patch);
+    if (design)
+        design_apply(design, play->design_place, play->freq, patch);
+    patch->on = 1;
+}
 
 /* EDIT, RANDOM VOICE: a voice at random. Its TONE, STYLE (one of the nine that are not BOW), GRIT and SPEED each get any value of the knob, and the
  * bank's amounts onto each of the four are made again: none, one or two LFOs, each with any amount (play_random_lfo). OP5, the BOW, keeps its STYLE, with no amount onto it.
