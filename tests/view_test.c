@@ -99,6 +99,22 @@ static uint32_t glyph_pixels(const char *text)     /* the pixels a text has at s
                 n += font_rows(*text)[row] >> col & 1u;
     return n;
 }
+/* the play page's layer squares (view_layers): it has keys past the seventh (the defaults on white keys 6 to 10), so sixteen small places, 3 pixels, 4 apart from y 106. `state` 2: the one in hand
+ * (yellow), 1: a layer (a lilac frame), 0: none (the ground) */
+static int square_is(uint32_t layer, int state)
+{
+    int y = 106 + 4 * (int)layer;
+    return state == 2 ? pixels_of(VIEW_YELLOW, 4, y, 3, 3) == 9 : state == 1 ? pixels_of(VIEW_LILAC, 4, y, 3, 3) == 8 && pixels_of(VIEW_NIGHT, 5, y + 1, 1, 1) == 1
+                      : pixels_of(VIEW_NIGHT, 4, y, 3, 3) == 9;
+}
+static int squares_are(uint32_t layers, uint32_t in_hand)     /* each of the sixteen places as `layers` and the one in hand say */
+{
+    uint32_t k;
+    int ok = 1;
+    for (k = 0; k < PANEL_LAYER_KEYS; k++)
+        ok &= square_is(k, k == in_hand ? 2 : layers >> k & 1u ? 1 : 0);
+    return ok;
+}
 static uint32_t tall_pixels(const char *text)      /* the pixels a name under a dial has */
 {
     uint32_t n = 0, row, col;
@@ -1343,12 +1359,10 @@ int main(int argc, char **argv)
         op5.bow_source = 1;
         op5.touched = PANEL_ENC_KIND;
         for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++) {    /* its own five: the howl's two are tested with the howl */
-            uint32_t k;
             op5.layer = (uint8_t)layer;
             view_show(&op5);
             ok &= pixels_of(VIEW_WHITE, 56, 4, 60, 18) > 60 && as_if_drawn_again(&op5);          /* BOW at the left of the top line */
-            for (k = 0; k < 5u; k++)
-                squares &= pixels_of(k == layer ? VIEW_YELLOW : VIEW_LILAC, 4, 117 + 8 * (int)k, 5, 5) == (k == layer ? 25 : 16);
+            squares &= squares_are(panel_play_layers(PANEL_PLAY_BOW), layer);
             view_play_value_text(text, &op5, panel_play_knob(op5.touched, op5.layer, PANEL_PLAY_BOW));
             ok &= same(text, "SOURCE OP1") && pixels_of(VIEW_WHITE, 8, 174, 224, 14) > 60;       /* ALGORITHM was turned last */
             if (layer == 3u) {
@@ -1374,11 +1388,11 @@ int main(int argc, char **argv)
                 view_show(&op1);
                 view_play_value_text(text, &op1, panel_play_knob(op1.touched, op1.layer, panel_play_kind(op1.style)));
                 ok &= same(text, st ? "RUNG" : "FLOOR") && pixels_of(VIEW_WHITE, 8, 174, 120, 14) > 60 && as_if_drawn_again(&op1);
-                squares &= pixels_of(VIEW_NIGHT, 4, 141, 5, 5) == (st ? 9 : 25) && pixels_of(VIEW_NIGHT, 4, 149, 5, 5) == 25;     /* the fourth layer's square: only a RUNG has one (a frame, its inside night); never the fifth */
+                squares &= squares_are(panel_play_layers(panel_play_kind(kinds[st])), 0) && square_is(3, st ? 1 : 0) && square_is(4, 0) && square_is(2, 0);     /* the fourth layer's square: only a RUNG has one; never the fifth, nor the third */
                 save(directory, st ? "9b1_play_op1_rung" : "9b0_play_op1_floor");
             }
-            check("OP1 as a FLOOR and as a RUNG: ALGORITHM is the STYLE, its name on the value line; three layers, four for the RUNG, never five", ok && squares
-                  && panel_play_layers(panel_play_kind(STYLE_FLOOR)) == (0x07u | 0x60u) && panel_play_layers(panel_play_kind(STYLE_RUNGLER)) == (0x0Fu | 0x60u));
+            check("OP1 as a FLOOR (no design in this model) and as a RUNG: ALGORITHM is the STYLE, its name on the value line; keys 1 and 2, key 4 for the RUNG, never 3 or 5, and the five defaults", ok && squares
+                  && panel_play_layers(panel_play_kind(STYLE_FLOOR)) == (0x03u | PANEL_PLAY_DEFAULTS) && panel_play_layers(panel_play_kind(STYLE_RUNGLER)) == (0x0Bu | PANEL_PLAY_DEFAULTS));
         }
         view_show(&m);
     }
@@ -1438,8 +1452,7 @@ int main(int argc, char **argv)
               pixels_of(VIEW_NIGHT, VIEW_DIAL_X(3) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_ROWS + FONT_TALL_H + 7)
               == (int)VIEW_DIAL_SIZE * (VIEW_DIAL_ROWS + FONT_TALL_H + 7));
         check("no marks under its dials: a designed knob takes no LFO", pixels_of(VIEW_LILAC, 13, 166, 4 * 56, 5) == 0 && pixels_of(VIEW_TURQUOISE, 13, 166, 4 * 56, 5) == 0);
-        check("its squares: white keys 1, 2, 3 (the band) and 7 (the VCA), the first in hand", pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 125, 5, 5) == 16
-              && pixels_of(VIEW_LILAC, 4, 133, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 165, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 141, 5, 22) == 0);
+        check("its squares: white keys 1 and 2 (its design's) and 6 to 10 (the defaults), the first in hand", squares_are(1u << 0 | 1u << 1 | PANEL_PLAY_DEFAULTS, 0));
         save(directory, "9c0_play_designed_key1");
         for (at = 0; at < 3u; at++) {
             d.design_place[1] = place[at];
@@ -1509,9 +1522,8 @@ int main(int argc, char **argv)
         d.touched = PANEL_ENC_VALUES;
         d.design_place[40] = 30;
         view_show(&d);
-        check("a key past the seventh (white key 11): the sixteen places at half size, its own in yellow, keys 1, 2, 3 and 7 in lilac", pixels_of(VIEW_YELLOW, 4, 106 + 4 * 10, 3, 3) == 9
-              && pixels_of(VIEW_LILAC, 4, 106, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 110, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 114, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 106 + 4 * 6, 3, 3) == 8
-              && pixels_of(VIEW_LILAC, 4, 118, 5, 12) == 0 && pixels_of(VIEW_LILAC, 4, 134, 5, 12) == 0 && pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 0 && as_if_drawn_again(&d));
+        check("a key past the defaults (white key 11): its own place in yellow, keys 1, 2 and 6 to 10 in lilac", squares_are(1u << 0 | 1u << 1 | 1u << 10 | PANEL_PLAY_DEFAULTS, 10)
+              && as_if_drawn_again(&d));
         check("a name wider than its place, SHIMMER: cut to its first letters that fit, drawn in its place", pixels_of(VIEW_WHITE, 10, 150, 52, 14) > 0
               && pixels_of(VIEW_WHITE, 10, 150, 52, 14) < (int)tall_pixels("SHIMMER") && pixels_of(VIEW_WHITE, 10, 150, 6, 14) == 0 && pixels_of(VIEW_WHITE, 56, 150, 6, 14) == 0);
         view_play_value_text(text, &d, PANEL_PLAY_DESIGN + 40);
@@ -1520,8 +1532,7 @@ int main(int argc, char **argv)
         d.design = &view_test_floor;
         d.layer = 1;
         view_show(&d);
-        check("back to a design with no key past the seventh: the big squares again, the small ones gone", pixels_of(VIEW_YELLOW, 4, 125, 5, 5) == 25 && pixels_of(VIEW_YELLOW, 4, 146, 3, 3) == 0
-              && pixels_of(VIEW_LILAC, 4, 106, 5, 11) == 0 && as_if_drawn_again(&d));
+        check("back to a design with no key 11: its place cleared", squares_are(1u << 0 | 1u << 1 | PANEL_PLAY_DEFAULTS, 1) && as_if_drawn_again(&d));
         view_show(&m);
     }
     {   /* a BOW voice: its dials are PRESS, SPEED, POINT; RING and BOUNCE in the second layer, BRIGHT in the third; each shows what it sets, not its place */
@@ -1655,9 +1666,9 @@ int main(int argc, char **argv)
         bow.layer = 2;
         bow.touched = PANEL_ENC_VALUES + 2;
         view_show(&bow);
-        check("BOW, the third layer: KNOB3 is BRIGHT, a dial with its line, its name in white; HP, POSITION and LP as ever, and the wide value line, BRIGHT 3.6K",
+        check("BOW, the third layer: KNOB3 is BRIGHT alone (the band is on key 9), a dial with its line, its name in white, and the wide value line, BRIGHT 3.6K",
               knob_line(2) >= 0 && near(knob_line(2), (int)(bow.knob[PLAY_BRIGHT] * VIEW_DIAL_STEPS / 127)) && pixels_of(VIEW_WHITE, 122, 150, 52, 14) > 20
-              && pixels_of(VIEW_LILAC, 8, 150, 52, 14) > 20 && pixels_of(VIEW_LILAC, 66, 150, 52, 14) > 20 && as_if_drawn_again(&bow));
+              && pixels_of(VIEW_LILAC, 8, 150, 52, 14) == 0 && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == 0 && as_if_drawn_again(&bow));
         save(directory, "9e_play_bow_bright");
         bow.bank_amount[PLAY_BANKED_BRIGHT][2] = 100;       /* an LFO on it: the dial has its range arc, as the others' */
         bow.bank_lfo = 2;
@@ -1678,9 +1689,7 @@ int main(int argc, char **argv)
             bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 100;
             bow.bank_lfo = 2;
             view_show(&bow);
-            check("BOW, the fourth layer: five squares, the fourth yellow and the others lilac frames",
-                  pixels_of(VIEW_YELLOW, 4, 141, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 117, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 125, 5, 5) == 16
-                  && pixels_of(VIEW_LILAC, 4, 133, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 149, 5, 5) == 16 && pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 0);
+            check("BOW, the fourth layer: its squares, the fourth yellow and the others lilac frames", squares_are(panel_play_layers(PANEL_PLAY_BOW), 3));
             bow.knob[PLAY_FEEDBACK] = 64;
             bow.knob[PLAY_SYMPA] = 127;         /* saved by a voice of before: no dial shows it */
             view_show(&bow);
@@ -1767,20 +1776,18 @@ int main(int argc, char **argv)
             bow.lfo_held = 0;
             bow.layer = 0;
             view_show(&bow);
-            check("a BOW in the first layer: five squares, the fourth and fifth lilac frames", pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 141, 5, 5) == 16
-                  && pixels_of(VIEW_LILAC, 4, 149, 5, 5) == 16 && as_if_drawn_again(&bow));
+            check("a BOW in the first layer: its squares, the third, fourth and fifth lilac frames", squares_are(panel_play_layers(PANEL_PLAY_BOW), 0) && as_if_drawn_again(&bow));
             bow.style = STYLE_REED;             /* it stops being a BOW: three squares, and the places of the fourth and fifth are cleared */
             view_show(&bow);
-            check("the style changes to another one: three squares, the places of the fourth and fifth cleared (nothing there, as if drawn from the start)",
-                  pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_NIGHT, 0, 139, 10, 16) == 160 && as_if_drawn_again(&bow));
+            check("the style changes to another one: its squares, the places of the third, fourth and fifth cleared (nothing there, as if drawn from the start)",
+                  squares_are(panel_play_layers(0), 0) && as_if_drawn_again(&bow));
             bow.style = STYLE_BOW;
             bow.layer = 3;
             view_show(&bow);
             bow.style = STYLE_REED;             /* from the fourth layer: main.c has the first in hand when the style changes, the page shows it at once */
             bow.layer = 0;
             view_show(&bow);
-            check("a voice on the fourth layer that stops being a BOW: the first layer, three squares, no STRUCT dial", pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25
-                  && pixels_of(VIEW_NIGHT, 0, 139, 10, 16) == 160 && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 14) > 20 && as_if_drawn_again(&bow));
+            check("a voice on the fourth layer that stops being a BOW: the first layer, its squares, no STRUCT dial", squares_are(panel_play_layers(0), 0) && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 14) > 20 && as_if_drawn_again(&bow));
             bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 0;
             bow.knob[PLAY_SYMPA] = 0;
         }
@@ -1798,7 +1805,7 @@ int main(int argc, char **argv)
             view_show(&bow);
             view_play_value_text(text, &bow, PLAY_COMB_FREQ);
             check("BOW, the fifth layer: five squares, the fifth yellow; four dials, C.FREQ's name in white; the value line COMB FREQ 260 HZ",
-                  pixels_of(VIEW_YELLOW, 4, 149, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 141, 5, 5) == 16 && same(text, "COMB FREQ 260 HZ")
+                  squares_are(panel_play_layers(PANEL_PLAY_BOW), 4) && same(text, "COMB FREQ 260 HZ")
                   && near(knob_line(0), 102 * 192 / 127) && near(knob_line(1), 59 * 192 / 127) && near(knob_line(2), 60 * 192 / 127) && near(knob_line(3), 31 * 192 / 127)
                   && pixels_of(VIEW_WHITE, 66, 150, 52, 14) > 20 && pixels_of(VIEW_LILAC, 8, 150, 52, 14) > 10 && pixels_of(VIEW_LILAC, 122, 150, 52, 14) > 10
                   && pixels_of(VIEW_LILAC, 178, 150, 52, 14) > 10 && pixels_of(VIEW_LILAC, 138, 174, 94, 14) == 0 && as_if_drawn_again(&bow));
@@ -1977,8 +1984,8 @@ int main(int argc, char **argv)
                 src.layer = 0;
                 src.touched = PANEL_ENC_VALUES;
                 view_show(&src);
-                check("RUNGLER, METAL, FORMULA in the first layer: four squares, the first yellow, the fourth a lilac frame, the fifth place clear",
-                      pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 141, 5, 5) == 16 && pixels_of(VIEW_NIGHT, 0, 147, 10, 8) == 80
+                check("RUNGLER, METAL, FORMULA in the first layer: its squares, the first yellow, the fourth a lilac frame, the third and fifth places clear",
+                      squares_are(panel_play_layers(PANEL_PLAY_SOURCE), 0)
                       && as_if_drawn_again(&src));
                 save(directory, layer1[st]);
                 src.layer = 3;
@@ -1990,7 +1997,7 @@ int main(int argc, char **argv)
                 src.bank_high[2] = 32767;
                 view_show(&src);
                 check("the fourth layer: the fourth square yellow; four dials with their lines; the one in hand's name white, the others' lilac; its LFO's marks and range; no SOURCE at the right of the value line",
-                      pixels_of(VIEW_YELLOW, 4, 141, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 117, 5, 5) == 16 && knob_line(0) >= 0 && knob_line(1) >= 0
+                      squares_are(panel_play_layers(PANEL_PLAY_SOURCE), 3) && knob_line(0) >= 0 && knob_line(1) >= 0
                       && knob_line(2) >= 0 && knob_line(3) >= 0 && near(knob_line(in_hand[st]), 100 * 192 / 127)
                       && pixels_of(VIEW_WHITE, 8 + 56 * (int)in_hand[st], 150, 52, 14) > 3 && pixels_of(VIEW_LILAC, 8 + 56 * (int)((in_hand[st] + 1u) % 4u), 150, 52, 14) > 3
                       && !no_arc(in_hand[st]) && pixels_of(VIEW_WHITE, 8, 174, 224, 14) > 30 && scene_shown(styles[st]) && pixels_of(VIEW_LILAC, 232 - 46, 174, 46, 14) == 0
@@ -2004,7 +2011,7 @@ int main(int argc, char **argv)
                 src.style = STYLE_REED;
                 src.layer = 0;
                 view_show(&src);
-                check("from the fourth layer to a style of three: three squares, the fourth place cleared", pixels_of(VIEW_NIGHT, 0, 139, 10, 16) == 160 && as_if_drawn_again(&src));
+                check("from the fourth layer to a style of three: its squares, the fourth place cleared", squares_are(panel_play_layers(0), 0) && as_if_drawn_again(&src));
             }
             src.layer = 3;                      /* from one of the three to another in the fourth layer: the same kind, other names and another value line */
             src.touched = PANEL_ENC_VALUES + 1;
@@ -2043,19 +2050,18 @@ int main(int argc, char **argv)
               && same(view_wave_name[DRONE_METAL], "METAL") && same(view_wave_name[DRONE_FORMULA], "FORMULA"));
         view_show(&m);
     }
-    check("the layers' squares at the left of the dials: three on the play page, at the first three of the four places; the first layer in hand: yellow, the others lilac frames",
-          pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 125, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 133, 5, 5) == 16
-          && pixels_of(VIEW_NIGHT, 0, 139, 10, 12) == 120 && pixels_of(VIEW_NIGHT, 0, 107, 4, 51) == 4 * 51);
+    check("the layers' squares at the left of the dials: on the play page keys 1 and 2 and the defaults, 6 to 10, in sixteen small places; the first layer in hand: yellow, the others lilac frames",
+          squares_are(panel_play_layers(0), 0) && pixels_of(VIEW_NIGHT, 0, 107, 4, 51) == 4 * 51);
     m.layer = 1;
     m.knob[PLAY_SPEED] = 127;
     watch();
     view_show(&m);
-    check("the second layer in hand: the second square is the yellow one, the first a lilac frame", pixels_of(VIEW_YELLOW, 4, 125, 5, 5) == 25
-          && pixels_of(VIEW_LILAC, 4, 117, 5, 5) == 16 && pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 0 && as_if_drawn_again(&m));
-    check("the second layer: KNOB1 is the FREQ, its line where the frequency is of its ten octaves; KNOB2 and KNOB4 have no knob: no line, no name",
+    check("the second layer in hand: the second square is the yellow one, the first a lilac frame", squares_are(panel_play_layers(0), 1) && as_if_drawn_again(&m));
+    check("the second layer: KNOB1 is the FREQ, its line where the frequency is of its ten octaves; KNOB2, KNOB3 (the GAIN is on key 8) and KNOB4 have no knob: no line, no name",
           near(knob_line(0), (int)(m.freq * VIEW_DIAL_STEPS / PLAY_FREQ_TOP)) && no_arc(0) && ring_dot(0) == -1
-          && knob_line(1) == -1 && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == 0
+          && knob_line(1) == -1 && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == 0 && knob_line(2) == -1 && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == 0
           && knob_line(3) == -1 && pixels_of(VIEW_LILAC, 178, 150, 52, 14) == 0);
+    m.layer = PANEL_PLAY_GAIN_LAYER;            /* white key 8: the GAIN on KNOB3, the three others empty (Kevin, 2026-12-08) */
     m.mixer[0][MIXER_LEVEL] = 96;
     m.mixer[1][MIXER_LEVEL] = 20;
     view_show(&m);
@@ -2132,6 +2138,7 @@ int main(int argc, char **argv)
     view_show(&m);
     check("another voice selected: its own level", near(knob_line(2), 20) && as_if_drawn_again(&m));
     m.selected = 0;
+    m.layer = 1;                                /* back to white key 2: the FREQ */
     m.mixer[0][MIXER_LEVEL] = 96;
     m.touched = PANEL_ENC_VALUES;
     view_show(&m);
@@ -2147,20 +2154,20 @@ int main(int argc, char **argv)
     m.freq -= 128u;
     view_show(&m);
     save(directory, "9_play_shift");
+    m.layer = 1;
     m.touched = PANEL_ENC_VALUES + 3;
     view_show(&m);
     check("the second layer on a voice that is not a BOW: KNOB4 has no knob (no OWN, no LINK): no name, no dial, no value", pixels_of(VIEW_LILAC, 178, 150, 52, 14) == 0
           && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == 0 && knob_line(3) == -1 && pixels_of(VIEW_WHITE, 8, 174, 120, 14) == 0 && as_if_drawn_again(&m));
     {   /* the third layer: the band at the end of the voice (V0.40) */
         view_model_t band = m;
-        band.layer = 2;
+        band.layer = PANEL_PLAY_BAND_LAYER;     /* white key 9 (Kevin, 2026-12-08: "filter 8", one key after the loop's second) */
         band.knob[PLAY_HP] = 0;
         band.knob[PLAY_POS] = PLAY_KNOB_MIDDLE;
         band.knob[PLAY_LP] = 127;
         band.touched = PANEL_ENC_VALUES + 1;
         view_show(&band);
-        check("the third layer in hand: the third square is the yellow one", pixels_of(VIEW_YELLOW, 4, 133, 5, 5) == 25
-              && pixels_of(VIEW_YELLOW, 4, 117, 5, 13) == 0 && pixels_of(VIEW_LILAC, 4, 117, 5, 13) == 2 * 16);
+        check("the band's layer in hand: its square (key 9) is the yellow one", squares_are(panel_play_layers(0), PANEL_PLAY_BAND_LAYER));
         check("the band open: HP at the start, POSITION in the middle, LP at the end; KNOB3 has no knob", near(knob_line(0), 0)
               && near(knob_line(1), 96) && knob_line(2) == -1 && near(knob_line(3), 192) && as_if_drawn_again(&band));
         check("their names under the dials, POSITION in white and in its own dial's room; twelve marks under each, none under KNOB3",
@@ -2657,7 +2664,7 @@ int main(int argc, char **argv)
     {   /* the howl's two layers, the sixth and the seventh, on a REED, a METAL and a BOW (a designed voice has none): the dials' words, each value's text on the value line, and the MIX line when the two
          * howls are other voices'; the seven squares, the howl's two at their own places on every voice */
         static const uint8_t styles[3] = { STYLE_REED, STYLE_METAL, STYLE_BOW };
-        static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "VCA" } };
+        static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "" } };
         static const struct { uint8_t n, value; const char *text; uint8_t fine; } line[] = {
             { DRONE_HOWL_MIX, 0, "MIX OFF", 0 }, { DRONE_HOWL_MIX, 127, "MIX 100%", 0 }, { DRONE_HOWL_MIX, 64, "MIX 50%", 0 },
             { DRONE_HOWL_PITCH, 24, "PITCH 0 ST", 0 }, { DRONE_HOWL_PITCH, 36, "PITCH +12 ST", 0 }, { DRONE_HOWL_PITCH, 0, "PITCH -24 ST", 0 }, { DRONE_HOWL_PITCH, 48, "PITCH +24 ST", 0 },
@@ -2689,16 +2696,14 @@ int main(int argc, char **argv)
                 for (n = 0; n < 4u; n++)
                     words &= pixels_of(n ? VIEW_LILAC : VIEW_WHITE, VIEW_DIAL_X(n) - 26, 150, 52, 14) == (int)tall_pixels(word[layer][n])
                              && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, styles[st], 0)), word[layer][n]);
-                for (k = 0; k < VIEW_LAYER_BIG; k++)        /* every voice's own layers, then the howl's two at the sixth and seventh places */
-                    squares &= pixels_of(k == h.layer ? VIEW_YELLOW : VIEW_LILAC, 4, 117 + 8 * (int)k, 5, 5)
-                               == (k == h.layer ? 25 : panel_play_layers(kind) >> k & 1u ? 16 : 0);
-                ok &= as_if_drawn_again(&h) && (!layer || near(knob_line(3), VIEW_DIAL_STEPS));        /* the VCA at 100 % */
+                squares &= squares_are(panel_play_layers(kind), h.layer);     /* every voice's own layers, then the defaults' five at their places */
+                ok &= as_if_drawn_again(&h) && (!layer || knob_line(3) == -1);        /* KNOB4 of the loop's second: nothing (the VCA is on key 10) */
                 save(directory, st == 0u ? (layer ? "9m1_play_reed_howl_layer7" : "9m0_play_reed_howl_layer6")
                                 : st == 1u ? (layer ? "9n1_play_metal_howl_layer7" : "9n0_play_metal_howl_layer6")
                                 : (layer ? "9o1_play_bow_howl_layer7" : "9o0_play_bow_howl_layer6"));
             }
-        check("the howl's layers on a REED, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD and the VCA under the dials, the VCA at its top", words && ok);
-        check("seven squares: each voice's own layers and the howl's two, at their own places, the one in hand yellow", squares);
+        check("the howl's layers on a REED, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD and nothing under the dials", words && ok);
+        check("the squares: each voice's own layers and the five defaults, at their own places, the one in hand yellow", squares);
         for (k = 0; k < sizeof line / sizeof line[0]; k++) {
             h.howl[line[k].n] = line[k].value;
             h.howl_fine = line[k].fine;
@@ -2761,7 +2766,7 @@ int main(int argc, char **argv)
         h.touched = PANEL_ENC_VALUES + 2;
         view_show(&h);
         view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, 0));
-        check("the seventh layer, FOLD turned last", same(text, "FOLD X5.0") && near(knob_line(3), VIEW_DIAL_STEPS) && as_if_drawn_again(&h));
+        check("the seventh layer, FOLD turned last; KNOB4 empty", same(text, "FOLD X5.0") && knob_line(3) == -1 && as_if_drawn_again(&h));
         save(directory, "9p2_play_howl_fold");
         view_reset();
     }
@@ -2859,14 +2864,14 @@ int main(int argc, char **argv)
         e.style = STYLE_REED;
         e.knob[PLAY_STYLE] = STYLE_REED;
         e.mixer[1][MIXER_LEVEL] = DRONE_FADER_UNITY;
-        e.layer = PANEL_PLAY_HOWL_LAYER + 1;
+        e.layer = PANEL_PLAY_VCA_LAYER;
         e.touched = PANEL_ENC_VALUES + 3;
         for (k = 0; k < DRONE_HOWL_NPARAM; k++)
             e.howl[k] = drone_howl_spec[k].start;
         view_env_take(&e, &c, &engine_view, 2, PANEL_ENV_ADSR);
         view_show(&e);
         view_play_value_text(text, &e, panel_play_knob(e.touched, e.layer, 0));
-        check("the play page, white key 7: VCA under KNOB4, its dial at its top, VCA 100%", same(text, "VCA 100%") && near(knob_line(3), VIEW_DIAL_STEPS)
+        check("the play page, white key 10: VCA under KNOB4, its dial at its top, VCA 100%", same(text, "VCA 100%") && near(knob_line(3), VIEW_DIAL_STEPS)
               && pixels_of(VIEW_WHITE, VIEW_DIAL_X(3) - 26, 150, 52, 14) == (int)tall_pixels("VCA") && font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && as_if_drawn_again(&e));
         save(directory, "9t0_play_vca");
         e.vca_less = 62;

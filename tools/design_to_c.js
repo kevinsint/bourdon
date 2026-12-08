@@ -11,6 +11,7 @@
 const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
 
 const KEYS = 16, KNOBS = 4, MOST_LINKS = 255, KEY_CHARS = 16, KNOB_CHARS = 8;
+const FIXED_FIRST = 5, FIXED_LAST = 9;     // buttons 6 to 10: on the FM-1 every voice's loop (two), GAIN, filter (the band) and VCA, the same on all (Kevin, 2026-12-08; app/panel.h's PANEL_PLAY_DEFAULTS)
 const CURVES = { even: 'DESIGN_EVEN', late: 'DESIGN_LATE', early: 'DESIGN_EARLY' };
 const MODES = { add: 'DESIGN_ADD', strongest: 'DESIGN_STRONGEST', average: 'DESIGN_AVERAGE' };
 const KINDS = { U8: 'DESIGN_U8', S8: 'DESIGN_S8', LEVEL: 'DESIGN_LEVEL', HOWL_PITCH: 'DESIGN_HOWL_PITCH', U8_LESS: 'DESIGN_U8_LESS', OSC_PITCH: 'DESIGN_OSC_PITCH', OSC_FINE: 'DESIGN_OSC_FINE' };
@@ -85,6 +86,8 @@ function convert(file, saved, params) {
   const buttons = layers[0].buttons || [];
   if (buttons.length > KEYS) refuse(file, `more than ${KEYS} buttons`);
   buttons.forEach((button, b) => {
+    if (b >= FIXED_FIRST && b <= FIXED_LAST && (button.name || (button.knobs || []).some(knob => knob.name || (knob.links || []).length)))
+      refuse(at(`button ${b + 1}${button.name ? ` "${button.name}"` : ''}`), 'buttons 6 to 10 are the FM-1\'s loop, GAIN, filter and VCA on every voice: a design cannot use them');
     out.keyName[b] = upper(at(`button ${b + 1}`), button.name || '', KEY_CHARS);
     const knobs = button.knobs || [];
     if (knobs.length > KNOBS) refuse(at(`button ${b + 1}`), `more than ${KNOBS} knobs`);

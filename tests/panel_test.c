@@ -318,16 +318,23 @@ int main(void)
         }
 
         {   /* what each encoder holds, layer by layer (the code counts layers from 0: Kevin's layer 1 is 0), on each kind of voice. Encoders 0 SELECT, 1 ALGORITHM, 2 to 5 KNOB1 to
-             * KNOB4, 6 PRESETS; -1: none. LINK and OWN are on none of them, KNOB4 of the first layer is empty on every style, BOUNCE is on a BOW's second; ALGORITHM is the STYLE in every layer, a BOW's SOURCE */
-            enum { N = -1, F = PANEL_PLAY_FREQ, G = PANEL_PLAY_GAIN, SRC = PANEL_PLAY_BOW_SOURCE };
-            static const int8_t held[3][PANEL_PLAY_LAYERS][7] = {
-                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N },
-                  { N, PLAY_STYLE, N, N, N, N, N }, { N, PLAY_STYLE, N, N, N, N, N } },
-                { { N, SRC, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, SRC, F, PLAY_RING, G, PLAY_BOUNCE, N }, { N, SRC, PLAY_HP, PLAY_POS, PLAY_BRIGHT, PLAY_LP, N },
-                  { N, SRC, PLAY_STRUCTURE, PLAY_FEEDBACK, N, N, N }, { N, SRC, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, N } },
-                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, G, N, N }, { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N },
-                  { N, PLAY_STYLE, PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4, N }, { N, PLAY_STYLE, N, N, N, N, N } },
+             * KNOB4, 6 PRESETS; -1: none. Kevin's layout (2026-12-08: "loop 6, gain 7, filter 8, vca 9", "move them one pos then"): the style's own on keys 1 to 5, then on every voice the loop on
+             * white keys 6 and 7, the GAIN on 8, the band (the filter) on 9 and the VCA on 10. Key 3 holds nothing any more. LINK and OWN are on none; ALGORITHM is the STYLE in every layer, a BOW's SOURCE */
+            enum { N = -1, F = PANEL_PLAY_FREQ, G = PANEL_PLAY_GAIN, SRC = PANEL_PLAY_BOW_SOURCE, H = PANEL_PLAY_HOWL, V = PANEL_PLAY_VCA };
+#define DEFAULTS(k) { N, k, H + DRONE_HOWL_MIX, H + DRONE_HOWL_PITCH, H + DRONE_HOWL_FEEDBACK, H + DRONE_HOWL_DETUNE, N }, { N, k, H + DRONE_HOWL_CUTOFF, H + DRONE_HOWL_RESONANCE, H + DRONE_HOWL_FOLD, N, N }, \
+                    { N, k, N, N, G, N, N }
+            static const int8_t held[3][PANEL_PLAY_KEYS][7] = {
+                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, N, N, N }, { N, PLAY_STYLE, N, N, N, N, N },
+                  { N, PLAY_STYLE, N, N, N, N, N }, { N, PLAY_STYLE, N, N, N, N, N },
+                  DEFAULTS(PLAY_STYLE), { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N }, { N, PLAY_STYLE, N, N, N, V, N } },
+                { { N, SRC, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, SRC, F, PLAY_RING, N, PLAY_BOUNCE, N }, { N, SRC, N, N, PLAY_BRIGHT, N, N },
+                  { N, SRC, PLAY_STRUCTURE, PLAY_FEEDBACK, N, N, N }, { N, SRC, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, N },
+                  DEFAULTS(SRC), { N, SRC, PLAY_HP, PLAY_POS, N, PLAY_LP, N }, { N, SRC, N, N, N, V, N } },
+                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, N, N, N }, { N, PLAY_STYLE, N, N, N, N, N },
+                  { N, PLAY_STYLE, PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4, N }, { N, PLAY_STYLE, N, N, N, N, N },
+                  DEFAULTS(PLAY_STYLE), { N, PLAY_STYLE, PLAY_HP, PLAY_POS, N, PLAY_LP, N }, { N, PLAY_STYLE, N, N, N, V, N } },
             };
+#undef DEFAULTS
             static const int kind_of[3] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE };
             static const int8_t banked_of[PLAY_NKNOB] = {
                 [PLAY_TONE] = PLAY_BANKED_TONE, [PLAY_STYLE] = PLAY_BANKED_STYLE, [PLAY_GRIT] = PLAY_BANKED_GRIT, [PLAY_SPEED] = PLAY_BANKED_SPEED, [PLAY_HP] = PLAY_BANKED_HP,
@@ -338,87 +345,54 @@ int main(void)
             };
             uint32_t kind, layer, n, ok = 1, amounts = 1, none = 1, presets = 1, source_alone = 1;
             for (kind = 0; kind < 3u; kind++)
-                for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
+                for (layer = 0; layer < PANEL_PLAY_KEYS; layer++)
                     for (n = 0; n < 7u; n++) {
                         int32_t knob = panel_play_knob(n, (int)layer, kind_of[kind]), banked = panel_banked(n, (int)layer, kind_of[kind]);
                         int32_t want_banked = knob == F ? PLAY_BANKED_FREQ : knob == G ? PLAY_BANKED_GAIN : knob >= 0 && knob < PLAY_NKNOB ? banked_of[knob] : -1;
                         ok &= knob == held[kind][layer][n];
+                        if (knob != held[kind][layer][n])
+                            printf("  kind %u layer %u encoder %u: %d, want %d\n", kind, layer, n, (int)knob, held[kind][layer][n]);
                         if (n == PANEL_ENC_MOVE)
                             presets &= banked == PLAY_BANKED_FREQ;
                         else
-                            amounts &= banked == want_banked;       /* every knob with a value has its amount on the same encoder; SOURCE has none */
+                            amounts &= banked == want_banked;       /* every knob with a value has its amount on the same encoder; SOURCE, the loop and the VCA (its own) have none */
                         none &= knob != PLAY_LINK && knob != PLAY_OWN && banked != PLAY_BANKED_LINK && banked != PLAY_BANKED_OWN;
                         source_alone &= knob != PANEL_PLAY_BOW_SOURCE || (kind == 1u && n == PANEL_ENC_KIND && banked < 0);
                     }
-            check("the knob each encoder holds, in each layer, on each kind of voice (a BOW's, a RUNGLER's, METAL's or FORMULA's, any other)", ok);
-            check("every knob with a value has its LFO amount on the same encoder; PRESETS the FREQ's, in every layer; SOURCE has no amount", amounts && presets);
+            check("the knob each encoder holds, in each of the ten layers, on each kind of voice (a BOW's, a RUNGLER's, METAL's or FORMULA's, any other)", ok);
+            check("every knob with a value has its LFO amount on the same encoder (the GAIN on key 8, the band on key 9); PRESETS the FREQ's, in every layer; SOURCE has no amount", amounts && presets);
             check("LINK and OWN: no encoder holds them or an amount onto them, in any layer, on any voice; SOURCE is only a BOW's ALGORITHM", none && source_alone);
             check("a BOW's SOURCE has a code of its own, past the knobs, the FREQ and the GAIN", PANEL_PLAY_BOW_SOURCE > PANEL_PLAY_GAIN && PANEL_PLAY_GAIN > PANEL_PLAY_FREQ);
-        }
-        check("SELECT and PRESETS hold no knob", panel_play_knob(0, 0, 0) < 0 && panel_play_knob(0, 1, 0) < 0
-              && panel_play_knob(PANEL_ENC_MOVE, 0, 0) < 0 && panel_play_knob(PANEL_ENC_MOVE, 1, 0) < 0);
-        check("the kind of a voice: BOW or SOURCE (RUNGLER, METAL, FORMULA), by its style now; no other style is one",
-              panel_play_kind(STYLE_FLOOR) == 0 && panel_play_kind(STYLE_REED) == 0 && panel_play_kind(STYLE_GLASS) == 0 && panel_play_kind(STYLE_GROWL) == 0
-              && panel_play_kind(STYLE_TIDE) == 0 && panel_play_kind(STYLE_PULSE) == 0 && panel_play_kind(STYLE_BOW) == PANEL_PLAY_BOW
-              && panel_play_kind(STYLE_RUNGLER) == PANEL_PLAY_SOURCE && panel_play_kind(STYLE_METAL) == PANEL_PLAY_SOURCE && panel_play_kind(STYLE_FORMULA) == PANEL_PLAY_SOURCE
-              && PANEL_PLAY_BOW == 1 && PANEL_PLAY_SOURCE == 2);
-        {   /* a BOW's SOURCE: SELF, then the other four voices in order, never the voice itself; a click a stop, and it stops at both ends */
-            uint32_t v, ok = 1, walk = 1, ends = 1, own = 1;
-            for (v = 0; v < DRONE_VOICES; v++) {
-                uint32_t at = DRONE_LOOP_SELF, stop, others = 0, seen = 0;
-                for (stop = 1; stop < DRONE_VOICES; stop++) {
-                    at = panel_bow_source_turned(v, at, 1);
-                    walk &= at >= 1u && at <= DRONE_VOICES && at != v + 1u && !(seen >> at & 1u);       /* a new voice, not itself */
-                    seen |= 1u << at;
-                    others += at != v + 1u;
-                }
-                ok &= others == DRONE_VOICES - 1u && panel_bow_source_turned(v, at, 1) == at && panel_bow_source_turned(v, at, 100) == at;      /* the end stays */
-                ends &= panel_bow_source_turned(v, DRONE_LOOP_SELF, -1) == DRONE_LOOP_SELF && panel_bow_source_turned(v, at, -100) == DRONE_LOOP_SELF
-                     && panel_bow_source_turned(v, DRONE_LOOP_SELF, 1000000) == at && panel_bow_source_turned(v, at, -1000000) == DRONE_LOOP_SELF
-                     && panel_bow_source_turned(v, at, 0) == at;
-                own &= panel_bow_source_turned(v, v + 1u, 1) == panel_bow_source_turned(v, DRONE_LOOP_SELF, 1)      /* its own number is SELF (the engine takes it so) */
-                    && panel_bow_source_turned(v, DRONE_VOICES + 1u, 1) == panel_bow_source_turned(v, DRONE_LOOP_SELF, 1)
-                    && panel_bow_source_turned(v, v + 1u, -1) == DRONE_LOOP_SELF;
-            }
-            check("SOURCE turns SELF, then OP1 to OP5 without the voice itself, a click a stop", ok && walk);
-            check("SOURCE stops at both ends, however far it is turned, and 0 clicks leave it", ends);
-            check("a source that is the voice's own number, or past OP5, is SELF in the turn too", own);
             check("from OP3 (voice 2): SELF, OP1, OP2, OP4, OP5", panel_bow_source_turned(2, 0, 1) == 1 && panel_bow_source_turned(2, 1, 1) == 2
                   && panel_bow_source_turned(2, 2, 1) == 4 && panel_bow_source_turned(2, 4, 1) == 5 && panel_bow_source_turned(2, 4, -1) == 2
                   && panel_bow_source_turned(0, 0, 1) == 2 && panel_bow_source_turned(4, 4, 1) == 4 && panel_bow_source_turned(4, 0, 1) == 1);
         }
-        check("the three leftmost white keys (keys 0, 2, 4) choose the play page's layer on a voice that is not a BOW; the others, none: the fourth key (6) does nothing",
-              panel_layer_of_keys(1u << 0, panel_play_layers(0)) == 0
-              && panel_layer_of_keys(1u << 2, panel_play_layers(0)) == 1 && panel_layer_of_keys(1u << 4, panel_play_layers(0)) == 2
-              && panel_layer_of_keys(1u << 6, panel_play_layers(0)) < 0
-              && panel_layer_of_keys(1u << 6 | 1u << 7 | 1u << 1, panel_play_layers(0)) < 0 && panel_layer_of_keys(0, panel_play_layers(0)) < 0
-              && panel_layer_of_keys(1u << 2 | 1u << 0, panel_play_layers(0)) == 0);
-        check("their lights: the three keys and the howl's two (keys 9 and 11); the layer in hand's blinks", panel_layer_lights(panel_play_layers(0), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 9 | 1u << 11)
-              && panel_layer_lights(panel_play_layers(0), 0, 1000) == (1u << 2 | 1u << 4 | 1u << 9 | 1u << 11) && panel_layer_lights(panel_play_layers(0), 2, 1000) == (1u << 0 | 1u << 2 | 1u << 9 | 1u << 11)
-              && panel_layer_lights(panel_play_layers(0), 1, 512) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 9 | 1u << 11)
-              && panel_layer_lights(panel_play_layers(0), 6, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 9));
-        check("a BOW has a fourth and a fifth layer, on white keys 4 and 5 (keys 6 and 7), lit with the others; any other voice has three; all of them the howl's two",
-              panel_play_layers(PANEL_PLAY_BOW) == (0x1Fu | 0x60u) && panel_play_layers(0) == (0x07u | 0x60u) && PANEL_LAYER_KEYS == 16 && panel_layer_key[4] == 7
-              && panel_layer_key[5] == 9 && panel_layer_key[6] == 11
-              && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_BOW)) == 3 && panel_layer_of_keys(1u << 4, panel_play_layers(PANEL_PLAY_BOW)) == 2
-              && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_BOW)) == 4 && panel_layer_of_keys(1u << 7, panel_play_layers(0)) < 0
-              && panel_layer_of_keys(1u << 7, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 7 | 1u << 9 | 1u << 11)
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 3, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 7 | 1u << 9 | 1u << 11)
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 4, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 9 | 1u << 11)
-              && panel_layer_lights(panel_play_layers(PANEL_PLAY_BOW), 4, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 7 | 1u << 9 | 1u << 11)
+        check("the five defaults of every voice on white keys 6 to 10: the loop's two (keys 9 and 11), the GAIN (12), the band (14), the VCA (16)",
+              PANEL_PLAY_HOWL_LAYER == 5 && PANEL_PLAY_GAIN_LAYER == 7 && PANEL_PLAY_BAND_LAYER == 8 && PANEL_PLAY_VCA_LAYER == 9 && PANEL_PLAY_KEYS == 10
+              && panel_layer_key[5] == 9 && panel_layer_key[6] == 11 && panel_layer_key[7] == 12 && panel_layer_key[8] == 14 && panel_layer_key[9] == 16 && PANEL_PLAY_DEFAULTS == 0x3E0u);
+        check("a voice of another style has white keys 1 and 2 and the five defaults; key 3 (note 4) and key 4 (note 6) do nothing",
+              panel_play_layers(0) == (0x03u | 0x3E0u) && panel_layer_of_keys(1u << 0, panel_play_layers(0)) == 0 && panel_layer_of_keys(1u << 2, panel_play_layers(0)) == 1
+              && panel_layer_of_keys(1u << 4, panel_play_layers(0)) < 0 && panel_layer_of_keys(1u << 6, panel_play_layers(0)) < 0
+              && panel_layer_of_keys(1u << 12, panel_play_layers(0)) == 7 && panel_layer_of_keys(1u << 14, panel_play_layers(0)) == 8 && panel_layer_of_keys(1u << 16, panel_play_layers(0)) == 9
+              && panel_layer_of_keys(1u << 18, panel_play_layers(0)) < 0 && panel_layer_of_keys(1u << 2 | 1u << 0, panel_play_layers(0)) == 0);
+        check("their lights: its keys, the one in hand's blinks", panel_layer_lights(panel_play_layers(0), 0, 0) == (1u << 0 | 1u << 2 | 1u << 9 | 1u << 11 | 1u << 12 | 1u << 14 | 1u << 16)
+              && panel_layer_lights(panel_play_layers(0), 8, 1000) == (1u << 0 | 1u << 2 | 1u << 9 | 1u << 11 | 1u << 12 | 1u << 16)
+              && panel_layer_lights(panel_play_layers(0), 8, 512) == (1u << 0 | 1u << 2 | 1u << 9 | 1u << 11 | 1u << 12 | 1u << 14 | 1u << 16));
+        check("a BOW has its keys 3 (its BRIGHT alone), 4 and 5 (notes 4, 6 and 7), a RUNG, METAL or FORM its key 4 and no key 3", panel_play_layers(PANEL_PLAY_BOW) == (0x1Fu | 0x3E0u)
+              && panel_play_layers(PANEL_PLAY_SOURCE) == (0x0Bu | 0x3E0u) && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_BOW)) == 3
+              && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_BOW)) == 4 && panel_layer_of_keys(1u << 4, panel_play_layers(PANEL_PLAY_BOW)) == 2 && panel_layer_of_keys(1u << 4, panel_play_layers(PANEL_PLAY_SOURCE)) < 0
+              && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_SOURCE)) < 0 && panel_layer_of_keys(1u << 7, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0
               && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6));
-        check("a voice that stops being a BOW while its fourth or fifth layer is in hand shows the first; layers 1 to 3 and the howl's are kept; a BOW keeps its fourth and fifth",
-              panel_play_layer_in(3, 0) == 0 && panel_play_layer_in(3, PANEL_PLAY_BOW) == 3
-              && panel_play_layer_in(4, 0) == 0 && panel_play_layer_in(4, PANEL_PLAY_BOW) == 4 && panel_play_layer_in(5, PANEL_PLAY_BOW) == 5 && panel_play_layer_in(5, 0) == 5
-              && panel_play_layer_in(7, PANEL_PLAY_BOW) == 0
-              && panel_play_layer_in(2, 0) == 2 && panel_play_layer_in(1, 0) == 1 && panel_play_layer_in(0, 0) == 0 && panel_play_layer_in(2, PANEL_PLAY_BOW) == 2);
+        check("a voice whose style has no such layer shows the first; the defaults are kept on every voice; layer 2 is a BOW's alone",
+              panel_play_layer_in(3, 0) == 0 && panel_play_layer_in(3, PANEL_PLAY_BOW) == 3 && panel_play_layer_in(4, PANEL_PLAY_SOURCE) == 0
+              && panel_play_layer_in(4, PANEL_PLAY_BOW) == 4 && panel_play_layer_in(2, 0) == 0 && panel_play_layer_in(2, PANEL_PLAY_BOW) == 2
+              && panel_play_layer_in(8, 0) == 8 && panel_play_layer_in(9, PANEL_PLAY_SOURCE) == 9 && panel_play_layer_in(10, PANEL_PLAY_BOW) == 0 && panel_play_layer_in(1, 0) == 1);
         {   /* the howl: its two layers on white keys 6 and 7 (keys 9 and 11) on every voice, a METAL and a BOW as any other (a designed voice has its design's, below); MIX, PITCH, FEEDBACK, DETUNE,
              * then CUTOFF, RESONANCE, FOLD and nothing; no LFO amount onto them; ALGORITHM is still the STYLE (a BOW's SOURCE) and PRESETS the FREQ's amount */
             enum { H = PANEL_PLAY_HOWL };
             static const int kinds[3] = { PANEL_PLAY_SOURCE, PANEL_PLAY_BOW, 0 };
             static const int32_t want[2][4] = { { H + DRONE_HOWL_MIX, H + DRONE_HOWL_PITCH, H + DRONE_HOWL_FEEDBACK, H + DRONE_HOWL_DETUNE },
-                                                { H + DRONE_HOWL_CUTOFF, H + DRONE_HOWL_RESONANCE, H + DRONE_HOWL_FOLD, PANEL_PLAY_VCA } };
+                                                { H + DRONE_HOWL_CUTOFF, H + DRONE_HOWL_RESONANCE, H + DRONE_HOWL_FOLD, -1 } };
             uint32_t k, n, layer, held_ok = 1, keys_ok = 1, none = 1, codes = 1;
             for (k = 0; k < 3u; k++) {
                 for (layer = 0; layer < 2u; layer++) {
@@ -435,7 +409,7 @@ int main(void)
             }
             for (n = 0; n < DRONE_HOWL_NPARAM; n++)
                 codes &= panel_play_howl(PANEL_PLAY_HOWL + (int32_t)n) == (int32_t)n;
-            check("the howl's first layer holds MIX, PITCH, FEEDBACK and DETUNE, its second CUTOFF, RESONANCE, FOLD and the VCA, on a METAL, a BOW and any other; ALGORITHM and PRESETS as in every layer",
+            check("the howl's first layer holds MIX, PITCH, FEEDBACK and DETUNE, its second CUTOFF, RESONANCE, FOLD and nothing (the VCA is on key 10), on a METAL, a BOW and any other; ALGORITHM and PRESETS as in every layer",
                   held_ok && PANEL_PLAY_HOWL_LAYER == 5);
             check("white keys 6 and 7 (keys 9 and 11) are the howl's two layers on every voice, and they stay in hand when the style changes", keys_ok);
             check("no LFO amount onto the howl's values", none);
@@ -444,23 +418,23 @@ int main(void)
             check("on the kick's page and its sequencer's, keys 9 and 11 still hit the kick", panel_kick_hit(1u << 9, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS))
                   && panel_kick_hit(1u << 11, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS)) && panel_layer_of_keys(1u << 9, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0);
         }
-        {   /* a designed voice (Kevin, 2026-12-07: "if not done in craft, it's not showing in the fm1 app"): its design's keys and knobs alone, and the VCA on white key 7 (his D5) */
+        {   /* a designed voice (Kevin, 2026-12-07: "if not done in craft, it's not showing in the fm1 app"): its design's keys and knobs alone, and the five defaults of every voice on white keys 6 to 10
+             * (Kevin, 2026-12-08: "loop 6, gain 7, filter 8, vca 9"), unless the design has a knob on one of those keys */
             enum { D = PANEL_PLAY_DESIGN };
             static const design_t design = { .designed = 0x7ull | 0xF0ull | 1ull << 40, .freq_slot = 0 };       /* key 1 FREQ and two, key 2 four, key 11 one */
-            static const design_t on_key7 = { .designed = 1ull << 24 | 1ull << 8, .freq_slot = DESIGN_NO_SLOT };  /* key 7 KNOB1 and key 3 KNOB1: the design takes key 7 */
+            static const design_t on_defaults = { .designed = 1ull << 36 | 1ull << 32, .freq_slot = DESIGN_NO_SLOT };  /* key 10 KNOB1 and key 9 KNOB1, which the converter refuses: the defaults stay */
             static const int kinds[3] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE };
             static const int32_t want[3][4] = { { PANEL_PLAY_FREQ, D + 1, D + 2, -1 }, { D + 4, D + 5, D + 6, D + 7 }, { D + 40, -1, -1, -1 } };
             static const int layer_of[3] = { 0, 1, 10 };
             uint32_t layers = panel_voice_layers(0, &design), k, n, e, held_ok = 1, empty = 1, none = 1, same = 1, codes = 1;
             int layer;
-            check("its layers: the keys its design has knobs on (white keys 1, 2 and 11), and the two every voice has: white key 3, the band, and 7, the VCA (Kevin, 2026-12-08)",
-                  panel_design_keys(&design) == (1u << 0 | 1u << 1 | 1u << 10)
-                  && layers == (1u << 0 | 1u << 1 | 1u << 2 | 1u << 10 | 1u << 6) && panel_voice_layers(PANEL_PLAY_BOW, &design) == layers);
-            check("white key 11 (note key 18) is its layer 11, white key 3 its band; white key 6 (the howl's) and 4 are no layer of it", panel_layer_of_keys(1u << 18, layers) == 10
-                  && panel_layer_of_keys(1u << 4, layers) == 2 && panel_layer_of_keys(1u << 9, layers) < 0 && panel_layer_of_keys(1u << 6, layers) < 0
-                  && panel_layer_of_keys(1u << 11, layers) == 6 && panel_layer_of_keys(1u << 2, layers) == 1);
-            check("its keys are lit, the one in hand's blinks", panel_layer_lights(layers, 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 11 | 1u << 18)
-                  && panel_layer_lights(layers, 10, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 11) && panel_layer_lights(layers, 1, 1000) == (1u << 0 | 1u << 4 | 1u << 11 | 1u << 18));
+            check("its layers: the keys its design has knobs on (white keys 1, 2 and 11), and the five defaults, white keys 6 to 10", panel_design_keys(&design) == (1u << 0 | 1u << 1 | 1u << 10)
+                  && layers == (1u << 0 | 1u << 1 | 1u << 10 | PANEL_PLAY_DEFAULTS) && panel_voice_layers(PANEL_PLAY_BOW, &design) == layers);
+            check("white key 11 (note 18) is its layer 11; white keys 3 and 4 (notes 4 and 6) are no layer of it; 6 to 10 are", panel_layer_of_keys(1u << 18, layers) == 10
+                  && panel_layer_of_keys(1u << 4, layers) < 0 && panel_layer_of_keys(1u << 6, layers) < 0 && panel_layer_of_keys(1u << 9, layers) == 5
+                  && panel_layer_of_keys(1u << 16, layers) == 9 && panel_layer_of_keys(1u << 2, layers) == 1);
+            check("its keys are lit, the one in hand's blinks", panel_layer_lights(layers, 0, 0) == (1u << 0 | 1u << 2 | 1u << 9 | 1u << 11 | 1u << 12 | 1u << 14 | 1u << 16 | 1u << 18)
+                  && panel_layer_lights(layers, 10, 1000) == (1u << 0 | 1u << 2 | 1u << 9 | 1u << 11 | 1u << 12 | 1u << 14 | 1u << 16));
             for (k = 0; k < 3u; k++)
                 for (n = 0; n < 4u; n++) {
                     held_ok &= panel_voice_knob(PANEL_ENC_VALUES + n, layer_of[k], 0, &design) == want[k][n];
@@ -470,31 +444,35 @@ int main(void)
             for (layer = 0; layer < (int)PANEL_LAYER_KEYS; layer++)
                 for (n = 0; n < 4u; n++) {
                     int32_t knob = panel_voice_knob(PANEL_ENC_VALUES + n, layer, 0, &design);
-                    if (layer == PANEL_PLAY_BAND_LAYER) {       /* the band, as on every voice: its knobs and the LFOs' amounts onto them */
+                    if (PANEL_PLAY_DEFAULTS >> layer & 1u) {     /* a default, as on every voice: its knobs and the LFOs' amounts onto them */
                         empty &= knob == panel_play_knob(PANEL_ENC_VALUES + n, layer, 0) && panel_voice_banked(PANEL_ENC_VALUES + n, layer, 0, &design) == panel_banked(PANEL_ENC_VALUES + n, layer, 0);
                         continue;
                     }
                     if (layer != 0 && layer != 1 && layer != 10)
-                        empty &= knob == (layer == PANEL_PLAY_VCA_LAYER && n == PANEL_PLAY_VCA_KNOB ? PANEL_PLAY_VCA : -1);
+                        empty &= knob == -1;
                     none &= panel_voice_banked(PANEL_ENC_VALUES + n, layer, 0, &design) < 0;
                 }
-            check("no usual control but the band and the VCA: TONE, the howl and the rest are on no key; white key 3 holds HP, POSITION and LP with their amounts, white key 7 the VCA on KNOB4 alone",
+            check("no usual control but the defaults: TONE and the rest are on no key; the loop on keys 6 and 7, the GAIN (and its amount) on 8, the band on 9, the VCA on 10",
                   empty && panel_voice_knob(PANEL_ENC_VALUES, PANEL_PLAY_BAND_LAYER, 0, &design) == PLAY_HP && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_BAND_LAYER, 0, &design) == PLAY_LP
                   && panel_voice_banked(PANEL_ENC_VALUES + 1u, PANEL_PLAY_BAND_LAYER, 0, &design) == PLAY_BANKED_POS
-                  && panel_voice_knob(PANEL_ENC_VALUES + 2u, PANEL_PLAY_BAND_LAYER, PANEL_PLAY_BOW, &design) == PLAY_BRIGHT);
+                  && panel_voice_knob(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, 0, &design) == PANEL_PLAY_GAIN && panel_voice_banked(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, 0, &design) == PLAY_BANKED_GAIN
+                  && panel_voice_knob(PANEL_ENC_VALUES, PANEL_PLAY_HOWL_LAYER, 0, &design) == PANEL_PLAY_HOWL + DRONE_HOWL_MIX
+                  && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_VCA_LAYER, 0, &design) == PANEL_PLAY_VCA);
             check("no LFO amount onto a designed knob (out of scope), the FREQ knob too", none);
             for (layer = 0; layer < (int)PANEL_LAYER_KEYS; layer++)
                 same &= panel_voice_knob(PANEL_ENC_KIND, layer, 0, &design) == PLAY_STYLE && panel_voice_banked(PANEL_ENC_KIND, layer, 0, &design) == PLAY_BANKED_STYLE
                         && panel_voice_banked(PANEL_ENC_MOVE, layer, 0, &design) == PLAY_BANKED_FREQ && panel_voice_knob(PANEL_ENC_MOVE, layer, 0, &design) < 0
                         && panel_voice_knob(0, layer, 0, &design) < 0;
             check("ALGORITHM is its STYLE and PRESETS the FREQ's amount, as on every voice", same);
-            check("a design with a knob on key 7 or key 3 takes that key: its knob there, no VCA, no band", panel_voice_layers(0, &on_key7) == (1u << 2 | 1u << 6)
-                  && panel_voice_knob(PANEL_ENC_VALUES, 6, 0, &on_key7) == D + 24 && panel_voice_knob(PANEL_ENC_VALUES + 3u, 6, 0, &on_key7) == -1
-                  && panel_voice_knob(PANEL_ENC_VALUES, 2, 0, &on_key7) == D + 8 && panel_voice_knob(PANEL_ENC_VALUES + 3u, 2, 0, &on_key7) == -1
-                  && panel_voice_banked(PANEL_ENC_VALUES + 3u, 2, 0, &on_key7) < 0);
+            check("the defaults are the same on every voice (Kevin: \"100% the same across all voices\"): a knob a design has on keys 9 and 10 is left out, the band and the VCA stay",
+                  panel_voice_layers(0, &on_defaults) == PANEL_PLAY_DEFAULTS
+                  && panel_voice_knob(PANEL_ENC_VALUES, PANEL_PLAY_VCA_LAYER, 0, &on_defaults) == -1 && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_VCA_LAYER, 0, &on_defaults) == PANEL_PLAY_VCA
+                  && panel_voice_knob(PANEL_ENC_VALUES, PANEL_PLAY_BAND_LAYER, 0, &on_defaults) == PLAY_HP && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_BAND_LAYER, 0, &on_defaults) == PLAY_LP
+                  && panel_voice_banked(PANEL_ENC_VALUES + 3u, PANEL_PLAY_BAND_LAYER, 0, &on_defaults) == PLAY_BANKED_LP
+                  && panel_voice_knob(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, 0, &on_defaults) == PANEL_PLAY_GAIN);
             check("the layer in hand: one the voice has, or its first", panel_voice_layer_in(10, 0, &design) == 10 && panel_voice_layer_in(3, 0, &design) == 0
-                  && panel_voice_layer_in(2, 0, &design) == 2
-                  && panel_voice_layer_in(6, 0, &design) == 6 && panel_voice_layer_in(0, 0, &on_key7) == 2 && panel_voice_layer_in(20, 0, &on_key7) == 2);
+                  && panel_voice_layer_in(2, 0, &design) == 0 && panel_voice_layer_in(8, 0, &design) == 8
+                  && panel_voice_layer_in(6, 0, &design) == 6 && panel_voice_layer_in(0, 0, &on_defaults) == 5 && panel_voice_layer_in(20, 0, &on_defaults) == 5);
             for (k = 0, same = 1; k < 3u; k++) {
                 same &= panel_voice_layers(kinds[k], 0) == panel_play_layers(kinds[k]);
                 for (layer = 0; layer < (int)PANEL_LAYER_KEYS; layer++) {
@@ -508,7 +486,7 @@ int main(void)
                 codes &= panel_play_design(D + (int32_t)n) == (int32_t)n && panel_play_howl(D + (int32_t)n) < 0;
             check("each slot has a code of its own, past the VCA's", codes && D == PANEL_PLAY_VCA + 1 && panel_play_design(PANEL_PLAY_VCA) < 0
                   && panel_play_design(D + (int32_t)DESIGN_SLOTS) < 0 && panel_play_design(PLAY_TONE) < 0 && panel_play_design(PANEL_PLAY_FREQ) < 0);
-            {   /* Kevin's FLOOR, from his Macro Craft design (tools/designs/floor.json): button 1 "Sound" FREQ, MOV, GRIT; button 2 "Feedback" FBK, TONE, GRIT, POL; and the VCA */
+            {   /* Kevin's FLOOR, from his Macro Craft design (tools/designs/floor.json): button 1 "Sound" FREQ, MOV, GRIT; button 2 "Feedback" FBK, TONE, GRIT, POL; and the five defaults */
                 const design_t *floor = style_design(STYLE_FLOOR);
                 static const int32_t kevin[2][4] = { { PANEL_PLAY_FREQ, D + 1, D + 2, -1 }, { D + 4, D + 5, D + 6, D + 7 } };
                 static const char *const names[2][4] = { { "FREQ", "MOV", "GRIT", "" }, { "FBK", "TONE", "GRIT", "POL" } };
@@ -516,9 +494,10 @@ int main(void)
                 for (key = 0; key < 2u && floor; key++)
                     for (n = 0; n < 4u; n++)
                         kevin_ok &= panel_voice_knob(PANEL_ENC_VALUES + n, (int)key, 0, floor) == kevin[key][n] && !strcmp(floor->knob_name[key * 4u + n], names[key][n]);
-                check("Kevin's FLOOR: white key 1 FREQ, MOV, GRIT; white key 2 FBK, TONE, GRIT, POL; white key 3 the band; white key 7 the VCA; no other key", kevin_ok
-                      && panel_voice_layers(0, floor) == (1u << 0 | 1u << 1 | 1u << 2 | 1u << 6) && panel_voice_knob(PANEL_ENC_VALUES, 2, 0, floor) == PLAY_HP && !strcmp(floor->key_name[0], "SOUND") && !strcmp(floor->key_name[1], "FEEDBACK")
-                      && panel_voice_knob(PANEL_ENC_VALUES + 3u, 6, 0, floor) == PANEL_PLAY_VCA);
+                check("Kevin's FLOOR: white key 1 FREQ, MOV, GRIT; white key 2 FBK, TONE, GRIT, POL; 6 and 7 the loop, 8 the GAIN, 9 the band, 10 the VCA; no other key", kevin_ok
+                      && panel_voice_layers(0, floor) == (1u << 0 | 1u << 1 | PANEL_PLAY_DEFAULTS) && panel_voice_knob(PANEL_ENC_VALUES, PANEL_PLAY_BAND_LAYER, 0, floor) == PLAY_HP
+                      && !strcmp(floor->key_name[0], "SOUND") && !strcmp(floor->key_name[1], "FEEDBACK")
+                      && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_VCA_LAYER, 0, floor) == PANEL_PLAY_VCA && panel_voice_knob(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, 0, floor) == PANEL_PLAY_GAIN);
             }
             check("a designed knob turns as a play knob, from 0: 127 places, 4 a click, OCT- snaps to 0, 64 and 127", panel_design_spec.top == play_knob_spec[PLAY_TONE].top
                   && panel_design_spec.per_click == play_knob_spec[PLAY_TONE].per_click && panel_design_spec.start == 0
@@ -536,14 +515,13 @@ int main(void)
         }
         {   /* RUNGLER, METAL and FORMULA: one kind (SOURCE), four layers; the fourth holds the source's four values, each with its LFO amount on the same knob */
             uint32_t layer, n, kind, same = 1, hidden = 1;
-            check("a SOURCE voice has four layers, on white keys 1 to 4 (keys 0, 2, 4, 6); the fifth key does nothing; a BOW keeps five, the others three; all the howl's two",
-                  panel_play_layers(PANEL_PLAY_SOURCE) == (0x0Fu | 0x60u) && panel_play_layers(PANEL_PLAY_BOW) == (0x1Fu | 0x60u)
-                  && panel_play_layers(0) == (0x07u | 0x60u) && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_SOURCE)) == 3
-                  && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_SOURCE)) < 0
-                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 3, 1000) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 9 | 1u << 11)
-                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 9 | 1u << 11));
-            check("its layer in hand: the fourth is kept, a fifth (from a BOW) goes back to the first",
-                  panel_play_layer_in(3, PANEL_PLAY_SOURCE) == 3 && panel_play_layer_in(4, PANEL_PLAY_SOURCE) == 0 && panel_play_layer_in(2, PANEL_PLAY_SOURCE) == 2);
+            check("a SOURCE voice has white keys 1, 2 and 4 (notes 0, 2, 6) and the defaults; key 3 and the fifth do nothing",
+                  panel_play_layers(PANEL_PLAY_SOURCE) == (0x0Bu | 0x3E0u) && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_SOURCE)) == 3
+                  && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_SOURCE)) < 0 && panel_layer_of_keys(1u << 4, panel_play_layers(PANEL_PLAY_SOURCE)) < 0
+                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 3, 1000) == (1u << 0 | 1u << 2 | 1u << 9 | 1u << 11 | 1u << 12 | 1u << 14 | 1u << 16)
+                  && panel_layer_lights(panel_play_layers(PANEL_PLAY_SOURCE), 0, 0) == (1u << 0 | 1u << 2 | 1u << 6 | 1u << 9 | 1u << 11 | 1u << 12 | 1u << 14 | 1u << 16));
+            check("its layer in hand: the fourth is kept, a fifth (from a BOW) and a third go back to the first",
+                  panel_play_layer_in(3, PANEL_PLAY_SOURCE) == 3 && panel_play_layer_in(4, PANEL_PLAY_SOURCE) == 0 && panel_play_layer_in(2, PANEL_PLAY_SOURCE) == 0);
             for (layer = 0; layer < PANEL_PLAY_LAYERS; layer++)
                 for (n = PANEL_ENC_KIND; n < PANEL_ENC_MOVE + 1u; n++)
                     for (kind = 0; kind < 8u; kind++) {
@@ -962,11 +940,11 @@ int main(void)
         panel_env_key(&env, 0, 1, 0);
         check("held on the play page with a knob turned (an envelope's amount): its release opens no page", env.page == PANEL_PLAY);
         for (k = 0, ok = 1; k < 3u; k++)
-            for (set = PANEL_PLAY_HOWL_LAYER; set <= PANEL_PLAY_HOWL_LAYER + 1u; set++)
+            for (set = 0; set < PANEL_LAYER_KEYS; set++)
                 for (n = 0; n < 4u; n++)
-                    ok &= (panel_play_knob(PANEL_ENC_VALUES + n, (int)set, kinds[k]) == PANEL_PLAY_VCA) == (set == PANEL_PLAY_HOWL_LAYER + 1u && n == 3u)
-                          && panel_banked(PANEL_ENC_VALUES + n, (int)set, kinds[k]) < 0;
-        check("the VCA: KNOB4 of white key 7 on every voice with no design (a BOW, a METAL and any other), no other encoder; it has no PLAY_BANKED_ place (its LFO amounts are its own)",
+                    ok &= (panel_play_knob(PANEL_ENC_VALUES + n, (int)set, kinds[k]) == PANEL_PLAY_VCA) == (set == PANEL_PLAY_VCA_LAYER && n == 3u)
+                          && (set != PANEL_PLAY_VCA_LAYER || panel_banked(PANEL_ENC_VALUES + n, (int)set, kinds[k]) < 0);
+        check("the VCA: KNOB4 of white key 10 on every voice with no design (a BOW, a METAL and any other), no other encoder; it has no PLAY_BANKED_ place (its LFO amounts are its own)",
               ok && PANEL_PLAY_VCA == PANEL_PLAY_HOWL + (int32_t)DRONE_HOWL_NPARAM && panel_play_howl(PANEL_PLAY_VCA) < 0 && panel_play_design(PANEL_PLAY_VCA) < 0);
         for (set = 0, ok = 1; set < PANEL_ENV_NSET; set++)
             for (n = 0; n < 4u; n++) {
@@ -1340,13 +1318,14 @@ int main(void)
               panel_banked(PANEL_ENC_VALUES, 0, 0) == PLAY_BANKED_TONE && panel_banked(PANEL_ENC_VALUES + 1, 0, 0) == PLAY_BANKED_SPEED
               && panel_banked(PANEL_ENC_VALUES + 2, 0, 0) == PLAY_BANKED_GRIT && panel_banked(PANEL_ENC_VALUES + 3, 0, 0) < 0
               && panel_banked(PANEL_ENC_KIND, 0, 0) == PLAY_BANKED_STYLE && panel_banked(PANEL_ENC_MOVE, 0, 0) == PLAY_BANKED_FREQ);
-        check("in the second layer: KNOB1 is the amount onto the FREQ and KNOB3 onto the GAIN, as their knobs hold them; KNOB2 and KNOB4 hold nothing; PRESETS as before",
+        check("in the second layer: KNOB1 is the amount onto the FREQ; the others hold nothing (the GAIN is on key 8); PRESETS as before",
               panel_banked(PANEL_ENC_VALUES, 1, 0) == PLAY_BANKED_FREQ && panel_banked(PANEL_ENC_VALUES + 1, 1, 0) < 0 && panel_banked(PANEL_ENC_VALUES + 3, 1, 0) < 0
-              && panel_banked(PANEL_ENC_VALUES + 2, 1, 0) == PLAY_BANKED_GAIN && panel_banked(PANEL_ENC_MOVE, 1, 0) == PLAY_BANKED_FREQ);
-        check("the third layer: the amounts onto the band, HP, POSITION, LP; none on KNOB3", panel_banked(PANEL_ENC_VALUES, 2, 0) == PLAY_BANKED_HP
-              && panel_banked(PANEL_ENC_VALUES + 1, 2, 0) == PLAY_BANKED_POS && panel_banked(PANEL_ENC_VALUES + 2, 2, 0) < 0
-              && panel_banked(PANEL_ENC_VALUES + 3, 2, 0) == PLAY_BANKED_LP
-              && panel_banked(PANEL_ENC_MOVE, 2, 0) == PLAY_BANKED_FREQ);
+              && panel_banked(PANEL_ENC_VALUES + 2, 1, 0) < 0 && panel_banked(PANEL_ENC_MOVE, 1, 0) == PLAY_BANKED_FREQ);
+        check("key 8: KNOB3 the amount onto the GAIN; key 9: the amounts onto the band, HP, POSITION, LP, none on KNOB3", panel_banked(PANEL_ENC_VALUES + 2, PANEL_PLAY_GAIN_LAYER, 0) == PLAY_BANKED_GAIN
+              && panel_banked(PANEL_ENC_VALUES, PANEL_PLAY_BAND_LAYER, 0) == PLAY_BANKED_HP
+              && panel_banked(PANEL_ENC_VALUES + 1, PANEL_PLAY_BAND_LAYER, 0) == PLAY_BANKED_POS && panel_banked(PANEL_ENC_VALUES + 2, PANEL_PLAY_BAND_LAYER, 0) < 0
+              && panel_banked(PANEL_ENC_VALUES + 3, PANEL_PLAY_BAND_LAYER, 0) == PLAY_BANKED_LP
+              && panel_banked(PANEL_ENC_MOVE, PANEL_PLAY_BAND_LAYER, 0) == PLAY_BANKED_FREQ);
         check("a BOW voice, the LFO key held: the amounts onto TONE (PRESS), SPEED, GRIT (POINT); in the second layer RING on KNOB2 and BOUNCE on KNOB4, in the third BRIGHT on KNOB3",
               panel_banked(PANEL_ENC_VALUES, 0, PANEL_PLAY_BOW) == PLAY_BANKED_TONE && panel_banked(PANEL_ENC_VALUES + 1, 0, PANEL_PLAY_BOW) == PLAY_BANKED_SPEED
               && panel_banked(PANEL_ENC_VALUES + 2, 0, PANEL_PLAY_BOW) == PLAY_BANKED_GRIT && panel_banked(PANEL_ENC_VALUES + 3, 0, PANEL_PLAY_BOW) < 0

@@ -3155,8 +3155,8 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
     int kind = panel_play_kind(m->style);
     int was_kind = panel_play_kind(shown->style);
     int32_t touched = panel_voice_knob(m->touched, m->layer, kind, m->design);
-    int band = m->layer == 2;
-    int wide = m->layer >= 2;                   /* the band's layer and the fourth and fifth: the value line has the whole width ("POSITION 127") */
+    int band = m->layer == PANEL_PLAY_BAND_LAYER;      /* white key 9 (main.c sets band_graph there alone) */
+    int wide = m->layer >= 2;                   /* the third layer and up (the band's, the fourth and fifth, the defaults): the value line has the whole width ("POSITION 127") */
     int source = m->layer == 3 && kind & PANEL_PLAY_BOW;        /* a BOW's SOURCE is shown at the right of that line */
     int loop = m->layer == 4 && kind & PANEL_PLAY_BOW, was_loop = shown->layer == 4 && was_kind & PANEL_PLAY_BOW;     /* the loop's picture in the sound's place */
     int value_new = touched == PANEL_PLAY_FREQ ? m->freq != shown->freq : touched == PANEL_PLAY_GAIN ? view_play_gain(m) != view_play_gain(shown)
@@ -3169,7 +3169,7 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
     int envs = view_env_amounts(m), was_envs = view_env_amounts(shown), held = m->lfo_held || envs, held_new = all || held != (shown->lfo_held || was_envs) || envs != was_envs;
     int amounts_new = held_new || view_bank_lfo(m) != view_bank_lfo(shown) || !view_same(m->bank_amount, shown->bank_amount, sizeof m->bank_amount)
                    || view_env_shown(m) != view_env_shown(shown) || !view_same(m->vca_bank, shown->vca_bank, sizeof m->vca_bank) || !view_same(m->vca_env, shown->vca_env, sizeof m->vca_env);
-    int graph = band && m->band_graph, was_graph = shown->layer == 2 && shown->band_graph, line_new;
+    int graph = band && m->band_graph, was_graph = shown->layer == PANEL_PLAY_BAND_LAYER && shown->band_graph, line_new;
     uint32_t n;
     if (loop) {
         if (all || !was_loop || view_loop_new(m, shown))

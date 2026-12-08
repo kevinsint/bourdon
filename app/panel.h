@@ -63,9 +63,9 @@ typedef struct {
     uint8_t lfo_used;               /* this press of the LFO key has turned a knob: its release opens no page */
     uint8_t lfo_latched;            /* assign mode: the LFO key is held for us (OCT- and a press of LFO) until LFO or HOME is pressed; not saved */
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
-    uint8_t play_layer;             /* the play page's: 0 TONE, SPEED, GRIT, -; 1 FREQ, -, GAIN, -, a BOW's RING and BOUNCE on the two others; ALGORITHM the STYLE in each;
-                                     * 2 the band: HP, POSITION, -, LP; a BOW's 3 STRUCTURE, FEEDBACK, -, - and 4 its loop: COMB, COMB FREQ, CUTOFF, RESONANCE; on every voice 5 its howl: MIX, PITCH,
-                                     * FEEDBACK, DETUNE and 6 CUTOFF, RESONANCE, FOLD, VCA (panel_play_layers); on a designed voice its design's keys, 0 .. 15, and 2 and 6, the band and the VCA (panel_voice_layers) */
+    uint8_t play_layer;             /* the play page's: 0 TONE, SPEED, GRIT, -; 1 FREQ, -, -, -, a BOW's RING and BOUNCE on KNOB2 and KNOB4; ALGORITHM the STYLE in each;
+                                     * a BOW's 2 -, -, BRIGHT, -, 3 STRUCTURE, FEEDBACK, -, - and 4 its loop: COMB, COMB FREQ, CUTOFF, RESONANCE; on every voice 5 its howl: MIX, PITCH, FEEDBACK, DETUNE,
+                                     * 6 CUTOFF, RESONANCE, FOLD, -, 7 the GAIN on KNOB3, 8 the band: HP, POSITION, -, LP, 9 the VCA on KNOB4 (panel_play_layers); on a designed voice its design's keys and 5 to 9 (panel_voice_layers) */
     uint8_t edit_open;              /* EDIT's menu is open */
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
     uint8_t kick;                   /* the kick is selected (OP6): its page is the one HOME, GLO and FX go back to. The voices' pages still act on the voice
@@ -424,8 +424,8 @@ static param_spec_t panel_fine(const param_spec_t *spec)
 
 /* ---- the play page ----
  * KNOB1 to KNOB3 are the selected voice's TONE, SPEED and GRIT (KNOB4 holds nothing), and ALGORITHM its STYLE, in every layer (the BOW's SOURCE on OP5). In the second
- * layer KNOB1 is its frequency (with OCT- held: by notes; with OCT+ held: by octaves), KNOB3 its GAIN; KNOB2 is a BOW's RING and KNOB4 its BOUNCE, nothing on another style. Every voice has its
- * howl in two more layers (panel_play_knob). A voice of a designed style has its design's keys and knobs instead (panel_voice_knob). */
+ * layer KNOB1 is its frequency (with OCT- held: by notes; with OCT+ held: by octaves); KNOB2 is a BOW's RING and KNOB4 its BOUNCE, nothing on another style. Every voice has the same five more
+ * layers, its howl's two, its GAIN, its band and its VCA (panel_play_knob). A voice of a designed style has its design's keys and knobs instead (panel_voice_knob). */
 
 /* how SELECT moves the frequency: alone, by steps that the speed of the turn sets; with OCT- held, by notes; with
  * OCT+ held, by octaves */
@@ -471,8 +471,8 @@ static uint32_t panel_freq_turned(uint32_t freq, int32_t clicks, int32_t steps, 
 
 /* ---- the layers ----
  * The leftmost white keys choose the layer in hand: what the four right encoders hold. Layer n is always on white key n + 1, so a page with more layers, or fewer, has each
- * layer on the same key: the play page has three (white keys 1 to 3), five on a BOW voice and four on a RUNGLER, METAL or FORMULA voice, and on every voice the howl's two on
- * white keys 6 and 7; the bank's page four (white keys 1 to 4); a designed voice the keys of its design, any of the sixteen (Macro Craft's buttons 1 to 16 are white keys 1 to 16). A page's
+ * layer on the same key: the play page has white keys 1 and 2, 3 to 5 on a BOW voice and 4 on a RUNGLER, METAL or FORMULA voice, and on every voice the same five on white keys 6 to 10
+ * (PANEL_PLAY_DEFAULTS); the bank's page four (white keys 1 to 4); a designed voice the keys of its design, any of the sixteen (Macro Craft's buttons 1 to 16 are white keys 1 to 16). A page's
  * layers are a set, bit l for layer l (PANEL_LAYERS_FIRST: the first n). The layers' keys are lit, and the one in hand's blinks */
 #define PANEL_LAYER_KEYS 16u
 _Static_assert(PANEL_LAYER_KEYS == DESIGN_KEYS, "a white key for each of a design's keys");
@@ -664,7 +664,7 @@ static int panel_save_light(int failed, int just_saved, uint32_t blink_ms)
     return !failed && (!just_saved || !panel_blink_dark(blink_ms));
 }
 
-/* the play page's third layer: the band's graph in the sound's place from a turn of HP, POSITION or LP (at
+/* the play page's band (white key 9): the band's graph in the sound's place from a turn of HP, POSITION or LP (at
  * `turned_at`; 0: none since the start) to a second after the last one */
 #define PANEL_BAND_GRAPH_MS 1000u
 static int panel_band_graph(uint32_t turned_at, uint32_t now_ms)
@@ -690,24 +690,31 @@ static uint32_t panel_band_position(uint32_t position, uint32_t was_low, uint32_
     return !panel_band_open(was_low, was_high) && panel_band_open(low, high) ? (uint32_t)PLAY_KNOB_MIDDLE : position;
 }
 
-/* what an encoder holds on the play page, in layer `layer` (0 to 6): a knob (PLAY_...), the voice's frequency
+/* what an encoder holds on the play page, in layer `layer` (0 to 9; past it, nothing): a knob (PLAY_...), the voice's frequency
  * (PANEL_PLAY_FREQ), its level, the same value as its channel's in the mixer (PANEL_PLAY_GAIN), a value of its howl (PANEL_PLAY_HOWL + DRONE_HOWL_...), or -1: none.
  * `kind`: what kind of voice it is, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE or none of them. BOW: the voice's style (now) is BOW, the only style that has RING and BRIGHT, on the second layer's KNOB2 and the
- * third's KNOB3, and BOUNCE, on the second layer's KNOB4.
+ * third's KNOB3 (BRIGHT alone there: the string's own, Kevin 2026-12-08), and BOUNCE, on the second layer's KNOB4.
  * A BOW has a fourth layer: STRUCTURE on its KNOB1 and FEEDBACK on KNOB2 (how much of a sound goes back into the bow's speed), KNOB3 and KNOB4 empty; its ALGORITHM is its SOURCE
  * (PANEL_PLAY_BOW_SOURCE: whose sound that is, its string's own, which goes back into the bow's speed, or another voice's, which pushes the string; panel_bow_source_turned); and a fifth, the loop that sound goes through: COMB, COMB FREQ, CUTOFF and RESONANCE on KNOB1 to KNOB4. (SYMPA and TUNE, there until the loop came, have no
  * knob: the sympathetic strings are off.) SOURCE: the voice's style (now) is RUNGLER, METAL or FORMULA, a sound engine of its own; it has a fourth layer, the engine's
- * four values on KNOB1 to KNOB4 (SOURCE1 to SOURCE4: the style says what each one is). A voice of another style has three layers (panel_play_layers).
- * HOWL: every voice, of any kind, has its howl (drone.h: a feedback effect after its GAIN, the voice's seven values `howl`) in the two layers after the most a style has, the same two on every voice
- * (white keys 6 and 7): the first MIX, PITCH, FEEDBACK and DETUNE on KNOB1 to KNOB4, the second CUTOFF, RESONANCE and FOLD on KNOB1 to KNOB3. No LFO amount onto them.
- * KNOB4 of the second is the VCA (PANEL_PLAY_VCA: drone.h, after the howl; Kevin's D26).
+ * four values on KNOB1 to KNOB4 (SOURCE1 to SOURCE4: the style says what each one is). A voice of another style has two layers (panel_play_layers).
+ * The five after the most a style has, the same on every voice (PANEL_PLAY_DEFAULTS): its howl (drone.h: a feedback effect after its GAIN, the voice's seven values `howl`) on white keys 6 and 7,
+ * the first MIX, PITCH, FEEDBACK and DETUNE on KNOB1 to KNOB4, the second CUTOFF, RESONANCE and FOLD on KNOB1 to KNOB3, no LFO amount onto them; the GAIN on KNOB3 of white key 8; the band, HP,
+ * POSITION and LP on KNOB1, KNOB2 and KNOB4 of white key 9; the VCA on KNOB4 of white key 10 (PANEL_PLAY_VCA: drone.h, after the howl; Kevin's D26).
  * ALGORITHM is one thing on a voice, whatever the layer is: its STYLE, or a BOW's SOURCE (a BOW is OP5's, and OP5 has no STYLE to turn).
  * The first layer is the one to play; the frequency is in the second, away from the hand */
 #define PANEL_PLAY_LAYERS 5u            /* the most a style has: a BOW's */
 #define PANEL_PLAY_LAYERS_SOURCE 4u     /* a RUNGLER's, METAL's or FORMULA's */
 #define PANEL_PLAY_LAYERS_OTHER 3u      /* a voice of another style's */
+/* the defaults of every voice, on the white keys after the most a style has (Kevin, 2026-12-08: "loop 6, gain 7, filter 8, vca 9", the loop's other three "one pos then"): the loop's two layers
+ * (white keys 6 and 7), the GAIN (8), the band, the filter at the end of the voice (9), and the VCA (10) */
 #define PANEL_PLAY_HOWL_LAYER ((int)PANEL_PLAY_LAYERS)     /* the howl's first layer, on every voice; its second is the next */
-_Static_assert(PANEL_PLAY_HOWL_LAYER + 2 <= (int)PANEL_LAYER_KEYS, "a key for each layer");
+#define PANEL_PLAY_GAIN_LAYER (PANEL_PLAY_HOWL_LAYER + 2)  /* white key 8 */
+#define PANEL_PLAY_BAND_LAYER (PANEL_PLAY_HOWL_LAYER + 3)  /* white key 9: the band, HP, POSITION and LP (a BOW's BRIGHT, the string's own, stays on its key 3) */
+#define PANEL_PLAY_VCA_LAYER (PANEL_PLAY_HOWL_LAYER + 4)   /* white key 10 */
+#define PANEL_PLAY_KEYS ((uint32_t)PANEL_PLAY_VCA_LAYER + 1u)      /* the layers a play page may have */
+#define PANEL_PLAY_DEFAULTS (PANEL_LAYERS_FIRST(PANEL_PLAY_KEYS) & ~PANEL_LAYERS_FIRST(PANEL_PLAY_HOWL_LAYER))    /* the set of the five defaults */
+_Static_assert(PANEL_PLAY_KEYS <= PANEL_LAYER_KEYS, "a key for each layer");
 #define PANEL_PLAY_FREQ PLAY_NKNOB
 #define PANEL_PLAY_GAIN (PLAY_NKNOB + 1)
 #define PANEL_PLAY_BOW_SOURCE (PLAY_NKNOB + 2)  /* a BOW's ALGORITHM: its SOURCE, which is no knob (the voice's `bow_source`) and has no amount */
@@ -716,12 +723,10 @@ static int32_t panel_play_howl(int32_t held)   /* the howl's value (DRONE_HOWL_.
 {
     return held >= PANEL_PLAY_HOWL && held < PANEL_PLAY_HOWL + (int32_t)DRONE_HOWL_NPARAM ? held - PANEL_PLAY_HOWL : -1;
 }
-/* the VCA's level (the voice's `vca_less`): KNOB4 of the howl's second layer (white key 7) on every voice. It takes the bank's LFOs and the envelopes, but by amounts of its own (the voice's
+/* the VCA's level (the voice's `vca_less`): KNOB4 of white key 10 on every voice. It takes the bank's LFOs and the envelopes, but by amounts of its own (the voice's
  * `vca_bank` and `vca_env`), not a PLAY_BANKED_ place: panel_banked gives -1 for it */
 #define PANEL_PLAY_VCA (PANEL_PLAY_HOWL + DRONE_HOWL_NPARAM)
 #define PANEL_PLAY_VCA_KNOB 3u          /* KNOB4 */
-#define PANEL_PLAY_VCA_LAYER (PANEL_PLAY_HOWL_LAYER + 1)   /* white key 7 */
-#define PANEL_PLAY_BAND_LAYER 2         /* white key 3: the band, HP, POSITION and LP */
 /* a designed knob (design.h): PANEL_PLAY_DESIGN + its slot, the voice's `design_place`; no amount */
 #define PANEL_PLAY_DESIGN (PANEL_PLAY_VCA + 1)
 static int32_t panel_play_design(int32_t held)  /* the slot (design.h) that an encoder holds, or -1: none */
@@ -734,19 +739,18 @@ static const param_spec_t panel_design_spec = { 127, 4, 0 };   /* a designed kno
 #define PANEL_PLAY_SOURCE_LAYER 3       /* a SOURCE voice's fourth layer: its four values, where a BOW's fourth is its own */
 static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
 {
-    static const int8_t knob[PANEL_PLAY_LAYERS][4] = { { PLAY_TONE, PLAY_SPEED, PLAY_GRIT, -1 }, { PANEL_PLAY_FREQ, PLAY_RING, PANEL_PLAY_GAIN, PLAY_BOUNCE },
-                                                       { PLAY_HP, PLAY_POS, PLAY_BRIGHT, PLAY_LP }, { PLAY_STRUCTURE, PLAY_FEEDBACK, -1, -1 },
-                                                       { PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE } };
+    enum { N = -1, H = PANEL_PLAY_HOWL };
+    static const int16_t knob[PANEL_PLAY_KEYS][4] = { { PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N }, { PANEL_PLAY_FREQ, PLAY_RING, N, PLAY_BOUNCE }, { N, N, PLAY_BRIGHT, N },
+                                                      { PLAY_STRUCTURE, PLAY_FEEDBACK, N, N }, { PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE },
+                                                      { H + DRONE_HOWL_MIX, H + DRONE_HOWL_PITCH, H + DRONE_HOWL_FEEDBACK, H + DRONE_HOWL_DETUNE },
+                                                      { H + DRONE_HOWL_CUTOFF, H + DRONE_HOWL_RESONANCE, H + DRONE_HOWL_FOLD, N }, { N, N, PANEL_PLAY_GAIN, N },
+                                                      { PLAY_HP, PLAY_POS, N, PLAY_LP }, { N, N, N, PANEL_PLAY_VCA } };
     static const int8_t source_knob[4] = { PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4 };
-    static const int8_t howl_knob[2][4] = { { DRONE_HOWL_MIX, DRONE_HOWL_PITCH, DRONE_HOWL_FEEDBACK, DRONE_HOWL_DETUNE }, { DRONE_HOWL_CUTOFF, DRONE_HOWL_RESONANCE, DRONE_HOWL_FOLD, -1 } };
     int values = encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u;
     int32_t held = encoder == PANEL_ENC_KIND ? (kind & PANEL_PLAY_BOW ? PANEL_PLAY_BOW_SOURCE : PLAY_STYLE)
-                 : !values ? -1
-                 : layer == PANEL_PLAY_VCA_LAYER && encoder == PANEL_ENC_VALUES + PANEL_PLAY_VCA_KNOB ? PANEL_PLAY_VCA
-                 : layer == PANEL_PLAY_HOWL_LAYER || layer == PANEL_PLAY_HOWL_LAYER + 1
-                   ? (howl_knob[layer - PANEL_PLAY_HOWL_LAYER][encoder - PANEL_ENC_VALUES] < 0 ? -1 : PANEL_PLAY_HOWL + howl_knob[layer - PANEL_PLAY_HOWL_LAYER][encoder - PANEL_ENC_VALUES])
+                 : !values || layer < 0 || layer >= (int)PANEL_PLAY_KEYS ? -1
                  : kind & PANEL_PLAY_SOURCE && layer == PANEL_PLAY_SOURCE_LAYER ? source_knob[encoder - PANEL_ENC_VALUES]
-                 : knob[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][encoder - PANEL_ENC_VALUES];
+                 : knob[layer][encoder - PANEL_ENC_VALUES];
     return held >= PLAY_RING && held <= PLAY_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : held;      /* a BOW's: RING, BRIGHT, BOUNCE, STRUCTURE and its loop's five */
 }
 /* the kind of a voice, for panel_play_knob and panel_banked: its style (now) */
@@ -763,10 +767,12 @@ static uint32_t panel_bow_source_turned(uint32_t voice, uint32_t source, int32_t
     stop = (uint32_t)param_turned(&spec, (int32_t)stop, clicks);
     return stop ? (stop <= voice ? stop : stop + 1u) : DRONE_LOOP_SELF;
 }
-/* the layers a voice of this kind has, as a set: five for a BOW, four for a RUNGLER, METAL or FORMULA, three for the others (the keys past them do nothing there), and the howl's two on every voice */
+/* the layers a voice of this kind has, as a set: white keys 1 and 2 on every voice, 3, 4 and 5 for a BOW (3: its BRIGHT alone), 4 for a RUNGLER, METAL or FORMULA (on them key 3 holds nothing since the
+ * band went to key 9, so it is dark), and the five defaults on every voice (the keys past them do nothing there) */
 static uint32_t panel_play_layers(int kind)
 {
-    return PANEL_LAYERS_FIRST(kind & PANEL_PLAY_BOW ? PANEL_PLAY_LAYERS : kind & PANEL_PLAY_SOURCE ? PANEL_PLAY_LAYERS_SOURCE : PANEL_PLAY_LAYERS_OTHER) | 3u << PANEL_PLAY_HOWL_LAYER;
+    return (kind & PANEL_PLAY_BOW ? PANEL_LAYERS_FIRST(PANEL_PLAY_LAYERS) : (PANEL_LAYERS_FIRST(kind & PANEL_PLAY_SOURCE ? PANEL_PLAY_LAYERS_SOURCE : PANEL_PLAY_LAYERS_OTHER) & ~(1u << 2)))
+           | PANEL_PLAY_DEFAULTS;
 }
 /* the layer in hand for a voice of this kind: the first, when it has no such layer (its style changed while the fourth or fifth was open) */
 static uint32_t panel_play_layer_in(uint32_t layer, int kind)
@@ -776,9 +782,10 @@ static uint32_t panel_play_layer_in(uint32_t layer, int kind)
 
 /* ---- a designed voice (design.h): its style has a design, Kevin's knobs from Macro Craft ----
  * Its play page has its design's keys and knobs and no others (Kevin, 2026-12-07: "there is no usual control, if not done in craft, it's not showing in the fm1 app"): white key n is a layer
- * when its design has a knob on key n, and each such layer holds its designed knobs alone; a knob it does not design is empty. Two exceptions, the defaults of every voice (Kevin, 2026-12-08:
- * "the vca and the filter are 2 default for each voices"): white key 3, the band (HP, POSITION, LP, a BOW's BRIGHT, and the LFOs' amounts onto them), and white key 7, the VCA (his D5,
- * 2026-12-07): KNOB4 there is the VCA, its other three empty. A design with a knob on key 3 or 7 has that key as it designs it, and no band or VCA on it. ALGORITHM is its STYLE, PRESETS takes the LFOs' amounts onto its FREQ, as on every voice. The design's FREQ knob (`freq_slot`) is the voice's
+ * when its design has a knob on key n, and each such layer holds its designed knobs alone; a knob it does not design is empty. The exceptions are the defaults of every voice (Kevin, 2026-12-08:
+ * "the vca and the filter are 2 default for each voices", then "loop 6, gain 7, filter 8, vca 9"): white keys 6 and 7 the loop, 8 the GAIN, 9 the band (HP, POSITION, LP and the LFOs' amounts onto
+ * them), 10 the VCA, the same on every voice (PANEL_PLAY_DEFAULTS; Kevin: "the loop, filter, gain and vca are 100% the same across all voices"): no design takes them (tools/design_to_c.js
+ * refuses a design with a knob on Macro Craft's buttons 6 to 10, and a knob there would be left out). ALGORITHM is its STYLE, PRESETS takes the LFOs' amounts onto its FREQ, as on every voice. The design's FREQ knob (`freq_slot`) is the voice's
  * FREQ (PANEL_PLAY_FREQ), turned as FREQ is; the other designed knobs PANEL_PLAY_DESIGN + their slot, turned as a 0 .. 127 knob. No LFO amount onto a designed knob ("lfo, env, seq are out of
  * scope"). `design` 0: a voice with no design, as before (panel_play_layers, panel_play_knob, panel_banked) */
 static uint32_t panel_design_keys(const design_t *design)      /* the keys with a designed knob: bit n, white key n + 1 */
@@ -790,7 +797,7 @@ static uint32_t panel_design_keys(const design_t *design)      /* the keys with 
 }
 static uint32_t panel_voice_layers(int kind, const design_t *design)
 {
-    return !design ? panel_play_layers(kind) : panel_design_keys(design) | 1u << PANEL_PLAY_BAND_LAYER | 1u << PANEL_PLAY_VCA_LAYER;
+    return !design ? panel_play_layers(kind) : panel_design_keys(design) | PANEL_PLAY_DEFAULTS;
 }
 static uint32_t panel_voice_layer_in(uint32_t layer, int kind, const design_t *design)     /* the layer in hand: the first of the set, when the voice has no such layer */
 {
@@ -806,11 +813,9 @@ static int32_t panel_voice_knob(uint32_t encoder, int layer, int kind, const des
         return panel_play_knob(encoder, layer, kind);
     if (encoder < PANEL_ENC_VALUES || n >= DESIGN_KNOBS || layer < 0 || layer >= (int)DESIGN_KEYS)
         return -1;
-    if (panel_design_keys(design) >> layer & 1u)
-        return !(design->designed >> slot & 1u) ? -1 : slot == design->freq_slot ? PANEL_PLAY_FREQ : PANEL_PLAY_DESIGN + (int32_t)slot;
-    if (layer == PANEL_PLAY_BAND_LAYER)
+    if (PANEL_PLAY_DEFAULTS >> layer & 1u)      /* the same on every voice: no design takes it (tools/design_to_c.js refuses one) */
         return panel_play_knob(encoder, layer, kind);
-    return layer == PANEL_PLAY_VCA_LAYER && n == PANEL_PLAY_VCA_KNOB ? PANEL_PLAY_VCA : -1;
+    return !(design->designed >> slot & 1u) ? -1 : slot == design->freq_slot ? PANEL_PLAY_FREQ : PANEL_PLAY_DESIGN + (int32_t)slot;
 }
 
 /* ---- the mixer: the end of the chain's first module ----
@@ -1089,30 +1094,31 @@ static void panel_sel_apply(volatile drone_controls_t *c, uint32_t source, uint3
 
 /* the LFO key held on the play page: what of the selected voice an encoder's amount is onto (PLAY_BANKED_...), or -1.
  * The rule: each value that one of the four right encoders holds, in each layer, takes an LFO, on the same encoder.
- * So TONE, SPEED, GRIT and, on ALGORITHM in every layer, the STYLE (not on a BOW, OP5's: it has no amount onto its STYLE); in the second layer the FREQ, the GAIN and, on a BOW, the RING and the BOUNCE; in the third the band's HP,
- * POSITION and LP, and on a BOW the BRIGHT; in the BOW's fourth the STRUCTURE and the FEEDBACK, in its fifth the COMB, the COMB FREQ, the CUTOFF and the RESONANCE;
+ * So TONE, SPEED, GRIT and, on ALGORITHM in every layer, the STYLE (not on a BOW, OP5's: it has no amount onto its STYLE); in the second layer the FREQ and, on a BOW, the RING and the BOUNCE; on key 8
+ * the GAIN; on key 9 the band's HP, POSITION and LP, and on a BOW the BRIGHT; in the BOW's fourth the STRUCTURE and the FEEDBACK, in its fifth the COMB, the COMB FREQ, the CUTOFF and the RESONANCE;
  * in a RUNGLER's, METAL's or FORMULA's fourth its four SOURCE values; PRESETS the FREQ in all. A BOW's SOURCE (a choice of a voice) takes none, and the howl's values none */
 static int32_t panel_banked(uint32_t encoder, int layer, int kind)
 {
-    static const int8_t banked[PANEL_PLAY_LAYERS][4] = { { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, -1 },
-                                                         { PLAY_BANKED_FREQ, PLAY_BANKED_RING, PLAY_BANKED_GAIN, PLAY_BANKED_BOUNCE },
-                                                         { PLAY_BANKED_HP, PLAY_BANKED_POS, PLAY_BANKED_BRIGHT, PLAY_BANKED_LP },
-                                                         { PLAY_BANKED_STRUCTURE, PLAY_BANKED_FEEDBACK, -1, -1 },
-                                                         { PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE } };
+    enum { N = -1 };
+    static const int8_t banked[PANEL_PLAY_KEYS][4] = { { PLAY_BANKED_TONE, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT, N }, { PLAY_BANKED_FREQ, PLAY_BANKED_RING, N, PLAY_BANKED_BOUNCE },
+                                                       { N, N, PLAY_BANKED_BRIGHT, N }, { PLAY_BANKED_STRUCTURE, PLAY_BANKED_FEEDBACK, N, N },
+                                                       { PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE },
+                                                       { N, N, N, N }, { N, N, N, N }, { N, N, PLAY_BANKED_GAIN, N },      /* the loop: no amount; the GAIN on key 8 */
+                                                       { PLAY_BANKED_HP, PLAY_BANKED_POS, N, PLAY_BANKED_LP }, { N, N, N, N } };     /* the band on key 9; the VCA's are its own */
     static const int8_t source_banked[4] = { PLAY_BANKED_SOURCE1, PLAY_BANKED_SOURCE2, PLAY_BANKED_SOURCE3, PLAY_BANKED_SOURCE4 };
     uint32_t n = encoder - PANEL_ENC_VALUES;
     int32_t onto = encoder == PANEL_ENC_MOVE ? PLAY_BANKED_FREQ : encoder == PANEL_ENC_KIND ? (kind & PANEL_PLAY_BOW ? -1 : PLAY_BANKED_STYLE)
-                 : !(encoder >= PANEL_ENC_VALUES && n < 4u) || layer >= PANEL_PLAY_HOWL_LAYER ? -1
+                 : !(encoder >= PANEL_ENC_VALUES && n < 4u) || layer < 0 || layer >= (int)PANEL_PLAY_KEYS ? -1
                  : kind & PANEL_PLAY_SOURCE && layer == PANEL_PLAY_SOURCE_LAYER ? source_banked[n]
-                 : banked[layer > 0 && layer < (int)PANEL_PLAY_LAYERS ? layer : 0][n];
+                 : banked[layer][n];
     return onto >= PLAY_BANKED_RING && onto <= PLAY_BANKED_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : onto;
 }
-/* the same on a designed voice (panel_voice_knob): ALGORITHM and PRESETS as on every voice, the band's knobs on white key 3 as on every voice (a design with no knob on key 3), the four right
- * encoders else none (a designed knob takes no amount; the VCA's are its own) */
+/* the same on a designed voice (panel_voice_knob): ALGORITHM and PRESETS as on every voice, the defaults' keys as on every voice (the GAIN's and the band's amounts), the four right encoders
+ * else none (a designed knob takes no amount; the VCA's are its own) */
 static int32_t panel_voice_banked(uint32_t encoder, int layer, int kind, const design_t *design)
 {
-    int band = layer == PANEL_PLAY_BAND_LAYER && !(design && panel_design_keys(design) >> PANEL_PLAY_BAND_LAYER & 1u);
-    return design && encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u && !band ? -1 : panel_banked(encoder, layer, kind);
+    int usual = layer >= 0 && layer < (int)PANEL_LAYER_KEYS && PANEL_PLAY_DEFAULTS >> layer & 1u;
+    return design && encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u && !usual ? -1 : panel_banked(encoder, layer, kind);
 }
 /* bit l: a voice has an amount of the bank's LFO l, onto anything (its VCA too) */
 static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])
