@@ -373,10 +373,10 @@ static const uint8_t style_loop_knob[DRONE_LOOP_NCTL] = { PLAY_FEEDBACK, PLAY_CO
 static const uint8_t style_loop_banked[DRONE_LOOP_NCTL] = { PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE };
 
 /* what a voice of a designed style is heard with (Kevin, 2026-12-07: "if not done in craft, it's not showing in the fm1 app"): Macro Craft plays its design on the style's own patch, so what the
- * play page does not show is at its start: its knobs (its STYLE as it is) and no LFO amount onto them. Its FREQ, the amounts onto its FREQ and its STYLE (PRESETS and ALGORITHM still hold them),
- * its disruptors, and the defaults of every voice (Kevin, 2026-12-08: "loop 6, gain 7, filter 8, vca 9", "100% the same across all voices"), its loop (the howl), its GAIN's amounts (the GAIN is
- * the mixer's), its band (HP, POSITION, LP) with the amounts onto it and its VCA, are the voice's: the design's loop, GAIN, LOW and HIGH move from the player's own. The voice itself is not
- * changed: another style finds its values */
+ * play page does not show is at its start: its knobs (its STYLE as it is), its howl at its start (MIX 0: its loop is its design's alone, as Macro Craft plays it: Kevin's D16, 2026-12-08), and no
+ * LFO amount onto them. Its FREQ, the amounts onto its FREQ and its STYLE (PRESETS and ALGORITHM still hold them), its disruptors, and the three fixed keys of every voice (Kevin, 2026-12-08: "100%
+ * the same across all voices"), its GAIN's amounts (the GAIN is the mixer's), its band (HP, POSITION, LP) with the amounts onto it and its VCA, are the voice's: the design's GAIN, LOW and HIGH
+ * move from the player's own. The voice itself is not changed: another style finds its values */
 static int style_heard_kept(uint32_t knob)     /* a knob of the band: the voice's own on a designed style */
 {
     return knob == PLAY_STYLE || knob == PLAY_HP || knob == PLAY_POS || knob == PLAY_LP;
@@ -391,6 +391,9 @@ static void style_heard(const play_voice_t *play, play_voice_t *heard)
     for (k = 0; k < PLAY_NBANKED; k++)
         for (l = 0; l < DRONE_BANK_LFOS && k != PLAY_BANKED_FREQ && k != PLAY_BANKED_STYLE && k != PLAY_BANKED_GAIN && !(k >= PLAY_BANKED_HP && k <= PLAY_BANKED_LP); l++)
             heard->bank_amount[k][l] = 0;
+    for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+        heard->howl[k] = drone_howl_spec[k].start;
+    heard->howl_fine = 0;
 }
 
 /* the engine's controls for a voice: the patch of the style it has now, at its frequency, moved by its knobs. The

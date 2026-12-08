@@ -456,9 +456,9 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
  * style a click, and OCT- does not snap it; each style keeps its knobs, its GAIN and the LFO amounts onto them, and gives them back when the knob comes to it again (play_style_set); on OP5, the BOW, its SOURCE: SELF or one of OP1 to OP4, a click a stop (panel_bow_source_turned), with no snap. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves);
  * KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style. A BOW's third holds its BRIGHT on KNOB3. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string); and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click.
- * Every voice has the same five after: its howl in the sixth and seventh: MIX, PITCH (turned as FREQ is: 1/128 semitone a click, fast up to 2; OCT- held: whole semitones; OCT+ held: octaves), FEEDBACK, DETUNE, then CUTOFF, RESONANCE, FOLD;
- * the eighth KNOB3 its GAIN (its level, the mixer's); the ninth its band: HP, POSITION, LP on KNOB1, KNOB2, KNOB4; the tenth KNOB4 its VCA. OCT- held (`snap`): a knob snaps.
- * A voice of a designed style has its design's keys and knobs instead, and the same five (panel_voice_knob): a designed knob turns its place 0 .. 127 as a knob does, its design's FREQ knob the voice's FREQ as KNOB1 of the second layer does.
+ * A voice with no design has its howl on the two keys after its own (panel_play_loop_layer): MIX, PITCH (turned as FREQ is: 1/128 semitone a click, fast up to 2; OCT- held: whole semitones; OCT+ held: octaves), FEEDBACK, DETUNE, then CUTOFF, RESONANCE, FOLD;
+ * every voice the eighth KNOB3 its GAIN (its level, the mixer's); the ninth its band: HP, POSITION, LP on KNOB1, KNOB2, KNOB4; the tenth KNOB4 its VCA. OCT- held (`snap`): a knob snaps.
+ * A voice of a designed style has its design's keys and knobs instead (its loop is its design's), and the same three fixed keys (panel_voice_knob): a designed knob turns its place 0 .. 127 as a knob does, its design's FREQ knob the voice's FREQ as KNOB1 of the second layer does.
  * SELECT has been taken before this (controls_show: it chooses the voice here). A turn of HP or LP that opens the band puts POSITION at its start */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
@@ -549,7 +549,7 @@ static int32_t lfo_select_take(void)
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, and the STYLE on ALGORITHM, but OP5's, the BOW's: it has no amount onto its STYLE; in the second layer the FREQ, and a BOW's
- * RING and BOUNCE; in a BOW's third its BRIGHT; in the eighth the GAIN; in the ninth the band's HP, POSITION and LP; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four; on a designed voice the STYLE and the five's alone: a designed knob takes none), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
+ * RING and BOUNCE; in a BOW's third its BRIGHT; in the eighth the GAIN; in the ninth the band's HP, POSITION and LP; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four; on a designed voice the STYLE and the three fixed keys' alone: a designed knob takes none), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
  * 100. An encoder with no amount (the BOW's SOURCE): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)

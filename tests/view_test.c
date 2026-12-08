@@ -1388,11 +1388,11 @@ int main(int argc, char **argv)
                 view_show(&op1);
                 view_play_value_text(text, &op1, panel_play_knob(op1.touched, op1.layer, panel_play_kind(op1.style)));
                 ok &= same(text, st ? "RUNG" : "FLOOR") && pixels_of(VIEW_WHITE, 8, 174, 120, 14) > 60 && as_if_drawn_again(&op1);
-                squares &= squares_are(panel_play_layers(panel_play_kind(kinds[st])), 0) && square_is(3, st ? 1 : 0) && square_is(4, 0) && square_is(2, 0);     /* the fourth layer's square: only a RUNG has one; never the fifth, nor the third */
+                squares &= squares_are(panel_play_layers(panel_play_kind(kinds[st])), 0);       /* each kind's own keys and its loop's two */
                 save(directory, st ? "9b1_play_op1_rung" : "9b0_play_op1_floor");
             }
-            check("OP1 as a FLOOR (no design in this model) and as a RUNG: ALGORITHM is the STYLE, its name on the value line; keys 1 and 2, key 4 for the RUNG, never 3 or 5, and the five defaults", ok && squares
-                  && panel_play_layers(panel_play_kind(STYLE_FLOOR)) == (0x03u | PANEL_PLAY_DEFAULTS) && panel_play_layers(panel_play_kind(STYLE_RUNGLER)) == (0x0Bu | PANEL_PLAY_DEFAULTS));
+            check("OP1 as a FLOOR (no design in this model) and as a RUNG: ALGORITHM is the STYLE, its name on the value line; keys 1 and 2 and the loop on 3 and 4, key 4 and the loop on 5 and 6 for the RUNG, and the fixed three", ok && squares
+                  && panel_play_layers(panel_play_kind(STYLE_FLOOR)) == (0x0Fu | PANEL_PLAY_FIXED) && panel_play_layers(panel_play_kind(STYLE_RUNGLER)) == (0x3Bu | PANEL_PLAY_FIXED));
         }
         view_show(&m);
     }
@@ -1452,7 +1452,7 @@ int main(int argc, char **argv)
               pixels_of(VIEW_NIGHT, VIEW_DIAL_X(3) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_ROWS + FONT_TALL_H + 7)
               == (int)VIEW_DIAL_SIZE * (VIEW_DIAL_ROWS + FONT_TALL_H + 7));
         check("no marks under its dials: a designed knob takes no LFO", pixels_of(VIEW_LILAC, 13, 166, 4 * 56, 5) == 0 && pixels_of(VIEW_TURQUOISE, 13, 166, 4 * 56, 5) == 0);
-        check("its squares: white keys 1 and 2 (its design's) and 6 to 10 (the defaults), the first in hand", squares_are(1u << 0 | 1u << 1 | PANEL_PLAY_DEFAULTS, 0));
+        check("its squares: white keys 1 and 2 (its design's) and 8 to 10 (the fixed three), the first in hand", squares_are(1u << 0 | 1u << 1 | PANEL_PLAY_FIXED, 0));
         save(directory, "9c0_play_designed_key1");
         for (at = 0; at < 3u; at++) {
             d.design_place[1] = place[at];
@@ -1522,7 +1522,7 @@ int main(int argc, char **argv)
         d.touched = PANEL_ENC_VALUES;
         d.design_place[40] = 30;
         view_show(&d);
-        check("a key past the defaults (white key 11): its own place in yellow, keys 1, 2 and 6 to 10 in lilac", squares_are(1u << 0 | 1u << 1 | 1u << 10 | PANEL_PLAY_DEFAULTS, 10)
+        check("a key past the fixed three (white key 11): its own place in yellow, keys 1, 2 and 8 to 10 in lilac", squares_are(1u << 0 | 1u << 1 | 1u << 10 | PANEL_PLAY_FIXED, 10)
               && as_if_drawn_again(&d));
         check("a name wider than its place, SHIMMER: cut to its first letters that fit, drawn in its place", pixels_of(VIEW_WHITE, 10, 150, 52, 14) > 0
               && pixels_of(VIEW_WHITE, 10, 150, 52, 14) < (int)tall_pixels("SHIMMER") && pixels_of(VIEW_WHITE, 10, 150, 6, 14) == 0 && pixels_of(VIEW_WHITE, 56, 150, 6, 14) == 0);
@@ -1532,7 +1532,7 @@ int main(int argc, char **argv)
         d.design = &view_test_floor;
         d.layer = 1;
         view_show(&d);
-        check("back to a design with no key 11: its place cleared", squares_are(1u << 0 | 1u << 1 | PANEL_PLAY_DEFAULTS, 1) && as_if_drawn_again(&d));
+        check("back to a design with no key 11: its place cleared", squares_are(1u << 0 | 1u << 1 | PANEL_PLAY_FIXED, 1) && as_if_drawn_again(&d));
         view_show(&m);
     }
     {   /* a BOW voice: its dials are PRESS, SPEED, POINT; RING and BOUNCE in the second layer, BRIGHT in the third; each shows what it sets, not its place */
@@ -1679,8 +1679,9 @@ int main(int argc, char **argv)
         (void)lfo_amount;
         bow.style = STYLE_REED;
         view_show(&bow);
-        check("the voice's style changes to another one: KNOB3 of the third layer holds nothing again, no dial, no marks",
-              knob_line(2) == -1 && pixels_of(VIEW_LILAC, 125 + 2 * 4, 166, 3, 5) == 0 && as_if_drawn_again(&bow));
+        check("the voice's style changes to another one: its third key is its loop (Kevin's D15), KNOB3 the loop's FEEDBACK, with no LFO marks",
+              panel_play_knob(PANEL_ENC_VALUES + 2u, 2, 0) == PANEL_PLAY_HOWL + DRONE_HOWL_FEEDBACK && knob_line(2) >= 0 && pixels_of(VIEW_LILAC, 125 + 2 * 4, 166, 3, 5) == 0
+              && as_if_drawn_again(&bow));
         {   /* a BOW's fourth layer: STRUCTURE on KNOB1, FEEDBACK on KNOB2; five squares, the fourth in hand; KNOB3, KNOB4 and ALGORITHM hold nothing; the wide value line */
             bow.style = STYLE_BOW;
             bow.layer = 3;
@@ -2689,7 +2690,7 @@ int main(int argc, char **argv)
                 h.selected = st == 2u ? DRONE_STRING_VOICE : 0;
                 h.style = styles[st];
                 h.knob[PLAY_STYLE] = styles[st];
-                h.layer = (uint8_t)(PANEL_PLAY_HOWL_LAYER + (int)layer);
+                h.layer = (uint8_t)(panel_play_loop_layer(kind) + (int)layer);     /* the loop on the first free keys after the style's own (Kevin's D15) */
                 h.touched = PANEL_ENC_VALUES;
                 view_reset();
                 view_show(&h);
@@ -2726,7 +2727,7 @@ int main(int argc, char **argv)
         h.style = STYLE_REED;
         h.knob[PLAY_STYLE] = STYLE_REED;
         h.selected = 2;
-        h.layer = PANEL_PLAY_HOWL_LAYER;
+        h.layer = (uint8_t)panel_play_loop_layer(0);
         h.howl[DRONE_HOWL_MIX] = 100;
         h.howl[DRONE_HOWL_PITCH] = 36;
         h.howl[DRONE_HOWL_FEEDBACK] = 110;
@@ -2761,7 +2762,7 @@ int main(int argc, char **argv)
               same(text, "PITCH +12.50 ST") && draws > 0 && near(knob_line(1), (36 * 128 + 64) * VIEW_DIAL_STEPS / 6144) && knob_line(1) > (int)(36 * VIEW_DIAL_STEPS / 48) && as_if_drawn_again(&h));
         h.howl_fine = 0;
         view_show(&h);
-        h.layer = PANEL_PLAY_HOWL_LAYER + 1;
+        h.layer = (uint8_t)(panel_play_loop_layer(0) + 1);
         h.howl[DRONE_HOWL_FOLD] = 64;
         h.touched = PANEL_ENC_VALUES + 2;
         view_show(&h);

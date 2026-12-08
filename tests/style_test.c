@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "style.h"
+#include "voice_cases.h"
+#include "voice_patch_golden.h"
 
 static int failed;
 static void check(const char *what, int ok)
@@ -359,10 +361,8 @@ int main(void)
                 heard.bank_amount[PLAY_BANKED_STYLE][l] = moved.bank_amount[PLAY_BANKED_STYLE][l];
                 for (k = PLAY_BANKED_HP; k <= PLAY_BANKED_LP; k++)       /* the band is every voice's (Kevin, 2026-12-08): its knobs and their amounts the voice's */
                     heard.bank_amount[k][l] = moved.bank_amount[k][l];
-                heard.bank_amount[PLAY_BANKED_GAIN][l] = moved.bank_amount[PLAY_BANKED_GAIN][l];        /* the GAIN too, and the loop below: the defaults of every voice */
+                heard.bank_amount[PLAY_BANKED_GAIN][l] = moved.bank_amount[PLAY_BANKED_GAIN][l];        /* the GAIN too: a fixed key of every voice */
             }
-            memcpy(heard.howl, moved.howl, sizeof heard.howl);
-            heard.howl_fine = moved.howl_fine;
             heard.knob[PLAY_HP] = moved.knob[PLAY_HP], heard.knob[PLAY_POS] = moved.knob[PLAY_POS], heard.knob[PLAY_LP] = moved.knob[PLAY_LP];
             style_patch_with(&moved, &designed, &patch);
             style_patch_with(&heard, 0, &other);
@@ -374,12 +374,12 @@ int main(void)
                 other.howl_comp[k] = (uint8_t)drone_comp_spec[k].start;
             ok &= !memcmp(&patch, &other, sizeof patch);
         }
-        check("a designed style is heard with its knobs at their start and no LFO on them, its own noise, its howl's LFO and compressor at Macro Craft's start; its FREQ, its loop, its band, the amounts onto FREQ, STYLE, GAIN and the band, its disruptors and its VCA the voice's", ok);
+        check("a designed style is heard with its knobs and its howl at their start (its loop is its design's) and no LFO on them, its own noise, its howl's LFO and compressor at Macro Craft's start; its FREQ, its band, the amounts onto FREQ, STYLE, GAIN and the band, its disruptors and its VCA the voice's", ok);
         moved = plain(STYLE_FLOOR);
         moved.knob[PLAY_SPEED] = 0, moved.howl[DRONE_HOWL_MIX] = 100, moved.knob[PLAY_HP] = 90;
         heard = moved;
         style_patch_with(&moved, &designed, &patch);
-        check("and the voice's own values stay as they are, for a style with no design; its loop and its band are heard (MIX 100, HP 90)", !memcmp(&moved, &heard, sizeof moved) && patch.howl[DRONE_HOWL_MIX] == 100 && patch.band_low == 90);
+        check("and the voice's own values stay as they are, for a style with no design; its band is heard (HP 90), its raw loop not (MIX 0)", !memcmp(&moved, &heard, sizeof moved) && patch.howl[DRONE_HOWL_MIX] == 0 && patch.band_low == 90);
         {   /* the one path of a voice into the engine, the FM-1's (main.c's play_apply) and the proof's (local/voice_test/engine.c): its style, its channel, then its design's moves, on */
             mixer_channel_t channel = mixer_channel_new();
             drone_voice_controls_t by_hand;
@@ -1229,6 +1229,29 @@ int main(void)
             }
             check("a FLOOR, a REED with its HOWL and the BOW, their VCA at 100 % with an envelope's amount up: as with none, to the bit", ok);
         }
+    }
+
+    {   /* a change of the panel or the screen changes no voice's sound (Kevin, 2026-12-08: "Never transform a voice when we are making an ux ui change"): the controls of VOICE_CASES voices
+         * at random of each style are ddaca67's, byte for byte (their hash, tests/voice_patch_golden.h). A designed style's only change from ddaca67 is its raw howl, heard at its start:
+         * its loop is its design's alone, as Macro Craft plays it (Kevin's D16); its golden was made with the howl at its start */
+        uint32_t st, n, same_undesigned = 0, same_designed = 0, undesigned = 0, designed = 0;
+        for (st = 0; st < STYLE_NSTYLE; st++)
+            for (n = 0; n < VOICE_CASES; n++) {
+                play_voice_t voice;
+                mixer_channel_t channel;
+                uint32_t duck;
+                int muted, same = 0;
+                voice_case(st, n, &voice, &channel, &duck, &muted);
+                same = voice_case_heard(&voice, &channel, duck, muted) == voice_patch_golden[st][n];
+                if (style_design(st))
+                    designed++, same_designed += (uint32_t)same;
+                else
+                    undesigned++, same_undesigned += (uint32_t)same;
+            }
+        printf("style_test: %u voices of the undesigned styles as ddaca67, of %u; %u of the designed ones as ddaca67 with their raw howl at its start, of %u\n",
+               same_undesigned, undesigned, same_designed, designed);
+        check("every voice of a style with no design (the BOW too) is heard as in ddaca67, byte for byte", undesigned == 9u * VOICE_CASES && same_undesigned == undesigned);
+        check("a designed voice (FLOOR) is heard as in ddaca67 with its raw howl at its start, and nothing else changed", designed == VOICE_CASES && same_designed == designed);
     }
 
     printf(failed ? "style_test: FAILED\n" : "style_test: ok\n");
