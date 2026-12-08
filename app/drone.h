@@ -651,6 +651,7 @@ typedef struct {
     uint8_t howl_lfo[DRONE_HOWL_LFO_NPARAM];    /* its howl's LFO on the CUTOFF: DRONE_HOWL_LFO_...; AMOUNT 0: none */
     uint8_t howl_fine;                  /* its howl's PITCH above the whole semitones of `howl`, in 1/128 semitone (0 .. 127; only the low seven bits count): no step between two semitones */
     uint8_t howl_comp[DRONE_COMP_NPARAM];       /* its howl's compressor, the master's four values (drone_comp_spec): RATIO 0 and GAIN 0, none (drone_out_howled) */
+    uint8_t howl_invert;                /* its howl's polarity (Kevin's D1, 2026-12-07): 0 as it was; 1 its line fed back upside down, an octave under its PITCH with its odd harmonics alone */
     uint8_t vca_less;                   /* its VCA's level, DRONE_VCA_TOP less it: 0 is 100 %, as with no VCA (drone_vca) */
     int8_t vca_bank[DRONE_BANK_LFOS];   /* the bank LFOs' amounts onto it, -100 .. 100 */
     int8_t vca_env[DRONE_ENVS];         /* the envelopes' amounts onto it, -100 .. 100 */
@@ -1123,8 +1124,8 @@ static int32_t drone_lfo_wave(uint32_t wave, uint32_t phase)
 static void drone_glide_to(drone_glide_t *glide, int32_t value, uint32_t frames, int at_once)
 {
     if (at_once)
-        glide->now = value << 15;
-    glide->step = ((value << 15) - glide->now) / (int32_t)frames;
+        glide->now = value * 32768;
+    glide->step = (value * 32768 - glide->now) / (int32_t)frames;      /* * 32768, not << 15: a value can be under 0 (a howl's upside-down FEEDBACK) */
 }
 #define DRONE_GLIDE(glide) (((glide).now += (glide).step) >> 15)
 
@@ -3818,13 +3819,14 @@ static void drone_howls_give(drone_t *d, const drone_controls_t *c, const uint8_
 static void drone_howl_values(drone_howl_t *h, const drone_voice_controls_t *c, uint32_t frames)
 {
     const uint8_t *value = c->howl;
-    int32_t length = drone_howl_length(c), at_once = !h->moving;
+    int32_t length = drone_howl_length(c), at_once = !h->moving, feedback;
     int32_t detune = (int32_t)(value[DRONE_HOWL_DETUNE] & 127u) * 7631 >> 10;        /* a: DETUNE's cents (50 at 127) times ln 2 / 1200, 1/32768 */
     if (at_once)
         h->length = length;
     h->length_to = length;
     drone_glide_to(&h->mix, (int32_t)(value[DRONE_HOWL_MIX] & 127u) * 258, frames, 0);
-    drone_glide_to(&h->feedback, (int32_t)(value[DRONE_HOWL_FEEDBACK] & 127u) * 5243 >> 4, frames, at_once);      /* 100 is 32768 */
+    feedback = (int32_t)(value[DRONE_HOWL_FEEDBACK] & 127u) * 5243 >> 4;      /* 100 is 32768 */
+    drone_glide_to(&h->feedback, c->howl_invert & 1u ? -feedback : feedback, frames, at_once);      /* upside down, a flip glides through 0 over the call: no click */
     drone_glide_to(&h->second, 32768 - detune + ((detune * detune) >> 16), frames, at_once);                     /* 2^-(cents / 1200): 1 - a + a^2 / 2 */
     drone_glide_to(&h->g, drone_howl_g_q8(drone_howl_cutoff_q8(h, c, frames)), frames, at_once);     /* with no AMOUNT, CUTOFF's own coefficient */
     drone_glide_to(&h->damp, 23170 - 176 * (int32_t)(value[DRONE_HOWL_RESONANCE] & 127u), frames, at_once);    /* 1.414 (no peak) .. 0.05 */

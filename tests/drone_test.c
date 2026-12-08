@@ -3566,6 +3566,62 @@ static void howl_tame_tests(void)
     printf("    howl tame: the voice's level 40 dB down and up, the largest step %d, still %d\n", (int)jump, (int)still);
     check("the voice's level jumping 40 dB makes no click", jump <= 3 * still);
 }
+/* a howl's polarity (howl_invert, Kevin's D1, 2026-12-07: "Polarity switch + / -"): 0 is the howl as it was, to the bit; 1 feeds its line back upside down, so that
+ * it sings an octave under its PITCH (the wave repeats after two cycles, not after one) with its odd harmonics alone; a flip either way makes no click */
+static void howl_invert_tests(void)
+{
+    static const uint8_t freq[2] = { 36, 45 };
+    drone_controls_t c, up;
+    uint32_t n, k, want, lag;
+    int32_t still, jump;
+    double once, twice;
+
+    c = howled(127);
+    c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 110;
+    up = c;
+    up.voice[0].howl_invert = 1;
+    drone_init(&engine);
+    drone_init(&twin);
+    check("an upside-down howl is heard", !howl_twins_same(&up, &c, 200));
+
+    for (n = 0; n < 2u; n++) {
+        double hz = 440.0 * pow(2.0, ((double)freq[n] - 69.0) / 12.0);
+        c = howled(127);
+        c.voice[0].block[OSC] = block_of(DRONE_BLOCK_VCO, DRONE_SAW, freq[n], 64, 0);
+        c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 127;
+        c.voice[0].howl[DRONE_HOWL_CUTOFF] = 127;
+        c.voice[0].howl_invert = 1;
+        want = (uint32_t)(RATE / hz + 0.5);
+        drone_init(&engine);
+        drone_init(&twin);
+        howl_part_calls(&c, CALLS(2));
+        howl_part_into_mono(&c, SECOND / 4u);
+        lag = howl_repeats_after(0, SECOND / 8u, 2u * want);
+        for (k = 0, once = 0, twice = 0; k < SECOND / 8u; k++) {        /* a wave that repeats after one cycle would repeat after two as well */
+            once += fabs((double)mono[k] - mono[k + want]);
+            twice += fabs((double)mono[k] - mono[k + lag]);
+        }
+        printf("howl upside down at FREQ %u: it repeats after %u frames (two cycles %.1f); the difference after one cycle %.0f, after two %.0f\n", (unsigned)freq[n], (unsigned)lag, 2.0 * RATE / hz, once, twice);
+        check("an upside-down howl sings an octave under: it repeats after two cycles of its pitch", fabs((double)lag - 2.0 * RATE / hz) <= 1.0 + 2.0 * RATE / hz * 0.015);
+        check("and not after one", once > 4.0 * twice);
+    }
+
+    c = howled(127);
+    drone_init(&engine);
+    howl_was = 0;
+    for (k = 0, still = 0; k < 400u; k++) {
+        jump = howl_jump_call(&c);
+        still = k > 200u && jump > still ? jump : still;
+    }
+    for (k = 0, jump = 0; k < 800u; k++) {      /* the polarity flipped every 50 calls */
+        int32_t now;
+        c.voice[0].howl_invert = (uint8_t)((k / 50u) & 1u);
+        now = howl_jump_call(&c);
+        jump = now > jump ? now : jump;
+    }
+    printf("howl, its polarity flipped: the largest step %d, still %d\n", (int)jump, (int)still);
+    check("a flip of the howl's polarity makes no click", still > 0 && jump <= 3 * still);
+}
 static void howl_tests(void)
 {
     static const uint8_t style_wave[3] = { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE };
@@ -8310,6 +8366,7 @@ int main(void)
     stop_tests();
     bank_kept_tests();
     howl_tests();
+    howl_invert_tests();
     env_vca_tests();
 #ifndef STAGE_NO_CLOCK
     stage_tests();
