@@ -23,11 +23,10 @@
  * the FREQ. They have a fourth layer, four knobs the three share, SOURCE1 to SOURCE4, the engine's four values as the knob is (drone.h: DRONE_SOURCE_...):
  * RUNGLER's RATE (B's clock), RUNG (how far the rung bends the two), LOOP (how often the register keeps its own bit) and XOR (its TONE: A's triangle to the squares'
  * exclusive-or); METAL's SHAPE, RING, DUST (hits a second) and HIT (soft to hard); FORMULA's FORM (which of 16), A, B and LOOP (its length in steps of t, or endless).
- * FLOOR is not as the others: its three knobs are macros (drone.h: drone_link_t), as Kevin designed them in Macro Craft. KNOB1 is the voice's FREQ, the one knob and the same value everywhere, and its HP, its cutoff
- * and its GAIN go with it: they are added to the HP and the GAIN that the voice has. MOV (PLAY_SPEED's place) is how much it moves: the second oscillator's detune, the two LFOs' speeds, how far they go, and how far LFO 1
- * bends the speed of LFO 2. GRIT (PLAY_GRIT) is the resonance, a wave folder and a noise of its own. Each starts at 0 (play_knob_start). It has no TONE: PLAY_TONE does nothing on it.
- * A FLOOR's HOWL is four macros too, its loop (Kevin's D14, D15, D18 to D20, 2026-12-06): FBK, PTCH, GRIT and FLD (`howl_macro`) set its seven values by links (style_floor_howl_links), in the place of the
- * seven knobs every other style has. style_patch works them out (no LFO moves them, so once is enough): the voice's own seven stay as they are, for a style that is not FLOOR.
+ * A designed style (design.h; today FLOOR, Kevin's) has the knobs Kevin made in Macro Craft, his voice designer, and no others: on its play page only the keys and knobs of his design, and the
+ * VCA on white key 7 (Kevin's D5, 2026-12-07: "Keep key 7 (VCA) on every voice until Macro Craft has a VCA"). Its sound is what Macro Craft plays: the values the page does not show are at their
+ * start (style_heard: its knobs, its band, its howl, the LFO amounts onto them), the voice's own stay as they are for another style, and the design moves the controls after the mixer
+ * (main.c's play_apply: design_apply with the voice's `design_place`). A style that has no design is played as before (Kevin, 2026-12-07: "don't change other not yet crafted").
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
  * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
  * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way),
@@ -37,15 +36,22 @@
  * voice has now (style_pushed, style_now). OP5, the BOW, has no amount onto its STYLE.
  * Each style of OP1 to OP4 keeps its own values (style_memory_t, play_style_set): when the STYLE knob leaves a style, the voice's knobs, its GAIN and the LFO amounts onto them stay in that
  * style's memory, and the ones of the style it comes to come back, so that a player who goes back finds the style as it was. Its FREQ, the amounts onto FREQ (the pitch) and onto STYLE,
- * its SOURCE, its disruptors and its HOWL (a feedback effect after its GAIN, drone.h: seven values of its own, `howl`) are the voice's, whatever the style. An LFO that pushes the style does not: the voice plays the pushed style with the values in hand.
+ * its SOURCE, its disruptors, its HOWL (a feedback effect after its GAIN, drone.h: seven values of its own, `howl`) and its designed knobs (`design_place`) are the voice's, whatever the style. An LFO that pushes the style does not: the voice plays the pushed style with the values in hand.
  * style_patch() makes the engine's controls for a voice from its style, its frequency and its knobs. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 #include "drone.h"
 #include "mixer.h"                      /* a voice's GAIN, which each style keeps (play_style_set), is its channel's level */
+#include "design_table.h"               /* the designed styles: Kevin's designs, made from Macro Craft's export */
 
 enum { STYLE_FLOOR, STYLE_REED, STYLE_GLASS, STYLE_GROWL, STYLE_TIDE, STYLE_PULSE, STYLE_BOW, STYLE_RUNGLER, STYLE_METAL, STYLE_FORMULA, STYLE_NSTYLE };
+_Static_assert(DESIGN_STYLES == STYLE_NSTYLE, "a place in the designs for each style");
+/* a style's design (design.h), or 0: it has none, and is played as before */
+static const design_t *style_design(uint32_t style)
+{
+    return style < STYLE_NSTYLE ? design_of_style[style] : 0;
+}
 enum { PLAY_TONE, PLAY_STYLE, PLAY_GRIT, PLAY_LINK, PLAY_SPEED, PLAY_OWN, PLAY_HP, PLAY_POS, PLAY_LP, PLAY_RING, PLAY_BRIGHT, PLAY_BOUNCE, PLAY_STRUCTURE, PLAY_TUNE, PLAY_SYMPA,
        PLAY_FEEDBACK, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4, PLAY_NKNOB };
 #define PLAY_KNOB_MIDDLE 64
@@ -75,11 +81,6 @@ enum { PLAY_BANKED_FREQ, PLAY_BANKED_TONE, PLAY_BANKED_STYLE, PLAY_BANKED_GRIT, 
        PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE,
        PLAY_BANKED_SOURCE1, PLAY_BANKED_SOURCE2, PLAY_BANKED_SOURCE3, PLAY_BANKED_SOURCE4, PLAY_NBANKED };  /* what the bank moves */
 
-/* a FLOOR's loop macros, the places of `howl_macro`: FBK, GRIT and FLD 0 .. 127, as a knob; PTCH 0 .. PLAY_HOWL_PTCH_TOP, in 1/128 semitone over the voice's FREQ, turned as FREQ is (no step of a semitone) */
-enum { PLAY_HOWL_FBK, PLAY_HOWL_PTCH, PLAY_HOWL_GRIT, PLAY_HOWL_FLD, PLAY_NHOWL_MACRO };
-#define PLAY_HOWL_PTCH_TOP (17u * 128u)         /* +17 semitones */
-static const uint16_t play_howl_macro_top[PLAY_NHOWL_MACRO] = { 127, PLAY_HOWL_PTCH_TOP, 127, 127 };
-
 typedef struct {
     uint8_t bow_source;                 /* a BOW's SOURCE: what its loop takes, DRONE_LOOP_SELF or a voice, 1 .. DRONE_VOICES (OP1 .. OP5) */
     int8_t style_push;                  /* what the bank's LFOs add to its STYLE knob now, in styles (style_pushed) */
@@ -90,11 +91,12 @@ typedef struct {
     int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];      /* the bank's cables onto it, -100 .. 100; 0: none */
     uint8_t howl[DRONE_HOWL_NPARAM];    /* its HOWL (drone.h: DRONE_HOWL_...), whatever the style; no LFO moves them. Last: the saved record has them apart (store.h) */
     uint8_t howl_fine;                  /* its howl's PITCH above the whole semitones of `howl`, 1/128 semitone (0 .. 127; 0 at PITCH's top): the saved record has it apart too, after the howls */
-    uint16_t howl_macro[PLAY_NHOWL_MACRO];      /* its loop macros, heard on a FLOOR alone (PLAY_HOWL_...), whatever the style; no LFO moves them. The saved record has them apart too, after the fines */
     uint8_t vca_less;                   /* its VCA's level (drone.h: after its HOWL), 0 .. DRONE_VCA_TOP %, as DRONE_VCA_TOP less it: 0 is 100 %, as at a start (play_vca), whatever
                                          * the style. The saved record has it apart too */
     int8_t vca_bank[DRONE_BANK_LFOS];   /* the bank LFOs' amounts onto it, -100 .. 100: the voice's, not a style's (no PLAY_BANKED_ place) */
     int8_t vca_env[DRONE_ENVS];         /* the envelopes' amounts onto it, -100 .. 100 */
+    uint8_t design_place[DESIGN_SLOTS]; /* where each designed knob is (design.h: a slot, key * 4 + knob), 0 .. 127, 0 at a start; heard on a designed style alone, whatever the style
+                                         * (no LFO moves them). The saved record has them apart too, at the values' end */
 } play_voice_t;
 /* the pitch of a voice's howl in 1/128 semitone, 0 .. DRONE_HOWL_PITCH_TOP (3072 is the voice's FREQ): its whole semitones and the part of one above them (a fine past 127, or a whole PITCH past its top, is held to its range); and the voice's howl set to a pitch */
 static uint32_t play_howl_pitch(const play_voice_t *play)
@@ -118,16 +120,6 @@ static void play_howl_pitch_set(play_voice_t *play, uint32_t pitch)
  * apart (40 cents and more off), nor a third or a sixth (20 cents and more off). OP4's and OP5's go on from the first three's (V0.20's), as far apart in hertz */
 static const uint16_t play_freq_at_start[] = { 5376, 6577, 7377, 7923, 8387 };
 _Static_assert(sizeof play_freq_at_start / sizeof play_freq_at_start[0] == DRONE_VOICES, "a frequency for each voice");
-/* a style whose knobs are macros: FLOOR. Its KNOB1 is the voice's FREQ, PLAY_SPEED is its MOV, and it has no TONE */
-static int style_macros(uint32_t style)
-{
-    return style == STYLE_FLOOR;
-}
-/* where a knob starts on a voice of this style: MOV and GRIT, as macros, at 0 */
-static uint8_t play_knob_start(uint32_t style, uint32_t knob)
-{
-    return (uint8_t)(style_macros(style) && (knob == PLAY_SPEED || knob == PLAY_GRIT) ? 0 : play_knob_spec[knob].start);
-}
 /* voice `v` as the instrument starts it with nothing saved (and as a record of fewer voices gives the ones it did not have): its own style (the v-th, FLOOR to GROWL; OP5 the BOW), its own
  * frequency, its knobs at their start, its SOURCE SELF, no disruptor, no LFO on it, its howl at its start (MIX 0: none), its VCA at 100 % with no amount onto it */
 static void play_voice_start(play_voice_t *play, uint32_t v)
@@ -137,13 +129,13 @@ static void play_voice_start(play_voice_t *play, uint32_t v)
     play->knob[PLAY_STYLE] = (uint8_t)(v == DRONE_STRING_VOICE ? STYLE_BOW : v % STYLE_NSTYLE);
     for (k = 0; k < PLAY_NKNOB; k++)
         if (k != PLAY_STYLE)
-            play->knob[k] = play_knob_start(play->knob[PLAY_STYLE], k);
+            play->knob[k] = (uint8_t)play_knob_spec[k].start;
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         play->howl[k] = drone_howl_spec[k].start;
 }
 
 /* what a style of a voice keeps while the voice has another: its knobs, its GAIN and the LFO amounts onto them. Each is kept as its difference from the style's start (a knob XOR
- * play_knob_start, the GAIN XOR the level's start, an amount as it is: its start is 0), so that a style never left is all zeros, and the save packs it into almost nothing (store.h).
+ * its start (play_knob_spec; until layout 26 a FLOOR's SPEED and GRIT started at 0: store_floor_memories_from_25), the GAIN XOR the level's start, an amount as it is: its start is 0), so that a style never left is all zeros, and the save packs it into almost nothing (store.h).
  * The STYLE knob's place says that the style was left once and has its values here (STYLE_MEMORY_KEPT); 0: it has none, and a turn to it keeps the values in hand */
 #define STYLE_MEMORY_KEPT 1u
 typedef struct {
@@ -165,7 +157,7 @@ static void style_memory_keep(const play_voice_t *play, uint32_t gain, style_mem
         return;
     kept = &memory[style];
     for (k = 0; k < PLAY_NKNOB; k++)
-        kept->knob[k] = (uint8_t)(k == PLAY_STYLE ? STYLE_MEMORY_KEPT : play->knob[k] ^ play_knob_start(style, k));
+        kept->knob[k] = (uint8_t)(k == PLAY_STYLE ? STYLE_MEMORY_KEPT : play->knob[k] ^ play_knob_spec[k].start);
     kept->gain = (uint8_t)(gain ^ mixer_spec[MIXER_LEVEL].start);
     for (k = 0; k < PLAY_NBANKED; k++)
         for (l = 0; l < DRONE_BANK_LFOS; l++)
@@ -189,7 +181,7 @@ static void play_style_set(play_voice_t *play, uint8_t *gain, style_memory_t *me
         return;
     for (k = 0; k < PLAY_NKNOB; k++)
         if (k != PLAY_STYLE)
-            play->knob[k] = (uint8_t)(back->knob[k] ^ play_knob_start(style, k));
+            play->knob[k] = (uint8_t)(back->knob[k] ^ play_knob_spec[k].start);
     *gain = (uint8_t)mixer_fader_held(back->gain ^ mixer_spec[MIXER_LEVEL].start);
     for (k = 0; k < PLAY_NBANKED; k++)
         for (l = 0; l < DRONE_BANK_LFOS; l++)
@@ -223,40 +215,6 @@ _Static_assert(STYLE_ROUTES == DRONE_BANK_ROUTES && STYLE_TO_FB == DRONE_SLOTS, 
         .param = STYLE_FADE,                                                                                            \
     }
 #define STYLE_SOURCE_CUTOFF 112         /* 3.5 kHz */
-/* FLOOR's links, the values of Kevin's design in Macro Craft (2026-12-04). FREQ's 0 is the lowest frequency and its top STYLE_MACRO_FREQ_TOP, 440 Hz; above that they stay at their end */
-#define STYLE_MACRO_FREQ_TOP 8834
-#define STYLE_LINK(macro, kind, curve, top, left, right, ...) { macro, kind, curve, top, left, right, (uint16_t)offsetof(drone_voice_controls_t, __VA_ARGS__) }
-static const drone_link_t style_floor_links[] = {
-    STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_ADD,    1, 127, 0, 39, band_low),                               /* none .. 170 Hz */
-    STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_SET,    0, 127, 88, 60, block[2].param[DRONE_VCF_CUTOFF]),      /* 1.2 kHz .. 320 Hz */
-    STYLE_LINK(DRONE_MACRO_FREQ, DRONE_LINK_ADD_ON, 0, DRONE_FADER_TOP, 119 - 127, 136 - 127, param[DRONE_LEVEL]),      /* -3 .. +4 dB of the GAIN that it has */
-    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_FINE, 0, 0, 64 - 72, 105 - 72, block[1].param[DRONE_VCO_PITCH]),             /* 0 .. 32 cents over the first, in the patch 6 */
-    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 90, 117, lfo[1][DRONE_LFO_SPEED]),                    /* 0.3 s .. 72 ms */
-    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 1, 15, block[3].amount[DRONE_VCA_LEVEL][0]),        /* +0 .. +7 % */
-    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 0, 55, block[1].amount[DRONE_VCO_PITCH][1]),          /* 0 .. 330 cents */
-    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 40, 108, lfo[0][DRONE_LFO_SPEED]),                    /* 6.2 s .. 0.1 s */
-    STYLE_LINK(DRONE_MACRO_MOV, DRONE_LINK_SET, 0, 0, 0, -100, lfo_amount[1][DRONE_LFO_TO_SPEED][0]),       /* LFO 1 at its top: LFO 2 as it is .. half as fast */
-    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 0, 14, block[2].param[DRONE_VCF_RESONANCE]),
-    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 0, 0, 0, 77, fold),                                        /* off .. 5.8 times higher, folded back */
-    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 0, 65, noise),
-    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 11, 4, noise_own[DRONE_NOISE_BITS]),                 /* 12 .. 5 bits */
-    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 0, 0, 127, 87, noise_own[DRONE_NOISE_DUST]),
-    STYLE_LINK(DRONE_MACRO_GRIT, DRONE_LINK_SET, 1, 0, 0, 55, noise_own[DRONE_NOISE_RATE]),                 /* 0.7 .. 86 values a second */
-    /* the loop's GRIT onto the voice's RESONANCE (Kevin, D37: as his design, not the loop's), added to GRIT's as Macro Craft adds two links on one value: its rest, 20, plus
-     * each link's move from it, so this one goes -20 .. +107, early, and the sum is held within 0 .. 127 */
-    STYLE_LINK(DRONE_MACRO_LOOP_GRIT, DRONE_LINK_ADD, DRONE_LINK_EARLY, 127, -20, 107, block[2].param[DRONE_VCF_RESONANCE]),
-};
-/* FLOOR's loop: the links of its four loop macros (PLAY_HOWL_..., `macro` is their place) onto its howl, Kevin's design in Macro Craft (D14, 2026-12-06). DETUNE takes two: PTCH's, then FLD's added to it */
-static const drone_link_t style_floor_howl_links[] = {
-    STYLE_LINK(PLAY_HOWL_FBK, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 0, 127, howl[DRONE_HOWL_FEEDBACK]),        /* 0 .. 127 % */
-    STYLE_LINK(PLAY_HOWL_FBK, DRONE_LINK_SET, DRONE_LINK_EARLY, 0, 0, 127, howl[DRONE_HOWL_MIX]),           /* none .. all of it */
-    STYLE_LINK(PLAY_HOWL_PTCH, DRONE_LINK_HOWL_PITCH, DRONE_LINK_EVEN, 0, DRONE_HOWL_PITCH_MIDDLE * 128, DRONE_HOWL_PITCH_MIDDLE * 128 + PLAY_HOWL_PTCH_TOP, howl[DRONE_HOWL_PITCH]),   /* 0 .. +17 semitones */
-    STYLE_LINK(PLAY_HOWL_PTCH, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 92, 0, howl[DRONE_HOWL_DETUNE]),
-    STYLE_LINK(PLAY_HOWL_GRIT, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 56, 107, howl[DRONE_HOWL_CUTOFF]),
-    STYLE_LINK(PLAY_HOWL_GRIT, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 0, 0, howl[DRONE_HOWL_RESONANCE]),      /* the loop's own RESONANCE stays 0: GRIT moves the voice's (D37, style_floor_links) */
-    STYLE_LINK(PLAY_HOWL_FLD, DRONE_LINK_SET, DRONE_LINK_EVEN, 0, 0, 127, howl[DRONE_HOWL_FOLD]),
-    STYLE_LINK(PLAY_HOWL_FLD, DRONE_LINK_ADD, DRONE_LINK_EVEN, 127, 0, 78, howl[DRONE_HOWL_DETUNE]),
-};
 static const style_t style_list[STYLE_NSTYLE] = {
     [STYLE_FLOOR] = { "FLOOR", {                /* two saws a little apart, slow: a deep, wide drone */
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_SAW, { 42, 64 } ),
@@ -265,8 +223,7 @@ static const style_t style_list[STYLE_NSTYLE] = {
                    STYLE_BLOCK(DRONE_BLOCK_VCA, 0, { 80 } ) },
         .lfo = { STYLE_LFO(30, DRONE_LFO_SINE, 64), STYLE_LFO(22, DRONE_LFO_TRIANGLE, 64) },
         .param = STYLE_FADE,
-        .link = style_floor_links, .links = sizeof style_floor_links / sizeof style_floor_links[0],
-    }, { { 0 } } },                             /* no route: its knobs are macros */
+    }, { { 0 } } },                             /* no route: its knobs are its design's (style_design) */
     [STYLE_REED] = { "REED", {                  /* a square near the MS-20's resonance, with vibrato: nasal, it sings */
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_SQUARE, { 42, 64 }, { [DRONE_VCO_PITCH] = { 3 } } ),
                    STYLE_BLOCK(DRONE_BLOCK_VCF, DRONE_MS20, { 84, 80 }, { [DRONE_VCF_CUTOFF] = { 0, 15 } } ),
@@ -405,35 +362,6 @@ static void style_knob_room(drone_voice_controls_t *patch, uint32_t banked, int3
     patch->bank_high[banked] = (int16_t)((bottom < top ? top : bottom) - at);
 }
 
-/* where a voice's loop macro `n` (PLAY_HOWL_...) is, 0 .. DRONE_MACRO_TOP, for its links: its place over its top, to the nearest (a place past its top is the top) */
-static int32_t style_howl_macro_at(const play_voice_t *play, uint32_t n)
-{
-    uint32_t top = play_howl_macro_top[n], place = play->howl_macro[n] < top ? play->howl_macro[n] : top;
-    return (int32_t)((place * 2u * DRONE_MACRO_TOP + top) / (2u * top));
-}
-/* where a frequency puts a style's FREQ macro: 0 at the lowest, its top at STYLE_MACRO_FREQ_TOP (440 Hz) and above */
-static int32_t style_macro_freq(uint32_t freq)
-{
-    return freq < STYLE_MACRO_FREQ_TOP ? (int32_t)(freq * DRONE_MACRO_TOP / STYLE_MACRO_FREQ_TOP) : DRONE_MACRO_TOP;
-}
-/* a value of the voice that its knob sets, `value`, as the engine has it on a style whose FREQ adds to it (FLOOR's HP and GAIN: a link of kind ADD or ADD_ON on
- * the controls' byte at `at`, as drone_linked adds it): the screen shows this, the real value (Kevin, D37). On any other style, or any other value, `value` as it is */
-static int32_t style_freq_added(uint32_t style, uint32_t freq, size_t at, int32_t value)
-{
-    const drone_voice_controls_t *patch = &style_list[style < STYLE_NSTYLE ? style : STYLE_FLOOR].patch;
-    uint32_t n;
-    for (n = 0; style < STYLE_NSTYLE && n < patch->links; n++) {
-        const drone_link_t *link = &patch->link[n];
-        int32_t sum;
-        if (link->macro != DRONE_MACRO_FREQ || link->at != at || (link->kind != DRONE_LINK_ADD && link->kind != DRONE_LINK_ADD_ON)
-            || (!value && link->kind == DRONE_LINK_ADD_ON))     /* ADD_ON: a value that is 0 stays 0 */
-            continue;
-        sum = value + drone_link_value(link, style_macro_freq(freq));
-        value = sum < 0 ? 0 : sum > link->top ? link->top : sum;
-    }
-    return value;
-}
-
 /* the knob and the bank's amount that each of a string's values (DRONE_STRING_...) is: PRESS is TONE, POINT is GRIT, and SPEED is
  * SPEED (a BOW has no LFO of its own, so its SPEED moves only the bow's speed), then BOUNCE, RING, BRIGHT, STRUCTURE, TUNE and SYMPA */
 static const uint8_t style_string_knob[DRONE_STRING_NCTL] = { PLAY_TONE, PLAY_SPEED, PLAY_GRIT, PLAY_BOUNCE, PLAY_RING, PLAY_BRIGHT, PLAY_STRUCTURE, PLAY_TUNE, PLAY_SYMPA };
@@ -444,13 +372,34 @@ static const uint8_t style_string_banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE
 static const uint8_t style_loop_knob[DRONE_LOOP_NCTL] = { PLAY_FEEDBACK, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE };
 static const uint8_t style_loop_banked[DRONE_LOOP_NCTL] = { PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE };
 
+/* what a voice of a designed style is heard with (Kevin, 2026-12-07: "if not done in craft, it's not showing in the fm1 app"): Macro Craft plays its design on the style's own patch, so what the
+ * play page does not show is at its start: its knobs (its STYLE as it is), its band open, its howl at its start (MIX 0: none), and no LFO amount onto them. Its FREQ, the amounts onto its FREQ and
+ * its STYLE (PRESETS and ALGORITHM still hold them), its disruptors and its VCA (white key 7 still, Kevin's D5) are the voice's. The voice itself is not changed: another style finds its values */
+static void style_heard(const play_voice_t *play, play_voice_t *heard)
+{
+    uint32_t k, l;
+    *heard = *play;
+    for (k = 0; k < PLAY_NKNOB; k++)
+        if (k != PLAY_STYLE)
+            heard->knob[k] = (uint8_t)play_knob_spec[k].start;
+    for (k = 0; k < PLAY_NBANKED; k++)
+        for (l = 0; l < DRONE_BANK_LFOS && k != PLAY_BANKED_FREQ && k != PLAY_BANKED_STYLE; l++)
+            heard->bank_amount[k][l] = 0;
+    for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+        heard->howl[k] = drone_howl_spec[k].start;
+    heard->howl_fine = 0;
+}
+
 /* the engine's controls for a voice: the patch of the style it has now, at its frequency, moved by its knobs. The
  * style's LFOs go as deep as the style has them. The patch is off. The string's values are the knobs' own, for any
  * style (a patch with no string leaves them be), but SYMPA: it has no knob, so the sympathetic strings are off whatever a voice saved before holds.
  * The loop's five and its SOURCE are the knobs' own on a BOW (a source past the last voice is SELF); on another style the loop is off (FEEDBACK 0, SOURCE SELF: no voice is kept running for a loop that is not there). The source's four are the SOURCE knobs' own on RUNGLER, METAL
- * and FORMULA, 0 on another style. The bank moves each over the knob's whole range and no further */
-static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
+ * and FORMULA, 0 on another style. The bank moves each over the knob's whole range and no further.
+ * `design`: the style's (style_design), or 0: on a designed style the voice is heard as style_heard has it, and its design's moves come after the mixer (main.c's play_apply) */
+static void style_patch_with(const play_voice_t *voice, const design_t *design, drone_voice_controls_t *patch)
 {
+    play_voice_t heard;
+    const play_voice_t *play = design ? (style_heard(voice, &heard), &heard) : voice;
     const style_t *style = &style_list[style_now(play)];
     int32_t first = style_vco_freq(&style->patch.block[0]);
     uint32_t s, l, r;
@@ -507,19 +456,8 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
             patch->bank_amount[DRONE_BANKED_SOURCE + r][l] = play->bank_amount[PLAY_BANKED_SOURCE1 + r][l];
         style_knob_room(patch, DRONE_BANKED_SOURCE + r, PLAY_KNOB_MIDDLE, play->knob[PLAY_SOURCE1 + r]);
     }
-    if (patch->links) {                         /* its knobs are macros: the engine moves the values (drone_linked), with the bank's amounts onto MOV and GRIT in the places of the routes */
-        patch->macro[DRONE_MACRO_FREQ] = (uint16_t)style_macro_freq(play->freq);
-        patch->macro[DRONE_MACRO_MOV] = (uint16_t)((play->knob[PLAY_SPEED] & 127u) * 256u);
-        patch->macro[DRONE_MACRO_GRIT] = (uint16_t)((play->knob[PLAY_GRIT] & 127u) * 256u);
-        patch->macro[DRONE_MACRO_LOOP_GRIT] = (uint16_t)style_howl_macro_at(play, PLAY_HOWL_GRIT);
-        for (l = 0; l < DRONE_BANK_LFOS; l++) {
-            patch->bank_amount[DRONE_BANKED_ROUTE + DRONE_MACRO_MOV - 1][l] = play->bank_amount[PLAY_BANKED_SPEED][l];
-            patch->bank_amount[DRONE_BANKED_ROUTE + DRONE_MACRO_GRIT - 1][l] = play->bank_amount[PLAY_BANKED_GRIT][l];
-            patch->bank_amount[DRONE_BANKED_LFO_SPEED][l] = 0;
-        }
-    }
     style_knob_room(patch, DRONE_BANKED_LFO_SPEED, PLAY_SPEED_REACH, play->knob[PLAY_SPEED]);
-    for (l = 0; l < DRONE_LFOS && !patch->links; l++)
+    for (l = 0; l < DRONE_LFOS; l++)
         patch->lfo[l][DRONE_LFO_SPEED] = (uint8_t)style_kept(patch->lfo[l][DRONE_LFO_SPEED] + ((int32_t)(play->knob[PLAY_SPEED] & 127) - PLAY_KNOB_MIDDLE)
                                                              * PLAY_SPEED_REACH / PLAY_KNOB_MIDDLE, 127);
     patch->band_low = play->knob[PLAY_HP] & 127u;
@@ -532,14 +470,22 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
     for (s = 0; s < DRONE_HOWL_NPARAM; s++)     /* the voice's, on any style */
         patch->howl[s] = play->howl[s] > drone_howl_spec[s].top ? drone_howl_spec[s].top : play->howl[s];
     patch->howl_fine = (uint8_t)(play_howl_pitch(play) % 128u);     /* with the pitch at its top, 0 */
-    for (s = 0; s < sizeof style_floor_howl_links / sizeof style_floor_howl_links[0] && style_macros(style_now(play)); s++)  /* a FLOOR's: its loop macros' */
-        drone_link_apply(patch, &style_floor_howl_links[s], style_howl_macro_at(play, style_floor_howl_links[s].macro));
     patch->vca_less = (uint8_t)(DRONE_VCA_TOP - play_vca(play));      /* the voice's, on any style */
     for (s = 0; s < DRONE_BANK_LFOS; s++)
         patch->vca_bank[s] = play->vca_bank[s];
     for (s = 0; s < DRONE_ENVS; s++)
         patch->vca_env[s] = play->vca_env[s];
+    for (s = 0; s < DRONE_DIS_NPARAM && design; s++)    /* a designed style: the values its design may move start where Macro Craft's page has them (no knob of the voice holds them) */
+        patch->noise_own[s] = (uint8_t)drone_dis_spec[DRONE_DIS_NOISE][s].start;
+    for (s = 0; s < DRONE_HOWL_LFO_NPARAM && design; s++)       /* AMOUNT 0: none */
+        patch->howl_lfo[s] = (uint8_t)drone_howl_lfo_spec[s].start;
+    for (s = 0; s < DRONE_COMP_NPARAM && design; s++)   /* RATIO 0, GAIN 0: none */
+        patch->howl_comp[s] = (uint8_t)drone_comp_spec[s].start;
     patch->on = 0;
+}
+static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
+{
+    style_patch_with(play, style_design(style_now(play)), patch);
 }
 
 /* EDIT, RANDOM VOICE: a voice at random. Its TONE, STYLE (one of the nine that are not BOW), GRIT and SPEED each get any value of the knob, and the
@@ -600,12 +546,14 @@ static void play_reset_lfo(play_voice_t *play)
         play->vca_bank[l] = 0;
     play->style_push = 0;
 }
-/* EDIT, SET VOICE: the knobs at their power-on values, the STYLE as it is. Its frequency, its SOURCE, its
+/* EDIT, SET VOICE: the knobs at their power-on values, the designed knobs too (at 0), the STYLE as it is. Its frequency, its SOURCE, its
  * disruptors, its howl and its bank amounts stay */
 static void play_set_voice(play_voice_t *play)
 {
     uint32_t k;
     for (k = 0; k < PLAY_NKNOB; k++)
         if (k != PLAY_STYLE)
-            play->knob[k] = play_knob_start(style_now(play), k);
+            play->knob[k] = (uint8_t)play_knob_spec[k].start;
+    for (k = 0; k < DESIGN_SLOTS; k++)
+        play->design_place[k] = 0;
 }

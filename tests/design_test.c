@@ -1,0 +1,275 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 Kevin Sint */
+/* design_apply (design.h) on a design made here: each kind, each Together mode, each curve, the halves, the FREQ knob's followers and the held ranges. The proof that it is
+ * what Macro Craft plays is local/macro_craft/design_diff_test.js; this is the rule in plain cases, and against a float reference over many places. */
+#include <math.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include "design.h"
+
+static int failed;
+static void check(const char *what, int ok)
+{
+    if (!ok) {
+        printf("FAIL: %s\n", what);
+        failed = 1;
+    }
+}
+
+#define AT(field) ((uint16_t)offsetof(drone_voice_controls_t, field))
+static drone_voice_controls_t controls;
+static uint8_t place[DESIGN_SLOTS];
+
+/* a design of `targets` and `links`, with no FREQ knob */
+static design_t made(const design_target_t *target, uint8_t targets, const design_link_t *link, uint8_t links)
+{
+    design_t design;
+    memset(&design, 0, sizeof design);
+    design.freq_slot = DESIGN_NO_SLOT;
+    design.target = target, design.targets = targets;
+    design.link = link, design.links = links;
+    return design;
+}
+/* the value of one byte after one design of one target and its links, the knobs at `p` (all slots) */
+static int32_t band_low_after(int mode, const design_link_t *link, uint8_t links, uint8_t band_low, uint8_t p)
+{
+    design_target_t target = { AT(band_low), DESIGN_U8, (uint8_t)mode, 0, 127 };
+    design_t design = made(&target, 1, link, links);
+    memset(place, p, sizeof place);
+    memset(&controls, 0, sizeof controls);
+    controls.band_low = band_low;
+    design_apply(&design, place, 0, &controls);
+    return controls.band_low;
+}
+
+static void kinds_and_curves(void)
+{
+    const design_link_t even = { 0, 0, DESIGN_EVEN, 10, 50 }, late = { 0, 0, DESIGN_LATE, 0, 100 }, early = { 0, 0, DESIGN_EARLY, 0, 100 };
+    design_t none = made(0, 0, 0, 0);
+    uint8_t before[sizeof controls];
+    memset(&controls, 7, sizeof controls);
+    memcpy(before, &controls, sizeof controls);
+    design_apply(&none, place, 0, &controls);
+    check("a design with no link changes nothing", !memcmp(before, &controls, sizeof controls));
+    design_apply(0, place, 0, &controls);
+    check("no design changes nothing", !memcmp(before, &controls, sizeof controls));
+    check("EVEN: the knob at 0 gives left", band_low_after(DESIGN_ADD, &even, 1, 20, 0) == 30);
+    check("EVEN: the knob at its top gives right", band_low_after(DESIGN_ADD, &even, 1, 20, 127) == 70);
+    check("EVEN: 63 of 127: 10 + 40 * 63 / 127 = 29.84, to 30, on top of the 20 it had", band_low_after(DESIGN_ADD, &even, 1, 20, 63) == 50);
+    check("LATE: 64 of 127: 100 * x^2 = 25.39, to 25", band_low_after(DESIGN_ADD, &late, 1, 0, 64) == 25);
+    check("EARLY: 64 of 127: 100 * (1 - (1 - x)^2) = 75.38, to 75", band_low_after(DESIGN_ADD, &early, 1, 0, 64) == 75);
+    check("a place past 127 is 127", band_low_after(DESIGN_ADD, &even, 1, 0, 200) == 50);
+}
+
+static void halves(void)
+{
+    /* two links of one knob, moves 1 and 2 at place 0: the mean 1.5 goes up to 2; moves -1 and -2: -1.5 goes up to -1 (Math.round) */
+    const design_link_t up[2] = { { 0, 0, DESIGN_EVEN, 1, 1 }, { 0, 0, DESIGN_EVEN, 2, 2 } }, down[2] = { { 0, 0, DESIGN_EVEN, -1, -1 }, { 0, 0, DESIGN_EVEN, -2, -2 } };
+    const design_link_t sum[3] = { { 0, 0, DESIGN_EVEN, 1, 1 }, { 0, 0, DESIGN_EVEN, 1, 1 }, { 0, 0, DESIGN_EVEN, -2, -2 } };
+    check("AVERAGE of 1 and 2 is 1.5: a half goes up", band_low_after(DESIGN_AVERAGE, up, 2, 50, 0) == 52);
+    check("AVERAGE of -1 and -2 is -1.5: a half goes up, to -1", band_low_after(DESIGN_AVERAGE, down, 2, 50, 0) == 49);
+    check("AVERAGE of 1, 1 and -2 is 0", band_low_after(DESIGN_AVERAGE, sum, 3, 50, 0) == 50);
+    check("ADD of 1 and 2 is 3", band_low_after(DESIGN_ADD, up, 2, 50, 0) == 53);
+}
+
+static void strongest(void)
+{
+    const design_link_t tie[2] = { { 0, 0, DESIGN_EVEN, 5, 5 }, { 0, 0, DESIGN_EVEN, -5, -5 } }, back[2] = { { 0, 0, DESIGN_EVEN, -5, -5 }, { 0, 0, DESIGN_EVEN, 5, 5 } };
+    const design_link_t far[2] = { { 0, 0, DESIGN_EVEN, 3, 3 }, { 0, 0, DESIGN_EVEN, -7, -7 } };
+    const design_link_t zero[2] = { { 0, 0, DESIGN_EVEN, 0, 0 }, { 0, 0, DESIGN_EVEN, 0, 0 } };
+    check("STRONGEST: +5 and -5 tie: the first", band_low_after(DESIGN_STRONGEST, tie, 2, 50, 0) == 55);
+    check("STRONGEST: -5 and +5 tie: the first", band_low_after(DESIGN_STRONGEST, back, 2, 50, 0) == 45);
+    check("STRONGEST: the move furthest from 0", band_low_after(DESIGN_STRONGEST, far, 2, 50, 0) == 43);
+    check("STRONGEST: no move at all", band_low_after(DESIGN_STRONGEST, zero, 2, 50, 0) == 50);
+}
+
+static void held_ranges_and_kinds(void)
+{
+    const design_link_t big = { 0, 0, DESIGN_EVEN, 100, 100 }, small = { 0, 0, DESIGN_EVEN, -100, -100 };
+    design_target_t target;
+    design_t design;
+    check("U8 is held at its top", band_low_after(DESIGN_ADD, &big, 1, 100, 0) == 127);
+    check("U8 is held at its bottom", band_low_after(DESIGN_ADD, &small, 1, 30, 0) == 0);
+
+    memset(&controls, 0, sizeof controls);
+    target = (design_target_t){ AT(bank_amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100 };
+    design = made(&target, 1, &small, 1);
+    controls.bank_amount[0][0] = -20;
+    design_apply(&design, place, 0, &controls);
+    check("S8: a signed byte, held at -100", controls.bank_amount[0][0] == -100);
+    design = made(&target, 1, &big, 1);
+    controls.bank_amount[0][0] = -20;
+    design_apply(&design, place, 0, &controls);
+    check("S8: -20 + 100 = 80", controls.bank_amount[0][0] == 80);
+
+    target = (design_target_t){ AT(param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_ADD, 0, DRONE_FADER_TOP };
+    design = made(&target, 1, &big, 1);
+    controls.param[DRONE_LEVEL] = 0;
+    design_apply(&design, place, 0, &controls);
+    check("LEVEL: a GAIN that is 0 (OFF) stays 0", controls.param[DRONE_LEVEL] == 0);
+    controls.param[DRONE_LEVEL] = 127;
+    design_apply(&design, place, 0, &controls);
+    check("LEVEL: held at the fader's top", controls.param[DRONE_LEVEL] == DRONE_FADER_TOP);
+    design = made(&target, 1, &small, 1);
+    controls.param[DRONE_LEVEL] = 50;
+    design_apply(&design, place, 0, &controls);
+    check("LEVEL: it may reach 0", controls.param[DRONE_LEVEL] == 0);
+
+    /* the high cut is stored as 127 less the knob (band_high_less): the move is the knob's, rounded as the knob's. -2 and -3 give -2.5, which goes up to -2: the knob is 125, the byte 2 */
+    {
+        const design_link_t two[2] = { { 0, 0, DESIGN_EVEN, -2, -2 }, { 0, 0, DESIGN_EVEN, -3, -3 } };
+        target = (design_target_t){ AT(band_high_less), DESIGN_U8_LESS, DESIGN_AVERAGE, 0, 127 };
+        design = made(&target, 1, two, 2);
+        controls.band_high_less = 0;
+        design_apply(&design, place, 0, &controls);
+        check("U8_LESS: the knob 127 moves -2.5 to 125: the byte 2, not 3", controls.band_high_less == 2);
+        design = made(&target, 1, &big, 1);
+        controls.band_high_less = 100;
+        design_apply(&design, place, 0, &controls);
+        check("U8_LESS: held at the knob's top (the byte 0)", controls.band_high_less == 0);
+        {
+            const design_link_t low = { 0, 0, DESIGN_EVEN, -300, -300 };
+            design = made(&target, 1, &low, 1);
+        }
+        design_apply(&design, place, 0, &controls);
+        check("U8_LESS: held at the knob's bottom (the byte 127)", controls.band_high_less == 127);
+    }
+}
+
+static void howl_pitch(void)
+{
+    const design_link_t more = { 0, 0, DESIGN_EVEN, 50, 50 }, less = { 0, 0, DESIGN_EVEN, -7000, -7000 }, top = { 0, 0, DESIGN_EVEN, 6000, 6000 };
+    design_target_t target = { AT(howl[DRONE_HOWL_PITCH]), DESIGN_HOWL_PITCH, DESIGN_ADD, 0, DRONE_HOWL_PITCH_TOP };
+    design_t design = made(&target, 1, &more, 1);
+    memset(&controls, 0, sizeof controls);
+    controls.howl[DRONE_HOWL_PITCH] = 24, controls.howl_fine = 100;
+    design_apply(&design, place, 0, &controls);
+    check("HOWL_PITCH: 3072 + 100 + 50 = 3222: 25 semitones and 22", controls.howl[DRONE_HOWL_PITCH] == 25 && controls.howl_fine == 22);
+    design = made(&target, 1, &top, 1);
+    design_apply(&design, place, 0, &controls);
+    check("HOWL_PITCH: held at 6144: 48 semitones, no fine", controls.howl[DRONE_HOWL_PITCH] == 48 && controls.howl_fine == 0);
+    design = made(&target, 1, &less, 1);
+    design_apply(&design, place, 0, &controls);
+    check("HOWL_PITCH: held at 0", controls.howl[DRONE_HOWL_PITCH] == 0 && controls.howl_fine == 0);
+}
+
+/* an oscillator's pitch and fine tuning as style_patch makes them from the voice's FREQ: the pair is one number, 128 * pitch + fine, and a move of one carries into the other */
+static void oscillator(void)
+{
+    const design_link_t fine = { 0, 0, DESIGN_EVEN, 50, 50 }, octave = { 0, 0, DESIGN_EVEN, 12, 12 }, down = { 0, 0, DESIGN_EVEN, -127, -127 };
+    design_target_t target = { AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_FINE, DESIGN_ADD, -64, 63 };
+    design_t design = made(&target, 1, &fine, 1);
+    memset(&controls, 0, sizeof controls);
+    controls.block[1].param[DRONE_VCO_PITCH] = 40, controls.block[1].param[DRONE_VCO_FINE] = 100;
+    design_apply(&design, place, 0, &controls);
+    check("OSC_FINE: 40 * 128 + 100 + 50: 41 and 22", controls.block[1].param[DRONE_VCO_PITCH] == 41 && controls.block[1].param[DRONE_VCO_FINE] == 22);
+    target.low = -10, target.high = 10;
+    design = made(&target, 1, &fine, 1);
+    controls.block[1].param[DRONE_VCO_PITCH] = 40, controls.block[1].param[DRONE_VCO_FINE] = 100;
+    design_apply(&design, place, 0, &controls);
+    check("OSC_FINE: the move is held to the range of the move: 10", controls.block[1].param[DRONE_VCO_PITCH] == 40 && controls.block[1].param[DRONE_VCO_FINE] == 110);
+    target = (design_target_t){ AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_PITCH, DESIGN_ADD, -24, 24 };
+    design = made(&target, 1, &octave, 1);
+    controls.block[1].param[DRONE_VCO_PITCH] = 40, controls.block[1].param[DRONE_VCO_FINE] = 100;
+    design_apply(&design, place, 0, &controls);
+    check("OSC_PITCH: 12 semitones are 1536", controls.block[1].param[DRONE_VCO_PITCH] == 52 && controls.block[1].param[DRONE_VCO_FINE] == 100);
+    target = (design_target_t){ AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_FINE, DESIGN_ADD, -127, 127 };
+    design = made(&target, 1, &down, 1);
+    controls.block[1].param[DRONE_VCO_PITCH] = 0, controls.block[1].param[DRONE_VCO_FINE] = 100;
+    design_apply(&design, place, 0, &controls);
+    check("OSC_FINE: held at the lowest pitch, 0", controls.block[1].param[DRONE_VCO_PITCH] == 0 && controls.block[1].param[DRONE_VCO_FINE] == 0);
+    controls.block[1].param[DRONE_VCO_PITCH] = 127, controls.block[1].param[DRONE_VCO_FINE] = 127;
+    design = made(&target, 1, &fine, 1);
+    target.high = 127;
+    design_apply(&design, place, 0, &controls);
+    check("OSC_FINE: held at the highest pitch, 127 and 127", controls.block[1].param[DRONE_VCO_PITCH] == 127 && controls.block[1].param[DRONE_VCO_FINE] == 127);
+}
+
+static void freq_knob(void)
+{
+    const design_link_t follower = { 0, 0, DESIGN_EVEN, 0, 100 }, own = { 1, 0, DESIGN_EVEN, 0, 100 };
+    design_link_t both[2];
+    design_target_t target = { AT(band_low), DESIGN_U8, DESIGN_ADD, 0, 127 };
+    design_t design = made(&target, 1, &follower, 1);
+    design.freq_slot = 0, design.freq_left = 1000, design.freq_right = 5000;
+    memset(place, 0, sizeof place);
+    place[0] = 77;                                  /* the FREQ knob's own place is not read */
+#define AFTER(freq) (memset(&controls, 0, sizeof controls), design_apply(&design, place, (freq), &controls), controls.band_low)
+    check("freq_slot: FREQ at its left: the knob at 0", AFTER(1000) == 0);
+    check("freq_slot: FREQ at its right: the knob at its top", AFTER(5000) == 100);
+    check("freq_slot: half way", AFTER(3000) == 50);
+    check("freq_slot: below its left, 0", AFTER(0) == 0);
+    check("freq_slot: past its right, the top", AFTER(16000) == 100);
+    check("freq_slot: continuous: 1 % of the way gives 1", AFTER(1040) == 1);
+    check("freq_slot: continuous: a step of FREQ is under a step of the knob", AFTER(3001) == 50 && AFTER(3039) == 51);
+    both[0] = follower, both[1] = own;
+    both[1].curve = DESIGN_LATE;
+    design = made(&target, 1, both, 2);
+    design.freq_slot = 0, design.freq_left = 1000, design.freq_right = 5000;
+    place[1] = 127;
+    target.high = 255;
+    check("freq_slot: another knob of the design is read as ever (its top gives 100) and the follower adds 50", AFTER(3000) == 150);
+#undef AFTER
+}
+
+/* against Macro Craft's own arithmetic in doubles (macro.js: place(), together(), Math.round, held): every combination of curve and mode over every place of three knobs */
+static double curve(int kind, double x)
+{
+    return kind == DESIGN_LATE ? x * x : kind == DESIGN_EARLY ? 1 - (1 - x) * (1 - x) : x;
+}
+static void against_floats(void)
+{
+    static const int16_t moves[] = { -97, -40, -3, 0, 1, 7, 22, 63, 120 };
+    design_link_t link[3];
+    design_target_t target = { AT(band_low), DESIGN_U8, 0, 0, 255 };
+    uint32_t mode, a, b, c, n = 0, odd = 0;
+    int32_t p;
+    for (mode = 0; mode < 3; mode++)
+        for (a = 0; a < 9; a++)
+            for (b = 0; b < 9; b++)
+                for (c = 0; c < 9; c++)
+                    for (p = 0; p <= 127; p += 5) {
+                        double pos = (double)p / 127, move[3], sum = 0, top = 0, got;
+                        uint32_t k;
+                        design_t design;
+                        for (k = 0; k < 3; k++) {
+                            link[k] = (design_link_t){ (uint8_t)k, 0, (uint8_t)((a + b + c + k) % 3), moves[k == 0 ? a : k == 1 ? b : c], moves[k == 0 ? b : k == 1 ? c : a] };
+                            move[k] = link[k].left + (link[k].right - link[k].left) * curve(link[k].curve, (double)(k == 0 ? p : k == 1 ? 127 - p : (p * 3) % 128) / 127);
+                            sum += move[k];
+                            top = fabs(move[k]) > fabs(top) ? move[k] : top;
+                        }
+                        (void)pos;
+                        got = mode == DESIGN_STRONGEST ? top : mode == DESIGN_AVERAGE ? sum / 3 : sum;
+                        if (fabs(got - floor(got) - 0.5) < 1e-9)   /* a half in doubles may fall either way: only the plain cases are compared */
+                            continue;
+                        target.mode = (uint8_t)mode;
+                        design = made(&target, 1, link, 3);
+                        memset(&controls, 0, sizeof controls);
+                        controls.band_low = 100;
+                        place[0] = (uint8_t)p, place[1] = (uint8_t)(127 - p), place[2] = (uint8_t)((p * 3) % 128);
+                        design_apply(&design, place, 0, &controls);
+                        n++;
+                        if (controls.band_low != (uint8_t)fmin(255, fmax(0, 100 + floor(got + 0.5)))) {
+                            odd++;
+                            if (odd < 5)
+                                printf("against floats: mode %u links %u %u %u place %d: %d, wanted %.0f\n", mode, a, b, c, p, controls.band_low, fmin(255, fmax(0, 100 + floor(got + 0.5))));
+                        }
+                    }
+    check("every curve and mode, 3 links, over the places: the same as doubles", n > 50000 && odd == 0);
+}
+
+int main(void)
+{
+    memset(place, 0, sizeof place);
+    kinds_and_curves();
+    halves();
+    strongest();
+    held_ranges_and_kinds();
+    howl_pitch();
+    oscillator();
+    freq_knob();
+    against_floats();
+    puts(failed ? "design_test: FAILED" : "design_test: ok");
+    return failed;
+}

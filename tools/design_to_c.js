@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Kevin Sint
+// Kevin's designs from Macro Craft (its export, a JSON file) -> app/design_table.h, the table that design_apply (app/design.h) plays on the FM-1.
+//   node tools/design_to_c.js [--out FILE] [--app DIR] [DESIGN.json ...]       with no file: tools/designs/*.json, written to app/design_table.h
+// What each value of a style is (its name, its place in the controls, its range, its rest) is not written here: tools/design_params.c, built from app/, says it, so that a name or a
+// range cannot drift from the firmware's. The page's arithmetic is the one of local/macro_craft/macro.js (program() and runner().run()) without its LFOs: a link goes from `left` to
+// `right` by its curve, the links of one value are put together by its Together mode, and the sum is added to the value. A design that has anything this cannot say exactly is
+// refused, with the button, the knob and the value that it is about, and nothing is written.
+'use strict';
+const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
+
+const KEYS = 16, KNOBS = 4, MOST_LINKS = 255, KEY_CHARS = 16, KNOB_CHARS = 8;
+const CURVES = { even: 'DESIGN_EVEN', late: 'DESIGN_LATE', early: 'DESIGN_EARLY' };
+const MODES = { add: 'DESIGN_ADD', strongest: 'DESIGN_STRONGEST', average: 'DESIGN_AVERAGE' };
+const KINDS = { U8: 'DESIGN_U8', S8: 'DESIGN_S8', LEVEL: 'DESIGN_LEVEL', HOWL_PITCH: 'DESIGN_HOWL_PITCH', U8_LESS: 'DESIGN_U8_LESS', OSC_PITCH: 'DESIGN_OSC_PITCH', OSC_FINE: 'DESIGN_OSC_FINE' };
+
+class Refused extends Error {}
+const refuse = (where, what) => { throw new Refused(`${where}: ${what}`); };
+
+// what the firmware says a style has: built from a copy of app/ with the host's compiler. The copy has an empty table, so that a table that does not build (a field that the
+// firmware renamed) cannot stop the converter that is to make the new one
+const EMPTY_TABLE = '#pragma once\n#include "design.h"\nstatic const design_t *const design_of_style[DESIGN_STYLES] = { 0 };\n';
+function styleParams(root, app) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-params-')), program = path.join(dir, 'design_params');
+  try {
+    fs.cpSync(app, path.join(dir, 'app'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'app/design_table.h'), EMPTY_TABLE);
+    execFileSync('cc', ['-std=c99', '-w', '-I' + path.join(dir, 'app'), path.join(root, 'tools/design_params.c'), '-o', program], { stdio: ['ignore', 'ignore', 'inherit'] });
+    return JSON.parse(execFileSync(program, { encoding: 'utf8' }));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+const whole = value => typeof value === 'number' && Number.isInteger(value);
+const held = (value, low, high) => Math.min(high, Math.max(low, value));
+const upper = (where, text, most) => {
+  if (typeof text !== 'string') refuse(where, 'its name is not text');
+  if (text.length > most) refuse(where, `its name "${text}" is longer than ${most} characters (Macro Craft keeps ${most})`);
+  if (!/^[\x20-\x7e]*$/.test(text) || /["\\?]/.test(text)) refuse(where, `its name "${text}" has a character that the FM-1's screen or its table cannot take`);
+  return text.toUpperCase();
+};
+
+// one design -> what the table needs
+function convert(file, saved, params) {
+  const design = saved && saved.design, at = text => `${file}: ${text}`;
+  if (!saved || saved.app !== 'Macro Craft') refuse(file, `app is ${JSON.stringify(saved && saved.app)}, not "Macro Craft"`);
+  if (!design || typeof design !== 'object') refuse(file, 'it has no design');
+  if (design.v !== 2) refuse(file, `its design is of format ${design.v}: open it in Macro Craft and export it again (format 2)`);
+  if (!whole(design.style) || design.style < 0 || design.style > 9 || !params.styles[design.style]) refuse(file, `style ${design.style} has no design (Macro Craft has no BOW)`);
+  const style = design.style, list = params.styles[design.style], byName = new Map(list.map(p => [p.name, p]));       // the page's Map: a name twice is the last one
+  const layers = Array.isArray(design.layers) ? design.layers : [];
+  if (!layers.length) refuse(file, 'it has no layer');
+  layers.slice(1).forEach((layer, n) => (layer.buttons || []).forEach((button, b) => (button.knobs || []).forEach((knob, k) => {
+    if ((knob.links || []).length) refuse(at(`layer ${n + 2} "${layer.name}", button ${b + 1}, knob ${k + 1}`), 'links in a layer other than the first: the FM-1 plays the first layer alone');
+  })));
+  const together = design.together && typeof design.together === 'object' ? design.together : {};
+  for (const [name, mode] of Object.entries(together)) {
+    if (mode !== 'add' && !(mode in MODES) && mode !== 'last') refuse(at(`Together "${name}"`), `mode ${JSON.stringify(mode)} is not one that Macro Craft has`);
+    if (mode === 'last' && byName.has(name)) refuse(at(`Together "${name}"`), 'Last Turned Wins: the FM-1 does not know which knob was turned last');
+  }
+  const rest = design.rest && design.rest[style] && typeof design.rest[style] === 'object' ? design.rest[style] : {};
+  for (const [name, value] of Object.entries(rest)) {
+    const param = byName.get(name);
+    if (param && held(value, param.low, param.high) !== param.home)
+      refuse(at(`rest of "${name}"`), `it rests at ${value}, and the style's own value is ${param.home}: the FM-1 moves a value from its own, so the rest must be that value`);
+  }
+
+  const out = { style, keyName: Array(KEYS).fill(''), knobName: Array(KEYS * KNOBS).fill(''), designed: 0n, freqSlot: 255, freqLeft: 0, freqRight: 0, targets: [], links: [] };
+  const targetOf = new Map(), freqKnobs = [];
+  const buttons = layers[0].buttons || [];
+  if (buttons.length > KEYS) refuse(file, `more than ${KEYS} buttons`);
+  buttons.forEach((button, b) => {
+    out.keyName[b] = upper(at(`button ${b + 1}`), button.name || '', KEY_CHARS);
+    const knobs = button.knobs || [];
+    if (knobs.length > KNOBS) refuse(at(`button ${b + 1}`), `more than ${KNOBS} knobs`);
+    knobs.forEach((knob, k) => {
+      const slot = b * KNOBS + k, where = `button ${b + 1}${button.name ? ` "${button.name}"` : ''}, knob ${k + 1}${knob.name ? ` "${knob.name}"` : ''}`;
+      out.knobName[slot] = upper(at(where), knob.name || '', KNOB_CHARS);
+      if (out.knobName[slot] || (knob.links || []).length) out.designed |= 1n << BigInt(slot);
+      const used = new Set();
+      for (const link of knob.links || []) {
+        const here = at(`${where}, "${link.param}"`), param = byName.get(link.param);
+        if (!param) refuse(here, `the style has no value of this name (style ${style})`);
+        if (used.has(link.param)) refuse(here, 'two links of one knob on one value (Macro Craft keeps one)');
+        used.add(link.param);
+        if (link.lfo) refuse(here, 'a link with an LFO: motion is not a part of a design on the FM-1');
+        if ((link.swing || 0) !== 0 || link.grows) refuse(here, 'a link with a swing: motion is not a part of a design on the FM-1');
+        if (!(link.response in CURVES)) refuse(here, `curve ${JSON.stringify(link.response)} is not one that Macro Craft has`);
+        if (!whole(link.left) || !whole(link.right)) refuse(here, `left ${link.left} and right ${link.right} must be whole numbers`);
+        for (const end of [link.left, link.right])
+          if (end < param.low || end > param.high) refuse(here, `${end} is out of its range ${param.low} to ${param.high}`);
+        if (param.kind === 'FREQ') {
+          if (link.response !== 'even') refuse(here, 'FREQ must be an even link: the FM-1 reads the knob back from the frequency');
+          if (link.left >= link.right) refuse(here, `FREQ must go up with the knob (left ${link.left}, right ${link.right}): the FM-1 reads the knob back from the frequency`);
+          freqKnobs.push({ slot, where, link });
+          continue;
+        }
+        let target = targetOf.get(param.name);
+        if (target === undefined) {
+          const oscillator = param.kind === 'OSC_PITCH' || param.kind === 'OSC_FINE', mode = together[param.name] || 'add';
+          target = out.targets.length;
+          targetOf.set(param.name, target);
+          out.targets.push({ field: param.field, kind: param.kind, mode, low: oscillator ? param.low - param.home : param.low, high: oscillator ? param.high - param.home : param.high, name: param.name });
+        }
+        out.links.push({ slot, target, curve: link.response, left: link.left - param.home, right: link.right - param.home, name: param.name });
+      }
+    });
+  });
+  if (freqKnobs.length > 1) refuse(at(`${freqKnobs[1].where}, "FREQ"`), `FREQ is on two knobs (${freqKnobs[0].where} too): the FM-1 has one FREQ knob`);
+  if (freqKnobs.length) [out.freqSlot, out.freqLeft, out.freqRight] = [freqKnobs[0].slot, freqKnobs[0].link.left, freqKnobs[0].link.right];
+  if (out.links.length > MOST_LINKS) refuse(file, `${out.links.length} links: the table keeps ${MOST_LINKS}`);
+  if (out.targets.length > MOST_LINKS) refuse(file, `${out.targets.length} values moved: the table keeps ${MOST_LINKS}`);
+  for (const link of out.links) for (const end of ['left', 'right'])
+    if (link[end] < -32768 || link[end] > 32767) refuse(at(`"${link.name}"`), `its move ${link[end]} does not fit the table`);
+  return out;
+}
+
+const quote = text => `"${text}"`;
+function emit(designs) {
+  const lines = ['/* SPDX-License-Identifier: GPL-3.0-only', ' * Copyright (C) 2026 Kevin Sint */',
+    '/* MADE BY tools/design_to_c.js FROM tools/designs/<style>.json: do not change it by hand. Kevin\'s designs, from Macro Craft\'s export */',
+    '#pragma once', '#include <stddef.h>', '#include "design.h"', ''];
+  for (const d of designs) {
+    const p = `design_${d.style}`;
+    lines.push(`/* style ${d.style} */`, `static const design_target_t ${p}_target[] = {`);
+    d.targets.forEach(t => lines.push(`    { (uint16_t)offsetof(drone_voice_controls_t, ${t.field}), ${KINDS[t.kind]}, ${MODES[t.mode]}, ${t.low}, ${t.high} },    /* ${t.name} */`));
+    if (!d.targets.length) lines.push('    { 0 },');
+    lines.push('};', `static const design_link_t ${p}_link[] = {`);
+    d.links.forEach(l => lines.push(`    { ${l.slot}, ${l.target}, ${CURVES[l.curve]}, ${l.left}, ${l.right} },    /* ${l.name} */`));
+    if (!d.links.length) lines.push('    { 0 },');
+    lines.push('};', `static const design_t ${p} = {`,
+      `    .key_name = { ${d.keyName.map(quote).join(', ')} },`, '    .knob_name = {');
+    for (let k = 0; k < KEYS; k++) lines.push(`        ${d.knobName.slice(k * KNOBS, k * KNOBS + KNOBS).map(quote).join(', ')},`);
+    lines.push('    },', `    .designed = 0x${d.designed.toString(16).padStart(16, '0')}ull,`,
+      `    .freq_slot = ${d.freqSlot === 255 ? 'DESIGN_NO_SLOT' : d.freqSlot}, .freq_left = ${d.freqLeft}, .freq_right = ${d.freqRight},`,
+      `    .target = ${p}_target, .targets = ${d.targets.length}, .link = ${p}_link, .links = ${d.links.length},`, '};', '');
+  }
+  lines.push('static const design_t *const design_of_style[DESIGN_STYLES] = {');
+  designs.forEach(d => lines.push(`    [${d.style}] = &design_${d.style},`));
+  if (!designs.length) lines.push('    0');
+  lines.push('};', '');
+  return lines.join('\n');
+}
+
+function main(argv) {
+  const root = path.resolve(__dirname, '..');
+  let out = path.join(root, 'app/design_table.h'), app = path.join(root, 'app'), files = [];
+  for (let n = 0; n < argv.length; n++) {
+    if (argv[n] === '--out') out = path.resolve(argv[++n]);
+    else if (argv[n] === '--app') app = path.resolve(argv[++n]);
+    else files.push(path.resolve(argv[n]));
+  }
+  if (!files.length) {
+    const dir = path.join(root, 'tools/designs');
+    files = fs.readdirSync(dir).filter(name => name.endsWith('.json')).sort().map(name => path.join(dir, name));
+  }
+  const params = styleParams(root, app), designs = [];
+  for (const file of files) {
+    const name = path.basename(file);
+    let saved;
+    try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { refuse(name, `it is not JSON (${error.message})`); }
+    const design = convert(name, saved, params);
+    if (designs.some(d => d.style === design.style)) refuse(name, `style ${design.style} is designed by another file too`);
+    designs.push(design);
+  }
+  designs.sort((a, b) => a.style - b.style);
+  fs.writeFileSync(out, emit(designs));
+  console.log(`design_to_c: ${designs.map(d => `style ${d.style}: ${d.targets.length} values, ${d.links.length} links`).join('; ') || 'no design'} -> ${path.relative(process.cwd(), out) || out}`);
+}
+if (require.main === module) {
+  try { main(process.argv.slice(2)); } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    console.error('design_to_c: refused: ' + error.message);
+    process.exit(1);
+  }
+}
+module.exports = { convert, emit, styleParams };

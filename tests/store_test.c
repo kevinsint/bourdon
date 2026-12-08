@@ -282,15 +282,15 @@ int main(void)
     values_in.howl[4][DRONE_HOWL_FOLD] = 77 ^ drone_howl_spec[DRONE_HOWL_FOLD].start;
     values_in.howl_fine[0] = 1;
     values_in.howl_fine[3] = 127;
-    values_in.howl_macro[0][PLAY_HOWL_PTCH] = 2176;
-    values_in.howl_macro[2][PLAY_HOWL_FBK] = 51;
+    values_in.design_place[0][1] = 127;
+    values_in.design_place[3][63] = 40;
     values_in.env[3][DRONE_ENV_ATTACK] = 90 ^ drone_env_spec[DRONE_ENV_ATTACK].start;
     values_in.env_amount[11][DRONE_ENV_GATE - DRONE_ENV_ATTACK][4] = -60;
     values_in.vca_less[2] = 62;
     values_in.vca_bank[4][7] = 100;
     values_in.vca_env[0][11] = -100;
     check("a record of this layout is sealed", store_seal(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 25", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 25u);
+    check("a sealed record is a saved one, with its count, of layout 26", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 26u);
     memset(&values_out, 0x55, sizeof values_out);
     store_values_take(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls, their fine pitch, FLOOR's loop macros, the envelopes and the VCAs", !memcmp(&values_in, &values_out, sizeof values_in)
@@ -1024,8 +1024,8 @@ int main(void)
             others_ok &= taken.play[v].freq == was.play[v].freq && taken.play[v].knob[PLAY_STYLE] == (v == DRONE_STRING_VOICE ? STYLE_BOW : STYLE_FLOOR)
                          && !memcmp(taken.play[v].dis, was.play[v].dis, sizeof taken.play[v].dis);
         for (k = 0; k < PLAY_NKNOB; k++)
-            others_ok &= k == PLAY_LINK || k == PLAY_OWN || k == PLAY_FEEDBACK || taken.play[3].knob[k] == (k == PLAY_SPEED || k == PLAY_GRIT ? 0 : was.play[3].knob[k]);       /* a FLOOR's MOV and GRIT: 0 */
-        check("and all else of the voices as saved, but a FLOOR's MOV and GRIT, 0", others_ok);
+            others_ok &= k == PLAY_LINK || k == PLAY_OWN || k == PLAY_FEEDBACK || taken.play[3].knob[k] == (k == PLAY_SPEED || k == PLAY_GRIT ? PLAY_KNOB_MIDDLE : was.play[3].knob[k]);       /* an old FLOOR's SPEED and GRIT: at their start */
+        check("and all else of the voices as saved, but a FLOOR's SPEED and GRIT, at their start", others_ok);
         was.play[4].knob[PLAY_LINK] = 0;                /* OP5: THROUGH, LINK 0 and an LFO on it: still a link, FEEDBACK 0 and the amount on FEEDBACK */
         was.play[4].bank_amount[PLAY_BANKED_LINK][3] = 0;
         was.play[4].bank_amount[PLAY_BANKED_LINK][9] = -100;
@@ -1261,8 +1261,7 @@ int main(void)
             mixer_channel_t channel = mixer_channel_new();
             play_voice_start(&fresh, 4);
             fresh.knob[PLAY_STYLE] = STYLE_FLOOR;
-            fresh.knob[PLAY_SPEED] = fresh.knob[PLAY_GRIT] = 0;         /* a FLOOR's MOV and GRIT */
-            check("and OP2 is the new OP5, as at a start but a FLOOR (its MOV and GRIT 0), with its channel as at a start, muted", !memcmp(&fresh, &taken.play[1], sizeof taken.play[1])
+            check("and OP2 is the new OP5, as at a start but a FLOOR, with its channel as at a start, muted", !memcmp(&fresh, &taken.play[1], sizeof taken.play[1])
                   && !memcmp(&channel, &taken.mixer[1], sizeof channel) && taken.play[3].knob[PLAY_STYLE] == STYLE_GROWL && taken.play[0].knob[PLAY_STYLE] == STYLE_REED);
         }
     }
@@ -1337,9 +1336,9 @@ int main(void)
         for (n = 0; n < 300u; n++) {
             uint32_t one_in = 1u + n % 60u;
             uint8_t *byte = (uint8_t *)&random_values;
-            for (i = 0; i < sizeof random_values; i++) {    /* the styles' memories the denser, the sparser the rest: so many bytes would not fit */
+            for (i = 0; i < sizeof random_values; i++) {    /* the values before the styles' memories the denser, the sparser the rest: so many bytes would not fit */
                 seed = seed * 1664525u + 1013904223u;
-                byte[i] = (uint8_t)((seed >> 8) % ((i < STORE_VALUES_V20 ? one_in : 2000u / one_in) + 2u) == 0u ? seed >> 24 : 0u);
+                byte[i] = (uint8_t)((seed >> 8) % ((i < STORE_VALUES_V20 ? one_in + 1u : 2000u / one_in) + 2u) == 0u ? seed >> 24 : 0u);
             }
             for (i = 0; i < DRONE_VOICES; i++) {            /* the style rule holds in the values (a record that broke it would be put right at the take: tested below) */
                 store_play_t *voice = &random_values.play[i];
@@ -1362,7 +1361,7 @@ int main(void)
             store_values_take(&slots[0], &values_out);
             round_ok &= !memcmp(&random_values, &values_out, sizeof values_out);
         }
-        check("300 records at random, from all but zeros to a third of their bytes: each packs to the size the rule gives and comes back as it was", ok);
+        check("300 records at random, from all but zeros to a quarter of their first bytes: each packs to the size the rule gives and comes back as it was", ok);
         check("and each one sealed in a record is a saved one whose values are taken as they were", round_ok);
         /* a real save: the five voices as at a start, the end of the chain, the bank and the kick at theirs, some LFO amounts */
         real_values(&values_in);
@@ -1517,7 +1516,7 @@ int main(void)
               && store_valid(&slots[0]) && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &saved, sizeof taken));
         expected = saved;
         for (v = 0; v < 3u; v += 2u) {
-            expected.play[v].knob[PLAY_SPEED] = expected.play[v].knob[PLAY_GRIT] = 0;
+            expected.play[v].knob[PLAY_SPEED] = expected.play[v].knob[PLAY_GRIT] = PLAY_KNOB_MIDDLE;
             memset(expected.play[v].bank_amount[PLAY_BANKED_SPEED], 0, DRONE_BANK_LFOS);
             memset(expected.play[v].bank_amount[PLAY_BANKED_GRIT], 0, DRONE_BANK_LFOS);
         }
@@ -1531,7 +1530,7 @@ int main(void)
             store_values_take(&slots[1], &taken);
             ok &= !memcmp(taken.play, expected.play, sizeof taken.play);
             if (layouts[i] == 19u)              /* the kick too: layout 19 had it as it is now */
-                check("a layout 19 record: OP1 and OP3, FLOORs, have MOV and GRIT 0 and no amount onto them; every other byte is as saved", !memcmp(&taken, &expected, sizeof taken));
+                check("a layout 19 record: OP1 and OP3, FLOORs, have SPEED and GRIT at their start (64) and no amount onto them; every other byte is as saved", !memcmp(&taken, &expected, sizeof taken));
         }
         check("layouts 19, 18, 17 and 16: the same for the five voices; the REEDs and the BOW keep their SPEED, their GRIT and the amounts onto them", ok);
         {   /* a layout 19 record whose values are not whole is no saved one */
@@ -1550,8 +1549,8 @@ int main(void)
             store_values_take(&old, &taken);
             for (l = 0, ok = 1; l < DRONE_BANK_LFOS; l++)
                 ok &= !taken.play[3].bank_amount[PLAY_BANKED_SPEED][l] && !taken.play[3].bank_amount[PLAY_BANKED_GRIT][l];
-            check("a BOW on OP4 in a layout 16 record is a FLOOR with MOV and GRIT 0 and no amount onto them, its other knobs as saved", ok && taken.play[3].knob[PLAY_STYLE] == STYLE_FLOOR
-                  && !taken.play[3].knob[PLAY_SPEED] && !taken.play[3].knob[PLAY_GRIT] && taken.play[3].knob[PLAY_TONE] == saved.play[3].knob[PLAY_TONE]
+            check("a BOW on OP4 in a layout 16 record is a FLOOR with SPEED and GRIT at their start and no amount onto them, its other knobs as saved", ok && taken.play[3].knob[PLAY_STYLE] == STYLE_FLOOR
+                  && taken.play[3].knob[PLAY_SPEED] == PLAY_KNOB_MIDDLE && taken.play[3].knob[PLAY_GRIT] == PLAY_KNOB_MIDDLE && taken.play[3].knob[PLAY_TONE] == saved.play[3].knob[PLAY_TONE]
                   && taken.play[3].knob[PLAY_HP] == saved.play[3].knob[PLAY_HP]);
         }
         {   /* a record of three voices, with bytes of its own: OP1 a FLOOR, OP2 and OP3 REEDs */
@@ -1572,8 +1571,8 @@ int main(void)
             memset(slots, 0xFF, sizeof slots);
             memcpy(&slots[0], &old, sizeof old);
             store_values_take(&slots[0], &taken);
-            check("a layout 12 record: the FLOOR has MOV and GRIT 0 and no amount onto them, the REEDs keep theirs", store_valid(&slots[0])
-                  && !taken.play[0].knob[PLAY_SPEED] && !taken.play[0].knob[PLAY_GRIT] && !taken.play[0].bank_amount[PLAY_BANKED_SPEED][1] && !taken.play[0].bank_amount[PLAY_BANKED_GRIT][11]
+            check("a layout 12 record: the FLOOR has SPEED and GRIT at their start and no amount onto them, the REEDs keep theirs", store_valid(&slots[0])
+                  && taken.play[0].knob[PLAY_SPEED] == PLAY_KNOB_MIDDLE && taken.play[0].knob[PLAY_GRIT] == PLAY_KNOB_MIDDLE && !taken.play[0].bank_amount[PLAY_BANKED_SPEED][1] && !taken.play[0].bank_amount[PLAY_BANKED_GRIT][11]
                   && taken.play[0].knob[PLAY_TONE] == 33 && taken.play[0].bank_amount[PLAY_BANKED_FREQ][2] == 14
                   && taken.play[1].knob[PLAY_SPEED] == 100 && taken.play[2].knob[PLAY_GRIT] == 101 && taken.play[1].bank_amount[PLAY_BANKED_SPEED][1] == 12
                   && taken.play[2].bank_amount[PLAY_BANKED_GRIT][11] == -13);
@@ -1828,42 +1827,32 @@ int main(void)
               && was.howl_fine[3] == 13);
     }
 
-    /* ---- FLOOR's loop macros (layout 24): each voice's FBK, PTCH, GRIT and FLD places after the fines. A record of layout 23 has the values before them (its one byte of padding is
-     * the first place's): every place 0 (on a FLOOR, no loop: Kevin, D20), every other value as saved ---- */
+    /* ---- the loop macros' places (layouts 24 and 25: a FLOOR's FBK, PTCH, GRIT and FLD, which a design does since layout 26): they stay in the values so that the bytes after them are
+     * where those layouts have them; a save writes 0 there, a load does not read them. A record of layout 23 has the values before them (its one byte of padding is the first place's) ---- */
     {
         static store_values_t was, expected, taken;
         static store_record_t old;
-        static const uint16_t no_macro[DRONE_VOICES][PLAY_NHOWL_MACRO];
+        static const uint16_t no_macro[DRONE_VOICES][STORE_LOOP_MACROS_GONE];
         play_voice_t voice, back;
         uint32_t v, k;
         int ok = 1;
         check("layout 23's values are the 18140 bytes before the loop macros, the padding byte at their end in them", STORE_VALUES_V23 == 18140u && STORE_VALUES_V23 == 2u * ((offsetof(store_values_t, howl_fine) + DRONE_VOICES + 1u) / 2u)
-              && STORE_VALUES_V23 == offsetof(store_values_t, howl_macro) && offsetof(store_values_t, howl_macro) + sizeof no_macro <= sizeof(store_values_t));
-        for (v = 0; v < DRONE_VOICES; v++) {     /* a voice's four go into the values as they are and come back; a place past its top comes back at its top */
+              && STORE_VALUES_V23 == offsetof(store_values_t, loop_macro_gone) && offsetof(store_values_t, loop_macro_gone) + sizeof no_macro <= sizeof(store_values_t));
+        for (v = 0; v < DRONE_VOICES; v++) {     /* a save writes the gone places 0; a load leaves the voice as it would be without them */
             memset(&was, 0x55, sizeof was);
             play_voice_start(&voice, v);
             store_voice_save(&was, v, &voice);
-            for (k = 0; k < PLAY_NHOWL_MACRO; k++)
-                ok &= was.howl_macro[v][k] == 0;
-            voice.howl_macro[PLAY_HOWL_FBK] = (uint16_t)(1u + v), voice.howl_macro[PLAY_HOWL_PTCH] = (uint16_t)(2000u + v), voice.howl_macro[PLAY_HOWL_GRIT] = 127, voice.howl_macro[PLAY_HOWL_FLD] = (uint16_t)(30u * v);
-            store_voice_save(&was, v, &voice);
+            for (k = 0; k < STORE_LOOP_MACROS_GONE; k++)
+                ok &= was.loop_macro_gone[v][k] == 0;
             memset(&back, 0x33, sizeof back);
             store_voice_load(&was, v, &back);
-            ok &= !memcmp(back.howl_macro, voice.howl_macro, sizeof voice.howl_macro);
-            was.howl_macro[v][PLAY_HOWL_FBK] = 128, was.howl_macro[v][PLAY_HOWL_PTCH] = 0xFFFF;
-            store_voice_load(&was, v, &back);
-            ok &= back.howl_macro[PLAY_HOWL_FBK] == 127 && back.howl_macro[PLAY_HOWL_PTCH] == PLAY_HOWL_PTCH_TOP;
+            for (k = 0; k < STORE_LOOP_MACROS_GONE; k++)
+                was.loop_macro_gone[v][k] = 0x6B6B;
+            memset(&voice, 0x33, sizeof voice);
+            store_voice_load(&was, v, &voice);
+            ok &= !memcmp(&back, &voice, sizeof voice);
         }
-        check("a voice's four loop macros are saved as they are and come back; past its top, a place comes back at its top", ok);
-        real_values(&was);                      /* a save with the four on every voice, the howls and fines set too: it fits and comes back byte for byte */
-        memories_used(&was, 4, 2);
-        for (v = 0; v < DRONE_VOICES; v++) {
-            was.howl_fine[v] = (uint8_t)(3u + 25u * v);
-            for (k = 0; k < PLAY_NHOWL_MACRO; k++)
-                was.howl_macro[v][k] = (uint16_t)(k == PLAY_HOWL_PTCH ? 300u * v + 1u : 20u * v + k);
-        }
-        check("the four on every voice: the save fits, and comes back byte for byte", store_seal(&slots[0], &was, 12) && store_valid(&slots[0])
-              && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &was, sizeof was));
+        check("the loop macros' places: a save writes 0 there, a load does not read them", ok);
         real_values(&was);                      /* a record of layout 23, sealed as its firmware did: its values packed, and the byte after the fines whatever it was (the padding) */
         was.howl[2][DRONE_HOWL_PITCH] = 31u ^ drone_howl_spec[DRONE_HOWL_PITCH].start;
         was.howl[0][DRONE_HOWL_MIX] = 100u ^ drone_howl_spec[DRONE_HOWL_MIX].start;
@@ -1871,7 +1860,7 @@ int main(void)
         was.play[1].knob[PLAY_TONE] = 9;
         memories_used(&was, 4, 2);
         expected = was;
-        memset(was.howl_macro, 0x6B, sizeof was.howl_macro);
+        memset(was.loop_macro_gone, 0x6B, sizeof was.loop_macro_gone);
         memset(&old, 0, sizeof old);
         ok = store_pack(&was, STORE_VALUES_V23, old.values, sizeof old.values) > 0;
         old.magic = STORE_MAGIC;
@@ -1882,8 +1871,8 @@ int main(void)
         memcpy(&slots[1], &old, sizeof old);
         memset(&taken, 0x55, sizeof taken);
         store_values_take(&slots[1], &taken);
-        ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && !memcmp(taken.howl_macro, no_macro, sizeof no_macro);
-        check("a layout 23 record is a saved one: every loop macro 0 (a FLOOR's loop off), every other value as saved, the howls and fines too, byte for byte", ok && !memcmp(&taken, &expected, sizeof taken));
+        ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && !memcmp(taken.loop_macro_gone, no_macro, sizeof no_macro);
+        check("a layout 23 record is a saved one: every loop macro's place 0, every other value as saved, the howls and fines too, byte for byte", ok && !memcmp(&taken, &expected, sizeof taken));
         memset(&old, 0, sizeof old);            /* a layout 23 record whose zeros run past its values' end (into the loop macros): no saved one */
         for (v = 1, k = 0; k + 255u <= STORE_VALUES_V23; k += 255u, v += 2u)
             old.values[v] = 255u;
@@ -1892,13 +1881,6 @@ int main(void)
         old.layout = 23;
         old.check = store_crc(&old, sizeof old);
         check("a layout 23 record whose zeros say more than its values hold: not a saved one", !store_valid(&old));
-        real_values(&was);                      /* the swap of two voices takes their four with them */
-        for (v = 0; v < DRONE_VOICES; v++)
-            for (k = 0; k < PLAY_NHOWL_MACRO; k++)
-                was.howl_macro[v][k] = (uint16_t)(10u * v + k);
-        store_voices_swap(&was, 1, 4);
-        check("the swap of two voices moves their loop macros, and no other's", was.howl_macro[1][0] == 40 && was.howl_macro[1][3] == 43 && was.howl_macro[4][0] == 10
-              && was.howl_macro[4][2] == 12 && was.howl_macro[0][1] == 1 && was.howl_macro[2][0] == 20 && was.howl_macro[3][3] == 33);
     }
 
     /* ---- the envelopes and the VCA (layout 25): the twelve envelopes' values, each as its difference from its start, the LFOs' amounts onto their sixteen knobs, then each voice's VCA, its
@@ -1913,7 +1895,7 @@ int main(void)
         uint32_t v, k, e;
         int ok = 1;
         check("layout 24's values are the 18180 bytes before the envelopes", STORE_VALUES_V24 == 18180u && STORE_VALUES_V24 == offsetof(store_values_t, env)
-              && STORE_VALUES_V24 == offsetof(store_values_t, howl_macro) + sizeof was.howl_macro);
+              && STORE_VALUES_V24 == offsetof(store_values_t, loop_macro_gone) + sizeof was.loop_macro_gone);
         for (e = 0; e < DRONE_ENVS; e++)        /* the envelopes at their start are all zeros in the values; set, each comes back; a value past its top comes back at its top */
             for (k = 0; k < DRONE_ENV_NPARAM; k++)
                 knob[e][k] = (uint8_t)drone_env_spec[k].start;
@@ -1962,7 +1944,6 @@ int main(void)
         check("every envelope and every VCA set: the save fits, and comes back byte for byte", store_seal(&slots[0], &was, 12) && store_valid(&slots[0])
               && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &was, sizeof was));
         real_values(&was);                      /* a record of layout 24, sealed as its firmware did: its values packed, nothing after its loop macros */
-        was.howl_macro[2][PLAY_HOWL_FBK] = 90;
         was.howl_fine[3] = 77;
         was.play[1].knob[PLAY_TONE] = 9;
         memories_used(&was, 4, 2);
@@ -1999,6 +1980,89 @@ int main(void)
         store_voices_swap(&was, 1, 4);
         check("the swap of two voices moves their VCA, its level and its amounts, and no other's", was.vca_less[1] == 40 && was.vca_less[4] == 10 && was.vca_bank[1][0] == 5
               && was.vca_bank[4][0] == 2 && was.vca_env[1][5] == -5 && was.vca_env[4][5] == -2 && was.vca_less[0] == 0 && was.vca_less[2] == 20 && was.vca_bank[3][0] == 4);
+    }
+
+    /* ---- the designed knobs (layout 26): each voice's 64 places at the values' end. A record of layout 25 has the values before them (its one byte of padding is the first place's):
+     * every place 0 (a FLOOR, designed now, is dialed again), and a memory of FLOOR keeps its SPEED and GRIT from their start of now, so they come back as they were kept ---- */
+    {
+        static store_values_t was, expected, taken;
+        static store_record_t old;
+        static const uint8_t no_place[DRONE_VOICES][DESIGN_SLOTS];
+        play_voice_t voice, back;
+        uint32_t v, k;
+        int ok = 1;
+        check("layout 25's values are the 20838 bytes before the designed knobs, the padding byte at their end in them (as its firmware wrote them)", STORE_VALUES_V25 == 20838u
+              && STORE_VALUES_V25 == 2u * ((offsetof(store_values_t, design_place) + 1u) / 2u) && offsetof(store_values_t, design_place) + sizeof no_place <= sizeof(store_values_t));
+        for (v = 0; v < DRONE_VOICES; v++) {     /* a voice's places go into the values as they are and come back; a place past 127 comes back at 127 */
+            memset(&was, 0x55, sizeof was);
+            play_voice_start(&voice, v);
+            store_voice_save(&was, v, &voice);
+            ok &= !memcmp(was.design_place[v], no_place[v], sizeof no_place[v]);
+            for (k = 0; k < DESIGN_SLOTS; k++)
+                voice.design_place[k] = (uint8_t)((k * 2u + v) % 128u);
+            store_voice_save(&was, v, &voice);
+            memset(&back, 0x33, sizeof back);
+            store_voice_load(&was, v, &back);
+            ok &= !memcmp(back.design_place, voice.design_place, sizeof voice.design_place);
+            was.design_place[v][9] = 200;
+            store_voice_load(&was, v, &back);
+            ok &= back.design_place[9] == 127;
+        }
+        check("a voice's designed knobs: at their start all zeros in the values; set, they come back; past 127, at 127", ok);
+        real_values(&was);                      /* every place of every voice set: it fits and comes back byte for byte */
+        memories_used(&was, 4, 2);
+        for (v = 0; v < DRONE_VOICES; v++)
+            for (k = 0; k < DESIGN_SLOTS; k++)
+                was.design_place[v][k] = (uint8_t)(1u + (k + v) % 127u);
+        check("every designed knob of every voice set: the save fits, and comes back byte for byte", store_seal(&slots[0], &was, 12) && store_valid(&slots[0])
+              && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &was, sizeof was));
+        real_values(&was);                      /* a record of layout 25, sealed as its firmware did: its values packed, the byte after the VCAs whatever it was (the padding) */
+        was.vca_less[2] = 40;
+        was.env[1][DRONE_ENV_DECAY] = 9;
+        was.play[0].knob[PLAY_SPEED] = 12;     /* a FLOOR's MOV place then: left as it is */
+        was.style_memory[1][STYLE_FLOOR].knob[PLAY_STYLE] = STYLE_MEMORY_KEPT;    /* OP2's FLOOR left once: its MOV 10 and GRIT 0 kept as their difference from 0 */
+        was.style_memory[1][STYLE_FLOOR].knob[PLAY_SPEED] = 10;
+        was.style_memory[1][STYLE_FLOOR].knob[PLAY_TONE] = 5;
+        was.style_memory[2][STYLE_FLOOR].knob[PLAY_SPEED] = 10;   /* never left: nothing kept, left as it is */
+        expected = was;
+        expected.style_memory[1][STYLE_FLOOR].knob[PLAY_SPEED] = (uint8_t)(was.style_memory[1][STYLE_FLOOR].knob[PLAY_SPEED] ^ PLAY_KNOB_MIDDLE);
+        expected.style_memory[1][STYLE_FLOOR].knob[PLAY_GRIT] = PLAY_KNOB_MIDDLE;
+        memset(was.design_place, 0x6B, sizeof was.design_place);
+        memset(&old, 0, sizeof old);
+        ok = store_pack(&was, STORE_VALUES_V25, old.values, sizeof old.values) > 0;
+        old.magic = STORE_MAGIC;
+        old.layout = 25;
+        old.count = 4;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[1], &old, sizeof old);
+        memset(&taken, 0x55, sizeof taken);
+        store_values_take(&slots[1], &taken);
+        ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && !memcmp(taken.design_place, no_place, sizeof no_place);
+        check("a layout 25 record is a saved one: every designed knob 0, every other value as saved, byte for byte, but FLOOR's kept memories", ok && !memcmp(&taken, &expected, sizeof taken));
+        {
+            play_voice_t floor_voice = { .knob = { [PLAY_STYLE] = STYLE_REED } };
+            style_memory_t memory[STYLE_NSTYLE];
+            uint8_t gain = 100;
+            memcpy(memory, taken.style_memory[1], sizeof memory);
+            play_style_set(&floor_voice, &gain, memory, STYLE_FLOOR);
+            check("and a FLOOR kept by layout 25 comes back as it was kept: MOV 10 as SPEED 10, GRIT 0, TONE 5", floor_voice.knob[PLAY_SPEED] == 10 && floor_voice.knob[PLAY_GRIT] == 0
+                  && floor_voice.knob[PLAY_TONE] == (5 ^ PLAY_KNOB_MIDDLE));
+        }
+        memset(&old, 0, sizeof old);            /* a layout 25 record whose zeros run past its values' end (into the designed knobs): no saved one */
+        for (v = 1, k = 0; k + 255u <= STORE_VALUES_V25; k += 255u, v += 2u)
+            old.values[v] = 255u;
+        old.values[v] = 255u;
+        old.magic = STORE_MAGIC;
+        old.layout = 25;
+        old.check = store_crc(&old, sizeof old);
+        check("a layout 25 record whose zeros say more than its values hold: not a saved one", !store_valid(&old));
+        real_values(&was);                      /* the swap of two voices takes their places with them */
+        for (v = 0; v < DRONE_VOICES; v++)
+            was.design_place[v][0] = (uint8_t)(v + 1u), was.design_place[v][63] = (uint8_t)(100u + v);
+        store_voices_swap(&was, 1, 4);
+        check("the swap of two voices moves their designed knobs, and no other's", was.design_place[1][0] == 5 && was.design_place[4][0] == 2 && was.design_place[1][63] == 104
+              && was.design_place[4][63] == 101 && was.design_place[0][0] == 1 && was.design_place[2][63] == 102 && was.design_place[3][0] == 4);
     }
 
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");

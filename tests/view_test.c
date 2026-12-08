@@ -40,6 +40,11 @@ static void screen_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const ui
 #define VIEW_BLIT(x, y, w, h, pixels) screen_blit(x, y, w, h, pixels)
 #include "font.h"
 #include "view.h"
+/* a design as Kevin's FLOOR (key 1: FREQ, MOV, GRIT; key 2: FBK, TONE, GRIT, POL), and the same with a knob with a long name on key 11: the screen of a designed voice (design.h) */
+#define VIEW_TEST_NAMES { [0] = "FREQ", [1] = "MOV", [2] = "GRIT", [4] = "FBK", [5] = "TONE", [6] = "GRIT", [7] = "POL", [40] = "SHIMMER" }
+static const design_t view_test_floor = { .key_name = { [0] = "SOUND", [1] = "FEEDBACK" }, .knob_name = VIEW_TEST_NAMES, .designed = 0x7ull | 0xF0ull, .freq_slot = 0 };
+static const design_t view_test_design = { .key_name = { [0] = "SOUND", [1] = "FEEDBACK", [10] = "AIR" }, .knob_name = VIEW_TEST_NAMES, .designed = 0x7ull | 0xF0ull | 1ull << 40,
+                                           .freq_slot = 0 };
 
 static int failed;
 static void check(const char *what, int ok)
@@ -1107,7 +1112,8 @@ int main(int argc, char **argv)
             view_dial_name(0, "", 1);
             check("no name: its place is the ground", pixels_of(VIEW_NIGHT, 16, 150, 40, 14) == 40 * 14);
             view_dial_name(0, "NO SHORT WORD", 0);
-            check("a name wider than its place is not drawn, and nothing past the place", pixels_of(VIEW_NIGHT, 16, 150, 40, 14) == 40 * 14 && !outside
+            check("a name wider than its place is cut to its first letters that fit (a designed knob's, as Kevin wrote it), and nothing past the place",
+                  pixels_of(VIEW_LILAC, 16, 150, 40, 14) > 0 && pixels_of(VIEW_LILAC, 16, 150, 40, 14) < (int)tall_pixels("NO SHORT WORD") && !outside
                   && pixels_of(SENTINEL, 0, 0, 240, 240) == 240 * 240 - 2 * 40 * 14);
         }
         {   /* the dot at the top, where its glow is nearest the block's edge: it fades out before the edge */
@@ -1152,14 +1158,12 @@ int main(int argc, char **argv)
         name_is_used("FREQ");
         name_is_used("GAIN");
         for (k = 0; k < DRONE_HOWL_NPARAM; k++)
-            name_is_used(view_play_name(PANEL_PLAY_HOWL + (int32_t)k, 0, STYLE_REED));
-        for (k = 0; k < PLAY_NHOWL_MACRO; k++)
-            name_is_used(view_play_name(PANEL_PLAY_HOWL_MACRO + (int32_t)k, PANEL_PLAY_MACRO, STYLE_FLOOR));
+            name_is_used(view_play_name(PANEL_PLAY_HOWL + (int32_t)k, 0, STYLE_REED, 0));
         for (k = 0; k < PLAY_NKNOB; k++)
             if (k != PLAY_STYLE) {              /* ALGORITHM's: it has no dial */
                 name_is_used(view_knob_name[k]);
                 name_is_used(view_bow_knob_name[k]);
-                name_is_used(view_play_name((int32_t)k, PANEL_PLAY_MACRO, STYLE_FLOOR));
+                name_is_used(view_play_name((int32_t)k, 0, STYLE_FLOOR, 0));
             }
         for (k = 0; k < DRONE_NSOURCE; k++)
             for (d = 0; d < DRONE_SOURCE_NCTL; d++)
@@ -1168,7 +1172,10 @@ int main(int argc, char **argv)
             name_is_used(view_bank_param_name[k]);
         for (k = DRONE_ENV_ATTACK; k < DRONE_ENV_NPARAM; k++)       /* the ENV page's sixteen; RATE and SYNC have no dial */
             name_is_used(view_env_param_name[k]);
-        name_is_used(view_play_name(PANEL_PLAY_VCA, 0, STYLE_REED));
+        name_is_used(view_play_name(PANEL_PLAY_VCA, 0, STYLE_REED, 0));
+        for (k = 0; k < STYLE_NSTYLE; k++)      /* the designed knobs' names, as Kevin wrote them in Macro Craft */
+            for (d = 0; style_design(k) && d < DESIGN_SLOTS; d++)
+                name_is_used(style_design(k)->knob_name[d]);
         for (k = 0; k < DRONE_KICK_NKNOB; k++)
             name_is_used(view_kick_name[k]);
         for (k = 0; k < KICKSEQ_NKNOB; k++)
@@ -1402,99 +1409,102 @@ int main(int argc, char **argv)
         check("and in the third, with its wide value line", pixels_of(VIEW_WHITE, 8, 174, 120, 14) > 60 && as_if_drawn_again(&styled));
         view_show(&m);
     }
-    {   /* a FLOOR: KNOB1 of the first layer is nothing (no TONE; its FREQ is in the second layer alone, Kevin 2026-12-06); KNOB2 is MOV and KNOB3 GRIT, in percent; KNOB4 is nothing */
+    {   /* a designed voice (Kevin, 2026-12-07): its design's keys and knobs alone, each knob by its design's name, its place in percent; the VCA on white key 7 (his D5) */
         static const uint8_t place[3] = { 0, 64, 127 };
-        static const char *const mov_at[3] = { "MOV 0%", "MOV 50%", "MOV 100%" }, *const grit_at[3] = { "GRIT 0%", "GRIT 50%", "GRIT 100%" };
-        view_model_t floor_voice = m, reed = m;
-        uint32_t at, k, ok = 1;
-        int32_t amount;
-        floor_voice.style = STYLE_FLOOR;
-        floor_voice.knob[PLAY_STYLE] = STYLE_FLOOR;
-        floor_voice.freq = 42u * 128u + 3u;
-        floor_voice.knob[PLAY_TONE] = 0;        /* what it had on another style: nothing here */
-        floor_voice.knob[PLAY_SPEED] = floor_voice.knob[PLAY_GRIT] = 0;
-        floor_voice.touched = PANEL_ENC_VALUES + 1;
-        view_show(&floor_voice);
-        check("a FLOOR's first layer: no first dial, MOV (turned last, white) and GRIT at 0, no fourth",
-              pixels_of(VIEW_WHITE, 10, 150, 52, 14) == 0 && pixels_of(VIEW_LILAC, 10, 150, 52, 14) == 0 && knob_line(0) == -1
+        static const char *const mov_at[3] = { "MOV 0%", "MOV 50%", "MOV 100%" };
+        view_model_t d = m, reed;
+        uint32_t at, n, ok = 1;
+        char want[32];
+        d.page = PANEL_PLAY;
+        d.style = STYLE_FLOOR;
+        d.knob[PLAY_STYLE] = STYLE_FLOOR;
+        d.design = &view_test_floor;
+        d.freq = 42u * 128u + 3u;
+        d.layer = 0;
+        d.design_place[1] = 64;
+        d.design_place[2] = 0;
+        d.knob[PLAY_TONE] = 99;                 /* the voice's own TONE: on no key of a designed voice */
+        d.bank_amount[PLAY_BANKED_SPEED][2] = 38;      /* and amounts of another style: no marks */
+        d.bank_amount[PLAY_BANKED_FREQ][2] = 12;
+        d.touched = PANEL_ENC_VALUES + 1;
+        view_reset();
+        view_show(&d);
+        check("its white key 1: FREQ, MOV (turned last, white) and GRIT under the dials, KNOB4 empty", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("FREQ")
               && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV") && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == (int)tall_pixels("GRIT")
-              && near(knob_line(1), 0) && near(knob_line(2), 0) && knob_line(3) == -1 && pixels_of(VIEW_LILAC, 178, 150, 52, 14) == 0 && as_if_drawn_again(&floor_voice));
-        check("KNOB1 of a FLOOR's first layer holds nothing, and no amount", panel_play_knob(PANEL_ENC_VALUES, 0, PANEL_PLAY_MACRO) == -1 && panel_banked(PANEL_ENC_VALUES, 0, PANEL_PLAY_MACRO) == -1);
-        save(directory, "9c0_play_floor");
-        floor_voice.knob[PLAY_TONE] = 99;
-        watch();
-        view_show(&floor_voice);
-        check("its TONE is on no knob: another value draws nothing", draws == 0);
-        floor_voice.freq += 12u * 128u;
-        watch();
-        view_show(&floor_voice);
-        check("an octave up, in the first layer: no dial for it, the scene stays", knob_line(0) == -1 && scene_shown(STYLE_FLOOR) && as_if_drawn_again(&floor_voice));
+              && pixels_of(VIEW_LILAC, 178, 150, 52, 14) == 0 && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == 0 && knob_line(3) == -1
+              && near(knob_line(1), 64 * 192 / 127) && near(knob_line(2), 0) && knob_line(0) >= 0 && as_if_drawn_again(&d));
+        check("no marks under its dials: a designed knob takes no LFO", pixels_of(VIEW_LILAC, 13, 166, 4 * 56, 5) == 0 && pixels_of(VIEW_TURQUOISE, 13, 166, 4 * 56, 5) == 0);
+        check("its squares: white keys 1, 2 and 7, the first in hand", pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 25 && pixels_of(VIEW_LILAC, 4, 125, 5, 5) == 16
+              && pixels_of(VIEW_LILAC, 4, 133, 5, 5) == 0 && pixels_of(VIEW_LILAC, 4, 165, 5, 5) == 16 && pixels_of(VIEW_LILAC, 4, 141, 5, 22) == 0);
+        save(directory, "9c0_play_designed_key1");
         for (at = 0; at < 3u; at++) {
-            floor_voice.knob[PLAY_SPEED] = floor_voice.knob[PLAY_GRIT] = place[at];
-            floor_voice.touched = PANEL_ENC_VALUES + 1;
-            view_show(&floor_voice);
-            view_play_value_text(text, &floor_voice, PLAY_SPEED);
-            ok &= same(text, mov_at[at]) && near(knob_line(1), place[at] * 192 / 127) && as_if_drawn_again(&floor_voice);
-            view_play_value_text(text, &floor_voice, PLAY_GRIT);
-            ok &= same(text, grit_at[at]) && near(knob_line(2), place[at] * 192 / 127);
-            if (at == 1u)
-                save(directory, "9c1_play_floor_mov");
+            d.design_place[1] = place[at];
+            view_show(&d);
+            view_play_value_text(text, &d, PANEL_PLAY_DESIGN + 1);
+            ok &= same(text, mov_at[at]) && near(knob_line(1), place[at] * 192 / 127) && as_if_drawn_again(&d);
         }
-        check("MOV and GRIT at 0, 64 and 127: in percent, and their lines where they are", ok);
-        for (k = 0, ok = 1; k <= PLAY_FREQ_TOP; k += 16u) {
-            floor_voice.freq = (uint16_t)k;
-            view_play_value_text(text, &floor_voice, PANEL_PLAY_FREQ);
-            ok &= font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && text[0] != 0;
-        }
-        for (k = 0; k < 128u; k++) {
-            floor_voice.knob[PLAY_SPEED] = (uint8_t)k;
-            view_play_value_text(text, &floor_voice, PLAY_SPEED);
-            ok &= font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && text[0] != 0;
-        }
-        check("each FREQ and each MOV fits the first layer's value line", ok);
-        floor_voice.freq = 42u * 128u + 3u;
-        floor_voice.knob[PLAY_SPEED] = 40;
-        /* the LFO key held: the amounts are onto MOV and GRIT; one onto the FREQ is in the second layer, one onto the TONE, from another style, on no knob */
-        floor_voice.bank_lfo = 2;
-        floor_voice.bank_amount[PLAY_BANKED_TONE][5] = 70;
-        floor_voice.bank_amount[PLAY_BANKED_FREQ][2] = 12;
-        floor_voice.bank_amount[PLAY_BANKED_SPEED][2] = 38;
-        floor_voice.lfo_held = 1;
-        floor_voice.amount_touched = PANEL_ENC_VALUES + 1;
-        view_show(&floor_voice);
-        view_amount_line_text(text, &floor_voice);
-        check("the LFO key held, KNOB2: MOV +38, and its name is the white one", same(text, "MOV +38") && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV") && as_if_drawn_again(&floor_voice));
-        check("no marks under KNOB1: not the FREQ's amounts (LFO 3), not the TONE's (LFO 6)", pixels_of(VIEW_TURQUOISE, 13, 166, 48, 5) == 0 && pixels_of(VIEW_LILAC, 13, 166, 48, 5) == 0);
-        save(directory, "9c2_play_floor_lfo");
-        floor_voice.amount_touched = PANEL_ENC_VALUES;
-        view_amount_line_text(text, &floor_voice);
-        check("KNOB1: no amount", text[0] == 0);
-        for (amount = -100, ok = 1; amount <= 100; amount += 50)
-            for (k = 1; k < 3u; k++) {
-                static const uint8_t banked[3] = { PLAY_BANKED_FREQ, PLAY_BANKED_SPEED, PLAY_BANKED_GRIT };
-                view_model_t line = floor_voice;
-                line.amount_touched = (uint8_t)(PANEL_ENC_VALUES + k);
-                line.bank_amount[banked[k]][2] = (int8_t)amount;
-                view_amount_line_text(text, &line);
-                ok &= font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && text[0] != 0;
-            }
-        check("each of the two amounts fits the value line", ok);
-        floor_voice.lfo_held = 0;
-        /* the style changes while the first layer is in hand: the names, the dials, the marks and the value line are the new kind's */
-        view_show(&floor_voice);
-        reed = floor_voice;
+        d.design_place[1] = 200;                /* past 127 (a record not ours): 127 */
+        view_play_value_text(text, &d, PANEL_PLAY_DESIGN + 1);
+        check("a designed knob's value line: its name and its place in percent, MOV 0%, 50%, 100%; a place past 127 is 127", ok && same(text, "MOV 100%"));
+        d.design_place[1] = 64;
+        reed = d;
         reed.style = STYLE_REED;
+        reed.design = 0;
+        view_play_value_text(want, &reed, PANEL_PLAY_FREQ);
+        view_play_value_text(text, &d, PANEL_PLAY_FREQ);
+        check("its FREQ knob's line is the FREQ's, as on any voice", same(text, want) && !strncmp(text, "FREQ ", 5));
+        watch();
+        d.design_place[1] = 65;
+        view_show(&d);
+        check("a click of a designed knob draws its line again", draws > 0 && as_if_drawn_again(&d));
+        d.lfo_held = 1;
+        d.amount_touched = PANEL_ENC_VALUES + 1;
+        view_show(&d);
+        view_amount_line_text(text, &d);
+        check("the LFO key held on a designed knob: no amount on the line", text[0] == 0 && as_if_drawn_again(&d));
+        d.lfo_held = 0;
         view_show(&reed);
-        view_play_value_text(text, &reed, PLAY_SPEED);
-        check("a FLOOR becomes a REED: TONE, SPEED, GRIT with their values, SPEED a factor again", same(text, "SPEED X0.6") && pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("TONE")
-              && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("SPD") && pixels_of(VIEW_LILAC, 13 + 5 * 4, 166, 3, 5) == 15 && as_if_drawn_again(&reed));
-        view_show(&floor_voice);
-        check("and a FLOOR again", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == 0 && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV")
-              && pixels_of(VIEW_LILAC, 13, 166, 48, 5) == 0 && pixels_of(VIEW_TURQUOISE, 13, 166, 48, 5) == 0 && as_if_drawn_again(&floor_voice));
-        floor_voice.layer = 1;
-        view_show(&floor_voice);
-        check("its second layer: the FREQ on KNOB1 and the GAIN on KNOB3, as the other styles", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("FREQ")
-              && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == (int)tall_pixels("GAIN") && knob_line(1) == -1 && knob_line(3) == -1 && as_if_drawn_again(&floor_voice));
+        check("its style changes to one with no design: TONE, SPD, GRIT again", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("TONE")
+              && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("SPD") && as_if_drawn_again(&reed));
+        view_show(&d);
+        check("and back: its design's", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("FREQ") && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV")
+              && pixels_of(VIEW_LILAC, 13, 166, 48, 5) == 0 && as_if_drawn_again(&d));
+        d.layer = 1;
+        d.touched = PANEL_ENC_VALUES + 3;
+        d.design_place[7] = 127;
+        view_show(&d);
+        view_play_value_text(text, &d, panel_voice_knob(d.touched, d.layer, 0, d.design));
+        check("its white key 2: FBK, TONE, GRIT, POL (turned last, POL 100%)", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("FBK")
+              && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == (int)tall_pixels("TONE") && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == (int)tall_pixels("GRIT")
+              && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == (int)tall_pixels("POL") && same(text, "POL 100%") && near(knob_line(3), VIEW_DIAL_STEPS) && as_if_drawn_again(&d));
+        save(directory, "9c1_play_designed_key2");
+        d.layer = PANEL_PLAY_VCA_LAYER;
+        d.touched = PANEL_ENC_VALUES + 3;
+        view_show(&d);
+        for (n = 0, ok = 1; n < 3u; n++)
+            ok &= knob_line(n) == -1 && pixels_of(VIEW_LILAC, VIEW_DIAL_X(n) - 26, 150, 52, 14) == 0;
+        view_play_value_text(text, &d, panel_voice_knob(d.touched, d.layer, 0, d.design));
+        check("its white key 7: the VCA on KNOB4 alone (Kevin's D5), the howl's CUTOFF, RESO and FOLD not shown", ok && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == (int)tall_pixels("VCA")
+              && same(text, "VCA 100%") && as_if_drawn_again(&d));
+        save(directory, "9c2_play_designed_key7");
+        d.design = &view_test_design;      /* a knob on key 11 too */
+        d.layer = 10;
+        d.touched = PANEL_ENC_VALUES;
+        d.design_place[40] = 30;
+        view_show(&d);
+        check("a key past the seventh (white key 11): the sixteen places at half size, its own in yellow, keys 1, 2 and 7 in lilac", pixels_of(VIEW_YELLOW, 4, 106 + 4 * 10, 3, 3) == 9
+              && pixels_of(VIEW_LILAC, 4, 106, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 110, 3, 3) == 8 && pixels_of(VIEW_LILAC, 4, 106 + 4 * 6, 3, 3) == 8
+              && pixels_of(VIEW_LILAC, 4, 114, 5, 16) == 0 && pixels_of(VIEW_LILAC, 4, 134, 5, 12) == 0 && pixels_of(VIEW_YELLOW, 4, 117, 5, 5) == 0 && as_if_drawn_again(&d));
+        check("a name wider than its place, SHIMMER: cut to its first letters that fit, drawn in its place", pixels_of(VIEW_WHITE, 10, 150, 52, 14) > 0
+              && pixels_of(VIEW_WHITE, 10, 150, 52, 14) < (int)tall_pixels("SHIMMER") && pixels_of(VIEW_WHITE, 10, 150, 6, 14) == 0 && pixels_of(VIEW_WHITE, 56, 150, 6, 14) == 0);
+        view_play_value_text(text, &d, PANEL_PLAY_DESIGN + 40);
+        check("and its value line has its whole name: SHIMMER 24%", same(text, "SHIMMER 24%"));
+        save(directory, "9c3_play_designed_key11");
+        d.design = &view_test_floor;
+        d.layer = 1;
+        view_show(&d);
+        check("back to a design with no key past the seventh: the big squares again, the small ones gone", pixels_of(VIEW_YELLOW, 4, 125, 5, 5) == 25 && pixels_of(VIEW_YELLOW, 4, 146, 3, 3) == 0
+              && pixels_of(VIEW_LILAC, 4, 106, 5, 11) == 0 && as_if_drawn_again(&d));
         view_show(&m);
     }
     {   /* a BOW voice: its dials are PRESS, SPEED, POINT; RING and BOUNCE in the second layer, BRIGHT in the third; each shows what it sets, not its place */
@@ -1775,9 +1785,9 @@ int main(int argc, char **argv)
                   && near(knob_line(0), 102 * 192 / 127) && near(knob_line(1), 59 * 192 / 127) && near(knob_line(2), 60 * 192 / 127) && near(knob_line(3), 31 * 192 / 127)
                   && pixels_of(VIEW_WHITE, 66, 150, 52, 14) > 20 && pixels_of(VIEW_LILAC, 8, 150, 52, 14) > 10 && pixels_of(VIEW_LILAC, 122, 150, 52, 14) > 10
                   && pixels_of(VIEW_LILAC, 178, 150, 52, 14) > 10 && pixels_of(VIEW_LILAC, 138, 174, 94, 14) == 0 && as_if_drawn_again(&bow));
-            check("its dials' names: COMB, C.FREQ, CUTOFF, RESO; the fourth layer's FEEDBACK", same(view_play_name(PLAY_COMB, PANEL_PLAY_BOW, STYLE_BOW), "COMB")
-                  && same(view_play_name(PLAY_COMB_FREQ, PANEL_PLAY_BOW, STYLE_BOW), "C.FREQ") && same(view_play_name(PLAY_CUTOFF, PANEL_PLAY_BOW, STYLE_BOW), "CUTOFF")
-                  && same(view_play_name(PLAY_RESONANCE, PANEL_PLAY_BOW, STYLE_BOW), "RESO") && same(view_play_name(PLAY_FEEDBACK, PANEL_PLAY_BOW, STYLE_BOW), "FEEDBACK"));
+            check("its dials' names: COMB, C.FREQ, CUTOFF, RESO; the fourth layer's FEEDBACK", same(view_play_name(PLAY_COMB, PANEL_PLAY_BOW, STYLE_BOW, 0), "COMB")
+                  && same(view_play_name(PLAY_COMB_FREQ, PANEL_PLAY_BOW, STYLE_BOW, 0), "C.FREQ") && same(view_play_name(PLAY_CUTOFF, PANEL_PLAY_BOW, STYLE_BOW, 0), "CUTOFF")
+                  && same(view_play_name(PLAY_RESONANCE, PANEL_PLAY_BOW, STYLE_BOW, 0), "RESO") && same(view_play_name(PLAY_FEEDBACK, PANEL_PLAY_BOW, STYLE_BOW, 0), "FEEDBACK"));
             check("the picture in the sound's place: the loop's curve in yellow, in the scene's place",
                   pixels_of(VIEW_YELLOW, 9, 31, 222, 60) > 222 && pixels_of(VIEW_DIM, 9, 31, 222, 60) > 20);
             check("the comb's teeth stand above the 0 dB line (at 26 in the picture) below the cut, and the low-pass takes the top down to the bottom",
@@ -1811,7 +1821,7 @@ int main(int argc, char **argv)
                     if (!drawn)
                         printf("  with %u: %d draws from row %d\n", n, draws, top_drawn);
                     if (!differs)
-                        printf("  the picture did not change with %s\n", n < 4u ? view_play_name(knob[n], PANEL_PLAY_BOW, STYLE_BOW) : "FREQ");
+                        printf("  the picture did not change with %s\n", n < 4u ? view_play_name(knob[n], PANEL_PLAY_BOW, STYLE_BOW, 0) : "FREQ");
                     view_show(&bow);
                 }
                 check("COMB, COMB FREQ, CUTOFF, RESONANCE and the voice's FREQ each change the picture", ok);
@@ -1873,7 +1883,7 @@ int main(int argc, char **argv)
             src.touched = PANEL_ENC_VALUES + source[who].n;
             check("the fourth layer's KNOB n holds SOURCE n, and its name under the dial is the source's own",
                   panel_play_knob(src.touched, 3, PANEL_PLAY_SOURCE) == PLAY_SOURCE1 + source[who].n
-                  && same(view_play_name(PLAY_SOURCE1 + source[who].n, PANEL_PLAY_SOURCE, source[who].style), source[who].name));
+                  && same(view_play_name(PLAY_SOURCE1 + source[who].n, PANEL_PLAY_SOURCE, source[who].style, 0), source[who].name));
             for (at = 0; at < 3u; at++) {
                 src.knob[PLAY_SOURCE1 + source[who].n] = place[at];
                 view_play_value_text(text, &src, PLAY_SOURCE1 + source[who].n);
@@ -2155,42 +2165,17 @@ int main(int argc, char **argv)
         check("LP: the high cut's", same(text, "LP 3.5 KHZ"));
         view_play_value_text(text, &band, PLAY_POS);
         check("POSITION: the band it puts them at", same(text, "POSITION 180-3.5K"));
-        {   /* a FLOOR: its FREQ adds a low cut to its HP and a level to its GAIN (style_floor_links); the value line says what the voice has, the knob's own value and what FREQ adds (Kevin, D37) */
-            view_model_t floor = band, other = band;
-            char want[32];
+        {   /* the value line says what the knob sets, on every style: a FLOOR's FREQ adds nothing to its HP and its GAIN since its design is the design table's (layout 26) */
+            view_model_t floor = band;
             floor.style = STYLE_FLOOR;
-            other.style = STYLE_REED;
-            floor.knob[PLAY_HP] = other.knob[PLAY_HP] = 0;
-            floor.knob[PLAY_LP] = other.knob[PLAY_LP] = 127;   /* open: HP is not held under it */
-            floor.freq = other.freq = STYLE_MACRO_FREQ_TOP;        /* FREQ at the top of its links: HP 39 steps more, the GAIN 9 */
-            floor.mixer[floor.selected % DRONE_VOICES][MIXER_LEVEL] = other.mixer[other.selected % DRONE_VOICES][MIXER_LEVEL] = 127;
-            view_play_value_text(text, &other, PLAY_HP);
-            check("another style: HP is its knob alone, OFF", same(text, "HP OFF"));
-            other.knob[PLAY_HP] = 39;
-            view_play_value_text(want, &other, PLAY_HP);
-            view_play_value_text(text, &floor, PLAY_HP);
-            check("a FLOOR with HP at 0 and FREQ at its top: HP says the cut that FREQ adds", same(text, want) && !same(text, "HP OFF"));
-            floor.knob[PLAY_HP] = 100;
-            other.knob[PLAY_HP] = 127;
-            view_play_value_text(want, &other, PLAY_HP);
-            view_play_value_text(text, &floor, PLAY_HP);
-            check("and the sum goes no further than the top", same(text, want));
-            other.mixer[other.selected % DRONE_VOICES][MIXER_LEVEL] = 136;
-            view_play_value_text(want, &other, PANEL_PLAY_GAIN);
-            view_play_value_text(text, &floor, PANEL_PLAY_GAIN);
-            check("its GAIN at 0 dB: the value line says the level that FREQ makes of it", same(text, want) && !same(text, "GAIN 0"));
-            floor.freq = 0;
-            other.mixer[other.selected % DRONE_VOICES][MIXER_LEVEL] = 119;
-            view_play_value_text(want, &other, PANEL_PLAY_GAIN);
-            view_play_value_text(text, &floor, PANEL_PLAY_GAIN);
-            check("FREQ at its bottom: the GAIN a little lower", same(text, want));
             floor.knob[PLAY_HP] = 0;
+            floor.knob[PLAY_LP] = 127;
+            floor.freq = PLAY_FREQ_TOP;
+            floor.mixer[floor.selected % DRONE_VOICES][MIXER_LEVEL] = 127;
             view_play_value_text(text, &floor, PLAY_HP);
-            check("and HP its knob alone", same(text, "HP OFF"));
-            floor.mixer[floor.selected % DRONE_VOICES][MIXER_LEVEL] = 0;
-            floor.freq = STYLE_MACRO_FREQ_TOP;
+            check("a FLOOR's HP at 0, FREQ at its top: HP OFF, its knob alone", same(text, "HP OFF"));
             view_play_value_text(text, &floor, PANEL_PLAY_GAIN);
-            check("a GAIN that is OFF stays OFF", same(text, "GAIN OFF"));
+            check("and its GAIN at 0 dB: GAIN 0, its knob alone", same(text, "GAIN 0"));
         }
         band.knob[PLAY_POS] = PLAY_KNOB_MIDDLE + 20;
         band.knob[PLAY_LP] = 110;
@@ -2637,7 +2622,7 @@ int main(int argc, char **argv)
         r = r * 1664525u + 1013904223u;
         m.style = (uint8_t)(r >> 8);
         m.freq = (uint16_t)(r >> 12);
-        m.layer = (uint8_t)((r >> 5) % 7u);
+        m.layer = (uint8_t)((r >> 5) % 16u);
         m.touched = (uint8_t)(r >> 20 & 15u);
         m.selected = (uint8_t)(r >> 3 & 3u);
         for (p = 0; p < PLAY_NKNOB; p++)
@@ -2645,13 +2630,14 @@ int main(int argc, char **argv)
         for (p = 0; p < DRONE_HOWL_NPARAM; p++)
             m.howl[p] = (uint8_t)(r >> (p + 3u));
         m.howl_full = (uint8_t)(r >> 30 & 1u);
-        for (p = 0; p < PLAY_NHOWL_MACRO; p++)
-            m.howl_macro[p] = (uint16_t)(r >> (p + 7u));      /* past their tops too: held */
+        for (p = 0; p < DESIGN_SLOTS; p++)
+            m.design_place[p] = (uint8_t)(r >> (p % 25u));      /* past 127 too: held */
+        m.design = r >> 31 ? &view_test_design : 0;
         m.bow_source = (uint8_t)(r >> 2);
         view_show(&m);
     }
     check("the play page with any values: nothing drawn outside the screen", !outside);
-    {   /* the howl's two layers, the sixth and the seventh, on a REED, a METAL and a BOW (a FLOOR's are its loop macros, below): the dials' words, each value's text on the value line, and the MIX line when the two
+    {   /* the howl's two layers, the sixth and the seventh, on a REED, a METAL and a BOW (a designed voice has none): the dials' words, each value's text on the value line, and the MIX line when the two
          * howls are other voices'; the seven squares, the howl's two at their own places on every voice */
         static const uint8_t styles[3] = { STYLE_REED, STYLE_METAL, STYLE_BOW };
         static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "VCA" } };
@@ -2685,8 +2671,8 @@ int main(int argc, char **argv)
                 view_show(&h);
                 for (n = 0; n < 4u; n++)
                     words &= pixels_of(n ? VIEW_LILAC : VIEW_WHITE, VIEW_DIAL_X(n) - 26, 150, 52, 14) == (int)tall_pixels(word[layer][n])
-                             && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, styles[st])), word[layer][n]);
-                for (k = 0; k < PANEL_LAYER_KEYS; k++)      /* every voice's own layers, then the howl's two at the sixth and seventh places */
+                             && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, styles[st], 0)), word[layer][n]);
+                for (k = 0; k < VIEW_LAYER_BIG; k++)        /* every voice's own layers, then the howl's two at the sixth and seventh places */
                     squares &= pixels_of(k == h.layer ? VIEW_YELLOW : VIEW_LILAC, 4, 117 + 8 * (int)k, 5, 5)
                                == (k == h.layer ? 25 : panel_play_layers(kind) >> k & 1u ? 16 : 0);
                 ok &= as_if_drawn_again(&h) && (!layer || near(knob_line(3), VIEW_DIAL_STEPS));        /* the VCA at 100 % */
@@ -2762,65 +2748,6 @@ int main(int argc, char **argv)
         save(directory, "9p2_play_howl_fold");
         view_reset();
     }
-    {   /* a FLOOR's loop (Kevin, D14, D15, D18): its sixth layer FBK, PTCH, GRIT and FLD under the dials, its seventh nothing; each value line; MIX FULL when FBK opens a loop and the two
-         * howls are other voices' */
-        static const char *const word[4] = { "FBK", "PTCH", "GRIT", "FLD" };
-        static const struct { uint8_t n; uint16_t value; const char *text; } line[] = {
-            { PLAY_HOWL_FBK, 51, "FBK 40%" }, { PLAY_HOWL_FBK, 0, "FBK 0%" }, { PLAY_HOWL_FBK, 127, "FBK 100%" },
-            { PLAY_HOWL_PTCH, 800, "PITCH +6.25 ST" }, { PLAY_HOWL_PTCH, 0, "PITCH 0 ST" }, { PLAY_HOWL_PTCH, 768, "PITCH +6 ST" }, { PLAY_HOWL_PTCH, 1, "PITCH +0.01 ST" },
-            { PLAY_HOWL_PTCH, PLAY_HOWL_PTCH_TOP, "PITCH +17 ST" }, { PLAY_HOWL_PTCH, 60000, "PITCH +17 ST" },
-            { PLAY_HOWL_GRIT, 51, "GRIT 40%" }, { PLAY_HOWL_FLD, 51, "FLD 40%" }, { PLAY_HOWL_FLD, 0, "FLD 0%" },
-        };
-        view_model_t h = plain();
-        uint32_t n, k, words = 1, empty = 1, lines = 1;
-        int kind = panel_play_kind(STYLE_FLOOR);
-        h.page = PANEL_PLAY;
-        h.mixer[0][MIXER_LEVEL] = DRONE_FADER_UNITY;
-        h.style = STYLE_FLOOR;
-        h.knob[PLAY_STYLE] = STYLE_FLOOR;
-        h.layer = PANEL_PLAY_HOWL_LAYER;
-        h.touched = PANEL_ENC_VALUES;
-        h.howl_macro[PLAY_HOWL_FBK] = 51, h.howl_macro[PLAY_HOWL_PTCH] = 800, h.howl_macro[PLAY_HOWL_GRIT] = 51, h.howl_macro[PLAY_HOWL_FLD] = 127;
-        view_reset();
-        view_show(&h);
-        for (n = 0; n < 4u; n++)
-            words &= pixels_of(n ? VIEW_LILAC : VIEW_WHITE, VIEW_DIAL_X(n) - 26, 150, 52, 14) == (int)tall_pixels(word[n])
-                     && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, STYLE_FLOOR)), word[n]);
-        check("a FLOOR's sixth layer: FBK, PTCH, GRIT and FLD under the dials", words && as_if_drawn_again(&h));
-        check("their dials at their places: FBK 51 of 127, PTCH 800 of 2176, FLD at its top", near(knob_line(0), 51 * VIEW_DIAL_STEPS / 127)
-              && near(knob_line(1), 800 * VIEW_DIAL_STEPS / PLAY_HOWL_PTCH_TOP) && near(knob_line(3), VIEW_DIAL_STEPS));
-        save(directory, "9q0_play_floor_loop_layer6");
-        for (k = 0; k < sizeof line / sizeof line[0]; k++) {
-            uint16_t was = h.howl_macro[line[k].n];
-            h.howl_macro[line[k].n] = line[k].value;
-            view_play_value_text(text, &h, PANEL_PLAY_HOWL_MACRO + line[k].n);
-            lines &= same(text, line[k].text);
-            h.howl_macro[line[k].n] = was;
-        }
-        check("each loop macro's text: FBK, GRIT and FLD in percent, PTCH the pitch over the voice's FREQ in semitones, hundredths between", lines);
-        h.howl_full = 1;
-        watch();
-        view_show(&h);
-        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, kind));
-        check("FBK opens a loop and the two howls are other voices': its line says so, and is drawn again", same(text, "MIX FULL: 2 LOOPS") && draws > 0 && as_if_drawn_again(&h));
-        h.howl_full = 0;
-        view_show(&h);
-        h.touched = PANEL_ENC_VALUES + 1;
-        view_show(&h);
-        h.howl_macro[PLAY_HOWL_PTCH] = 801;     /* a slow click: the line is drawn again */
-        watch();
-        view_show(&h);
-        view_play_value_text(text, &h, panel_play_knob(h.touched, h.layer, kind));
-        check("PTCH turned by 1/128 semitone: its line is drawn again", same(text, "PITCH +6.26 ST") && draws > 0 && as_if_drawn_again(&h));
-        h.layer = PANEL_PLAY_HOWL_LAYER + 1;
-        view_show(&h);
-        for (n = 0; n < 3u; n++)
-            empty &= knob_line(n) == -1 && panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind) == -1 && same(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, STYLE_FLOOR), "");
-        check("a FLOOR's seventh layer holds the VCA alone: three empty dials, VCA on the fourth", empty && near(knob_line(3), VIEW_DIAL_STEPS)
-              && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + 3u, h.layer, kind), kind, STYLE_FLOOR)), "VCA") && as_if_drawn_again(&h));
-        save(directory, "9q1_play_floor_loop_layer7");
-        view_reset();
-    }
     {   /* the ENV page and the VCA, the mock-up's five frames (local/env_mockups.png): ENV 3, synced at 120 BPM, its layers 1, 2 and 4; OP2, a REED, white key 7 with the VCA; the same
          * with the ENV key held, ENV 3's amount +38 onto the VCA */
         static const char *const dial_word[PANEL_ENV_NSET][4] = { { "ATK", "DCY", "SUS", "REL" }, { "PROB", "STEP", "TRIG", "SHFT" }, { "LOOP", "NAP", "WAKE", "LSHF" }, { "GATE", "PHAS", "PAD", "RAND" } };
@@ -2869,7 +2796,7 @@ int main(int argc, char **argv)
             for (n = 0; n < 4u; n++)
                 words &= same(label_of(view_env_param_name[DRONE_ENV_ATTACK + 4u * set + n]), dial_word[set][n])
                          && pixels_of(n == 2u ? VIEW_WHITE : VIEW_LILAC, VIEW_DIAL_X(n) - 26, 150, 52, 14) == (int)tall_pixels(dial_word[set][n]);
-            for (k = 0; k < PANEL_LAYER_KEYS; k++)
+            for (k = 0; k < VIEW_LAYER_BIG; k++)
                 squares &= pixels_of(k == set ? VIEW_YELLOW : VIEW_LILAC, 4, 117 + 8 * (int)k, 5, 5) == (k == set ? 25 : k < PANEL_ENV_NSET ? 16 : 0);
             ok &= as_if_drawn_again(&e);
             if (set == PANEL_ENV_STEPS) {

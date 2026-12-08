@@ -1,0 +1,1102 @@
+{
+  "app": "Macro Craft",
+  "v": 2,
+  "exportedAt": "2026-12-08T03:36:47.407Z",
+  "design": {
+    "v": 2,
+    "style": 0,
+    "rest": {},
+    "together": {
+      "Resonance": "strongest"
+    },
+    "lfos": [],
+    "layers": [
+      {
+        "id": "y1",
+        "name": "Layer 1",
+        "buttons": [
+          {
+            "name": "Sound",
+            "knobs": [
+              {
+                "name": "FREQ",
+                "links": [
+                  {
+                    "param": "FREQ",
+                    "left": 0,
+                    "right": 8834,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LOW",
+                    "left": 0,
+                    "right": 39,
+                    "response": "late",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Cutoff",
+                    "left": 88,
+                    "right": 63,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "GAIN",
+                    "left": 119,
+                    "right": 136,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "MOV",
+                "links": [
+                  {
+                    "param": "VCO 2 Detune",
+                    "left": 64,
+                    "right": 105,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 2 Cycle",
+                    "left": 90,
+                    "right": 117,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 1 to Level",
+                    "left": 1,
+                    "right": 15,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 2 to VCO 2 Pitch",
+                    "left": 0,
+                    "right": 55,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 1 Cycle",
+                    "left": 11,
+                    "right": 127,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 1 to LFO 2 Speed",
+                    "left": 0,
+                    "right": -100,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "GRIT",
+                "links": [
+                  {
+                    "param": "Resonance",
+                    "left": 0,
+                    "right": 14,
+                    "response": "late",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Fold",
+                    "left": 0,
+                    "right": 77,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Noise to Sound",
+                    "left": 0,
+                    "right": 65,
+                    "response": "late",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Noise Bits",
+                    "left": 11,
+                    "right": 4,
+                    "response": "late",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Noise Dust",
+                    "left": 127,
+                    "right": 87,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Noise Rate",
+                    "left": 0,
+                    "right": 55,
+                    "response": "late",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "Feedback",
+            "knobs": [
+              {
+                "name": "FBK",
+                "links": [
+                  {
+                    "param": "Loop Feedback",
+                    "left": 0,
+                    "right": 64,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Loop Mix",
+                    "left": 0,
+                    "right": 127,
+                    "response": "early",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "TONE",
+                "links": [
+                  {
+                    "param": "LFO 1 to Cutoff",
+                    "left": 1,
+                    "right": 53,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 1 to VCO 2 Pitch",
+                    "left": -1,
+                    "right": 21,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 1 to VCO 1 Pitch",
+                    "left": 1,
+                    "right": -7,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 1 to Resonance",
+                    "left": 0,
+                    "right": 96,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 2 to Resonance",
+                    "left": 0,
+                    "right": 83,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "GRIT",
+                "links": [
+                  {
+                    "param": "Loop Cutoff",
+                    "left": 56,
+                    "right": 107,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Resonance",
+                    "left": 0,
+                    "right": 115,
+                    "response": "early",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Loop Fold",
+                    "left": 0,
+                    "right": 46,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "POL",
+                "links": [
+                  {
+                    "param": "Loop Polarity",
+                    "left": 0,
+                    "right": 1,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "y2",
+        "name": "Layer 2",
+        "buttons": [
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          },
+          {
+            "name": "",
+            "knobs": [
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              },
+              {
+                "name": "",
+                "links": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "view": {
+    "v": 2,
+    "layer": 0,
+    "button": 0,
+    "knob": 1,
+    "hear": "layer",
+    "volume": 70,
+    "pos": {
+      "y1": [
+        61,
+        100,
+        20,
+        0,
+        111,
+        45,
+        116,
+        127,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "y2": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "tries": {
+      "20": {
+        "FREQ": 5177,
+        "Level": 107,
+        "Cutoff": 77,
+        "Resonance": 49
+      }
+    },
+    "tab": "assigned",
+    "param": "Loop Polarity"
+  }
+}
