@@ -89,7 +89,8 @@
  * with repeats and a tone), and the sends with the delay's echoes go into the shared reverb. The echoes and the
  * reverb's sound (through RETURN, not the same left and right) come on top of the voices' own sum, and all of it
  * goes through the DJ filter (a low cut and a high cut of four poles, each with its own resonance; the panel has
- * one knob for the two), then the compressor, then the master's level.
+ * one knob for the two), then the compressor, then the master's level. The voices' sum is not bent on its way: the
+ * compressor looks DRONE_AHEAD frames ahead and has a ceiling at a full sample, so the output never clips (drone_compress).
  *
  * The filters are in the style of four old ones, not copies of their circuits:
  *   ladder    four poles (24 dB an octave), soft distortion at its input, resonance that sings by itself
@@ -225,7 +226,6 @@ enum { DRONE_DJ_KNOB_FILTER, DRONE_DJ_KNOB_LOW_RES, DRONE_DJ_KNOB_HIGH_RES, DRON
 #define DRONE_DJ_MIDDLE 64              /* FILTER's place where no cut is there */
 #define DRONE_DJ_LOW_LIMIT 15           /* FILTER stops here on its way down: the low-pass at 100 Hz (the panel's OCT- lets it past) */
 #define DRONE_DJ_HIGH_LIMIT 113         /* and here on its way up: the high-pass at 4 kHz */
-#define DRONE_BENT_FROM 24576           /* three quarters of a full sample: from there drone_soft takes more than 8 % off the voices' sum */
 /* a cut comes in over the first step of its way: at 1/256 of a step a low cut already cuts at 20 Hz, where at 0 it is not there, so a deep sound would jump when it goes out
  * (and a high cut at 20 kHz puts the sound a part of a frame later). Nearer its end than this it is so much of the cut sound and the rest of the sound as it came
  * (drone_cut_piece): a voice's HP and LP, the two cuts of the kick, and the two of the DJ filter at the end of the chain */
@@ -241,6 +241,7 @@ enum { DRONE_TO_SOUND, DRONE_TO_PITCH, DRONE_TO_CUTOFF, DRONE_NTO };    /* where
 #define DRONE_RING_REACH 12             /* DRIFT all up: the frequency wanders this many semitones each way */
 #define DRONE_DELAY_FRAMES 44118u       /* what the delay remembers: a second, 86 KiB */
 #define DRONE_COMP_PIECE 32u            /* the compressor finds its gain this many frames at a time: 0.7 ms */
+#define DRONE_AHEAD DRONE_COMP_PIECE    /* the end's compressor looks this far ahead: the sound goes out this many frames later, when its gain is there (drone_compress) */
 #define DRONE_BANK_LFOS 12u
 enum { DRONE_BANK_RATE, DRONE_BANK_RATIO, DRONE_BANK_SHAPE, DRONE_BANK_WIDTH, DRONE_BANK_LEVEL, DRONE_BANK_OFFSET, DRONE_BANK_PHASE,
        DRONE_BANK_SLEW, DRONE_BANK_RANGE, DRONE_BANK_SYNC, DRONE_BANK_PROB, DRONE_BANK_STEPS, DRONE_BANK_TRIGS, DRONE_BANK_PAD,
@@ -812,6 +813,12 @@ typedef struct {
     drone_glide_t gain;                 /* 256: as it is */
     uint8_t moving;
 } drone_comp_t;
+typedef struct {                        /* the end's compressor's look-ahead (drone_compress) */
+    int32_t line[2u * DRONE_AHEAD];     /* the last DRONE_AHEAD frames that came in, left and right, in a ring: they go out next */
+    uint32_t at;                        /* where the next value goes */
+    int32_t peak;                       /* the loudest value in it */
+} drone_ahead_t;
+_Static_assert(!(2u * DRONE_AHEAD & (2u * DRONE_AHEAD - 1u)), "the look-ahead's ring wraps with a mask");
 
 typedef struct {
     int32_t state[2][2][4];             /* [left, right][the low cut, the high cut]: its two filters' integrators, 16 times a sample */
@@ -954,11 +961,11 @@ typedef struct {
     drone_reverb_t reverb;
     drone_delay_t delay;
     drone_comp_t comp;
+    drone_ahead_t ahead;                /* and its look-ahead */
     drone_dj_t dj;
     drone_howl_t howl[DRONE_HOWLS];     /* the two howls, which the voices take (drone_howls_give) */
     /* the render sets them, the main loop reads them and puts them back to 0: the mixer's lights */
-    volatile uint8_t mix_bent;                  /* the voices together went above DRONE_BENT_FROM: their sum is bent, it saturates */
-    volatile uint8_t out_cut;                   /* the sound out of the compressor went above a full sample: it is cut flat, it clips */
+    volatile uint8_t out_held;                  /* the sound out of the compressor would be above a full sample: its ceiling holds it there (drone_compress) */
     drone_noise_t noise;
     drone_chop_t chop;
     drone_ring_t ring;
@@ -1874,10 +1881,7 @@ static const uint16_t drone_release_ms[128] = {
     1161, 1204, 1248, 1294, 1342, 1392, 1443, 1496, 1552, 1609, 1668, 1730, 1794, 1860, 1929, 2000,
 };
 
-/* out: the voices and the effects together, left and right, before the limit; then the same through the
- * compressor, cut at a full sample and at the master's level: the 24-bit range. A piece at a time: the loudest
- * frame of the piece sets where the gain is at the piece's end. Returns not 0 when a frame was cut at a full sample */
-/* the compressor's four values for a call, as it uses them (the master's, and a howl's) */
+/* the compressor's four values for a call, as it uses them (the end's, and a howl's) */
 typedef struct {
     int32_t threshold;                  /* the log of a full sample's peak is 15 * 4096 */
     int32_t ratio, louder;              /* 16383 at the top */
@@ -1893,37 +1897,63 @@ static drone_comp_law_t drone_comp_law(const uint8_t *param)
     law.fall = (int32_t)(157900u * DRONE_COMP_PIECE / 32u / drone_release_ms[param[DRONE_COMP_RELEASE] & 127u]);
     return law;
 }
-/* a piece's loudest frame, `peak`: where the gain goes along the piece. RATIO 0 and GAIN 0 give 256 to the bit, the gain of one */
-static void drone_comp_follow(drone_comp_t *k, const drone_comp_law_t *law, int32_t peak, uint32_t piece)
+/* a piece's loudest frame, `peak`, into how loud the sound is now: what the RATIO takes away of it, in the log (0: nothing) */
+static int32_t drone_comp_above(drone_comp_t *k, const drone_comp_law_t *law, int32_t peak)
 {
     int32_t loud = drone_log_q12((uint32_t)peak) << 4, above;
     k->loud_q16 = loud > k->loud_q16 - law->fall ? loud : k->loud_q16 - law->fall;
     above = (k->loud_q16 >> 4) - law->threshold;
-    above = above > 0 ? (above * law->ratio) >> 14 : 0;         /* 19 * 4096 * 16383: below 2^31 */
-    drone_glide_to(&k->gain, drone_exp_q12((8 << 12) + law->louder - above), piece, !k->moving);
+    return above > 0 ? (above * law->ratio) >> 14 : 0;          /* 19 * 4096 * 16383: below 2^31 */
+}
+/* a piece's loudest frame, `peak`: where the gain goes along the piece. RATIO 0 and GAIN 0 give 256 to the bit, the gain of one */
+static void drone_comp_follow(drone_comp_t *k, const drone_comp_law_t *law, int32_t peak, uint32_t piece)
+{
+    drone_glide_to(&k->gain, drone_exp_q12((8 << 12) + law->louder - drone_comp_above(k, law, peak)), piece, !k->moving);
     k->moving = 1;
 }
-static int drone_compress(drone_comp_t *k, const uint8_t *param, int32_t *out, uint32_t frames, int32_t master)
+/* the end of the chain. out: the voices, the kick and the effects together, left and right, as their sum is (DRONE_DJ_TOP at most each way); then the same through the
+ * compressor and at the master's level: the 24-bit range. It never clips (Kevin, 2026-12-08: "the sum must not clip at the mixer"): the sound goes out DRONE_AHEAD
+ * frames after it came in (`a`, 0.7 ms), and a piece at a time the gain goes to what the loudest frame still to go out needs, so it is there before that frame is: a
+ * limiter (RATIO at its top) holds its threshold from the first frame of a hit. And a ceiling: what would still go out above a full sample (a sum above it with no
+ * RATIO, the GAIN) is taken away in the log too, so it comes back at the RELEASE's speed as the rest does: a gain, where the sound was cut flat. RATIO 0 and GAIN 0
+ * with a sum within a full sample: the sound as it came, to the bit. Returns not 0 when the ceiling held a piece */
+static int drone_compress(drone_comp_t *k, drone_ahead_t *a, const uint8_t *param, int32_t *out, uint32_t frames, int32_t master)
 {
-    int32_t most = 0;
+    int held = 0;
     drone_comp_law_t law = drone_comp_law(param);
     uint32_t at, i;
     for (at = 0; at < frames; at += DRONE_COMP_PIECE) {
         uint32_t piece = frames - at < DRONE_COMP_PIECE ? frames - at : DRONE_COMP_PIECE;
-        int32_t *sound = out + 2u * at, peak = 0;
-        for (i = 0; i < 2u * piece; i++) {
-            int32_t size = sound[i] < 0 ? -sound[i] : sound[i];
-            peak = size > peak ? size : peak;
+        int32_t *sound = out + 2u * at, peak = a->peak, log, over, gain;       /* the line's loudest: some of it goes out in this piece */
+        for (i = 0; i < 2u * piece; i++) {      /* the piece into the line, and what the line held out of it */
+            int32_t came = drone_limited(sound[i], DRONE_DJ_TOP);      /* six full samples and the effects stay under it */
+            sound[i] = a->line[a->at];
+            a->line[a->at] = came;
+            a->at = (a->at + 1u) & (2u * DRONE_AHEAD - 1u);
         }
-        drone_comp_follow(k, &law, peak, piece);
+        for (i = 0, a->peak = 0; i < 2u * DRONE_AHEAD; i++) {
+            int32_t size = a->line[i] < 0 ? -a->line[i] : a->line[i];
+            a->peak = size > a->peak ? size : a->peak;
+        }
+        peak = a->peak > peak ? a->peak : peak; /* the loudest of what goes out now and of what goes out next: the gain is right for both all along the piece */
+        log = law.louder - drone_comp_above(k, &law, peak);
+        over = (k->loud_q16 >> 4) + log - (15 << 12);
+        if (over > 0) {                         /* the ceiling */
+            log -= over;
+            held = 1;
+        }
+        gain = drone_exp_q12((8 << 12) + log);
+        if (peak * gain > 32767 << 8)           /* the log's last bit: 2^18 times 2^12 at most */
+            gain = (32767 << 8) / peak;
+        drone_glide_to(&k->gain, gain, piece, !k->moving);
+        k->moving = 1;
         for (i = 0; i < piece; i++) {           /* a sum of 2^18 times a gain of 2^12: below 2^31 */
-            int32_t gain = DRONE_GLIDE(k->gain), left = (sound[2u * i] * gain) >> 8, right = (sound[2u * i + 1u] * gain) >> 8;
-            most |= (left < 0 ? -left : left) | (right < 0 ? -right : right);      /* any bit above a full sample */
-            sound[2u * i] = drone_limited(left, 32767) * master;
-            sound[2u * i + 1u] = drone_limited(right, 32767) * master;
+            int32_t now = DRONE_GLIDE(k->gain);
+            sound[2u * i] = drone_limited((sound[2u * i] * now) >> 8, 32767) * master;
+            sound[2u * i + 1u] = drone_limited((sound[2u * i + 1u] * now) >> 8, 32767) * master;
         }
     }
-    return most > 32767;
+    return held;
 }
 
 /* ---- the noise ---- */
@@ -2151,11 +2181,12 @@ static void drone_init(drone_t *d)
     d->delay.quiet = DRONE_DELAY_FRAMES;         /* its line all 0: nothing in it can sound */
     d->comp.loud_q16 = 0;
     d->comp.moving = 0;
+    d->ahead = (drone_ahead_t){ .at = 0 };
     d->dj = (drone_dj_t){ .moving = 0 };
     for (n = 0; n < DRONE_HOWLS; n++)           /* free: a voice that takes one clears it (drone_howl_take) */
         d->howl[n].voice = DRONE_VOICES;
     d->duck = (drone_duck_t){ .stage = DRONE_DUCK_IDLE };
-    d->mix_bent = d->out_cut = 0;
+    d->out_held = 0;
     d->noise.seed = 1u;
     d->noise.phase = 0;
     d->noise.held = 0;
@@ -4385,17 +4416,14 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
     d->reverb.moving = 1;
     DRONE_STAGE_LAP(d, DRONE_STAGE_REVERB, stage_last);     /* the echoes' sum into its send and its return's glide are the reverb's */
     for (i = 0; i < frames; i++) {
-        /* the voices together go above a full sample: bent, not cut. 16 bits times 0..256: the 24-bit range */
+        /* the voices and the kick together as their sum is, above a full sample too: the compressor's ceiling brings it back (drone_compress); no bend here */
         int32_t back = DRONE_GLIDE(d->reverb.back);
-        if (d->mix[2u * i] > DRONE_BENT_FROM || d->mix[2u * i] < -DRONE_BENT_FROM || d->mix[2u * i + 1u] > DRONE_BENT_FROM
-            || d->mix[2u * i + 1u] < -DRONE_BENT_FROM)
-            d->mix_bent = 1;
-        out[2u * i] = drone_soft(d->mix[2u * i]) + d->echo[i] + ((d->wet[2u * i] * back) >> 15);
-        out[2u * i + 1u] = drone_soft(d->mix[2u * i + 1u]) + d->echo[i] + ((d->wet[2u * i + 1u] * back) >> 15);
+        out[2u * i] = d->mix[2u * i] + d->echo[i] + ((d->wet[2u * i] * back) >> 15);
+        out[2u * i + 1u] = d->mix[2u * i + 1u] + d->echo[i] + ((d->wet[2u * i + 1u] * back) >> 15);
     }
     drone_dj(&d->dj, c->dj_cut, c->dj_res, out, d->one_voice, frames);
-    if (drone_compress(&d->comp, c->comp, out, frames, master))
-        d->out_cut = 1;
+    if (drone_compress(&d->comp, &d->ahead, c->comp, out, frames, master))
+        d->out_held = 1;
     DRONE_STAGE_LAP(d, DRONE_STAGE_END, stage_last);
 }
 

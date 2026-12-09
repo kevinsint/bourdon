@@ -195,9 +195,8 @@ Each time you choose an LFO with `SELECT` while `LFO` is held (or in assign mode
 still, for a second: on the play page, the kick's page, the kick's sequencer's page, the LFO page and the `SEL` page.
 
 **The end of the chain (EOC).** Its modules are in a row: the mixer (MIX), the duck, the delay, the reverb, the DJ filter, the compressor.
-`SELECT` goes from one to the next, six stops, and skips the mixer's channels: the OP keys open those. From a channel, a click to the left is MIX with no channel, and a click to the right is DUCK. Two lights are in the row:
-under MIX, a yellow SAT while the voices together are so loud that their sum saturates; under OUT, a pink CLIP while
-the output is cut at a full sample. On MIX with no channel, `KNOB1` to
+`SELECT` goes from one to the next, six stops, and skips the mixer's channels: the OP keys open those. From a channel, a click to the left is MIX with no channel, and a click to the right is DUCK. The output never clips: the voices and the kick are added as they are, and the compressor, which looks 0.7 ms ahead, has a ceiling at a full sample. One light is in the row:
+under OUT, a pink LIM while that ceiling holds the output (all the sound is pulled down, and comes back at the compressor's RELEASE). On MIX with no channel, `KNOB1` to
 `KNOB4` are the levels of OP1 to OP4 (OP5's and the kick's are set on their channel). On a channel, the knobs are its LEVEL (a voice's goes from OFF up to +24 dB, 0 dB at place 127 of 188; the kick's stops at 0 dB; the faders' line has one scale for all six strips, with a small mark at 0 dB), SEND 1 (to the delay), SEND 2 (to the
 reverb; both in dB below the top) and PAN, and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP1 to OP5 are the voices',
 OP6 the kick's. An OP key, `OP6` too, opens the mixer on its channel from any module of the chain; `HOME` then goes to the page of that OP. When `GLO` comes back to the mixer on a channel, it is the selected OP's. An OP key with `OCT-` held mutes its voice, or not, on every page; it then selects nothing. This is the one way to mute a voice.

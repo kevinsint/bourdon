@@ -72,8 +72,7 @@ typedef struct {                        /* all that the screen shows */
     uint8_t duck[DRONE_DUCK_NPARAM];    /* the duck's page: its times and its depth (drone_duck_spec) */
     uint8_t dj[DRONE_DJ_NKNOB];         /* the DJ filter's knobs (drone_dj_knob_spec) */
     uint8_t dj_locked;                  /* the DJ filter's page: FILTER is in its middle and a click would not move it (panel_dj_locked): a padlock */
-    uint8_t saturated;                  /* the end of the chain: the voices' sum is bent now (the engine's mix_bent, held a moment) */
-    uint8_t clipped;                    /* and the output is cut at a full sample (out_cut) */
+    uint8_t limited;                    /* the end of the chain: the compressor's ceiling holds the output at a full sample now (the engine's out_held, held a moment) */
     uint8_t load_percent;
     uint8_t faults;                     /* VIEW_CRASHED | VIEW_NO_AUDIO */
     uint8_t place;                      /* where the cursor is in its chain */
@@ -1103,15 +1102,14 @@ static void view_eoc_picture(const view_model_t *m, uint32_t cell, int32_t x, in
     }
 }
 
-/* a cell's name under it, the cursor's in yellow. In its place while it is on, a light: under MIX a yellow box with
- * SAT, the voices' sum saturates (it is bent on its way to a full sample); under OUT a pink box with CLIP, the output is
- * cut flat at a full sample */
+/* a cell's name under it, the cursor's in yellow. In its place while it is on, a light: under OUT a pink box with LIM, the compressor's ceiling holds the output at
+ * a full sample (the sound is so loud that all of it is pulled down; it is never cut flat) */
 static void view_eoc_name_draw(const view_model_t *m, uint32_t cell, uint32_t at)
 {
     uint32_t x = VIEW_EOC_X(cell), y = VIEW_CELL_Y + VIEW_CELL_H + 3u;
-    int lit = cell == VIEW_EOC_MIX ? m->saturated : cell == VIEW_EOC_OUT ? m->clipped : 0;
-    const char *text = !lit ? view_eoc_name[cell] : cell == VIEW_EOC_MIX ? "SAT" : "CLIP";
-    FONT_RECT(x, y - 1u, VIEW_CELL_W, 9, !lit ? VIEW_NIGHT : cell == VIEW_EOC_MIX ? VIEW_YELLOW : VIEW_PINK);
+    int lit = cell == VIEW_EOC_OUT && m->limited;
+    const char *text = lit ? "LIM" : view_eoc_name[cell];
+    FONT_RECT(x, y - 1u, VIEW_CELL_W, 9, lit ? VIEW_PINK : VIEW_NIGHT);
     font_draw_text(x + (VIEW_CELL_W - font_text_width(text, 1)) / 2u, y, 1, text, lit ? VIEW_NIGHT : cell == at ? VIEW_YELLOW : VIEW_LILAC);
 }
 /* an effect's four lines: what each knob sets, in its unit. `text` has 16 characters a line; the cell has room for 8,
@@ -1184,12 +1182,8 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
             view_canvas_send(x, VIEW_CELL_Y);
             view_eoc_name_draw(m, cell, at);
         }
-    else {                                      /* a light came on, or went off */
-        if (!m->saturated != !shown->saturated)
-            view_eoc_name_draw(m, VIEW_EOC_MIX, at);
-        if (!m->clipped != !shown->clipped)
-            view_eoc_name_draw(m, VIEW_EOC_OUT, at);
-    }
+    else if (!m->limited != !shown->limited)    /* the light came on, or went off */
+        view_eoc_name_draw(m, VIEW_EOC_OUT, at);
     if (at == VIEW_EOC_MIX) {                   /* the mixer's strips below the row */
         if (page_new)                           /* down to the load's line: the mixer has its own keys' boxes */
             FONT_RECT(0, VIEW_PLACE_Y + 2u, 240, 236u - VIEW_PLACE_Y - 2u, VIEW_NIGHT);

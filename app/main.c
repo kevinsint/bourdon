@@ -263,8 +263,8 @@ static uint32_t dj_rest_ms(uint32_t now_ms)
 }
 static uint8_t seq_value[KICKSEQ_NVALUE];       /* the SEQ page: the sequencer's values as the engine gave them last, with the bank's LFOs, */
 static uint32_t seq_count;                      /* and the step it was in */
-static uint32_t bent_at, cut_at;                /* ms: the engine's mix_bent and out_cut seen last; 0: not since the start */
-#define MIX_LIGHT_MS 300u                       /* the mixer's SAT and CLIP lights stay on this long after it */
+static uint32_t held_at;                        /* ms: the engine's out_held seen last; 0: not since the start */
+#define MIX_LIGHT_MS 300u                       /* the end of the chain's LIM light stays on this long after it */
 static uint32_t band_turned_at;                 /* ms: a band knob's last click (panel_band_graph); 0: none since the start */
 _Static_assert(PANEL_ENC_VALUES + 4u <= FM1_NENC && 0u < PANEL_ENC_KIND && PANEL_ENC_KIND < PANEL_ENC_VALUES,
                "a patch's page fits the encoders");
@@ -1230,16 +1230,11 @@ static void controls_show(uint32_t now_ms)
     for (i = 0; i < DRONE_DJ_NKNOB; i++)
         model.dj[i] = dj_knob[i];
     model.dj_locked = (uint8_t)panel_dj_locked(dj_knob[DRONE_DJ_KNOB_FILTER], (int)snap, dj_rest_ms(now_ms));     /* after FILTER's click above: it is the one just made */
-    if (drone_engine.mix_bent) {                /* the mixer's lights: the render sets them, here they go back to 0 */
-        drone_engine.mix_bent = 0;
-        bent_at = now_ms ? now_ms : 1u;
+    if (drone_engine.out_held) {                /* the end of the chain's light: the render sets it, here it goes back to 0 */
+        drone_engine.out_held = 0;
+        held_at = now_ms ? now_ms : 1u;
     }
-    if (drone_engine.out_cut) {
-        drone_engine.out_cut = 0;
-        cut_at = now_ms ? now_ms : 1u;
-    }
-    model.saturated = (uint8_t)(bent_at && now_ms - bent_at < MIX_LIGHT_MS);
-    model.clipped = (uint8_t)(cut_at && now_ms - cut_at < MIX_LIGHT_MS);
+    model.limited = (uint8_t)(held_at && now_ms - held_at < MIX_LIGHT_MS);
     bank_take(now_ms);                          /* the bank: the shown LFO as the engine gave it, its cables, the selected voice's amounts */
     view_bank_take(&model, &drone_controls, &bank_shown, bank_lfo, bank_source, panel.bank_set);
     view_env_take(&model, &drone_controls, &env_seen, env_shown, panel.env_set);

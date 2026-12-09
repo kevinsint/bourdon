@@ -566,9 +566,16 @@ height. No LFO moves it. Code: `drone_dj` and `drone_dj_of_knobs` in `app/drone.
 record of before is still loaded, with the filter OFF and each synced LFO at the ratio it had. At every start FILTER is
 in its middle (OFF), also after a record is read; the two resonances stay as saved (`store_values_at_start`).
 
-The row has two lights (V0.40): under MIX a yellow box with SAT while the voices' sum is above three quarters of a
-full sample, where it is bent (`mix_bent` in `app/drone.h`); under OUT a pink box with CLIP while the output of the
-compressor is cut at a full sample (`out_cut`). Each stays 300 ms (`MIX_LIGHT_MS` in `app/main.c`).
+The end never clips (Kevin, 2026-12-08: "the sum must not clip at the mixer"). The voices' and the kick's sum goes on as it
+is, with no bend (V0.40 bent it softly to a full sample before the compressor, which could then not prevent it). The
+compressor (`drone_compress` in `app/drone.h`) looks `DRONE_AHEAD` frames ahead (32, 0.7 ms): the sound goes out that much
+later, when the gain for it is there, so a limiter (RATIO at its top) holds its threshold from the first frame of a hit.
+It has a ceiling at a full sample: what would still go out above it (a sum above a full sample with no RATIO, the GAIN)
+is taken away by the same gain, and comes back at the RELEASE's speed. A voice's own GAIN above 0 dB still bends that
+voice alone (`drone_boosted`), and the kick has its own top (`drone_kick_top`).
+
+The row has one light: under OUT a pink box with LIM while the ceiling holds the output (`out_held`). It stays 300 ms
+(`MIX_LIGHT_MS` in `app/main.c`). (V0.40 had two: SAT under MIX and CLIP under OUT.)
 
 A value on the screen is what the knob sets, not the knob's place (Kevin's rule, 2026-11-27): the DJ filter's cut in Hz
 and its resonance's peak in dB; on play layer 3, HP and LP in Hz and POSITION as the band, "180-3.5K"

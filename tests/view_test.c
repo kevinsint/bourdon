@@ -650,7 +650,7 @@ int main(int argc, char **argv)
     check("the delay's time in ms", view_delay_ms(0) == 1 && view_delay_ms(152) == 353 && view_delay_ms(255) == 992);
     check("the threshold in dB below a full sample", view_threshold_db(127) == 0 && view_threshold_db(95) == 12 && view_threshold_db(0) == 47);
 
-    /* the mixer's lights: SAT under MIX, CLIP under OUT */
+    /* the end of the chain's light: LIM under OUT */
     m = plain();
     m.page = PANEL_MIXER;
     view_show(&m);
@@ -658,20 +658,15 @@ int main(int argc, char **argv)
     check("the mixer with nothing too loud: MIX in yellow letters (the cursor's), OUT in lilac; no box",
           pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) < 60 && pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0
           && pixels_of(VIEW_LILAC, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 20);
-    m.saturated = 1;
+    m.limited = 1;
     view_show(&m);
-    check("the voices' sum saturates: a yellow box with SAT under MIX; nothing under OUT", pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 28 * 9 - 60
-          && pixels_of(VIEW_NIGHT, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 20 && pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0 && as_if_drawn_again(&m));
-    m.clipped = 1;
-    view_show(&m);
-    check("the output clips: a pink box with CLIP under OUT", pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80
-          && pixels_of(VIEW_NIGHT, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 30 && as_if_drawn_again(&m));
-    save(directory, "10_mixer_sat_clip");
+    check("the ceiling holds the output: a pink box with LIM under OUT; MIX as it was", pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80
+          && pixels_of(VIEW_NIGHT, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 20 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) < 60 && as_if_drawn_again(&m));
+    save(directory, "10_mixer_lim");
     m.page = PANEL_COMP;
     view_show(&m);
-    check("in the other modules of the end of the chain too", pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80
-          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 28 * 9 - 60);
-    m.saturated = m.clipped = 0;
+    check("in the other modules of the end of the chain too", pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) > 28 * 9 - 80);
+    m.limited = 0;
     view_show(&m);
     check("they go off: the names again", pixels_of(VIEW_PINK, eoc_x(VIEW_EOC_OUT), 63, 28, 9) == 0 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 63, 28, 9) == 0
           && pixels_of(VIEW_LILAC, eoc_x(VIEW_EOC_MIX), 63, 28, 9) > 15 && as_if_drawn_again(&m) && i < 60);
