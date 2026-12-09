@@ -1,7 +1,7 @@
 {
   "app": "Macro Craft",
   "v": 2,
-  "exportedAt": "2026-12-08T03:36:47.407Z",
+  "exportedAt": "2026-12-09T01:10:11.189Z",
   "design": {
     "v": 2,
     "style": 0,
@@ -23,8 +23,8 @@
                 "links": [
                   {
                     "param": "FREQ",
-                    "left": 0,
-                    "right": 8834,
+                    "left": 435,
+                    "right": 8832,
                     "response": "even",
                     "lfo": "",
                     "swing": 0,
@@ -951,12 +951,12 @@
     "v": 2,
     "layer": 0,
     "button": 0,
-    "knob": 1,
+    "knob": 0,
     "hear": "layer",
     "volume": 70,
     "pos": {
       "y1": [
-        61,
+        127,
         100,
         20,
         0,

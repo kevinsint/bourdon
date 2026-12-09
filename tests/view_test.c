@@ -1470,6 +1470,23 @@ int main(int argc, char **argv)
         view_play_value_text(want, &reed, PANEL_PLAY_FREQ);
         view_play_value_text(text, &d, PANEL_PLAY_FREQ);
         check("its FREQ knob's line is the FREQ's, as on any voice", same(text, want) && !strncmp(text, "FREQ ", 5));
+        {   /* its FREQ knob's dial is its place within the design's range (Kevin's D19): 0 % at freq_left, 100 % at freq_right, held there outside it */
+            static design_t ranged;
+            static const uint16_t at[5] = { 435, 4633, 8832, 100, 9000 };
+            static const int want_line[5] = { 0, 96, 192, 0, 192 };
+            view_model_t r = d;
+            uint32_t k, ok_dial = 1;
+            ranged = view_test_floor;
+            ranged.freq_left = 435, ranged.freq_right = 8832;
+            r.design = &ranged;
+            for (k = 0; k < 5u; k++) {
+                r.freq = at[k];
+                view_show(&r);
+                ok_dial &= near(knob_line(0), want_line[k]) && as_if_drawn_again(&r);
+            }
+            check("a design's FREQ knob: its dial at its place in the design's range, 435 .. 8832 (0, 50 and 100 %), and held at the ends outside it", ok_dial);
+            view_show(&d);
+        }
         watch();
         d.design_place[1] = 65;
         view_show(&d);

@@ -483,6 +483,32 @@ int main(void)
                       && !strcmp(floor->key_name[0], "SOUND") && !strcmp(floor->key_name[1], "FEEDBACK")
                       && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_VCA_LAYER, 0, floor) == PANEL_PLAY_VCA && panel_voice_knob(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, 0, floor) == PANEL_PLAY_GAIN);
             }
+            {   /* the FREQ knob of a design stays within its range, freq_left .. freq_right, as Macro Craft's knob does (Kevin's D19, 2026-12-08) */
+                static const design_t ranged = { .designed = 1ull, .freq_slot = 0, .freq_left = 435, .freq_right = 8832 };
+                static const design_t no_freq = { .designed = 1ull, .freq_slot = DESIGN_NO_SLOT };
+                uint32_t low = 9, high = 9, f, ok = 1;
+                panel_freq_range(&ranged, &low, &high);
+                check("its range: freq_left .. freq_right; a design with no FREQ knob, or none, the whole 0 .. PLAY_FREQ_TOP", low == 435u && high == 8832u
+                      && (panel_freq_range(&no_freq, &low, &high), low == 0u && high == PLAY_FREQ_TOP) && (panel_freq_range(0, &low, &high), low == 0u && high == PLAY_FREQ_TOP));
+                check("a slow turn: a step; a fast one stops at the end, up and down", panel_freq_turned_within(5000, 435, 8832, 1, 1, PANEL_FREQ_FREE) == 5001
+                      && panel_freq_turned_within(8700, 435, 8832, 6, 6 * 256, PANEL_FREQ_FREE) == 8832 && panel_freq_turned_within(600, 435, 8832, -6, -6 * 256, PANEL_FREQ_FREE) == 435
+                      && panel_freq_turned_within(8832, 435, 8832, 1, 1, PANEL_FREQ_FREE) == 8832 && panel_freq_turned_within(435, 435, 8832, -1, -1, PANEL_FREQ_FREE) == 435);
+                check("OCT- (notes): a semitone a click, stopping at the ends", panel_freq_turned_within(5000, 435, 8832, 1, 1, PANEL_FREQ_NOTES) == 5120
+                      && panel_freq_turned_within(500, 435, 8832, -1, -1, PANEL_FREQ_NOTES) == 435 && panel_freq_turned_within(8800, 435, 8832, 1, 1, PANEL_FREQ_NOTES) == 8832);
+                check("OCT+ (octaves): an octave a click; one that does not fit in the range is not taken", panel_freq_turned_within(5000, 435, 8832, 1, 1, PANEL_FREQ_OCTAVES) == 5000 + 1536
+                      && panel_freq_turned_within(7500, 435, 8832, 1, 1, PANEL_FREQ_OCTAVES) == 7500 && panel_freq_turned_within(1500, 435, 8832, -1, -1, PANEL_FREQ_OCTAVES) == 1500
+                      && panel_freq_turned_within(2000, 435, 8832, -1, -1, PANEL_FREQ_OCTAVES) == 464);
+                check("a FREQ outside the range (saved before it, or on another style) is left as it is until a turn: no click, no change",
+                      panel_freq_turned_within(100, 435, 8832, 0, 0, PANEL_FREQ_FREE) == 100 && panel_freq_turned_within(9000, 435, 8832, 0, 0, PANEL_FREQ_OCTAVES) == 9000);
+                check("its first turn, any way, takes it to the nearest end of the range, and no further", panel_freq_turned_within(100, 435, 8832, 1, 1, PANEL_FREQ_FREE) == 435
+                      && panel_freq_turned_within(100, 435, 8832, -3, -3, PANEL_FREQ_NOTES) == 435 && panel_freq_turned_within(9000, 435, 8832, 1, 256, PANEL_FREQ_FREE) == 8832
+                      && panel_freq_turned_within(9000, 435, 8832, -2, -512, PANEL_FREQ_OCTAVES) == 8832);
+                for (f = 0; f <= PLAY_FREQ_TOP; f += 7u)
+                    ok &= panel_freq_turned_within(f, 0, PLAY_FREQ_TOP, 3, 300, PANEL_FREQ_FREE) == panel_freq_turned(f, 3, 300, PANEL_FREQ_FREE)
+                          && panel_freq_turned_within(f, 0, PLAY_FREQ_TOP, -2, -2, PANEL_FREQ_NOTES) == panel_freq_turned(f, -2, -2, PANEL_FREQ_NOTES)
+                          && panel_freq_turned_within(f, 0, PLAY_FREQ_TOP, 1, 1, PANEL_FREQ_OCTAVES) == panel_freq_turned(f, 1, 1, PANEL_FREQ_OCTAVES);
+                check("over the whole range (a voice with no design) a turn is the FREQ's turn as before", ok);
+            }
             check("a designed knob turns as a play knob, from 0: 127 places, 4 a click, OCT- snaps to 0, 64 and 127", panel_design_spec.top == play_knob_spec[PLAY_TONE].top
                   && panel_design_spec.per_click == play_knob_spec[PLAY_TONE].per_click && panel_design_spec.start == 0
                   && param_snapped(&panel_design_spec, 10, 1) == 64 && param_snapped(&panel_design_spec, 64, 1) == 127 && param_snapped(&panel_design_spec, 64, -1) == 0);

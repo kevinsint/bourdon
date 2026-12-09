@@ -82,7 +82,7 @@ static const design_t design_0 = {
         "", "", "", "",
     },
     .designed = 0x00000000000000f7ull,
-    .freq_slot = 0, .freq_left = 0, .freq_right = 8834,
+    .freq_slot = 0, .freq_left = 435, .freq_right = 8832,
     .target = design_0_target, .targets = 25, .link = design_0_link, .links = 26,
 };
 

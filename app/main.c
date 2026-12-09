@@ -444,12 +444,16 @@ static void strip_apply(uint32_t strip)
 }
 
 /* a voice's frequency after the clicks of the encoder that holds it (KNOB1 in the play page's second layer; SELECT
- * held it until V0.35): slow is fine, fast goes far; with OCT- held (`snap`) it goes by notes, with OCT+ held by octaves */
-static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_up)
+ * held it until V0.35; a design's FREQ knob): slow is fine, fast goes far; with OCT- held (`snap`) it goes by notes, with OCT+ held by octaves; on a designed voice within the design's
+ * range (panel_freq_turned_within) */
+static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_up, const design_t *design)
 {
-    int32_t freq_clicks = fm1_enc_take(encoder);
-    return panel_freq_turned(freq, freq_clicks, panel_freq_steps(freq_clicks, loop_ms, &enc_turned_ms[encoder]),
-                             oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE);
+    int32_t freq_clicks = fm1_enc_take(encoder), steps = panel_freq_steps(freq_clicks, loop_ms, &enc_turned_ms[encoder]);
+    uint32_t how = oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE, low, high;
+    if (!design)                                /* a voice with no design: as ever */
+        return panel_freq_turned(freq, freq_clicks, steps, how);
+    panel_freq_range(design, &low, &high);      /* a design's FREQ knob: within its range, as Macro Craft's (Kevin's D19) */
+    return panel_freq_turned_within(freq, low, high, freq_clicks, steps, how);
 }
 
 /* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing); ALGORITHM is, in every layer, its STYLE on OP1 to OP4, one of nine (no BOW), a
@@ -469,7 +473,7 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* from ALGORITHM on. PRESETS too: it has no knob, its clicks are dropped */
         int32_t knob = panel_voice_knob(i, layer, panel_play_kind(style_now(play)), style_design(style_now(play))), clicks;
         if (knob == PANEL_PLAY_FREQ) {
-            uint32_t to = freq_turned(freq, i, snap, oct_up);
+            uint32_t to = freq_turned(freq, i, snap, oct_up, style_design(style_now(play)));
             if (to != freq)
                 touched[PANEL_PLAY] = (uint8_t)i;
             freq = to;

@@ -469,6 +469,28 @@ static uint32_t panel_freq_turned(uint32_t freq, int32_t clicks, int32_t steps, 
 {
     return panel_pitch_turned(freq, PLAY_FREQ_TOP, clicks, steps, how);
 }
+/* the range a voice's FREQ knob turns over: a design's FREQ knob, freq_left .. freq_right, as Macro Craft's knob (Kevin's D19, 2026-12-08); else the whole 0 .. PLAY_FREQ_TOP */
+static void panel_freq_range(const design_t *design, uint32_t *low, uint32_t *high)
+{
+    int has = design && design->freq_slot != DESIGN_NO_SLOT && design->freq_left < design->freq_right;
+    *low = has && design->freq_left > 0 ? (uint32_t)design->freq_left : 0u;
+    *high = has && (uint32_t)design->freq_right < PLAY_FREQ_TOP ? (uint32_t)design->freq_right : PLAY_FREQ_TOP;
+}
+/* the frequency after the clicks, within low .. high: a free turn and the notes stop at the ends, an octave that does not fit is not taken. A FREQ outside the range (saved before
+ * it, or on a style with another range) is left as it is while nothing turns (Kevin: "Never transform a voice when we are making an ux ui change"); its first turn, either way, takes it
+ * to the nearest end, and no further */
+static uint32_t panel_freq_turned_within(uint32_t freq, uint32_t low, uint32_t high, int32_t clicks, int32_t steps, uint32_t how)
+{
+    uint32_t to;
+    if (!clicks)
+        return freq;
+    if (freq < low || freq > high)
+        return freq < low ? low : high;
+    if (how == PANEL_FREQ_OCTAVES)              /* the octaves from where it is, within the range */
+        return low + panel_pitch_turned(freq - low, high - low, clicks, steps, how);
+    to = panel_freq_turned(freq, clicks, steps, how);   /* the notes on their own grid, then held to the range */
+    return to < low ? low : to > high ? high : to;
+}
 
 /* ---- the layers ----
  * The leftmost white keys choose the layer in hand: what the four right encoders hold. Layer n is always on white key n + 1, so a page with more layers, or fewer, has each

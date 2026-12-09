@@ -2650,9 +2650,14 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
 {
     int32_t knob = panel_voice_knob(PANEL_ENC_VALUES + n, m->layer, kind, m->design), banked = panel_voice_banked(PANEL_ENC_VALUES + n, m->layer, kind, m->design);
     int32_t howl = panel_play_howl(knob), slot = panel_play_design(knob);
-    uint32_t top = knob == PANEL_PLAY_FREQ ? PLAY_FREQ_TOP : knob == PANEL_PLAY_GAIN ? DRONE_FADER_TOP : knob >= 0 && knob < PLAY_NKNOB ? play_knob_spec[knob].top
-                 : howl >= 0 ? drone_howl_spec[howl].top : 127u;
-    int32_t value = knob == PANEL_PLAY_FREQ ? (int32_t)m->freq * 256 : knob == PANEL_PLAY_GAIN ? (int32_t)view_play_gain(m) * 256
+    uint32_t low, high;                         /* the FREQ knob's range: a design's own (Kevin's D19), else the whole */
+    uint32_t top, freq;
+    int32_t value;
+    panel_freq_range(m->design, &low, &high);
+    freq = m->freq < low ? low : m->freq > high ? high : m->freq;
+    top = knob == PANEL_PLAY_FREQ ? high - low : knob == PANEL_PLAY_GAIN ? DRONE_FADER_TOP : knob >= 0 && knob < PLAY_NKNOB ? play_knob_spec[knob].top
+        : howl >= 0 ? drone_howl_spec[howl].top : 127u;
+    value = knob == PANEL_PLAY_FREQ ? (m->design ? (int32_t)(freq - low) : (int32_t)m->freq) * 256 : knob == PANEL_PLAY_GAIN ? (int32_t)view_play_gain(m) * 256
                   : howl == DRONE_HOWL_PITCH ? (int32_t)view_howl_pitch(m) * 2     /* the dial's 1/256 of a semitone: its fine place is shown too */
                   : slot >= 0 ? (int32_t)view_design_place(m, slot) * 256
                   : howl >= 0 ? (int32_t)(m->howl[howl] < top ? m->howl[howl] : top) * 256 : knob < 0 || knob >= PLAY_NKNOB ? 0 : (m->knob[knob] & 127) * 256;    /* the VCA's: view_vca_dial */
