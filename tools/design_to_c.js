@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Kevin Sint
 // Kevin's designs from Macro Craft (its export, a JSON file) -> app/design_table.h, the table that design_apply (app/design.h) plays on the FM-1.
+// A file of format 2 holds one voice (design.style). A file of format 3 holds every voice: the live one (design.style, with the top-level together, lfos and layers) and the others on the
+// shelf (design.shelf[style]). Each CRAFTED voice of a file is a design of the table; a voice that is not crafted (no link, no name, no rest) stays as the firmware has it.
 //   node tools/design_to_c.js [--out FILE] [--app DIR] [DESIGN.json ...]       with no file: tools/designs/*.json, written to app/design_table.h
 // What each value of a style is (its name, its place in the controls, its range, its rest) is not written here: tools/design_params.c, built from app/, says it, so that a name or a
 // range cannot drift from the firmware's. The page's arithmetic is the one of local/macro_craft/macro.js (program() and runner().run()) without its LFOs: a link goes from `left` to
@@ -41,27 +43,50 @@ const upper = (where, text, most) => {
   return text.toUpperCase();
 };
 
-// one design -> what the table needs
-function convert(file, saved, params) {
-  const design = saved && saved.design, at = text => `${file}: ${text}`;
+// a voice that Kevin made something of in Macro Craft: a link, a button or knob name (any layer), or a rest
+const entries = value => value && typeof value === 'object' ? Object.keys(value).length : 0;
+const crafted = voice => entries(voice.rest) > 0 || (Array.isArray(voice.layers) ? voice.layers : []).some(layer => (layer.buttons || []).some(button =>
+  button.name || (button.knobs || []).some(knob => knob.name || (knob.links || []).length)));
+
+// a saved export -> its voices: [{ style, rest, together, layers }]. Format 2: the one voice. Format 3: the live voice, then each voice of the shelf
+function voicesOf(file, saved) {
+  const design = saved && saved.design;
   if (!saved || saved.app !== 'Macro Craft') refuse(file, `app is ${JSON.stringify(saved && saved.app)}, not "Macro Craft"`);
   if (!design || typeof design !== 'object') refuse(file, 'it has no design');
-  if (design.v !== 2) refuse(file, `its design is of format ${design.v}: open it in Macro Craft and export it again (format 2)`);
-  if (!whole(design.style) || design.style < 0 || design.style > 9 || !params.styles[design.style]) refuse(file, `style ${design.style} has no design (Macro Craft has no BOW)`);
-  const style = design.style, list = params.styles[design.style], byName = new Map(list.map(p => [p.name, p]));       // the page's Map: a name twice is the last one
-  const layers = Array.isArray(design.layers) ? design.layers : [];
+  if (design.v !== 2 && design.v !== 3) refuse(file, `its design is of format ${design.v}: open it in Macro Craft and export it again (format 2 or 3)`);
+  const restOf = style => design.rest && design.rest[style];
+  const live = { style: design.style, rest: restOf(design.style), together: design.together, layers: design.layers };
+  if (design.v === 2) return [live];
+  const shelf = design.shelf && typeof design.shelf === 'object' ? design.shelf : {};
+  if (String(design.style) in shelf) refuse(`${file}: style ${design.style}`, 'it is the live voice and it is on the shelf too');
+  return [live, ...Object.entries(shelf).map(([style, set]) => ({ style: Number(style), rest: restOf(style), together: set && set.together, layers: set && set.layers }))]
+    .filter(crafted);
+}
+
+// a file -> its designs, one for each voice (a format 2 file: its voice as it is; a format 3 file: each crafted voice). A refusal of a voice of a format 3 file names its style
+function convert(file, saved, params) {
+  const many = saved && saved.design && saved.design.v === 3;
+  return voicesOf(file, saved).map(voice => convertVoice(many ? `${file}: style ${voice.style}` : file, voice, params));
+}
+
+// one voice -> what the table needs
+function convertVoice(file, voice, params) {
+  const at = text => `${file}: ${text}`;
+  if (!whole(voice.style) || voice.style < 0 || voice.style > 9 || !params.styles[voice.style]) refuse(file, `style ${voice.style} has no design (Macro Craft has no BOW)`);
+  const style = voice.style, list = params.styles[style], byName = new Map(list.map(p => [p.name, p]));       // the page's Map: a name twice is the last one
+  const layers = Array.isArray(voice.layers) ? voice.layers : [];
   if (!layers.length) refuse(file, 'it has no layer');
   layers.slice(1).forEach((layer, n) => (layer.buttons || []).forEach((button, b) => (button.knobs || []).forEach((knob, k) => {
     if ((knob.links || []).length) refuse(at(`layer ${n + 2} "${layer.name}", button ${b + 1}, knob ${k + 1}`), 'links in a layer other than the first: the FM-1 plays the first layer alone');
   })));
-  const together = design.together && typeof design.together === 'object' ? design.together : {};
+  const together = voice.together && typeof voice.together === 'object' ? voice.together : {};
   for (const [name, mode] of Object.entries(together)) {
     if (mode !== 'add' && !(mode in MODES) && mode !== 'last') refuse(at(`Together "${name}"`), `mode ${JSON.stringify(mode)} is not one that Macro Craft has`);
     if (mode === 'last' && byName.has(name)) refuse(at(`Together "${name}"`), 'Last Turned Wins: the FM-1 does not know which knob was turned last');
   }
   // the design's rests (Make It the Rest): where a value is when no link moves it, held to its range as the page holds it (macro.js: params()). The links' moves are from the rest, and the rest's
   // own move from the style's value is the target's `rest` (a value with a rest and no link is a target too). A name the style does not have is not a value of this voice: the page leaves it too
-  const rest = design.rest && design.rest[style] && typeof design.rest[style] === 'object' ? design.rest[style] : {}, restOf = new Map();
+  const rest = voice.rest && typeof voice.rest === 'object' ? voice.rest : {}, restOf = new Map();
   for (const [name, value] of Object.entries(rest)) {
     const param = byName.get(name);
     if (!param) continue;
@@ -182,12 +207,15 @@ function main(argv) {
     const name = path.basename(file);
     let saved;
     try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { refuse(name, `it is not JSON (${error.message})`); }
-    const design = convert(name, saved, params);
-    const tries = saved.view && saved.view.tries && saved.view.tries[design.style];
-    if (tries && typeof tries === 'object' && Object.keys(tries).length)       // a try is held on the page, and is no part of the design: the FM-1 does not play it
-      console.warn(`design_to_c: WARNING: ${name}: the page held ${Object.keys(tries).map(key => `"${key}" at ${tries[key]}`).join(', ')} as a try; a try is not in the design, so the FM-1 does not play it (Make It the Rest keeps it)`);
-    if (designs.some(d => d.style === design.style)) refuse(name, `style ${design.style} is designed by another file too`);
-    designs.push(design);
+    const made = convert(name, saved, params);
+    if (!made.length) console.warn(`design_to_c: ${name}: no voice is crafted in it, so it gives no design`);
+    for (const design of made) {
+      const tries = saved.view && saved.view.tries && saved.view.tries[design.style];
+      if (tries && typeof tries === 'object' && Object.keys(tries).length)       // a try is held on the page, and is no part of the design: the FM-1 does not play it
+        console.warn(`design_to_c: WARNING: ${name}: style ${design.style}: the page held ${Object.keys(tries).map(key => `"${key}" at ${tries[key]}`).join(', ')} as a try; a try is not in the design, so the FM-1 does not play it (Make It the Rest keeps it)`);
+      if (designs.some(d => d.style === design.style)) refuse(name, `style ${design.style} is designed by another file too`);
+      designs.push(design);
+    }
   }
   designs.sort((a, b) => a.style - b.style);
   fs.writeFileSync(out, emit(designs));
