@@ -48,6 +48,8 @@ const entries = value => value && typeof value === 'object' ? Object.keys(value)
 const crafted = voice => entries(voice.rest) > 0 || (Array.isArray(voice.layers) ? voice.layers : []).some(layer => (layer.buttons || []).some(button =>
   button.name || (button.knobs || []).some(knob => knob.name || (knob.links || []).length)));
 
+// the voices that Macro Craft has and the FM-1 does not: a test of the page, left out of the table with a note (Kevin's D2, 2026-12-09), so that the other voices of the file still go to the FM-1
+const PAGE_ONLY = { 10: 'FLOOR2' };
 // a saved export -> its voices: [{ style, rest, together, layers }]. Format 2: the one voice. Format 3: the live voice, then each voice of the shelf
 function voicesOf(file, saved) {
   const design = saved && saved.design;
@@ -60,7 +62,11 @@ function voicesOf(file, saved) {
   const shelf = design.shelf && typeof design.shelf === 'object' ? design.shelf : {};
   if (String(design.style) in shelf) refuse(`${file}: style ${design.style}`, 'it is the live voice and it is on the shelf too');
   return [live, ...Object.entries(shelf).map(([style, set]) => ({ style: Number(style), rest: restOf(style), together: set && set.together, layers: set && set.layers }))]
-    .filter(crafted);
+    .filter(crafted).filter(voice => {
+      if (!(voice.style in PAGE_ONLY)) return true;
+      console.warn(`design_to_c: ${file}: ${PAGE_ONLY[voice.style]} (style ${voice.style}) is a test voice of Macro Craft alone: it is left out, the FM-1 does not have it`);
+      return false;
+    });
 }
 
 // a file -> its designs, one for each voice (a format 2 file: its voice as it is; a format 3 file: each crafted voice). A refusal of a voice of a format 3 file names its style
