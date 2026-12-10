@@ -622,6 +622,8 @@ typedef struct {
     uint8_t dis_to[DRONE_DISRUPTORS];   /* DRONE_TO_...: where it takes it */
     uint8_t fold;                       /* its wave folder, after its filters (drone_fold): 0 off .. 127 */
     int8_t bank_amount[DRONE_NBANKED][DRONE_BANK_LFOS];     /* the bank's cables onto it, -100 .. 100: [what][from] */
+    uint8_t howl_low_last;              /* the order of its howl's low-pass and wave folder (Kevin, 2026-12-09: "swap the low pass and the fold in the loop"): 0 as it was, the low-pass then the folder; 1 the folder, then the low-pass. Here, in the byte the compiler left
+                                         * before bank_route: the struct's size and every other offset stay as they were, and so do the hashes of tests/voice_patch_golden.h */
     drone_bank_route_t bank_route[DRONE_BANK_ROUTES];       /* where the DRONE_BANKED_ROUTE cables go */
     int16_t bank_low[DRONE_NBANKED], bank_high[DRONE_NBANKED];     /* the furthest the bank moves each, down and up, in its
                                                              * steps: the room a knob has left. The two equal: no limit */
@@ -950,6 +952,7 @@ typedef struct {                        /* a HOWL (drone_howl_frame): what it ke
     int32_t dc_in, dc_out;              /* the cut under 7 Hz: its sound the frame before; what it gave, 256 times a sample */
     volatile uint8_t voice;             /* the voice that has it, 0 .. DRONE_VOICES - 1; DRONE_VOICES: free. The main loop reads it (drone_howl_full) */
     uint8_t moving;                     /* it has run since it was taken: its values glide from where they are */
+    uint8_t low_last, low_last_to;      /* the order it runs (1: the folder is before the low-pass) and the order its voice asks for (howl_low_last): it goes over only where its low-pass crosses 0 (drone_howl_frame) */
 } drone_howl_t;
 
 typedef struct {
@@ -3794,25 +3797,31 @@ static void drone_howl_values(drone_howl_t *h, const drone_voice_controls_t *c, 
     drone_glide_to(&h->g, drone_howl_g_q8(drone_howl_cutoff_q8(h, c, frames)), frames, at_once);     /* with no AMOUNT, CUTOFF's own coefficient */
     drone_glide_to(&h->damp, 23170 - 176 * (int32_t)(value[DRONE_HOWL_RESONANCE] & 127u), frames, at_once);    /* 1.414 (no peak) .. 0.05 */
     drone_glide_to(&h->fold, (int32_t)(value[DRONE_HOWL_FOLD] & 127u) * 256, frames, at_once);
+    h->low_last_to = c->howl_low_last & 1u;
+    if (at_once)
+        h->low_last = h->low_last_to;           /* a howl just taken starts in its order */
     h->moving = 1;
 }
 /* a frame of the howl: `in`, the voice's sound by its GAIN (a full sample at most), in; the howl's sound, a full sample at most, out. `two`: DETUNE is above 0, the second read is in */
 static inline int32_t drone_howl_frame(drone_howl_t *h, int32_t in, int two)
 {
     int32_t length = h->length += (h->length_to - h->length) >> 9, second = DRONE_GLIDE(h->second), g = DRONE_GLIDE(h->g), damp = DRONE_GLIDE(h->damp), fold = DRONE_GLIDE(h->fold);
-    int32_t was = drone_string_read(h->line, DRONE_HOWL_LINE, h->at, (uint32_t)length), sound, wet, pass;
+    int32_t was = drone_string_read(h->line, DRONE_HOWL_LINE, h->at, (uint32_t)length), sound, wet, pass, low_was = h->low;
     uint32_t twice;
     if (two) {                                  /* the second read, `second` of the cycle: higher */
         int32_t back = (length >> 15) * second + (((length & 32767) * second) >> 15);
         was = (was + drone_string_read(h->line, DRONE_HOWL_LINE, h->at, (uint32_t)(back < 2 << 16 ? 2 << 16 : back))) >> 1;
     }
-    sound = (in + ((DRONE_GLIDE(h->feedback) * was) >> 15)) * 16;        /* 41616 at 127 % times a full sample: under 2^31 */
+    sound = in + ((DRONE_GLIDE(h->feedback) * was) >> 15);
+    if (fold && h->low_last)                    /* the folder first, on the sum itself (drone_folded holds it to 2^18: 16 times that is under the low-pass's limits) */
+        sound = drone_folded(sound, fold);
+    sound *= 16;                                /* 41616 at 127 % times a full sample: under 2^31 */
     for (twice = 0; twice < 2u; twice++) {      /* the low-pass, with its resonance: states of 100 full samples at most, under drone_times_q14's 2^28 */
         h->low += drone_times_q14(h->band, g);
         h->band += drone_times_q14(sound - h->low - drone_times_q14(h->band, damp), g);
     }
     sound = h->low / 16;
-    if (fold)
+    if (fold && !h->low_last)
         sound = drone_folded(sound, fold);
     sound = drone_howl_limit(sound);
     pass = (sound - h->dc_in) * 256 + h->dc_out - drone_toward_zero(h->dc_out, 10);   /* nothing under 7 Hz stays in it: a pole at 1 - 1/1024 */
@@ -3821,6 +3830,9 @@ static inline int32_t drone_howl_frame(drone_howl_t *h, int32_t in, int two)
     wet = drone_limited(pass >> 8, 32767);      /* the cut can go a little over the soft limit's full sample: kept at one, in the line and out */
     h->line[h->at] = (int16_t)wet;
     h->at = h->at + 1u < DRONE_HOWL_LINE ? h->at + 1u : 0u;
+    /* the order changes where the low-pass gives 0 (it changed sign, or it is 0), with a folder in the loop: there both orders give 0, and a switch in the middle of a wave is a step of a good part of a full sample. With no folder, no step */
+    if (h->low_last != h->low_last_to && (!fold || !h->low || (low_was ^ h->low) < 0))
+        h->low_last = h->low_last_to;
     return wet;
 }
 /* how fast the howl's and the voice's loudness fall, a piece: 20 dB in 150 ms (the compressor's law, drone_comp_law). They go up at once */

@@ -66,6 +66,7 @@ static void put_voice(uint32_t style)
     put("Loop LFO Speed", "howl_lfo[0]", "U8", 0, drone_howl_lfo_spec[DRONE_HOWL_LFO_SPEED].top, drone_howl_lfo_spec[DRONE_HOWL_LFO_SPEED].start);
     put("Loop LFO Amount", "howl_lfo[1]", "U8", 0, drone_howl_lfo_spec[DRONE_HOWL_LFO_AMOUNT].top, drone_howl_lfo_spec[DRONE_HOWL_LFO_AMOUNT].start);
     put("Loop Polarity", "howl_invert", "U8", 0, 1, 0);
+    put("Loop Order", "howl_low_last", "U8", 0, 1, 0);
     for (n = 0; n < DRONE_COMP_NPARAM; n++)
         put(comp_name[n], comp_field[n], "U8", 0, drone_comp_spec[n].top, drone_comp_spec[n].start);
 }

@@ -3662,6 +3662,69 @@ static void howl_invert_tests(void)
     printf("howl, its polarity flipped: the largest step %d, still %d\n", (int)jump, (int)still);
     check("a flip of the howl's polarity makes no click", still > 0 && jump <= 3 * still);
 }
+/* the order of a howl's low-pass and wave folder (howl_low_last, Kevin 2026-12-09: "swap the low pass and the fold in the loop. so i can change it with a knob"): 0 is the howl as it was, low-pass then
+ * folder, to the bit (the voices' goldens hold that too); 1 folds the sum first and low-passes after. With no fold the order is no matter; a flip while it sounds stays inside the howl's limits */
+static void howl_low_last_tests(void)
+{
+    drone_controls_t c, last, plain_c;
+    uint32_t k, v;
+    int32_t still, jump, flip_jump, state = 0;
+
+    howl_was = 0;
+    c = howled(127);
+    c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 110;
+    c.voice[0].howl[DRONE_HOWL_FOLD] = 100;
+    last = c;
+    last.voice[0].howl_low_last = 1;
+    plain_c = c;
+    plain_c.voice[0].howl_low_last = 0;
+    drone_init(&engine);
+    drone_init(&twin);
+    check("the howl with its order 0 is the howl as it was: the same samples as the default, to the bit", howl_twins_same(&plain_c, &c, 300));
+    drone_init(&engine);
+    drone_init(&twin);
+    check("the folder before the low-pass is heard, with the FOLD up", !howl_twins_same(&last, &c, 300));
+    c.voice[0].howl[DRONE_HOWL_FOLD] = 0;
+    last.voice[0].howl[DRONE_HOWL_FOLD] = 0;
+    drone_init(&engine);
+    drone_init(&twin);
+    check("with the FOLD at 0 the order is no matter: the same samples, to the bit", howl_twins_same(&last, &c, 300));
+
+    /* a flip while it sounds, a smooth loop (a low CUTOFF, a small FOLD) so that a step is a click: the howl's own part (the twin has MIX 0), its largest step from a frame to the next. A switch in
+     * the middle of the wave was a step of 50 % of a full sample here; it waits for the low-pass to cross 0, so that it is no larger than the wave's own */
+    c.voice[0].howl[DRONE_HOWL_CUTOFF] = 60;
+    c.voice[0].howl[DRONE_HOWL_FOLD] = 20;
+    plain_c = c;
+    plain_c.voice[0].howl[DRONE_HOWL_MIX] = 0;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (k = 0, still = 0, flip_jump = 0; k < 900u; k++) {         /* 300 calls in its order 0, then the order flipped every 50 calls */
+        uint32_t i;
+        c.voice[0].howl_low_last = k < 300u ? 0u : (uint8_t)(((k - 300u) / 50u) & 1u);
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        render_bent(&twin, &plain_c, twin_out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+            int32_t part = engine.mix[2u * i] - twin.mix[2u * i];
+            jump = abs(part - howl_was);
+            howl_was = part;
+            if (k > 100u && k < 300u)
+                still = jump > still ? jump : still;
+            else if (k >= 300u)
+                flip_jump = jump > flip_jump ? jump : flip_jump;
+        }
+        for (v = 0; v < DRONE_HOWLS; v++) {
+            state = abs(engine.howl[v].low) > state ? abs(engine.howl[v].low) : state;
+            state = abs(engine.howl[v].band) > state ? abs(engine.howl[v].band) : state;
+        }
+    }
+    printf("howl, its order flipped: the largest step %d, the wave's own %d, the low-pass's largest state %d (100 full samples times 16: %d)\n", (int)flip_jump, (int)still, (int)state, 100 * 32768 * 16);
+    check("a flip of the howl's order stays inside the low-pass's states", state < 100 * 32768 * 16);
+    check("a flip of the howl's order makes no click: no step over three times the wave's own", still > 0 && flip_jump <= 3 * still);
+    c.voice[0].howl_low_last = 1;
+    drone_init(&engine);
+    render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    check("a howl just taken runs in the order its voice asks for, at once", engine.howl[0].low_last == 1);
+}
 static void howl_tests(void)
 {
     static const uint8_t style_wave[3] = { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE };
@@ -8466,6 +8529,7 @@ int main(void)
     bank_kept_tests();
     howl_tests();
     howl_invert_tests();
+    howl_low_last_tests();
     env_vca_tests();
 #ifndef STAGE_NO_CLOCK
     stage_tests();
