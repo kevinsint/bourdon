@@ -1,9 +1,9 @@
 {
   "app": "Macro Craft",
-  "v": 2,
-  "exportedAt": "2026-12-09T01:10:11.189Z",
+  "v": 3,
+  "exportedAt": "2026-12-10T23:46:37.238Z",
   "design": {
-    "v": 2,
+    "v": 3,
     "style": 0,
     "rest": {},
     "together": {
@@ -52,65 +52,6 @@
                     "param": "GAIN",
                     "left": 119,
                     "right": 136,
-                    "response": "even",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  }
-                ]
-              },
-              {
-                "name": "MOV",
-                "links": [
-                  {
-                    "param": "VCO 2 Detune",
-                    "left": 64,
-                    "right": 105,
-                    "response": "even",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  },
-                  {
-                    "param": "LFO 2 Cycle",
-                    "left": 90,
-                    "right": 117,
-                    "response": "even",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  },
-                  {
-                    "param": "LFO 1 to Level",
-                    "left": 1,
-                    "right": 15,
-                    "response": "even",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  },
-                  {
-                    "param": "LFO 2 to VCO 2 Pitch",
-                    "left": 0,
-                    "right": 55,
-                    "response": "even",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  },
-                  {
-                    "param": "LFO 1 Cycle",
-                    "left": 11,
-                    "right": 127,
-                    "response": "even",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  },
-                  {
-                    "param": "LFO 1 to LFO 2 Speed",
-                    "left": 0,
-                    "right": -100,
                     "response": "even",
                     "lfo": "",
                     "swing": 0,
@@ -178,39 +119,7 @@
                 ]
               },
               {
-                "name": "",
-                "links": []
-              }
-            ]
-          },
-          {
-            "name": "Feedback",
-            "knobs": [
-              {
-                "name": "FBK",
-                "links": [
-                  {
-                    "param": "Loop Feedback",
-                    "left": 0,
-                    "right": 64,
-                    "response": "even",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  },
-                  {
-                    "param": "Loop Mix",
-                    "left": 0,
-                    "right": 127,
-                    "response": "early",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  }
-                ]
-              },
-              {
-                "name": "TONE",
+                "name": "MOV",
                 "links": [
                   {
                     "param": "LFO 1 to Cutoff",
@@ -242,7 +151,7 @@
                   {
                     "param": "LFO 1 to Resonance",
                     "left": 0,
-                    "right": 96,
+                    "right": 100,
                     "response": "even",
                     "lfo": "",
                     "swing": 0,
@@ -251,7 +160,7 @@
                   {
                     "param": "LFO 2 to Resonance",
                     "left": 0,
-                    "right": 83,
+                    "right": 68,
                     "response": "even",
                     "lfo": "",
                     "swing": 0,
@@ -260,30 +169,99 @@
                 ]
               },
               {
-                "name": "GRIT",
+                "name": "STRESS",
                 "links": [
                   {
-                    "param": "Loop Cutoff",
-                    "left": 56,
-                    "right": 107,
+                    "param": "VCO 2 Detune",
+                    "left": 64,
+                    "right": 105,
                     "response": "even",
                     "lfo": "",
                     "swing": 0,
                     "grows": false
                   },
                   {
-                    "param": "Resonance",
-                    "left": 0,
-                    "right": 115,
-                    "response": "early",
+                    "param": "LFO 2 Cycle",
+                    "left": 90,
+                    "right": 117,
+                    "response": "even",
                     "lfo": "",
                     "swing": 0,
                     "grows": false
                   },
                   {
-                    "param": "Loop Fold",
+                    "param": "LFO 1 to Level",
+                    "left": 1,
+                    "right": 15,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 2 to VCO 2 Pitch",
                     "left": 0,
-                    "right": 46,
+                    "right": 55,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 1 Cycle",
+                    "left": 11,
+                    "right": 127,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "LFO 1 to LFO 2 Speed",
+                    "left": 0,
+                    "right": -100,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "Feedback",
+            "knobs": [
+              {
+                "name": "FBK",
+                "links": [
+                  {
+                    "param": "Loop Feedback",
+                    "left": 0,
+                    "right": 64,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Loop Mix",
+                    "left": 0,
+                    "right": 127,
+                    "response": "early",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "MODE",
+                "links": [
+                  {
+                    "param": "Loop Order",
+                    "left": 0,
+                    "right": 1,
                     "response": "even",
                     "lfo": "",
                     "swing": 0,
@@ -298,6 +276,38 @@
                     "param": "Loop Polarity",
                     "left": 0,
                     "right": 1,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "GRIT",
+                "links": [
+                  {
+                    "param": "Loop Cutoff",
+                    "left": 56,
+                    "right": 116,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Resonance",
+                    "left": 0,
+                    "right": 127,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  },
+                  {
+                    "param": "Loop Fold",
+                    "left": 0,
+                    "right": 35,
                     "response": "even",
                     "lfo": "",
                     "swing": 0,
@@ -945,158 +955,11 @@
           }
         ]
       }
-    ]
+    ],
+    "shelf": {}
   },
   "view": {
-    "v": 2,
-    "layer": 0,
-    "button": 0,
-    "knob": 0,
-    "hear": "layer",
-    "volume": 70,
-    "pos": {
-      "y1": [
-        127,
-        100,
-        20,
-        0,
-        111,
-        45,
-        116,
-        127,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0
-      ],
-      "y2": [
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0
-      ]
-    },
-    "tries": {
-      "20": {
-        "FREQ": 5177,
-        "Level": 107,
-        "Cutoff": 77,
-        "Resonance": 49
-      }
-    },
-    "tab": "assigned",
-    "param": "Loop Polarity"
+    "v": 3,
+    "tries": {}
   }
 }

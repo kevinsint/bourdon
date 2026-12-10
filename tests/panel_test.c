@@ -470,15 +470,15 @@ int main(void)
                 codes &= panel_play_design(D + (int32_t)n) == (int32_t)n && panel_play_howl(D + (int32_t)n) < 0;
             check("each slot has a code of its own, past the VCA's", codes && D == PANEL_PLAY_VCA + 1 && panel_play_design(PANEL_PLAY_VCA) < 0
                   && panel_play_design(D + (int32_t)DESIGN_SLOTS) < 0 && panel_play_design(PLAY_TONE) < 0 && panel_play_design(PANEL_PLAY_FREQ) < 0);
-            {   /* Kevin's FLOOR, from his Macro Craft design (tools/designs/floor.json): button 1 "Sound" FREQ, MOV, GRIT; button 2 "Feedback" FBK, TONE, GRIT, POL; and the five defaults */
+            {   /* Kevin's FLOOR, from his Macro Craft design (tools/designs/floor.json): button 1 "Sound" FREQ, GRIT, MOV, STRESS; button 2 "Feedback" FBK, MODE, POL, GRIT (his design of 2026-12-10); and the five defaults */
                 const design_t *floor = style_design(STYLE_FLOOR);
-                static const int32_t kevin[2][4] = { { PANEL_PLAY_FREQ, D + 1, D + 2, -1 }, { D + 4, D + 5, D + 6, D + 7 } };
-                static const char *const names[2][4] = { { "FREQ", "MOV", "GRIT", "" }, { "FBK", "TONE", "GRIT", "POL" } };
+                static const int32_t kevin[2][4] = { { PANEL_PLAY_FREQ, D + 1, D + 2, D + 3 }, { D + 4, D + 5, D + 6, D + 7 } };
+                static const char *const names[2][4] = { { "FREQ", "GRIT", "MOV", "STRESS" }, { "FBK", "MODE", "POL", "GRIT" } };
                 uint32_t key, kevin_ok = floor != 0;
                 for (key = 0; key < 2u && floor; key++)
                     for (n = 0; n < 4u; n++)
                         kevin_ok &= panel_voice_knob(PANEL_ENC_VALUES + n, (int)key, 0, floor) == kevin[key][n] && !strcmp(floor->knob_name[key * 4u + n], names[key][n]);
-                check("Kevin's FLOOR: white key 1 FREQ, MOV, GRIT; white key 2 FBK, TONE, GRIT, POL; 8 the GAIN, 9 the band, 10 the VCA; no other key (its loop is its design's)", kevin_ok
+                check("Kevin's FLOOR: white key 1 FREQ, GRIT, MOV, STRESS; white key 2 FBK, MODE, POL, GRIT; 8 the GAIN, 9 the band, 10 the VCA; no other key (its loop is its design's)", kevin_ok
                       && panel_voice_layers(0, floor) == (1u << 0 | 1u << 1 | PANEL_PLAY_FIXED) && panel_voice_knob(PANEL_ENC_VALUES, PANEL_PLAY_BAND_LAYER, 0, floor) == PLAY_HP
                       && !strcmp(floor->key_name[0], "SOUND") && !strcmp(floor->key_name[1], "FEEDBACK")
                       && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_VCA_LAYER, 0, floor) == PANEL_PLAY_VCA && panel_voice_knob(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, 0, floor) == PANEL_PLAY_GAIN);

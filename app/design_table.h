@@ -10,62 +10,64 @@ static const design_target_t design_0_target[] = {
     { (uint16_t)offsetof(drone_voice_controls_t, band_low), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* LOW */
     { (uint16_t)offsetof(drone_voice_controls_t, block[2].param[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Cutoff */
     { (uint16_t)offsetof(drone_voice_controls_t, param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_ADD, 0, 188, 0 },    /* GAIN */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[1].param[0]), DESIGN_OSC_FINE, DESIGN_ADD, -72, 55, 0 },    /* VCO 2 Detune */
-    { (uint16_t)offsetof(drone_voice_controls_t, lfo[1][0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* LFO 2 Cycle */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[3].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to Level */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[1].amount[0][1]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 2 to VCO 2 Pitch */
-    { (uint16_t)offsetof(drone_voice_controls_t, lfo[0][0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* LFO 1 Cycle */
-    { (uint16_t)offsetof(drone_voice_controls_t, lfo_amount[1][0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to LFO 2 Speed */
     { (uint16_t)offsetof(drone_voice_controls_t, block[2].param[1]), DESIGN_U8, DESIGN_STRONGEST, 0, 127, 0 },    /* Resonance */
     { (uint16_t)offsetof(drone_voice_controls_t, fold), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Fold */
     { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Noise to Sound */
     { (uint16_t)offsetof(drone_voice_controls_t, noise_own[1]), DESIGN_U8, DESIGN_ADD, 0, 11, 0 },    /* Noise Bits */
     { (uint16_t)offsetof(drone_voice_controls_t, noise_own[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Noise Dust */
     { (uint16_t)offsetof(drone_voice_controls_t, noise_own[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Noise Rate */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Feedback */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Mix */
     { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to Cutoff */
     { (uint16_t)offsetof(drone_voice_controls_t, block[1].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to VCO 2 Pitch */
     { (uint16_t)offsetof(drone_voice_controls_t, block[0].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to VCO 1 Pitch */
     { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[1][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to Resonance */
     { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[1][1]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 2 to Resonance */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[1].param[0]), DESIGN_OSC_FINE, DESIGN_ADD, -72, 55, 0 },    /* VCO 2 Detune */
+    { (uint16_t)offsetof(drone_voice_controls_t, lfo[1][0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* LFO 2 Cycle */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[3].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to Level */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[1].amount[0][1]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 2 to VCO 2 Pitch */
+    { (uint16_t)offsetof(drone_voice_controls_t, lfo[0][0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* LFO 1 Cycle */
+    { (uint16_t)offsetof(drone_voice_controls_t, lfo_amount[1][0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to LFO 2 Speed */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Feedback */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Mix */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },    /* Loop Order */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },    /* Loop Polarity */
     { (uint16_t)offsetof(drone_voice_controls_t, howl[4]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Cutoff */
     { (uint16_t)offsetof(drone_voice_controls_t, howl[6]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Fold */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },    /* Loop Polarity */
 };
 static const design_link_t design_0_link[] = {
     { 0, 0, DESIGN_LATE, 0, 39 },    /* LOW */
     { 0, 1, DESIGN_EVEN, 18, -7 },    /* Cutoff */
     { 0, 2, DESIGN_EVEN, -8, 9 },    /* GAIN */
-    { 1, 3, DESIGN_EVEN, -8, 33 },    /* VCO 2 Detune */
-    { 1, 4, DESIGN_EVEN, 68, 95 },    /* LFO 2 Cycle */
-    { 1, 5, DESIGN_EVEN, 1, 15 },    /* LFO 1 to Level */
-    { 1, 6, DESIGN_EVEN, -4, 51 },    /* LFO 2 to VCO 2 Pitch */
-    { 1, 7, DESIGN_EVEN, -19, 97 },    /* LFO 1 Cycle */
-    { 1, 8, DESIGN_EVEN, 0, -100 },    /* LFO 1 to LFO 2 Speed */
-    { 2, 9, DESIGN_LATE, -20, -6 },    /* Resonance */
-    { 2, 10, DESIGN_EVEN, 0, 77 },    /* Fold */
-    { 2, 11, DESIGN_LATE, 0, 65 },    /* Noise to Sound */
-    { 2, 12, DESIGN_LATE, 0, -7 },    /* Noise Bits */
-    { 2, 13, DESIGN_EVEN, 127, 87 },    /* Noise Dust */
-    { 2, 14, DESIGN_LATE, -127, -72 },    /* Noise Rate */
-    { 4, 15, DESIGN_EVEN, -90, -26 },    /* Loop Feedback */
-    { 4, 16, DESIGN_EARLY, 0, 127 },    /* Loop Mix */
-    { 5, 17, DESIGN_EVEN, -29, 23 },    /* LFO 1 to Cutoff */
-    { 5, 18, DESIGN_EVEN, -1, 21 },    /* LFO 1 to VCO 2 Pitch */
-    { 5, 19, DESIGN_EVEN, 1, -7 },    /* LFO 1 to VCO 1 Pitch */
-    { 5, 20, DESIGN_EVEN, 0, 96 },    /* LFO 1 to Resonance */
-    { 5, 21, DESIGN_EVEN, 0, 83 },    /* LFO 2 to Resonance */
-    { 6, 22, DESIGN_EVEN, -44, 7 },    /* Loop Cutoff */
-    { 6, 9, DESIGN_EARLY, -20, 95 },    /* Resonance */
-    { 6, 23, DESIGN_EVEN, 0, 46 },    /* Loop Fold */
-    { 7, 24, DESIGN_EVEN, 0, 1 },    /* Loop Polarity */
+    { 1, 3, DESIGN_LATE, -20, -6 },    /* Resonance */
+    { 1, 4, DESIGN_EVEN, 0, 77 },    /* Fold */
+    { 1, 5, DESIGN_LATE, 0, 65 },    /* Noise to Sound */
+    { 1, 6, DESIGN_LATE, 0, -7 },    /* Noise Bits */
+    { 1, 7, DESIGN_EVEN, 127, 87 },    /* Noise Dust */
+    { 1, 8, DESIGN_LATE, -127, -72 },    /* Noise Rate */
+    { 2, 9, DESIGN_EVEN, -29, 23 },    /* LFO 1 to Cutoff */
+    { 2, 10, DESIGN_EVEN, -1, 21 },    /* LFO 1 to VCO 2 Pitch */
+    { 2, 11, DESIGN_EVEN, 1, -7 },    /* LFO 1 to VCO 1 Pitch */
+    { 2, 12, DESIGN_EVEN, 0, 100 },    /* LFO 1 to Resonance */
+    { 2, 13, DESIGN_EVEN, 0, 68 },    /* LFO 2 to Resonance */
+    { 3, 14, DESIGN_EVEN, -8, 33 },    /* VCO 2 Detune */
+    { 3, 15, DESIGN_EVEN, 68, 95 },    /* LFO 2 Cycle */
+    { 3, 16, DESIGN_EVEN, 1, 15 },    /* LFO 1 to Level */
+    { 3, 17, DESIGN_EVEN, -4, 51 },    /* LFO 2 to VCO 2 Pitch */
+    { 3, 18, DESIGN_EVEN, -19, 97 },    /* LFO 1 Cycle */
+    { 3, 19, DESIGN_EVEN, 0, -100 },    /* LFO 1 to LFO 2 Speed */
+    { 4, 20, DESIGN_EVEN, -90, -26 },    /* Loop Feedback */
+    { 4, 21, DESIGN_EARLY, 0, 127 },    /* Loop Mix */
+    { 5, 22, DESIGN_EVEN, 0, 1 },    /* Loop Order */
+    { 6, 23, DESIGN_EVEN, 0, 1 },    /* Loop Polarity */
+    { 7, 24, DESIGN_EVEN, -44, 16 },    /* Loop Cutoff */
+    { 7, 3, DESIGN_EVEN, -20, 107 },    /* Resonance */
+    { 7, 25, DESIGN_EVEN, 0, 35 },    /* Loop Fold */
 };
 static const design_t design_0 = {
     .key_name = { "SOUND", "FEEDBACK", "", "", "", "", "", "", "", "", "", "", "", "", "", "" },
     .knob_name = {
-        "FREQ", "MOV", "GRIT", "",
-        "FBK", "TONE", "GRIT", "POL",
+        "FREQ", "GRIT", "MOV", "STRESS",
+        "FBK", "MODE", "POL", "GRIT",
         "", "", "", "",
         "", "", "", "",
         "", "", "", "",
@@ -81,9 +83,9 @@ static const design_t design_0 = {
         "", "", "", "",
         "", "", "", "",
     },
-    .designed = 0x00000000000000f7ull,
+    .designed = 0x00000000000000ffull,
     .freq_slot = 0, .freq_left = 435, .freq_right = 8832,
-    .target = design_0_target, .targets = 25, .link = design_0_link, .links = 26,
+    .target = design_0_target, .targets = 26, .link = design_0_link, .links = 27,
 };
 
 static const design_t *const design_of_style[DESIGN_STYLES] = {
