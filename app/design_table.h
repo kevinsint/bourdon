@@ -29,10 +29,10 @@ static const design_target_t design_0_target[] = {
     { (uint16_t)offsetof(drone_voice_controls_t, lfo_amount[1][0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to LFO 2 Speed */
     { (uint16_t)offsetof(drone_voice_controls_t, howl[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Feedback */
     { (uint16_t)offsetof(drone_voice_controls_t, howl[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Mix */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },    /* Loop Order */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },    /* Loop Polarity */
     { (uint16_t)offsetof(drone_voice_controls_t, howl[4]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Cutoff */
     { (uint16_t)offsetof(drone_voice_controls_t, howl[6]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Fold */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },    /* Loop Polarity */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },    /* Loop Order */
 };
 static const design_link_t design_0_link[] = {
     { 0, 0, DESIGN_LATE, 0, 39 },    /* LOW */
@@ -57,17 +57,17 @@ static const design_link_t design_0_link[] = {
     { 3, 19, DESIGN_EVEN, 0, -100 },    /* LFO 1 to LFO 2 Speed */
     { 4, 20, DESIGN_EVEN, -90, -26 },    /* Loop Feedback */
     { 4, 21, DESIGN_EARLY, 0, 127 },    /* Loop Mix */
-    { 5, 22, DESIGN_EVEN, 0, 1 },    /* Loop Order */
-    { 6, 23, DESIGN_EVEN, 0, 1 },    /* Loop Polarity */
-    { 7, 24, DESIGN_EVEN, -44, 16 },    /* Loop Cutoff */
-    { 7, 3, DESIGN_EVEN, -20, 107 },    /* Resonance */
-    { 7, 25, DESIGN_EVEN, 0, 35 },    /* Loop Fold */
+    { 5, 22, DESIGN_EVEN, -44, 16 },    /* Loop Cutoff */
+    { 5, 3, DESIGN_EVEN, -20, 107 },    /* Resonance */
+    { 5, 23, DESIGN_EVEN, 0, 35 },    /* Loop Fold */
+    { 6, 24, DESIGN_EVEN, 0, 1 },    /* Loop Polarity */
+    { 7, 25, DESIGN_EVEN, 0, 1 },    /* Loop Order */
 };
 static const design_t design_0 = {
     .key_name = { "SOUND", "FEEDBACK", "", "", "", "", "", "", "", "", "", "", "", "", "", "" },
     .knob_name = {
-        "FREQ", "GRIT", "MOV", "STRESS",
-        "FBK", "MODE", "POL", "GRIT",
+        "FREQ", "GRIT", "MOV", "STRS",
+        "FBK", "GRIT", "POL", "MODE",
         "", "", "", "",
         "", "", "", "",
         "", "", "", "",

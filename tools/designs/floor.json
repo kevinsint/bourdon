@@ -1,7 +1,7 @@
 {
   "app": "Macro Craft",
   "v": 3,
-  "exportedAt": "2026-12-10T23:46:37.238Z",
+  "exportedAt": "2026-12-11T00:43:33.661Z",
   "design": {
     "v": 3,
     "style": 0,
@@ -169,7 +169,7 @@
                 ]
               },
               {
-                "name": "STRESS",
+                "name": "STRS",
                 "links": [
                   {
                     "param": "VCO 2 Detune",
@@ -256,34 +256,6 @@
                 ]
               },
               {
-                "name": "MODE",
-                "links": [
-                  {
-                    "param": "Loop Order",
-                    "left": 0,
-                    "right": 1,
-                    "response": "even",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  }
-                ]
-              },
-              {
-                "name": "POL",
-                "links": [
-                  {
-                    "param": "Loop Polarity",
-                    "left": 0,
-                    "right": 1,
-                    "response": "even",
-                    "lfo": "",
-                    "swing": 0,
-                    "grows": false
-                  }
-                ]
-              },
-              {
                 "name": "GRIT",
                 "links": [
                   {
@@ -308,6 +280,34 @@
                     "param": "Loop Fold",
                     "left": 0,
                     "right": 35,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "POL",
+                "links": [
+                  {
+                    "param": "Loop Polarity",
+                    "left": 0,
+                    "right": 1,
+                    "response": "even",
+                    "lfo": "",
+                    "swing": 0,
+                    "grows": false
+                  }
+                ]
+              },
+              {
+                "name": "MODE",
+                "links": [
+                  {
+                    "param": "Loop Order",
+                    "left": 0,
+                    "right": 1,
                     "response": "even",
                     "lfo": "",
                     "swing": 0,

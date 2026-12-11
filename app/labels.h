@@ -45,7 +45,6 @@ static const char *const label_short[][2] = {
     { "PRESS",    "PRES" },
     { "SCALE",    "SCAL" },
     { "STEPS",    "STEP" },
-    { "STRESS",   "STRS" },     /* a knob of Kevin's FLOOR design (Macro Craft, 2026-12-10) */
     { "STRUCT",   "STRC" },
     { "SWING",    "SWNG" },
     { "TEXTURE",  "TXTR" },
