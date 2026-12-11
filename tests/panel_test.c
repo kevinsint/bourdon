@@ -1447,16 +1447,18 @@ int main(void)
           !panel_lfo_preview(0, 0) && !panel_lfo_preview(0, 500) && panel_lfo_preview(1, 1) && panel_lfo_preview(5000, 5999)
           && !panel_lfo_preview(5000, 6000) && panel_lfo_preview(0xFFFFFF00u, 100));
 
-    /* ---- the band's reset: HP at 0 and LP at 127 is a band that is open, and POSITION goes to its start then ---- */
-    check("the band is open when HP is 0 and LP is 127, and not otherwise", panel_band_open(0, 127) && !panel_band_open(1, 127) && !panel_band_open(0, 126));
-    check("a turn of HP that opens the band: POSITION to its start", panel_band_position(90, 30, 127, 0, 127) == PLAY_KNOB_MIDDLE
-          && panel_band_position(10, 3, 127, 0, 127) == PLAY_KNOB_MIDDLE);
-    check("a turn of LP that opens it: the same", panel_band_position(90, 0, 100, 0, 127) == PLAY_KNOB_MIDDLE && panel_band_position(40, 0, 126, 0, 127) == PLAY_KNOB_MIDDLE);
-    check("both turned in one turn, to open: the same", panel_band_position(90, 5, 100, 0, 127) == PLAY_KNOB_MIDDLE);
-    check("only at that turn: a band that was open and stays so (POSITION turned, or HP turned against its end) leaves POSITION where it is",
-          panel_band_position(90, 0, 127, 0, 127) == 90 && panel_band_position(0, 0, 127, 0, 127) == 0);
-    check("a turn that leaves the band closed, or closes it: POSITION stays", panel_band_position(90, 30, 127, 10, 127) == 90 && panel_band_position(90, 0, 127, 10, 127) == 90
-          && panel_band_position(90, 0, 100, 0, 110) == 90);
+    /* ---- the band (Kevin, 2026-12-10): POSITION only on a band-pass, HP and LP stop where they touch ---- */
+    check("a band-pass: HP on (above 0) and LP on (below 127), and not otherwise", drone_band_pass(1, 126) && drone_band_pass(40, 90)
+          && !drone_band_pass(0, 127) && !drone_band_pass(0, 90) && !drone_band_pass(40, 127));
+    check("no band-pass: POSITION in its middle, whatever it was (both off, LP alone, HP alone)", panel_band_position(90, 0, 127) == PLAY_KNOB_MIDDLE
+          && panel_band_position(10, 0, 100) == PLAY_KNOB_MIDDLE && panel_band_position(0, 30, 127) == PLAY_KNOB_MIDDLE);
+    check("a band-pass: POSITION where it is, inside its room", panel_band_position(70, 40, 90) == 70 && panel_band_position(40, 40, 90) == 40);
+    check("POSITION stops where a cut comes to its end: LP at 126, HP at 1", panel_band_position(127, 40, 90) == PLAY_KNOB_MIDDLE + 126 - 90
+          && panel_band_position(0, 40, 90) == PLAY_KNOB_MIDDLE + 1 - 40 && panel_band_position(0, 100, 120) == 0 && panel_band_position(127, 1, 10) == 127);
+    check("HP stops at LP: it goes up to it, not past it; with LP off its whole way", panel_band_hp(80, 60) == 60 && panel_band_hp(60, 60) == 60
+          && panel_band_hp(30, 60) == 30 && panel_band_hp(127, 127) == 127);
+    check("LP stops at HP: it goes down to it, not past it; with HP off its whole way", panel_band_lp(40, 60) == 60 && panel_band_lp(60, 60) == 60
+          && panel_band_lp(90, 60) == 90 && panel_band_lp(0, 0) == 0);
 
     /* ---- the DJ filter's lock: FILTER in its middle, and a click now would not move it ---- */
     check("locked: in the middle, with a click less than half a second ago, and OCT- not held", panel_dj_locked(DRONE_DJ_MIDDLE, 0, 0) && panel_dj_locked(DRONE_DJ_MIDDLE, 0, PANEL_DJ_REST_MS - 1u)

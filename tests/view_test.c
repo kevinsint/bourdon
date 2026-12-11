@@ -177,7 +177,10 @@ static void dials_have_faces(const char *name)
         return;
     for (n = 0; n < 4u; n++)
         ok &= page == PANEL_PLAY && view_shown.design && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) < 0
-              ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT : screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 205);
+              ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT
+              : page == PANEL_PLAY && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) == PLAY_POS
+                && !drone_band_pass(view_shown.knob[PLAY_HP], view_shown.knob[PLAY_LP]) ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 59)    /* POSITION with no band-pass: dim */
+              : screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 205);
     if (!ok)
         printf("  %s: the faces are not the knobs' own\n", name);
     check("each page with dials shows the four faces: pink, yellow, turquoise, violet", ok);
@@ -1545,8 +1548,8 @@ int main(int argc, char **argv)
         d.bank_amount[PLAY_BANKED_HP][3] = 50;
         view_show(&d);
         view_play_value_text(text, &d, panel_voice_knob(d.touched, d.layer, 0, d.design));
-        check("its white key 3: the band, HP, POS and LP under the dials, HP's line in hertz, and the LFO's marks under HP", same(text, "HP 180 HZ")
-              && pixels_of(VIEW_WHITE, 10, 150, 52, 14) == (int)tall_pixels("HP") && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == (int)tall_pixels("POS")
+        check("its white key 3: the band, HP, POS (dim: HP alone is no band-pass) and LP under the dials, HP's line in hertz, and the LFO's marks under HP", same(text, "HP 180 HZ")
+              && pixels_of(VIEW_WHITE, 10, 150, 52, 14) == (int)tall_pixels("HP") && pixels_of(VIEW_DIM, 66, 150, 52, 14) == (int)tall_pixels("POS")
               && pixels_of(VIEW_LILAC, 178, 150, 52, 14) == (int)tall_pixels("LP") && pixels_of(VIEW_LILAC, 13, 166, 48, 5) > 0 && as_if_drawn_again(&d));
         save(directory, "9c4_play_designed_band");
         d.knob[PLAY_HP] = 0;
@@ -2213,15 +2216,26 @@ int main(int argc, char **argv)
         band.touched = PANEL_ENC_VALUES + 1;
         view_show(&band);
         check("the band's layer in hand: its square (key 9) is the yellow one", squares_are(panel_play_layers(0), PANEL_PLAY_BAND_LAYER));
-        check("the band open: HP at the start, POSITION in the middle, LP at the end; KNOB3 has no knob", near(knob_line(0), 0)
-              && near(knob_line(1), 96) && knob_line(2) == -1 && near(knob_line(3), 192) && as_if_drawn_again(&band));
-        check("their names under the dials, POSITION in white and in its own dial's room; twelve marks under each, none under KNOB3",
-              pixels_of(VIEW_LILAC, 10, 150, 52, 14) > 5 && pixels_of(VIEW_WHITE, 66, 150, 52, 14) > 20 && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == 0
-              && pixels_of(VIEW_LILAC, 178, 150, 52, 14) > 5 && pixels_of(VIEW_WHITE, 61, 150, 4, 14) == 0 && pixels_of(VIEW_WHITE, 120, 150, 4, 14) == 0
-              && pixels_of(VIEW_FAINT, 0, 169, 240, 2) == 3 * 12 * 6);
+        check("the band open: HP at the start, LP at the end; POSITION has no line (it does nothing: Kevin, 2026-12-10); KNOB3 has no knob", near(knob_line(0), 0)
+              && knob_line(1) == -1 && knob_line(2) == -1 && near(knob_line(3), 192) && as_if_drawn_again(&band));
+        check("their names under the dials, POSITION dim, turned or not, in its own dial's room; twelve marks under each, none under KNOB3",
+              pixels_of(VIEW_LILAC, 10, 150, 52, 14) > 5 && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == 0 && pixels_of(VIEW_DIM, 66, 150, 52, 14) > 20
+              && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == 0 && pixels_of(VIEW_LILAC, 178, 150, 52, 14) > 5 && pixels_of(VIEW_DIM, 61, 150, 4, 14) == 0
+              && pixels_of(VIEW_DIM, 120, 150, 4, 14) == 0 && pixels_of(VIEW_FAINT, 0, 169, 240, 2) == 3 * 12 * 6);
+        save(directory, "9b_play_band_position_off");
         view_play_value_text(text, &band, PLAY_POS);
-        check("the value line: what the knob sets, not its place. The band open: POSITION OFF-OFF, large; the link's kind is not at its right: the line has its whole width",
-              same(text, "POSITION OFF-OFF") && pixels_of(VIEW_WHITE, 8, 174, 140, 14) > 150 && pixels_of(VIEW_LILAC, 136, 174, 96, 14) == 0);
+        check("the value line: what the knob sets, not its place. The band open: POSITION OFF, large; the link's kind is not at its right: the line has its whole width",
+              same(text, "POSITION OFF") && pixels_of(VIEW_WHITE, 8, 174, 140, 14) > 100 && pixels_of(VIEW_LILAC, 136, 174, 96, 14) == 0);
+        band.knob[PLAY_LP] = 95;
+        view_play_value_text(text, &band, PLAY_POS);
+        view_show(&band);
+        check("LP alone: POSITION OFF and dim still", same(text, "POSITION OFF") && knob_line(1) == -1 && pixels_of(VIEW_DIM, 66, 150, 52, 14) > 20 && as_if_drawn_again(&band));
+        band.knob[PLAY_HP] = 40;
+        view_show(&band);
+        check("a band-pass: POSITION in white with its line again", near(knob_line(1), 96) && pixels_of(VIEW_WHITE, 66, 150, 52, 14) > 20 && as_if_drawn_again(&band));
+        save(directory, "9b_play_band_position_on");
+        band.knob[PLAY_HP] = 0;
+        band.knob[PLAY_LP] = 127;
         view_play_value_text(text, &band, PLAY_HP);
         check("HP with no cut: OFF", same(text, "HP OFF"));
         view_play_value_text(text, &band, PLAY_LP);
@@ -2250,7 +2264,7 @@ int main(int argc, char **argv)
         band.knob[PLAY_LP] = 110;
         view_play_value_text(text, &band, PLAY_POS);
         view_show(&band);
-        check("POSITION up: the low cut higher, the high cut past the top and gone; its longest line fits", same(text, "POSITION 520-OFF") && font_text_width("POSITION 1.2K-12K", 2) <= 224u
+        check("POSITION up as far as LP at 126 (Kevin, 2026-12-10: it never turns a cut off); its longest line fits", same(text, "POSITION 420-19K") && font_text_width("POSITION 1.2K-12K", 2) <= 224u
               && pixels_of(VIEW_WHITE, 140, 174, 12, 14) > 5 && as_if_drawn_again(&band));
         band.knob[PLAY_HP] = 0;
         band.knob[PLAY_LP] = 127;
@@ -2275,10 +2289,10 @@ int main(int argc, char **argv)
             check("LP up: the cut goes right with it", first_column_of(VIEW_YELLOW, 9, 60, 222, 2) - cut > 50
                   && first_column_of(VIEW_YELLOW, 9, 60, 222, 2) - cut < 62 && as_if_drawn_again(&graph));
             graph.knob[PLAY_LP] = 127;
-            graph.knob[PLAY_POS] = 96;          /* HP at 0, moved 32 steps: a low cut near 100 Hz; LP moved past the top: none */
+            graph.knob[PLAY_POS] = 96;          /* HP at 0 and LP off: no band-pass, POSITION turns no cut on (Kevin, 2026-12-10) */
             view_show(&graph);
-            check("POSITION up with HP at 0: the low cut is there, the high cut is not", pixels_of(VIEW_YELLOW, 9, 36, 20, 2) == 0
-                  && pixels_of(VIEW_YELLOW, 9, 60, 20, 30) > 0 && pixels_of(VIEW_YELLOW, 200, 36, 30, 2) == 60 && as_if_drawn_again(&graph));
+            check("POSITION up with the band open: no cut, flat at the top across", pixels_of(VIEW_YELLOW, 9, 36, 20, 2) == 40
+                  && pixels_of(VIEW_YELLOW, 9, 60, 20, 30) == 0 && pixels_of(VIEW_YELLOW, 200, 36, 30, 2) == 60 && as_if_drawn_again(&graph));
             graph.knob[PLAY_HP] = 40;
             graph.knob[PLAY_POS] = PLAY_KNOB_MIDDLE;
             graph.knob[PLAY_LP] = 90;         /* a band: about 170 Hz to 3 kHz */

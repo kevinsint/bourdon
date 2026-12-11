@@ -215,6 +215,15 @@ int main(void)
     style_patch(&play, &patch);
     check("the band's four knobs go to the engine: POSITION as a move from the middle, LP as what is below the top",
           patch.band_low == 40 && patch.band_shift == -44 && patch.band_high_less == 27);
+    play.knob[PLAY_HP] = 0;                     /* LP alone: no band-pass by hand (Kevin, 2026-12-10) */
+    play.bank_amount[PLAY_BANKED_POS][2] = 50;
+    style_patch(&play, &patch);
+    check("no band-pass by hand: POSITION and the LFOs' amounts onto it do not go to the engine, so a design that moves HP (FLOOR's FREQ) cannot wake it",
+          patch.band_shift == 0 && patch.bank_amount[DRONE_BANKED_BAND_SHIFT][2] == 0 && patch.band_high_less == 27);
+    play.knob[PLAY_HP] = 40;
+    style_patch(&play, &patch);
+    check("a band-pass by hand: they go", patch.band_shift == -44 && patch.bank_amount[DRONE_BANKED_BAND_SHIFT][2] == 50);
+    play.bank_amount[PLAY_BANKED_POS][2] = 0;
     play.knob[PLAY_HP] = 0;
     play.knob[PLAY_POS] = PLAY_KNOB_MIDDLE;
     play.knob[PLAY_LP] = 127;
@@ -426,6 +435,9 @@ int main(void)
     play.bank_amount[PLAY_BANKED_HP][2] = 11;
     play.bank_amount[PLAY_BANKED_POS][3] = -22;
     play.bank_amount[PLAY_BANKED_LP][5] = -44;
+    style_patch(&play, &patch);
+    play.knob[PLAY_HP] = 10;                    /* a band-pass: POSITION's amounts go (with none, they do not: see above) */
+    play.knob[PLAY_LP] = 100;
     style_patch(&play, &patch);
     check("HP, POSITION and LP: the voice's band", patch.bank_amount[DRONE_BANKED_BAND_LOW][2] == 11 && patch.bank_amount[DRONE_BANKED_BAND_SHIFT][3] == -22
           && patch.bank_amount[DRONE_BANKED_BAND_HIGH][5] == -44
@@ -1234,7 +1246,7 @@ int main(void)
     {   /* a change of the panel or the screen changes no voice's sound (Kevin, 2026-12-08: "Never transform a voice when we are making an ux ui change"): the controls of VOICE_CASES voices
          * at random of each style are ddaca67's, byte for byte (their hash, tests/voice_patch_golden.h). A designed style's only change from ddaca67 is its raw howl, heard at its start:
          * its loop is its design's alone, as Macro Craft plays it (Kevin's D16); its golden was made with the howl at its start */
-        uint32_t st, n, same_undesigned = 0, same_designed = 0, undesigned = 0, designed = 0;
+        uint32_t st, n, same_undesigned = 0, same_designed = 0, undesigned = 0, designed = 0, band_pass = 0, no_pass_moved = 0;
         for (st = 0; st < STYLE_NSTYLE; st++)
             for (n = 0; n < VOICE_CASES; n++) {
                 play_voice_t voice;
@@ -1242,7 +1254,20 @@ int main(void)
                 uint32_t duck;
                 int muted, same = 0;
                 voice_case(st, n, &voice, &channel, &duck, &muted);
-                same = voice_case_heard(&voice, &channel, duck, muted) == voice_patch_golden[st][n];
+                if (drone_band_pass(voice.knob[PLAY_HP] & 127u, voice.knob[PLAY_LP] & 127u)) {
+                    same = voice_case_heard(&voice, &channel, duck, muted) == voice_patch_golden[st][n];
+                    band_pass++;
+                } else {        /* Kevin, 2026-12-10: with no band-pass POSITION and its LFOs no longer go to the engine. Put back as ddaca67 had them, the rest is the same */
+                    drone_voice_controls_t patch;
+                    uint32_t l;
+                    memset(&patch, 0, sizeof patch);
+                    play_voice_patch(&voice, &channel, duck, muted, &patch);
+                    no_pass_moved += patch.band_shift == 0 && voice.knob[PLAY_POS] != PLAY_KNOB_MIDDLE;
+                    patch.band_shift = (int8_t)((int32_t)(voice.knob[PLAY_POS] & 127u) - PLAY_KNOB_MIDDLE);
+                    for (l = 0; l < DRONE_BANK_LFOS; l++)
+                        patch.bank_amount[DRONE_BANKED_BAND_SHIFT][l] = voice.bank_amount[PLAY_BANKED_POS][l];
+                    same = voice_cases_hash(&patch, sizeof patch) == voice_patch_golden[st][n];
+                }
                 if (style_design(st))
                     designed++, same_designed += (uint32_t)same;
                 else
@@ -1250,6 +1275,8 @@ int main(void)
             }
         printf("style_test: %u voices of the undesigned styles as ddaca67, of %u; %u of the designed ones as ddaca67 with their raw howl at its start, of %u\n",
                same_undesigned, undesigned, same_designed, designed);
+        printf("style_test: %u voices with a band-pass by hand; %u with none whose POSITION was off its middle, now not heard\n", band_pass, no_pass_moved);
+        check("the voices at random have band-passes and voices with a POSITION that now does nothing: the proof sees both", band_pass > 0 && no_pass_moved > 0);
         check("every voice of a style with no design (the BOW too) is heard as in ddaca67, byte for byte", undesigned == 9u * VOICE_CASES && same_undesigned == undesigned);
         check("a designed voice (FLOOR) is heard as in ddaca67 with its raw howl at its start, and nothing else changed", designed == VOICE_CASES && same_designed == designed);
     }

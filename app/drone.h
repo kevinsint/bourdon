@@ -2317,7 +2317,7 @@ static int32_t drone_banked_q8(const drone_voice_controls_t *controls, const int
  * one after the other, together a Butterworth's: flat, no peak, 3 dB down at the cut; POSITION
  * moves the two together. The band's width is LP less HP. A cut at its end (HP 0, LP 127) is not there; with both, the voice goes through as it was, to the bit.
  * Each comes in and goes out over a call (DRONE_DJ_WET); LP's filters then start with the states of a sound that stands where the sound is, as the DJ filter's.
- * HP goes no higher than LP. Their places glide along the call, 32 frames a step ---- */
+ * HP goes no higher than LP. POSITION moves a band-pass alone, and no cut to its end (drone_band_shift_of). Their places glide along the call, 32 frames a step ---- */
 #define DRONE_BAND_TOP (127 * 256)
 #define DRONE_BAND_PIECE 32u
 /* 1 / Q of the two filters of a cut, times 65536: Q 0.54 then Q 1.31 (2 cos(pi/8), 2 cos(3 pi/8)). The low Q first:
@@ -2386,6 +2386,22 @@ static void drone_cut_piece(int32_t *state, int32_t place, const int32_t *k, uin
         wave[i] = dry[i] + ((cut * (wet >> 8)) >> 8) + ((cut * (wet & 255)) >> 16);
     }
 }
+/* a band-pass: both cuts on by hand, HP above 0 and LP below 127 (their knobs, 0 .. 127). POSITION moves the band then alone (Kevin, 2026-12-10:
+ * "the pos knob become active only when i have a band pass"): with no cut or one, it would turn a cut on or move the one there */
+static int drone_band_pass(uint32_t low, uint32_t high)
+{
+    return low > 0u && high < 127u;
+}
+/* POSITION's shift, 1/256 of a step, LFOs in, as it moves the band of hand places `low` and `high`: none with no band-pass, else no farther
+ * than HP at 1 and LP at 126, so that it never takes a cut to its end and turns it off. From the hand places, not the moved ones: an LFO on HP
+ * or LP does not make POSITION jump */
+static int32_t drone_band_shift_of(int32_t shift, uint32_t low, uint32_t high)
+{
+    int32_t least = (1 - (int32_t)low) * 256, most = (126 - (int32_t)high) * 256;
+    if (!drone_band_pass(low, high))
+        return 0;
+    return shift < least ? least : shift > most ? most : shift;
+}
 /* the places of the two cuts, in 1/256 of a step: `low` and `high` (HP and LP) both moved by `shift` (POSITION);
  * the high cut between the ends, the low cut no higher than it. cut[0] 0: no low cut; cut[1] DRONE_BAND_TOP: no high
  * cut. The screen's graph of the band (view.h) takes them from here too */
@@ -2407,7 +2423,7 @@ static void drone_band(drone_voice_t *v, const drone_voice_controls_t *c, const 
     int32_t now[2], *was = v->band_was, k, in_start[2], in_end[2], in_was[2];
     uint32_t at, n;
     int high_starts;
-    drone_band_places(low, high, shift, now);
+    drone_band_places(low, high, drone_band_shift_of(shift, c->band_low & 127u, 127u - (c->band_high_less & 127u)), now);
     for (n = 0; n < 2u; n++) {
         int32_t from, to;
         if (!v->moving)                         /* from rest: no glide from where it was */

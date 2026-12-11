@@ -6987,6 +6987,49 @@ int main(void)
         render(&band, SECOND);
         check("POSITION moves the band: up, the 17th harmonic in and the 4th out", part_at(SECOND, 17 * saw_f) > high_part * 0.5
               && part_at(SECOND, 4 * saw_f) < mid_part / 4);
+        /* Kevin, 2026-12-10: POSITION only on a band-pass (both cuts on), and it never takes a cut to its end */
+        band.voice[0].band_shift = 63;          /* LP at 70 + 63: past the top, the high cut would be gone */
+        drone_init(&engine);
+        render(&band, SECOND);
+        memcpy(side, mono, sizeof kept);
+        band.voice[0].band_shift = 126 - 70;    /* LP at 126: the last place where it is a cut */
+        drone_init(&engine);
+        render(&band, SECOND);
+        check("POSITION stops where a cut comes to its end: LP stays a cut", !memcmp(side, mono, sizeof kept));
+        band.voice[0].band_shift = -64;         /* HP at 50 - 64: past 0 */
+        drone_init(&engine);
+        render(&band, SECOND);
+        memcpy(side, mono, sizeof kept);
+        band.voice[0].band_shift = 1 - 50;      /* HP at 1 */
+        drone_init(&engine);
+        render(&band, SECOND);
+        check("the same down: HP stays a cut", !memcmp(side, mono, sizeof kept));
+        band.voice[0].band_low = 0;             /* LP alone: no band-pass */
+        band.voice[0].band_shift = 30;
+        drone_init(&engine);
+        render(&band, SECOND);
+        memcpy(side, mono, sizeof kept);
+        band.voice[0].band_shift = 0;
+        drone_init(&engine);
+        render(&band, SECOND);
+        check("POSITION does nothing with LP alone", !memcmp(side, mono, sizeof kept));
+        band.voice[0].band_low = 50;            /* HP alone */
+        band.voice[0].band_high_less = 0;
+        band.voice[0].band_shift = -30;
+        drone_init(&engine);
+        render(&band, SECOND);
+        memcpy(side, mono, sizeof kept);
+        band.voice[0].band_shift = 0;
+        drone_init(&engine);
+        render(&band, SECOND);
+        check("nor with HP alone", !memcmp(side, mono, sizeof kept));
+        band.voice[0].band_low = 0;             /* both off: POSITION turns no cut on */
+        band.voice[0].band_shift = 40;
+        drone_init(&engine);
+        render(&band, SECOND);
+        check("nor with both off: the voice as with no band", !memcmp(kept, mono, sizeof kept));
+        band.voice[0].band_low = 50;
+        band.voice[0].band_high_less = 127 - 70;
         band.voice[0].band_shift = 0;
 
         drone_init(&engine);
@@ -7013,11 +7056,24 @@ int main(void)
         render(&band, SECOND);
         check("onto LP: an LFO cuts the highs", part_at(SECOND, 17 * saw_f) < high_part / 30 && part_at(SECOND, saw_f) > low_part * 0.7);
         band.voice[0].bank_amount[DRONE_BANKED_BAND_HIGH][BANK_UP] = 0;
-        band.voice[0].bank_amount[DRONE_BANKED_BAND_SHIFT][BANK_UP] = 50;      /* POSITION up 64 steps: the low cut at 652 Hz */
+        drone_init(&engine);
+        render(&band, SECOND);
+        memcpy(side, mono, sizeof kept);
+        band.voice[0].bank_amount[DRONE_BANKED_BAND_SHIFT][BANK_UP] = 50;      /* POSITION up 64 steps, on a band that is open */
         drone_init(&engine);
         render(&band, SECOND);
         kept_peak = peak(SECOND);
-        check("onto POSITION: an LFO moves the open band up, its low cut too", part_at(SECOND, saw_f) < low_part / 8 && kept_peak > 0);
+        check("onto POSITION of an open band: an LFO turns no cut on (Kevin, 2026-12-10)", !memcmp(side, mono, sizeof kept) && kept_peak > 0);
+        band.voice[0].band_low = 50;            /* a band-pass, 305 Hz .. 870 Hz */
+        band.voice[0].band_high_less = 127 - 70;
+        band.voice[0].bank_amount[DRONE_BANKED_BAND_SHIFT][BANK_UP] = 0;
+        drone_init(&engine);
+        render(&band, SECOND);
+        mid_part = part_at(SECOND, 4 * saw_f);
+        band.voice[0].bank_amount[DRONE_BANKED_BAND_SHIFT][BANK_UP] = 50;      /* up as far as LP at 126: 56 steps */
+        drone_init(&engine);
+        render(&band, SECOND);
+        check("onto POSITION of a band-pass: an LFO moves it up, the 4th harmonic out", part_at(SECOND, 4 * saw_f) < mid_part / 4);
 
         band = plain();                         /* all open: no filter at all, to the bit */
         band.voice[0].on = 1;

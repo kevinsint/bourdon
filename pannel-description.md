@@ -110,10 +110,10 @@ as it did.
 
 | Control | The band (white key 9) |
 |---|---|
-| KNOB1 (encoder 2) | HP: the low cut, from none (0) up; it goes no higher than the high cut |
-| KNOB2 (encoder 3) | POSITION: moves the two cuts together, 64 steps (about 5 octaves) each way; 64, the middle, at power-on. A cut at its end moves in too: up, the low cut comes in from 20 Hz; down, the high cut from 20 kHz. A turn of HP or LP that opens the band (HP 0 and LP 127 after it, not both before) puts it back at 64: it does nothing to an open band (`panel_band_position` in `app/panel.h`); no other turn does, so it can be turned after. An LFO's amount does not do it |
+| KNOB1 (encoder 2) | HP: the low cut, from none (0) up; it stops at LP when LP is on: the two touch, they never cross (`panel_band_hp` in `app/panel.h`) |
+| KNOB2 (encoder 3) | POSITION: moves the two cuts together, on a band-pass alone, HP and LP both on (Kevin, 2026-12-10); 64, the middle, at power-on. With no cut or one, it is at 64 and does nothing, its clicks and the LFOs' amounts onto it too: its dial is dim with no line, its name dim, and its line says POSITION OFF (`drone_band_pass` in `app/drone.h`, `panel_band_position` in `app/panel.h`; `style_patch_with` in `app/style.h` gives the engine neither then). On a band-pass it stops where a cut comes to its end, HP at 1 or LP at 126: it never turns a cut off (`drone_band_shift_of`, the LFOs' move too). With POSITION off its middle, a turn of HP or LP toward its end can move it back toward 64 |
 | KNOB3 (encoder 4) | nothing. A BOW voice's BRIGHT, its string's own, is KNOB3 of its white key 3, alone there: BRIGHT, what the bridge keeps of the highs: the cut of the bridge's low-pass, 500 Hz to 12 kHz (geometric); 79, about 3.6 kHz, at power-on; the screen: Hz ("BRIGHT 3.6K") |
-| KNOB4 (encoder 5) | LP: the high cut, from none (127, at power-on) down |
+| KNOB4 (encoder 5) | LP: the high cut, from none (127, at power-on) down; it stops at HP when HP is on (`panel_band_lp` in `app/panel.h`) |
 | ALGORITHM (encoder 1) | as in layer 1. The value line has the whole width |
 
 A BOW voice has a fourth layer (white key 4):
@@ -578,7 +578,7 @@ The row has one light: under OUT a pink box with LIM while the ceiling holds the
 (`MIX_LIGHT_MS` in `app/main.c`). (V0.40 had two: SAT under MIX and CLIP under OUT.)
 
 A value on the screen is what the knob sets, not the knob's place (Kevin's rule, 2026-11-27): the DJ filter's cut in Hz
-and its resonance's peak in dB; on white key 9, HP and LP in Hz and POSITION as the band, "180-3.5K"
+and its resonance's peak in dB; on white key 9, HP and LP in Hz and POSITION as the band, "180-3.5K", or OFF with no band-pass
 (`view_band_text` in `app/view.h`). It is the same on the other pages that have a key (V0.40): in dB for a linear gain (the sends, LVL, RET), a percent for what moves more than one thing (TONE, GRIT, a designed knob, a disruptor's amount for a voice, and the LFO's SLEW), RPT as what goes back in, the tone filters' cut in Hz (`LP`; the cell has no room for TONE and OPEN), SPEED as a factor, a disruptor's FOLD as a factor, DRIFT in semitones. The older patch pages still show places for some values.
 
 A new SHAPE on an LFO that runs does not click (V0.40): its height goes to the new shape's in 20 ms at the fastest

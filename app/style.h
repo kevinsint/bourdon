@@ -409,13 +409,16 @@ static void style_patch_with(const play_voice_t *voice, const design_t *design, 
     const style_t *style = &style_list[style_now(play)];
     int32_t first = style_vco_freq(&style->patch.block[0]);
     uint32_t s, l, r;
+    /* POSITION and the LFOs onto it go to the engine on a band-pass by hand alone (Kevin, 2026-12-10), the screen's rule: a design that moves HP
+     * in the sound (FLOOR's FREQ onto LOW) does not wake a POSITION the screen shows off */
+    int band_pass = drone_band_pass(play->knob[PLAY_HP] & 127u, play->knob[PLAY_LP] & 127u);
     *patch = style->patch;
     for (l = 0; l < DRONE_BANK_LFOS; l++) {
         patch->bank_amount[DRONE_BANKED_PITCH][l] = play->bank_amount[PLAY_BANKED_FREQ][l];
         patch->bank_amount[DRONE_BANKED_LFO_SPEED][l] = play->bank_amount[PLAY_BANKED_SPEED][l];
         patch->bank_amount[DRONE_BANKED_LEVEL][l] = play->bank_amount[PLAY_BANKED_GAIN][l];
         patch->bank_amount[DRONE_BANKED_BAND_LOW][l] = play->bank_amount[PLAY_BANKED_HP][l];
-        patch->bank_amount[DRONE_BANKED_BAND_SHIFT][l] = play->bank_amount[PLAY_BANKED_POS][l];
+        patch->bank_amount[DRONE_BANKED_BAND_SHIFT][l] = band_pass ? play->bank_amount[PLAY_BANKED_POS][l] : 0;
         patch->bank_amount[DRONE_BANKED_BAND_HIGH][l] = play->bank_amount[PLAY_BANKED_LP][l];
     }
     for (s = 0; s < DRONE_SLOTS; s++)
@@ -467,7 +470,7 @@ static void style_patch_with(const play_voice_t *voice, const design_t *design, 
         patch->lfo[l][DRONE_LFO_SPEED] = (uint8_t)style_kept(patch->lfo[l][DRONE_LFO_SPEED] + ((int32_t)(play->knob[PLAY_SPEED] & 127) - PLAY_KNOB_MIDDLE)
                                                              * PLAY_SPEED_REACH / PLAY_KNOB_MIDDLE, 127);
     patch->band_low = play->knob[PLAY_HP] & 127u;
-    patch->band_shift = (int8_t)((int32_t)(play->knob[PLAY_POS] & 127u) - PLAY_KNOB_MIDDLE);
+    patch->band_shift = band_pass ? (int8_t)((int32_t)(play->knob[PLAY_POS] & 127u) - PLAY_KNOB_MIDDLE) : 0;
     patch->band_high_less = 127u - (play->knob[PLAY_LP] & 127u);
     for (s = 0; s < DRONE_DISRUPTORS; s++) {
         patch->dis[s] = play->dis[s] & 127u;

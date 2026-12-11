@@ -701,16 +701,26 @@ static int panel_lfo_preview(uint32_t chosen_at, uint32_t now_ms)
     return chosen_at && now_ms - chosen_at < PANEL_LFO_PREVIEW_MS;
 }
 
-/* the band is open: no low cut (HP 0) and no high cut (LP 127). POSITION moves both cuts, so it does nothing to a band that is open: left away from its
- * start, it would still sound as if it did something when the band is closed again. A turn of HP or LP that takes the band from closed to open
- * (`was_low`, `was_high`: before the turn) puts POSITION back at its start; at no other time, so that POSITION can still be turned after it */
-static int panel_band_open(uint32_t low, uint32_t high)
+/* the band after a turn (Kevin, 2026-12-10). HP and LP stop where they touch, they never cross: HP goes up no farther than LP (LP off at 127:
+ * its whole way), LP down no farther than HP (HP off at 0: its whole way). POSITION moves a band-pass alone (drone_band_pass): with no cut or
+ * one, it is in its middle, where it does nothing, and its clicks change nothing; on a band-pass it goes no farther than HP at 1 and LP at 126,
+ * so that it never turns a cut off (drone_band_shift_of, the engine's same rule) */
+static uint32_t panel_band_hp(uint32_t hp, uint32_t lp)
 {
-    return low == 0 && high == 127;
+    return hp < lp ? hp : lp;
 }
-static uint32_t panel_band_position(uint32_t position, uint32_t was_low, uint32_t was_high, uint32_t low, uint32_t high)
+static uint32_t panel_band_lp(uint32_t lp, uint32_t hp)
 {
-    return !panel_band_open(was_low, was_high) && panel_band_open(low, high) ? (uint32_t)PLAY_KNOB_MIDDLE : position;
+    return lp > hp ? lp : hp;
+}
+static uint32_t panel_band_position(uint32_t position, uint32_t hp, uint32_t lp)
+{
+    int32_t least = PLAY_KNOB_MIDDLE + 1 - (int32_t)hp, most = PLAY_KNOB_MIDDLE + 126 - (int32_t)lp, at = (int32_t)position;
+    if (!drone_band_pass(hp, lp))
+        return PLAY_KNOB_MIDDLE;
+    least = least < 0 ? 0 : least;
+    most = most > 127 ? 127 : most;
+    return (uint32_t)(at < least ? least : at > most ? most : at);
 }
 
 /* what an encoder holds on the play page, in layer `layer` (0 to 9; past it, nothing): a knob (PLAY_...), the voice's frequency

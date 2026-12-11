@@ -1407,8 +1407,8 @@ static void view_ring(view_dial_block_t block, uint32_t knob, uint32_t from, uin
         }
 }
 
-/* the knob: round, lit from the top left, with a line to `at`; VIEW_NO_DOT: no line */
-static void view_knob(view_dial_block_t block, uint32_t knob, uint32_t at)
+/* the knob: round, lit from the top left, with a line to `at`; VIEW_NO_DOT: no line. `dim`: a knob that does nothing now, its face dark */
+static void view_knob(view_dial_block_t block, uint32_t knob, uint32_t at, int dim)
 {
     int32_t line_x = 0, line_y = 0, i, j;
     if (at != VIEW_NO_DOT) {
@@ -1428,7 +1428,7 @@ static void view_knob(view_dial_block_t block, uint32_t knob, uint32_t at)
             rim = view_cover(r - (VIEW_KNOB_R - 20));
             light += (int32_t)rim * ((-x - y) * 40 / (2 * VIEW_KNOB_R)) / 256;
             light = light < 20 ? 0 : light > 80 ? 60 : light - 20;      /* 0 .. 60 */
-            *pixel = view_mix(*pixel, view_knob_colour(knob, 120 + 135 * light / 60), view_cover(VIEW_KNOB_R - r));
+            *pixel = view_mix(*pixel, view_knob_colour(knob, dim ? 40 + 30 * light / 60 : 120 + 135 * light / 60), view_cover(VIEW_KNOB_R - r));
             if (at != VIEW_NO_DOT) {
                 int32_t along = (x * line_x + y * line_y) / 4096, far;
                 along = along < VIEW_KNOB_LINE_FROM ? VIEW_KNOB_LINE_FROM : along > VIEW_KNOB_LINE_TO ? VIEW_KNOB_LINE_TO : along;
@@ -1439,13 +1439,13 @@ static void view_knob(view_dial_block_t block, uint32_t knob, uint32_t at)
         }
 }
 
-static void view_dial(uint32_t n, const view_dial_t *d)     /* the dial of the knob n (0 .. 3) on the row: its x, and its colour */
+static void view_dial(uint32_t n, const view_dial_t *d)     /* the dial of the knob n (0 .. 3) on the row: its x, and its colour; in VIEW_DIM, a knob that does nothing now (view_play_dial) */
 {
     static view_dial_block_t block;
     uint32_t k;
     for (k = 0; k < VIEW_DIAL_SIZE * VIEW_DIAL_ROWS; k++)
         block[k] = VIEW_NIGHT;
-    view_knob(block, n, d->knob);
+    view_knob(block, n, d->knob, d->ink == VIEW_DIM);
     view_ring(block, n, d->from, d->to, d->dot, d->ink);
     VIEW_BLIT(VIEW_DIAL_X(n) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, (uint32_t)VIEW_DIAL_ROWS, block);
 }
@@ -1456,7 +1456,7 @@ static void view_dial_blank(uint32_t n)
 }
 /* its name under it, as its short word (labels.h), in the tall font: white for the knob turned last, lilac for the others. A block of pixels too, sent at once.
  * A word wider than its place (a designed knob's name, as Kevin wrote it in Macro Craft) is cut to its first letters that fit */
-static void view_dial_name(uint32_t n, const char *name, int bright)
+static void view_dial_name_in(uint32_t n, const char *name, uint16_t ink)
 {
     static uint16_t block[VIEW_DIAL_NAME_W * FONT_TALL_H];
     char word_fit[16];
@@ -1477,10 +1477,14 @@ static void view_dial_name(uint32_t n, const char *name, int bright)
         for (row = 0; row < FONT_TALL_H; row++)
             for (col = 0; col < glyph->w; col++)
                 if (glyph->row[row] >> (15u - col) & 1u)
-                    block[row * VIEW_DIAL_NAME_W + at + col] = bright ? VIEW_WHITE : VIEW_LILAC;
+                    block[row * VIEW_DIAL_NAME_W + at + col] = ink;
         at += glyph->w;
     }
     VIEW_BLIT(VIEW_DIAL_X(n) - VIEW_DIAL_NAME_W / 2u, VIEW_DIAL_NAME_Y, VIEW_DIAL_NAME_W, FONT_TALL_H, block);
+}
+static void view_dial_name(uint32_t n, const char *name, int bright)
+{
+    view_dial_name_in(n, name, bright ? VIEW_WHITE : VIEW_LILAC);
 }
 /* a dial's position for a value in 1/256 of a step, 0 .. top * 256 */
 static uint8_t view_dial_at(int32_t value_q8, uint32_t top)
@@ -2676,6 +2680,10 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
     view_moved_t moved;
     if (knob < 0)
         return none;
+    if (knob == PLAY_POS && !drone_band_pass(m->knob[PLAY_HP] & 127u, m->knob[PLAY_LP] & 127u)) {
+        view_dial_t off = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_DIM };      /* POSITION with no band-pass does nothing (Kevin, 2026-12-10): a dim knob, no line, no arc */
+        return off;
+    }
     if (knob == PANEL_PLAY_VCA)
         return view_vca_dial(m);
     if (banked < 0)                             /* it holds nothing */
@@ -2718,7 +2726,7 @@ static void view_amount_line_text(char *to, const view_model_t *m)
  * key held, an LFO's amount onto it; the top line has the style the voice sounds in now */
 static void view_band_cuts(const view_model_t *m, int lfos, int32_t *cut);
 /* a band knob's value: what it sets, not its place. HP and LP: the cut's frequency, "170 HZ", "3.5 KHZ", or "OFF"
- * with no cut; POSITION: the band it puts the two at, "170-3.5K" */
+ * with no cut; POSITION: the band it puts the two at, "170-3.5K", or "OFF" with no band-pass */
 static void view_band_text(char *to, const view_model_t *m, int32_t knob)
 {
     int32_t cut[2];
@@ -2730,6 +2738,10 @@ static void view_band_text(char *to, const view_model_t *m, int32_t knob)
             view_put(hz[n], "OFF");
         else
             view_hz_text(hz[n], view_place_hz(cut[n]));
+    if (knob == PLAY_POS && !drone_band_pass(m->knob[PLAY_HP] & 127u, m->knob[PLAY_LP] & 127u)) {
+        view_put(to, "OFF");                    /* no band-pass: POSITION does nothing */
+        return;
+    }
     if (knob == PLAY_POS) {
         view_put(view_put(view_put(to, hz[0]), "-"), hz[1]);
         return;
@@ -3003,7 +3015,7 @@ static void view_band_cuts(const view_model_t *m, int lfos, int32_t *cut)
     for (i = 0; i < 3u; i++)
         at[i] = drone_moved_q8(&drone_band_spec, m->knob[knob[i]] & 127u,
                                lfos ? view_moved(m, m->bank_amount[banked[i]], drone_banked_reach[reach[i]], DRONE_BANK_LFOS).now : 0);
-    drone_band_places(at[0], at[2], at[1] - PLAY_KNOB_MIDDLE * 256, cut);
+    drone_band_places(at[0], at[2], drone_band_shift_of(at[1] - PLAY_KNOB_MIDDLE * 256, m->knob[PLAY_HP] & 127u, m->knob[PLAY_LP] & 127u), cut);
 }
 static void view_band_curve(const int32_t *cut, uint8_t ink)
 {
@@ -3182,6 +3194,7 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
                   : touched == PANEL_PLAY_VCA ? view_vca(m) != view_vca(shown)
                   : panel_play_howl(touched) >= 0 ? m->howl[panel_play_howl(touched)] != shown->howl[panel_play_howl(touched)] || m->howl_fine != shown->howl_fine || m->howl_full != shown->howl_full
                   : panel_play_design(touched) >= 0 ? m->design_place[panel_play_design(touched)] != shown->design_place[panel_play_design(touched)]
+                  : touched == PLAY_POS ? m->knob[PLAY_POS] != shown->knob[PLAY_POS] || m->knob[PLAY_HP] != shown->knob[PLAY_HP] || m->knob[PLAY_LP] != shown->knob[PLAY_LP]   /* its band, or OFF, from all three */
                   : touched >= 0 && touched < PLAY_NKNOB && m->knob[touched] != shown->knob[touched];
     /* `held`: the LFO key held or the ENV key (envs: its envelope's amount onto the VCA, the row of the twelve envelopes) */
     int envs = view_env_amounts(m), was_envs = view_env_amounts(shown), held = m->lfo_held || envs, held_new = all || held != (shown->lfo_held || was_envs) || envs != was_envs;
@@ -3216,7 +3229,10 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
             view_dial_blank(n);
         else
             view_dial(n, &now);
-        view_dial_name(n, name, bright);
+        if (now.ink == VIEW_DIM)                /* a knob that does nothing now: its name dim too, turned or not */
+            view_dial_name_in(n, name, VIEW_DIM);
+        else
+            view_dial_name(n, name, bright);
     }
     line_new = all || held_new || m->layer != shown->layer || m->touched != shown->touched || kind != was_kind || m->style != shown->style || m->design != shown->design
             || value_new || view_bow_voice(m) != view_bow_voice(shown) || (held && (amounts_new || m->amount_touched != shown->amount_touched));    /* FEEDBACK's line says the voice's law */

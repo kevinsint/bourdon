@@ -463,13 +463,12 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
  * A voice with no design has its howl on the two keys after its own (panel_play_loop_layer): MIX, PITCH (turned as FREQ is: 1/128 semitone a click, fast up to 2; OCT- held: whole semitones; OCT+ held: octaves), FEEDBACK, DETUNE, then CUTOFF, RESONANCE, FOLD;
  * every voice the eighth KNOB3 its GAIN (its level, the mixer's); the ninth its band: HP, POSITION, LP on KNOB1, KNOB2, KNOB4; the tenth KNOB4 its VCA. OCT- held (`snap`): a knob snaps.
  * A voice of a designed style has its design's keys and knobs instead (its loop is its design's), and the same three fixed keys (panel_voice_knob): a designed knob turns its place 0 .. 127 as a knob does, its design's FREQ knob the voice's FREQ as KNOB1 of the second layer does.
- * SELECT has been taken before this (controls_show: it chooses the voice here). A turn of HP or LP that opens the band puts POSITION at its start */
+ * SELECT has been taken before this (controls_show: it chooses the voice here). HP and LP stop where they touch; POSITION moves a band-pass alone (panel_band_position) */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
     play_voice_t *play = &play_voice[v];
     uint32_t i, freq = play->freq, zones;
     int changed = 0;
-    uint32_t band_low = play->knob[PLAY_HP], band_high = play->knob[PLAY_LP];
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* from ALGORITHM on. PRESETS too: it has no knob, its clicks are dropped */
         int32_t knob = panel_voice_knob(i, layer, panel_play_kind(style_now(play)), style_design(style_now(play))), clicks;
         if (knob == PANEL_PLAY_FREQ) {
@@ -520,8 +519,6 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
         }
         if (knob == PLAY_STYLE) {               /* a choice among the nine styles that are not BOW: one stop a click, and OCT- does not snap it (a snap could land on BOW) */
             play_style_set(play, &mixer_channels[v].value[MIXER_LEVEL], v < DRONE_STRING_VOICE ? style_memory[v] : 0, style_turned(play->knob[PLAY_STYLE], clicks));
-            band_low = play->knob[PLAY_HP];     /* the band the style brings back is no turn of HP or LP: its POSITION stays as it comes */
-            band_high = play->knob[PLAY_LP];
             touched[PANEL_PLAY] = (uint8_t)i;
             changed = 1;
             continue;
@@ -530,12 +527,16 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
         play->knob[knob] = zones ? (uint8_t)panel_zone_turned(play->knob[knob], clicks, zones)       /* a list: a choice a click, at any speed, OCT- or not */
                                  : value_turned(i, &play_knob_spec[knob], play->knob[knob], clicks, snap);
         touched[PANEL_PLAY] = (uint8_t)i;
+        if (knob == PLAY_HP)                    /* HP and LP stop where they touch */
+            play->knob[PLAY_HP] = (uint8_t)panel_band_hp(play->knob[PLAY_HP], play->knob[PLAY_LP]);
+        if (knob == PLAY_LP)
+            play->knob[PLAY_LP] = (uint8_t)panel_band_lp(play->knob[PLAY_LP], play->knob[PLAY_HP]);
         if (knob >= PLAY_HP && knob <= PLAY_LP)
             band_turned_at = loop_ms ? loop_ms : 1u;
         changed = 1;
     }
-    /* a turn of HP or LP that opens the band puts POSITION back at its start: it does nothing to a band that is open */
-    play->knob[PLAY_POS] = (uint8_t)panel_band_position(play->knob[PLAY_POS], band_low, band_high, play->knob[PLAY_HP], play->knob[PLAY_LP]);
+    /* POSITION moves a band-pass alone, and no cut to its end: in its middle with no band-pass */
+    play->knob[PLAY_POS] = (uint8_t)panel_band_position(play->knob[PLAY_POS], play->knob[PLAY_HP], play->knob[PLAY_LP]);
     changed |= freq != play->freq;
     play->freq = (uint16_t)freq;
     if (changed)
