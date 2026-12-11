@@ -1507,6 +1507,38 @@ int main(int argc, char **argv)
               && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == (int)tall_pixels("TONE") && pixels_of(VIEW_LILAC, 122, 150, 52, 14) == (int)tall_pixels("GRIT")
               && pixels_of(VIEW_WHITE, 178, 150, 52, 14) == (int)tall_pixels("POL") && same(text, "POL 100%") && near(knob_line(3), VIEW_DIAL_STEPS) && as_if_drawn_again(&d));
         save(directory, "9c1_play_designed_key2");
+        {   /* a switch (Kevin, 2026-12-11: "rotate left value 1, rotate right value 2, no percent"): white key 2's KNOB2 an unnamed two-valued value, KNOB3 the loop's polarity, KNOB4 its order; KNOB1 a plain knob.
+             * Its dial is at an end, its line the value's name alone (no knob name, no percent), the first at 0 to 63 and the second at 64 to 127 (a place saved before the switch) */
+            static const design_target_t target[] = { { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, fold), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0 } };
+            static const design_link_t link[] = { { 4, 3, DESIGN_EVEN, 0, 100 }, { 5, 2, DESIGN_EVEN, 0, 1 }, { 6, 0, DESIGN_EVEN, 0, 1 }, { 7, 1, DESIGN_EVEN, 0, 1 } };
+            static const design_t switches = { .key_name = { [0] = "SOUND", [1] = "FEEDBACK" }, .knob_name = VIEW_TEST_NAMES, .designed = 0xF0ull, .switched = 0xE0ull, .freq_slot = DESIGN_NO_SLOT,
+                                               .target = target, .targets = 4, .link = link, .links = 4 };
+            static const struct { uint32_t slot, place; const char *want; } says[] = {
+                { 6, 0, "+" }, { 6, 63, "+" }, { 6, 64, "- INVERTED" }, { 6, 127, "- INVERTED" }, { 7, 0, "LP > FOLD" }, { 7, 63, "LP > FOLD" }, { 7, 64, "FOLD > LP" }, { 7, 127, "FOLD > LP" },
+                { 5, 0, "1" }, { 5, 127, "2" }, { 4, 64, "FBK 50%" } };
+            view_model_t s = d;
+            uint32_t i, ok_says = 1, ok_dials = 1, drawn_ok = 1;
+            s.design = &switches;
+            memset(s.design_place, 0, sizeof s.design_place);
+            for (i = 0; i < sizeof says / sizeof says[0]; i++) {
+                s.design_place[says[i].slot] = (uint8_t)says[i].place;
+                s.touched = PANEL_ENC_VALUES + says[i].slot - 4u;
+                view_show(&s);
+                view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
+                ok_says &= same(text, says[i].want);
+                ok_dials &= near(knob_line(says[i].slot - 4u), (says[i].slot == 4u ? 64 : says[i].place >= 64u ? 127 : 0) * 192 / 127);
+                drawn_ok &= as_if_drawn_again(&s) && (says[i].slot == 4u || (!strchr(text, '%') && pixels_of(VIEW_WHITE, 8, VIEW_DIAL_VALUE_Y, VIEW_DIAL_VALUE_W, 14) > 0));
+                s.design_place[says[i].slot] = 0;
+            }
+            check("a switch's line is its value's name, a plain knob's still its name and percent", ok_says);
+            check("a switch's dial is at its left end or its right end, whatever place it was saved at", ok_dials);
+            check("a switch's line is drawn, with no percent, within the line's width; as if drawn again", drawn_ok);
+            check("the value texts fit the line and use the font's characters", font_text_width("- INVERTED", 2) <= VIEW_DIAL_VALUE_W && font_text_width("FOLD > LP", 2) <= VIEW_DIAL_VALUE_W
+                  && font_rows('+') && font_rows('-') && font_rows('>') && font_rows('1') && font_rows('2'));
+        }
         d.layer = PANEL_PLAY_BAND_LAYER;        /* white key 3: the band, as on every voice (Kevin, 2026-12-08) */
         d.touched = PANEL_ENC_VALUES;
         d.knob[PLAY_HP] = 40;

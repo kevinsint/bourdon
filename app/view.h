@@ -2608,6 +2608,22 @@ static uint32_t view_howl_pitch(const view_model_t *m)     /* the howl's PITCH i
     uint32_t whole = m->howl[DRONE_HOWL_PITCH] < drone_howl_spec[DRONE_HOWL_PITCH].top ? m->howl[DRONE_HOWL_PITCH] : drone_howl_spec[DRONE_HOWL_PITCH].top;
     return whole * 128u + (whole < drone_howl_spec[DRONE_HOWL_PITCH].top ? m->howl_fine & 127u : 0u);
 }
+/* a switch's two values by the value it moves, as the page says them (local/voice_test/engine.c); a value with no name here is "1" and "2" (Kevin, 2026-12-11: "value 1, value 2") */
+static const char *view_switch_text(const view_model_t *m, int32_t slot)
+{
+    static const struct { uint16_t at; const char *text[2]; } named[] = {
+        { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), { "+", "- INVERTED" } }, { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), { "LP > FOLD", "FOLD > LP" } } };
+    uint32_t state = design_switch_state(m->design, (uint32_t)slot, m->design_place, m->freq) ? 1u : 0u, n;
+    int32_t target = design_switch_target(m->design, (uint32_t)slot);
+    for (n = 0; target >= 0 && n < sizeof named / sizeof named[0]; n++)
+        if (named[n].at == m->design->target[target].at)
+            return named[n].text[state];
+    return state ? "2" : "1";
+}
+static int view_design_switch(const view_model_t *m, int32_t slot)     /* the knob is a switch: its dial is at an end (the side of its place: a click puts it at 0 or 127), its line the value's name */
+{
+    return design_is_switch(m->design, (uint32_t)slot);
+}
 static uint32_t view_design_place(const view_model_t *m, int32_t slot)    /* a designed knob's place, held to 127 */
 {
     return m->design_place[slot] < 127u ? m->design_place[slot] : 127u;
@@ -2653,6 +2669,7 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
         : howl >= 0 ? drone_howl_spec[howl].top : 127u;
     value = knob == PANEL_PLAY_FREQ ? (m->design ? (int32_t)(freq - low) : (int32_t)m->freq) * 256 : knob == PANEL_PLAY_GAIN ? (int32_t)view_play_gain(m) * 256
                   : howl == DRONE_HOWL_PITCH ? (int32_t)view_howl_pitch(m) * 2     /* the dial's 1/256 of a semitone: its fine place is shown too */
+                  : slot >= 0 && view_design_switch(m, slot) ? (view_design_place(m, slot) >= 64u ? 127 : 0) * 256
                   : slot >= 0 ? (int32_t)view_design_place(m, slot) * 256
                   : howl >= 0 ? (int32_t)(m->howl[howl] < top ? m->howl[howl] : top) * 256 : knob < 0 || knob >= PLAY_NKNOB ? 0 : (m->knob[knob] & 127) * 256;    /* the VCA's: view_vca_dial */
     view_dial_t none = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_YELLOW };
@@ -2912,6 +2929,8 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
     char *value = view_put(view_put(to, view_play_name(touched, kind, m->style, m->design)), " ");
     if (touched >= PLAY_SOURCE1 && touched <= PLAY_SOURCE4 && style_source(m->style)) {
         view_source_text(to, m->style, (uint32_t)(touched - PLAY_SOURCE1), m->knob[touched]);
+    } else if (panel_play_design(touched) >= 0 && view_design_switch(m, panel_play_design(touched))) {
+        view_put(to, view_switch_text(m, panel_play_design(touched)));      /* "FOLD > LP": the value's name, no knob name, no percent */
     } else if (panel_play_design(touched) >= 0) {
         view_percent_text(value, view_design_place(m, panel_play_design(touched)), 127u);     /* "MOV 50%" */
     } else if (panel_play_howl(touched) == DRONE_HOWL_MIX && m->howl[DRONE_HOWL_MIX] && m->howl_full) {

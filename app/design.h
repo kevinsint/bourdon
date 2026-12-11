@@ -47,6 +47,8 @@ typedef struct {
     const char *key_name[DESIGN_KEYS];          /* Macro Craft's button names; "" none */
     const char *knob_name[DESIGN_SLOTS];        /* its knob names, upper case as the FM-1 writes them; "" none */
     uint64_t designed;                          /* bit `slot`: a designed knob (it has a link or a name): it takes that knob's place on its key */
+    uint64_t switched;                          /* bit `slot`: a switch (Kevin, 2026-12-11: "when a button has only two values, rotate left value 1, rotate right value 2, no percent"): a designed knob, not the FREQ's, whose links
+                                                 * all move a value of two places (low .. low + 1, the style's own value its low). The converter decides it; the panel turns it to its place 0 or 127, the screen says the value's name */
     uint8_t freq_slot;                          /* the knob that is the voice's FREQ (DESIGN_NO_SLOT: none): FREQ goes from freq_left at its place 0 to freq_right at its top, even. */
     int16_t freq_left, freq_right;              /* the voice's FREQ (play_voice_t's freq, 1/128 semitone) is that knob's place: its other links follow it, continuous */
     const design_target_t *target;
@@ -116,6 +118,31 @@ static int32_t design_target_move(const design_t *design, uint32_t target, const
         count = 1;
     size = (uint64_t)(uint32_t)DESIGN_ONE * count;
     return design->target[target].rest + (int32_t)design_div_down(2 * sum + (int64_t)size, 2 * size);
+}
+static int design_is_switch(const design_t *design, uint32_t slot)
+{
+    return design && slot < DESIGN_SLOTS && (design->switched >> slot & 1u);
+}
+/* the target of a switch's first link (its place in the design's `target` list), or -1 */
+static int32_t design_switch_target(const design_t *design, uint32_t slot)
+{
+    uint32_t n;
+    for (n = 0; n < design->links; n++)
+        if (design->link[n].slot == slot)
+            return design->link[n].target;
+    return -1;
+}
+/* a switch's value, 0 (its first) or 1 (its second): what design_apply makes of the first link's target at these places (the target's low is the style's own value, so the move is from it).
+ * Places that are not 0 or 127 (a record from before the switch) are the value they gave: left 0, right 1, even: 0 to 63 the first, 64 to 127 the second */
+static uint32_t design_switch_state(const design_t *design, uint32_t slot, const uint8_t *place, uint32_t freq)
+{
+    int32_t index = design_switch_target(design, slot);
+    const design_target_t *target = &design->target[index < 0 ? 0 : index];
+    int32_t move;
+    if (index < 0)
+        return 0;
+    move = design_target_move(design, (uint32_t)index, place, design->freq_slot != DESIGN_NO_SLOT ? design_freq_place(design, freq) : 0);
+    return (uint32_t)(design_held(target->low + move, target->low, target->high) - target->low);
 }
 static void design_apply_howl_pitch(const design_target_t *target, int32_t move, drone_voice_controls_t *controls)
 {

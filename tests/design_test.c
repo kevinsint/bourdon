@@ -295,6 +295,52 @@ static void rests(void)
     check("an oscillator's Detune at rest +9: 40 * 128 + 120 + 9", controls.block[1].param[DRONE_VCO_PITCH] * 128 + controls.block[1].param[DRONE_VCO_FINE] == 40 * 128 + 129);
 }
 
+/* a switch knob (a knob whose links all move a value of two places): design_switch_state is the value design_apply makes of the voice, at every place of the knob, whatever the link's ends, curve or
+ * rest (Kevin, 2026-12-11: "when a button has only two values, rotate left value 1, rotate right value 2, no percent"); nothing in design_apply changed for it */
+static void switch_state(void)
+{
+    static const design_link_t go[] = { { 7, 0, DESIGN_EVEN, 0, 1 }, { 7, 0, DESIGN_EVEN, 1, 0 }, { 7, 0, DESIGN_LATE, 0, 1 }, { 7, 0, DESIGN_EARLY, 0, 1 }, { 7, 0, DESIGN_EVEN, 1, 1 } };
+    design_target_t target = { AT(howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 };
+    uint32_t n, p, same = 1;
+    for (n = 0; n < sizeof go / sizeof go[0]; n++) {
+        design_t design = made(&target, 1, &go[n], 1);
+        for (p = 0; p < 128u; p++) {
+            memset(place, 0, sizeof place);
+            place[7] = (uint8_t)p;
+            memset(&controls, 0, sizeof controls);
+            design_apply(&design, place, 0, &controls);
+            same &= controls.howl_low_last == design_switch_state(&design, 7, place, 0);
+        }
+    }
+    check("a switch's state is the value the voice gets, at each of the 128 places, for each link's ends and curve", same);
+    {   /* the rounding that decides a saved place: left 0, right 1, even: places 0 to 63 give the first value, 64 to 127 the second (63.5 of 127 is a half, and a half goes up) */
+        design_t design = made(&target, 1, &go[0], 1);
+        memset(place, 0, sizeof place);
+        place[7] = 63;
+        check("place 63 is the first value", design_switch_state(&design, 7, place, 0) == 0);
+        place[7] = 64;
+        check("place 64 is the second value", design_switch_state(&design, 7, place, 0) == 1);
+    }
+    {   /* a rest on the value moves the state with it, as design_apply moves the byte */
+        design_target_t rested = { AT(howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 1 };
+        design_link_t link = { 7, 0, DESIGN_EVEN, -1, 0 };      /* from the rest 1: the move is -1 .. 0 */
+        design_t design = made(&rested, 1, &link, 1);
+        memset(place, 0, sizeof place);
+        memset(&controls, 0, sizeof controls);
+        design_apply(&design, place, 0, &controls);
+        check("with a rest: the state is the byte", controls.howl_low_last == 0 && design_switch_state(&design, 7, place, 0) == 0);
+        place[7] = 127;
+        memset(&controls, 0, sizeof controls);
+        design_apply(&design, place, 0, &controls);
+        check("with a rest, at the top", controls.howl_low_last == 1 && design_switch_state(&design, 7, place, 0) == 1);
+    }
+    {
+        design_t design = made(&target, 1, &go[0], 1);
+        design.switched = 1ull << 7;
+        check("design_is_switch reads the mask: slot 7 yes, 6 no, no design no", design_is_switch(&design, 7) && !design_is_switch(&design, 6) && !design_is_switch(0, 7));
+    }
+}
+
 int main(void)
 {
     memset(place, 0, sizeof place);
@@ -307,6 +353,7 @@ int main(void)
     freq_knob();
     against_floats();
     rests();
+    switch_state();
     puts(failed ? "design_test: FAILED" : "design_test: ok");
     return failed;
 }

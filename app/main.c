@@ -490,7 +490,7 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
         }
         if (panel_play_design(knob) >= 0) {     /* a designed knob: the voice's place, turned as a 0 .. 127 knob */
             uint8_t *place = &play->design_place[panel_play_design(knob)];
-            *place = value_turned(i, &panel_design_spec, *place, clicks, snap);
+            *place = design_is_switch(style_design(style_now(play)), (uint32_t)panel_play_design(knob)) ? panel_switch_turned(clicks) : value_turned(i, &panel_design_spec, *place, clicks, snap);
             touched[PANEL_PLAY] = (uint8_t)i;
             changed = 1;
             continue;

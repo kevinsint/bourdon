@@ -101,7 +101,7 @@ function convertVoice(file, voice, params) {
   }
   const restValue = param => restOf.has(param.name) ? restOf.get(param.name) : param.home;
 
-  const out = { style, keyName: Array(KEYS).fill(''), knobName: Array(KEYS * KNOBS).fill(''), designed: 0n, freqSlot: 255, freqLeft: 0, freqRight: 0, targets: [], links: [] };
+  const out = { style, keyName: Array(KEYS).fill(''), knobName: Array(KEYS * KNOBS).fill(''), designed: 0n, switched: 0n, freqSlot: 255, freqLeft: 0, freqRight: 0, targets: [], links: [] };
   const targetOf = new Map(), freqKnobs = [];
   const targetFor = param => {             // the place of a value in the table's targets, made the first time
     let target = targetOf.get(param.name);
@@ -126,12 +126,12 @@ function convertVoice(file, voice, params) {
       const slot = b * KNOBS + k, where = `button ${b + 1}${button.name ? ` "${button.name}"` : ''}, knob ${k + 1}${knob.name ? ` "${knob.name}"` : ''}`;
       out.knobName[slot] = upper(at(where), knob.name || '', KNOB_CHARS);
       if (out.knobName[slot] || (knob.links || []).length) out.designed |= 1n << BigInt(slot);
-      const used = new Set();
+      const used = new Set(), moved = [];
       for (const link of knob.links || []) {
         const here = at(`${where}, "${link.param}"`), param = byName.get(link.param);
         if (!param) refuse(here, `the style has no value of this name (style ${style})`);
         if (used.has(link.param)) refuse(here, 'two links of one knob on one value (Macro Craft keeps one)');
-        used.add(link.param);
+        used.add(link.param), moved.push(param);
         if (link.lfo) refuse(here, 'a link with an LFO: motion is not a part of a design on the FM-1');
         if ((link.swing || 0) !== 0 || link.grows) refuse(here, 'a link with a swing: motion is not a part of a design on the FM-1');
         if (!(link.response in CURVES)) refuse(here, `curve ${JSON.stringify(link.response)} is not one that Macro Craft has`);
@@ -147,6 +147,8 @@ function convertVoice(file, voice, params) {
         const target = targetFor(param);
         out.links.push({ slot, target, curve: link.response, left: link.left - restValue(param), right: link.right - restValue(param), name: param.name });
       }
+      // a switch: every value this knob moves has two places, and is the style's own value at its low (the panel and the screen read the move from it: design_switch_state)
+      if (moved.length && moved.every(param => param.kind === 'U8' && param.high - param.low === 1 && param.home === param.low)) out.switched |= 1n << BigInt(slot);
     });
   });
   for (const [name, value] of restOf) {    // a rest with no link: the value is the rest
@@ -185,7 +187,7 @@ function emit(designs) {
     lines.push('};', `static const design_t ${p} = {`,
       `    .key_name = { ${d.keyName.map(quote).join(', ')} },`, '    .knob_name = {');
     for (let k = 0; k < KEYS; k++) lines.push(`        ${d.knobName.slice(k * KNOBS, k * KNOBS + KNOBS).map(quote).join(', ')},`);
-    lines.push('    },', `    .designed = 0x${d.designed.toString(16).padStart(16, '0')}ull,`,
+    lines.push('    },', `    .designed = 0x${d.designed.toString(16).padStart(16, '0')}ull, .switched = 0x${d.switched.toString(16).padStart(16, '0')}ull,`,
       `    .freq_slot = ${d.freqSlot === 255 ? 'DESIGN_NO_SLOT' : d.freqSlot}, .freq_left = ${d.freqLeft}, .freq_right = ${d.freqRight},`,
       `    .target = ${p}_target, .targets = ${d.targets.length}, .link = ${p}_link, .links = ${d.links.length},`, '};', '');
   }

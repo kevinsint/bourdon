@@ -483,6 +483,17 @@ int main(void)
                       && !strcmp(floor->key_name[0], "SOUND") && !strcmp(floor->key_name[1], "FEEDBACK")
                       && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_VCA_LAYER, 0, floor) == PANEL_PLAY_VCA && panel_voice_knob(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, 0, floor) == PANEL_PLAY_GAIN);
             }
+            {   /* a switch (Kevin, 2026-12-11: "rotate left value 1, rotate right value 2, no percent"): his FLOOR's POL and MODE (slots 6 and 7) alone; a click to the left is place 0, to the right 127, whatever
+                 * the click's size and wherever the knob was, and a switch is a knob of the design (it is turned by the design's slot) */
+                const design_t *floor = style_design(STYLE_FLOOR);
+                int32_t click;
+                uint32_t slot, only = floor != 0, ends = 1;
+                for (slot = 0; slot < DESIGN_SLOTS && floor; slot++)
+                    only &= design_is_switch(floor, slot) == (slot == 6u || slot == 7u);
+                for (click = 1; click <= 64; click++)
+                    ends &= panel_switch_turned(-click) == 0 && panel_switch_turned(click) == 127;
+                check("Kevin's FLOOR has two switches, POL and MODE, and no other knob is one; a click left is place 0, a click right 127, whatever its size", only && ends);
+            }
             {   /* the FREQ knob of a design stays within its range, freq_left .. freq_right, as Macro Craft's knob does (Kevin's D19, 2026-12-08) */
                 static const design_t ranged = { .designed = 1ull, .freq_slot = 0, .freq_left = 435, .freq_right = 8832 };
                 static const design_t no_freq = { .designed = 1ull, .freq_slot = DESIGN_NO_SLOT };

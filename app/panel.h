@@ -756,6 +756,12 @@ static int32_t panel_play_design(int32_t held)  /* the slot (design.h) that an e
     return held >= PANEL_PLAY_DESIGN && held < PANEL_PLAY_DESIGN + (int32_t)DESIGN_SLOTS ? held - PANEL_PLAY_DESIGN : -1;
 }
 static const param_spec_t panel_design_spec = { 127, 4, 0 };   /* a designed knob turns as a play knob does (OCT- snaps it), from its start, 0 */
+/* a switch knob's turn (design.h: design_is_switch): a click to the left puts it on its first value (its place 0), a click to the right on its second (127): no steps, no acceleration, and OCT- does not
+ * snap it (Kevin, 2026-12-11). A place saved before it was a switch keeps the value it gave (design_switch_state) until its first click */
+static uint8_t panel_switch_turned(int32_t clicks)
+{
+    return clicks < 0 ? 0u : 127u;
+}
 #define PANEL_PLAY_BOW 1
 #define PANEL_PLAY_SOURCE 2
 #define PANEL_PLAY_SOURCE_LAYER 3       /* a SOURCE voice's fourth layer: its four values, where a BOW's fourth is its own */
