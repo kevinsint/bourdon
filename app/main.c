@@ -15,7 +15,7 @@
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks while its voice is muted
  *   - ARP and REC mute all the voices and the kick (panel_mutes_all); the other buttons have a use; the MASTER knob is the level
  *   - the ENV key, pressed and let go, opens the ENV page, the twelve envelopes (drone.h), and again goes back; held on the play page, SELECT chooses the envelope and the VCA's knob
- *     (white key 7, KNOB4) is its amount onto the selected voice's VCA
+ *     (white key 10, KNOB4) is its amount onto the selected voice's VCA
  *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP5 on the play page, selects it and opens its page (in the end of the chain the mixer on its channel); its white keys hit it, or its
  *     sequencer (kickseq.h): the SEQ key opens its page, twelve knobs on three layers that make its loop, and again goes back; OCT- and OP6 mute it; its channel is
  *     the mixer's sixth strip
@@ -581,7 +581,7 @@ static void amount_controls(uint32_t v, int layer, int snap)
         play_apply(v);
 }
 
-/* the ENV key held on the play page: SELECT chooses the envelope, and the VCA's knob (white key 7, KNOB4) is its amount onto the selected voice's VCA, as any amount, 1 a click notch by
+/* the ENV key held on the play page: SELECT chooses the envelope, and the VCA's knob (white key 10, KNOB4) is its amount onto the selected voice's VCA, as any amount, 1 a click notch by
  * notch, with OCT- held to the next of -100, -50, 0, 50, 100. The other encoders hold nothing: their clicks are dropped, or they would come after the key is let go */
 static void env_amount_controls(uint32_t v, int layer, int snap)
 {

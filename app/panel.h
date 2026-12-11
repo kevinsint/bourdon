@@ -16,7 +16,7 @@
  * selected, HOME, GLO and FX go back to its page, as they go back to the play page for a voice (panel_home_page).
  * The SEQ key opens the kick's sequencer (PANEL_SEQ: twelve knobs on three layers make its loop, kickseq.h); pressed again it goes back to the page before, as SEL does.
  * The ENV key, pressed and let go, opens the ENV page (PANEL_ENV: the twelve envelopes, drone.h) from any page, and from there goes back, as the LFO key does the bank's. Held on the play
- * page: SELECT chooses the envelope and the VCA's knob (white key 7, KNOB4) is its amount onto the selected voice's VCA.
+ * page: SELECT chooses the envelope and the VCA's knob (white key 10, KNOB4) is its amount onto the selected voice's VCA.
  *
  * A voice is a patch (drone.h) and has its chain on its page: the SELECT encoder moves along the places of the
  * chain (each block, then the empty place for a new one while there is room, then OUT). The ALGORITHM encoder is
@@ -593,7 +593,7 @@ static uint32_t panel_zone_turned(uint32_t value, int32_t clicks, uint32_t zones
  * counts 2 to 7, FX its first and GLO its last; PLAY/STOP is the bottom row's number 12, proved in use on an FM-1; SEQ is its number 11, assumed (not
  * confirmed on an FM-1) */
 enum { PANEL_BTN_OCT_DOWN = 0, PANEL_BTN_OCT_UP = 1, PANEL_BTN_FX = 2, PANEL_BTN_SEL = 3, PANEL_BTN_LFO = 5, PANEL_BTN_EDIT = 6, PANEL_BTN_GLO = 7,
-       PANEL_BTN_HOME = 8, PANEL_BTN_SAVE = 9, PANEL_BTN_SEQ = 11, PANEL_BTN_PLAY = 12, PANEL_BTN_ENV = 4 };     /* ENV: the top row's third, assumed (not confirmed on an FM-1) */
+       PANEL_BTN_HOME = 8, PANEL_BTN_SAVE = 9, PANEL_BTN_SEQ = 11, PANEL_BTN_PLAY = 12, PANEL_BTN_ENV = 4 };     /* ENV: the top row's third, measured on an FM-1 (2026-12-07: ENV held with the VCA's knob set ENV 1's amount) */
 #define PANEL_BTNS_USED (1u << PANEL_BTN_OCT_DOWN | 1u << PANEL_BTN_OCT_UP | 1u << PANEL_BTN_FX | 1u << PANEL_BTN_SEL | 1u << PANEL_BTN_LFO | 1u << PANEL_BTN_GLO \
                          | 1u << PANEL_BTN_EDIT | 1u << PANEL_BTN_HOME | 1u << PANEL_BTN_SAVE | 1u << PANEL_BTN_SEQ | 1u << PANEL_BTN_PLAY | 1u << PANEL_BTN_ENV)
 /* a press of a button with no use (ARP, REC: `pressed`, the buttons pressed now) mutes all the voices and the kick */
