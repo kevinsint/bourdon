@@ -17,7 +17,7 @@ BOURDON is not a product of M-VAVE, and M-VAVE does not support it.
 
 ## State
 
-Version V0.40. This is early work. Until V0.33 its name was DR1.
+Version V0.41. This is early work. Until V0.33 its name was DR1.
 
 - The ten styles and the ranges of the knobs are a first estimate.
 - The processor has a limit. The thin line at the bottom of the screen is its load, pink above 80 %; at 100 % the sound breaks up. Five voices

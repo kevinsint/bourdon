@@ -1,5 +1,5 @@
 {
-  "what": "A drone instrument for the FM-1. Five voices, each with a style, a free frequency and a link to the voice before it, and a kick drum that can duck them. Twelve LFOs with steps and loops, three disruptors (noise, chop, ring), and a mixer, delay, reverb, DJ filter and compressor after the voices.",
+  "what": "A drone instrument for the FM-1. Five voices, each with a style, a feedback loop and a VCA, twelve envelopes, and a kick drum with its own sequencer that can duck them. Twelve LFOs with steps and loops, three disruptors (noise, chop, ring), and a mixer, delay, reverb, DJ filter and compressor after the voices.",
   "author": "Kevin Sint",
   "kinds": ["synth"],
   "image": "fmhub.png",
