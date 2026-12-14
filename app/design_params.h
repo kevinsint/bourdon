@@ -14,6 +14,8 @@ static void design_walk(style_t *style, design_visit_t one, void *who)
     static const char *const vco_name[DRONE_SLOTS] = { "VCO 1", "VCO 2", "VCO 3", "VCO 4", "VCO 5", "VCO 6" };
     static const char *const lfo_name[DRONE_LFOS] = { "LFO 1", "LFO 2", "LFO 3" };
     static const char *const to_pitch[DRONE_SLOTS] = { " to VCO 1 Pitch", " to VCO 2 Pitch", " to VCO 3 Pitch", " to VCO 4 Pitch", " to VCO 5 Pitch", " to VCO 6 Pitch" };
+    static const char *const to_pd[DRONE_SLOTS] = { " to VCO 1 PD", " to VCO 2 PD", " to VCO 3 PD", " to VCO 4 PD", " to VCO 5 PD",
+                                                    " to VCO 6 PD" };
     drone_voice_controls_t *p = &style->patch;
     drone_block_controls_t *first = &p->block[0];
     uint32_t s, l, r, n = 0;
@@ -23,6 +25,10 @@ static void design_walk(style_t *style, design_visit_t one, void *who)
             continue;
         if (b->kind <= DRONE_TRIANGLE)
             one(who, "Oscillators", vco_name[n], " Wave", &b->kind, 0, 0, DRONE_TRIANGLE, SHOW_WAVE, 0);
+        if (b->kind >= DRONE_PD_SAW) {          /* a phase distortion wave: another of the three, and its amount (drone.h's drone_pd_shape) */
+            one(who, "Oscillators", vco_name[n], " Wave", &b->kind, 0, DRONE_PD_SAW, DRONE_PD_RESO, SHOW_WAVE, 0);
+            one(who, "Oscillators", vco_name[n], " PD Amount", &b->param[DRONE_VCO_PD], 0, 0, 127, SHOW_PERCENT, 0);
+        }
         if (b != first) {
             one(who, "Oscillators", vco_name[n], " Pitch", &b->param[DRONE_VCO_PITCH], 0, first->param[DRONE_VCO_PITCH] - 24, first->param[DRONE_VCO_PITCH] + 24, SHOW_SEMITONES, first->param[DRONE_VCO_PITCH]);
             one(who, "Oscillators", vco_name[n], " Detune", &b->param[DRONE_VCO_FINE], 0, 0, 127, SHOW_CENTS, first->param[DRONE_VCO_FINE]);
@@ -47,9 +53,12 @@ static void design_walk(style_t *style, design_visit_t one, void *who)
         one(who, lfo_name[l], lfo_name[l], " Wave", &p->lfo[l][DRONE_LFO_WAVE], 0, 0, DRONE_LFO_NWAVE - 1, SHOW_LFO_WAVE, 0);
         for (s = n = 0; s < DRONE_SLOTS; s++) {
             drone_block_controls_t *b = &p->block[s];
-            if (b->type == DRONE_BLOCK_VCO)
-                one(who, lfo_name[l], lfo_name[l], to_pitch[n++], (uint8_t *)&b->amount[DRONE_VCO_PITCH][l], 1, -100, 100, SHOW_TO_PITCH, drone_block_reach[DRONE_BLOCK_VCO][DRONE_VCO_PITCH] * 100 * depth / 128);
-            else if (b->type == DRONE_BLOCK_VCF) {
+            if (b->type == DRONE_BLOCK_VCO) {
+                one(who, lfo_name[l], lfo_name[l], to_pitch[n], (uint8_t *)&b->amount[DRONE_VCO_PITCH][l], 1, -100, 100, SHOW_TO_PITCH, drone_block_reach[DRONE_BLOCK_VCO][DRONE_VCO_PITCH] * 100 * depth / 128);
+                if (b->kind >= DRONE_PD_SAW)
+                    one(who, lfo_name[l], lfo_name[l], to_pd[n], (uint8_t *)&b->amount[DRONE_VCO_PD][l], 1, -100, 100, SHOW_TO_PERCENT, drone_block_reach[DRONE_BLOCK_VCO][DRONE_VCO_PD] * depth / 128);
+                n++;
+            } else if (b->type == DRONE_BLOCK_VCF) {
                 one(who, lfo_name[l], lfo_name[l], " to Cutoff", (uint8_t *)&b->amount[DRONE_VCF_CUTOFF][l], 1, -100, 100, SHOW_TO_CUTOFF, drone_block_reach[DRONE_BLOCK_VCF][DRONE_VCF_CUTOFF] * depth / 128);
                 one(who, lfo_name[l], lfo_name[l], " to Resonance", (uint8_t *)&b->amount[DRONE_VCF_RESONANCE][l], 1, -100, 100, SHOW_TO_PERCENT, 127 * depth / 128);
             } else if (b->type == DRONE_BLOCK_VCA)
@@ -64,9 +73,10 @@ static void design_walk(style_t *style, design_visit_t one, void *who)
     }
     for (r = 0; r < STYLE_ROUTES; r++) {
         style_route_t *route = &style->route[r];
-        int cutoff = route->block != STYLE_TO_FB && route->param == DRONE_VCF_CUTOFF;
+        int vco = route->block != STYLE_TO_FB && p->block[route->block % DRONE_SLOTS].type == DRONE_BLOCK_VCO;     /* REED's: onto its PD amount */
+        int cutoff = route->block != STYLE_TO_FB && !vco && route->param == DRONE_VCF_CUTOFF;
         if (route->reach)
-            one(who, "Knob Range", route->knob == PLAY_TONE ? "TONE" : "GRIT", route->block == STYLE_TO_FB ? " to Feedback" : cutoff ? " to Cutoff" : " to Resonance", (uint8_t *)&route->reach, 1, 1, 127,
-                cutoff ? SHOW_TO_CUTOFF : SHOW_TO_PERCENT, 100);
+            one(who, "Knob Range", route->knob == PLAY_TONE ? "TONE" : "GRIT", route->block == STYLE_TO_FB ? " to Feedback" : vco ? " to PD Amount" : cutoff ? " to Cutoff" : " to Resonance",
+                (uint8_t *)&route->reach, 1, 1, 127, cutoff ? SHOW_TO_CUTOFF : SHOW_TO_PERCENT, 100);
     }
 }

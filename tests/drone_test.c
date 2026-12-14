@@ -4589,6 +4589,267 @@ static void env_vca_tests(void)
     env_stop_tests();
 }
 
+/* ---- the phase distortion waves (2026-12-13, Kevin: "I want to play with phase distorsion"): PD SAW, PD SQUARE and PD RESO, a VCO's wave whose shape is its
+ * third value, the PD amount. A VCO alone through drone_chain, its sound as it comes out of the oscillator ---- */
+static drone_voice_controls_t pd_voice;
+static int32_t pd_lfo_now[DRONE_LFOS], pd_banked_q8[DRONE_SLOTS + 1u][DRONE_BLOCK_NPARAM];
+#define PD_CALLS_SECOND 173u                    /* calls of DRONE_BLOCK_FRAMES that fill a second of mono[] */
+static double pd_hz(uint32_t pitch)
+{
+    return 440.0 * pow(2.0, ((double)pitch - 69.0) / 12.0);
+}
+static void pd_start(uint32_t wave, uint32_t pitch, uint32_t amount)     /* the engine from rest, the voice a VCO of `wave` alone, nothing on it */
+{
+    drone_init(&engine);
+    memset(&pd_voice, 0, sizeof pd_voice);
+    memset(pd_lfo_now, 0, sizeof pd_lfo_now);
+    memset(pd_banked_q8, 0, sizeof pd_banked_q8);
+    pd_voice.block[0] = block_of(DRONE_BLOCK_VCO, wave, pitch, 64, amount);
+}
+static void pd_calls(uint32_t call_at, uint32_t calls)      /* `calls` calls of the chain into mono[] from the call `call_at` */
+{
+    static int32_t source_wave[DRONE_BLOCK_FRAMES];
+    int32_t string_q8[DRONE_STRING_NCTL] = { 0 }, loop_q8[DRONE_LOOP_NCTL] = { 0 };
+    uint8_t source[DRONE_SOURCE_NCTL] = { 0 };
+    uint32_t n;
+    for (n = call_at; n < call_at + calls; n++) {
+        memset(mono + n * DRONE_BLOCK_FRAMES, 0, DRONE_BLOCK_FRAMES * sizeof mono[0]);
+        drone_chain(&engine.voice[0], 0, &pd_voice, pd_lfo_now, mono + n * DRONE_BLOCK_FRAMES, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, pd_banked_q8, string_q8, loop_q8, source,
+                    source_wave);
+    }
+}
+static double pd_energy_above_fifth(uint32_t n, double hz)      /* of the harmonics 1 .. 40: the part of their energy in the 6th and up */
+{
+    double above = 0, all = 0, part;
+    uint32_t k;
+    for (k = 1; k <= 40u; k++) {
+        part = part_at(n, k * hz);
+        all += part * part;
+        above += k > 5u ? part * part : 0.0;
+    }
+    return above / all;
+}
+static uint32_t pd_strongest(uint32_t n, double hz, uint32_t most)    /* the strongest harmonic of 1 .. most */
+{
+    uint32_t k, best = 1;
+    double loudest = 0;
+    for (k = 1; k <= most; k++)
+        if (part_at(n, k * hz) > loudest)
+            loudest = part_at(n, k * hz), best = k;
+    return best;
+}
+static int32_t pd_most_step(uint32_t from, uint32_t n)      /* the largest move from a frame to the next in mono[from .. from + n] */
+{
+    int32_t most = 0;
+    uint32_t i;
+    for (i = from + 1u; i < from + n; i++)
+        most = abs(mono[i] - mono[i - 1u]) > most ? abs(mono[i] - mono[i - 1u]) : most;
+    return most;
+}
+static const uint8_t pd_waves[3] = { DRONE_PD_SAW, DRONE_PD_SQUARE, DRONE_PD_RESO };
+static const uint8_t pd_amounts[5] = { 0, 32, 64, 96, 127 };
+
+static void pd_shape_tests(void)
+{
+    uint32_t w, a, k, quarter = SECOND / 4u;
+    double hz = pd_hz(45), was;
+    int ok;
+    for (w = 0; w < 2u; w++) {                  /* PD SAW and PD SQUARE at 0: a sine */
+        double fundamental;
+        pd_start(pd_waves[w], 45, 0);
+        pd_calls(0, PD_CALLS_SECOND);
+        fundamental = part_at(SECOND, hz);
+        for (k = 2, ok = fundamental > 1000.0; k <= 10u; k++)
+            ok &= part_at(SECOND, k * hz) < fundamental / 1000.0;
+        check(w ? "PD SQUARE at amount 0 is a sine: each harmonic 2 .. 10 under 0.1 % of the fundamental"
+                : "PD SAW at amount 0 is a sine: each harmonic 2 .. 10 under 0.1 % of the fundamental", ok);
+    }
+    for (w = 0; w < 2u; w++) {                  /* more amount, brighter */
+        for (a = 0, ok = 1, was = -1.0; a < 5u; a++) {
+            double now;
+            pd_start(pd_waves[w], 45, pd_amounts[a]);
+            pd_calls(0, quarter / DRONE_BLOCK_FRAMES + 1u);
+            now = pd_energy_above_fifth(quarter, hz);
+            ok &= now > was;
+            was = now;
+        }
+        check(w ? "PD SQUARE: the more amount, the more of its energy above the 5th harmonic (0, 32, 64, 96, 127)"
+                : "PD SAW: the more amount, the more of its energy above the 5th harmonic (0, 32, 64, 96, 127)", ok);
+    }
+    pd_start(DRONE_PD_SQUARE, 45, 127);
+    pd_calls(0, quarter / DRONE_BLOCK_FRAMES + 1u);
+    for (k = 2, ok = part_at(quarter, 3 * hz) > part_at(quarter, hz) / 10.0; k <= 20u; k += 2)
+        ok &= part_at(quarter, k * hz) < part_at(quarter, 3 * hz) / 100.0;
+    check("PD SQUARE at 127: a square, its even harmonics far under its odd ones", ok);
+    for (a = 0, ok = 1, k = 0; a < 5u; a++) {   /* PD RESO's formant climbs: its strongest harmonic is the nearest to r = 2^(4 a / 127) */
+        uint32_t strongest;
+        double r = pow(2.0, 4.0 * pd_amounts[a] / 127.0);
+        pd_start(DRONE_PD_RESO, 45, pd_amounts[a]);
+        pd_calls(0, quarter / DRONE_BLOCK_FRAMES + 1u);
+        strongest = pd_strongest(quarter, hz, 24);
+        ok &= fabs(strongest - r) <= 1.0 && (a == 0u || strongest > k);
+        k = strongest;
+    }
+    check("PD RESO: its strongest harmonic climbs with the amount, the nearest to r (1 .. 16)", ok);
+}
+
+static void pd_alias_tests(void)
+{
+    double hz = pd_hz(96);
+    uint32_t w, k;
+    for (w = 0; w < 3u; w++) {                  /* at C7 the shapes' harmonics go over half the sample rate: what comes back, against the note (PD RESO: its strongest harmonic) */
+        double note = 0, worst = 0;
+        pd_start(pd_waves[w], 96, 127);
+        pd_calls(0, PD_CALLS_SECOND);
+        for (k = 1; k <= (w == 2u ? 10u : 1u); k++)
+            note = part_at(SECOND, k * hz) > note ? part_at(SECOND, k * hz) : note;
+        worst = part_at(SECOND, RATE - 20 * hz);
+        worst = part_at(SECOND, RATE - 21 * hz) > worst ? part_at(SECOND, RATE - 21 * hz) : worst;
+        if (w < 2u)
+            worst = part_at(SECOND, RATE - 11 * hz) > worst ? part_at(SECOND, RATE - 11 * hz) : worst;
+        printf("    PD wave %u at C7, amount 127: the largest false tone %.4f of %s\n", pd_waves[w], worst / note, w == 2u ? "its strongest harmonic" : "the note");
+        if (w == 2u)                            /* what the spec's clamp (r under a sixth of the rate) leaves: the wave's slope jumps where it starts again, so its harmonics fall slowly */
+            printf("    PD wave %u at C7, amount 127: harmonic 11 back at %.4f of its strongest harmonic, %.4f of the note; harmonics 20 and 21 at %.4f of the note\n", pd_waves[w],
+                   part_at(SECOND, RATE - 11 * hz) / note, part_at(SECOND, RATE - 11 * hz) / part_at(SECOND, hz), worst / part_at(SECOND, hz));
+        check(w == 0u ? "PD SAW at C7, amount 127: no false tone (harmonics 11, 20, 21 back under 1 % of the note)"
+                      : w == 1u ? "PD SQUARE at C7, amount 127: no false tone (harmonics 11, 20, 21 back under 1 % of the note)"
+                      : "PD RESO at C7, amount 127: harmonics 20 and 21 back under 1 % of its strongest harmonic", worst < note / 100.0);
+    }
+}
+
+static void pd_level_tests(void)
+{
+    static const uint8_t dc_amounts[5] = { 0, 20, 64, 100, 127 }, pitches[5] = { 0, 30, 60, 96, 127 };
+    uint32_t step = drone_pitch_step(45, 64), cycles_in = (uint32_t)((double)SECOND * step / 4294967296.0);
+    uint32_t whole = (uint32_t)(cycles_in * 4294967296.0 / step + 0.5), a, w, p, i;
+    int ok;
+    for (a = 0, ok = 1; a < 5u; a++) {          /* PD RESO's mean over whole cycles */
+        int64_t sum = 0;
+        pd_start(DRONE_PD_RESO, 45, dc_amounts[a]);
+        pd_calls(0, PD_CALLS_SECOND);
+        for (i = 0; i < whole; i++)
+            sum += mono[i];
+        ok &= llabs(sum) < (int64_t)whole * 32767 / 200;
+    }
+    check("PD RESO has no DC: its mean over whole cycles under 0.5 % of a full sample (amounts 0, 20, 64, 100, 127)", ok);
+    for (w = 0, ok = 1; w < 3u; w++)            /* the peak: every amount, five pitches, and the amount jumping 0 <-> 127 a call */
+        for (p = 0; p < 5u; p++) {
+            for (a = 0; a <= 127u; a += a == 126u ? 1u : 7u) {
+                pd_start(pd_waves[w], pitches[p], a);
+                pd_calls(0, 4);
+                ok &= peak_in(mono, 0, 4u * DRONE_BLOCK_FRAMES) <= 32767;
+            }
+            pd_start(pd_waves[w], pitches[p], 0);
+            for (i = 0; i < 40u; i++) {
+                pd_voice.block[0].param[DRONE_VCO_PD] = (uint8_t)(i % 2u ? 127u : 0u);
+                pd_calls(i, 1);
+            }
+            ok &= peak_in(mono, 0, 40u * DRONE_BLOCK_FRAMES) <= 32767;
+        }
+    check("a PD wave never goes over a full sample: every amount, pitches 0 .. 127, the amount jumping between calls", ok);
+}
+
+/* a jump of the amount between two calls: the largest move from a frame to the next is no more than the wave's own at rest with either amount, at the same pitch (the shape glides
+ * over the call from one to the other, and a shape between two is no steeper than the steeper of the two), and a quarter more: the shape moves while the phase goes, which adds
+ * its own speed to the wave's (PD RESO's sine is r times the phase, and r goes up to 15 more in a call). A click is a jump of the order of a full sample, far over that */
+static void pd_click_tests(void)
+{
+    static const uint8_t jumps[2][2] = { { 0, 127 }, { 0, 40 } };
+    uint32_t w, j, e, i;
+    int ok = 1;
+    for (w = 0; w < 3u; w++)
+        for (j = 0; j < 2u; j++) {
+            int32_t at_rest = 0, jumping;
+            for (e = 0; e < 2u; e++) {
+                pd_start(pd_waves[w], 42, jumps[j][e]);
+                pd_calls(0, 20);
+                at_rest = pd_most_step(0, 20u * DRONE_BLOCK_FRAMES) > at_rest ? pd_most_step(0, 20u * DRONE_BLOCK_FRAMES) : at_rest;
+            }
+            pd_start(pd_waves[w], 42, jumps[j][0]);
+            for (i = 0; i < 60u; i++) {
+                pd_voice.block[0].param[DRONE_VCO_PD] = jumps[j][i / 3u % 2u];
+                pd_calls(i, 1);
+            }
+            jumping = pd_most_step(0, 60u * DRONE_BLOCK_FRAMES);
+            printf("    PD wave %u, the amount jumping %u <-> %u: the largest step %d, at rest %d\n", pd_waves[w], jumps[j][0], jumps[j][1], jumping, at_rest);
+            if (jumping > at_rest + at_rest / 4) {
+                printf("FAIL: wave %u, the amount jumping %u <-> %u: a frame moves %d, at rest at most %d\n", pd_waves[w], jumps[j][0], jumps[j][1], jumping, at_rest);
+                ok = 0;
+            }
+        }
+    check("a jump of the PD amount between two calls makes no click", ok);
+}
+
+static void pd_wiring_tests(void)
+{
+    static int32_t knob_alone[8u * DRONE_BLOCK_FRAMES];
+    int32_t bank_now[DRONE_BANK_LFOS] = { 0 };
+    uint32_t s;
+    int sounds;
+    check("a PD wave comes after the sources: the sources' numbers stay", DRONE_PD_SAW == DRONE_FORMULA + 1 && DRONE_PD_SQUARE == DRONE_PD_SAW + 1
+          && DRONE_PD_RESO == DRONE_PD_SAW + 2 && DRONE_NWAVE == DRONE_PD_RESO + 1 && DRONE_VCO_PD == 2);
+    check("the PD amount: 0 .. 127, 0 at a start (a new VCO has the bytes it had), and the LFOs and the bank move it over its whole range",
+          drone_block_spec[DRONE_BLOCK_VCO][DRONE_VCO_PD].top == 127 && drone_block_spec[DRONE_BLOCK_VCO][DRONE_VCO_PD].start == 0
+          && drone_block_reach[DRONE_BLOCK_VCO][DRONE_VCO_PD] == 127);
+    pd_start(DRONE_PD_SAW, 45, 64);
+    pd_calls(0, 8);
+    memcpy(knob_alone, mono, sizeof knob_alone);
+    pd_start(DRONE_PD_SAW, 45, 64);
+    pd_voice.block[0].amount[DRONE_VCO_PD][0] = 100;
+    pd_calls(0, 8);
+    check("an LFO cable onto the PD amount, the LFO at 0: the amount is the knob's", !memcmp(knob_alone, mono, sizeof knob_alone));
+    pd_start(DRONE_PD_SAW, 45, 64);
+    pd_voice.block[0].amount[DRONE_VCO_PD][0] = 100;
+    pd_lfo_now[0] = 16384;
+    pd_calls(0, 8);
+    check("and the LFO up: the sound moves", memcmp(knob_alone, mono, sizeof knob_alone) != 0);
+    pd_start(DRONE_PD_SAW, 45, 64);
+    pd_voice.bank_route[0] = (drone_bank_route_t){ .block = 0, .param = DRONE_VCO_PD, .reach = 127 };
+    pd_voice.bank_amount[DRONE_BANKED_ROUTE][0] = 100;
+    drone_bank_voice(&pd_voice, bank_now, pd_banked_q8);
+    pd_calls(0, 8);
+    check("a bank route onto the PD amount, the bank LFO at 0: the amount is the knob's", !memcmp(knob_alone, mono, sizeof knob_alone) && !pd_banked_q8[0][DRONE_VCO_PD]);
+    bank_now[0] = 16384;
+    pd_start(DRONE_PD_SAW, 45, 64);
+    pd_voice.bank_route[0] = (drone_bank_route_t){ .block = 0, .param = DRONE_VCO_PD, .reach = 127 };
+    pd_voice.bank_amount[DRONE_BANKED_ROUTE][0] = 100;
+    drone_bank_voice(&pd_voice, bank_now, pd_banked_q8);
+    pd_calls(0, 8);
+    check("and the bank LFO up: the route moves the amount, and the sound", pd_banked_q8[0][DRONE_VCO_PD] > 60 * 256 && memcmp(knob_alone, mono, sizeof knob_alone) != 0);
+    pd_start(DRONE_PD_RESO, 45, 64);
+    pd_calls(0, 8);
+    for (s = 0, sounds = peak_in(mono, 0, 8u * DRONE_BLOCK_FRAMES) > 16000; s < DRONE_NSOURCE; s++)
+        sounds &= drone_source_slot(pd_voice.block, DRONE_RUNGLER + s) == DRONE_SLOTS && engine.voice[0].source_slot[s] == DRONE_SLOTS;
+    check("a PD wave is not a source: the voice has no source slot, and the VCO plays its own wave", sounds);
+}
+
+/* a VCO that did not play the same PD wave just before takes its shape at once: after a while of PD SAW at 127, a PD SQUARE at 0 sounds as one that comes after a plain SAW
+ * (the same phase, no shape of its own): no glide from the PD SAW's knee */
+static void pd_fresh_tests(void)
+{
+    static int32_t after_saw[DRONE_BLOCK_FRAMES];
+    pd_start(DRONE_SAW, 45, 0);
+    pd_calls(0, 20);
+    pd_voice.block[0] = block_of(DRONE_BLOCK_VCO, DRONE_PD_SQUARE, 45, 64, 0);
+    pd_calls(20, 1);
+    memcpy(after_saw, mono + 20u * DRONE_BLOCK_FRAMES, sizeof after_saw);
+    pd_start(DRONE_PD_SAW, 45, 127);
+    pd_calls(0, 20);
+    pd_voice.block[0] = block_of(DRONE_BLOCK_VCO, DRONE_PD_SQUARE, 45, 64, 0);
+    pd_calls(20, 1);
+    check("a VCO turned from PD SAW to PD SQUARE takes PD SQUARE's shape at once", !memcmp(after_saw, mono + 20u * DRONE_BLOCK_FRAMES, sizeof after_saw));
+}
+
+static void pd_tests(void)
+{
+    pd_shape_tests();
+    pd_alias_tests();
+    pd_level_tests();
+    pd_click_tests();
+    pd_wiring_tests();
+    pd_fresh_tests();
+}
+
 int main(void)
 {
     drone_controls_t c;
@@ -8455,7 +8716,7 @@ int main(void)
         check("the bank reaches the four SOURCE values over their whole range, each way, in their own place before the routes",
               drone_banked_reach[DRONE_BANKED_SOURCE + 0] == 127 && drone_banked_reach[DRONE_BANKED_SOURCE + 1] == 127 && drone_banked_reach[DRONE_BANKED_SOURCE + 2] == 127
               && drone_banked_reach[DRONE_BANKED_SOURCE + 3] == 127 && DRONE_BANKED_ROUTE == DRONE_BANKED_SOURCE + DRONE_SOURCE_NCTL && DRONE_SOURCE_NCTL == 4
-              && DRONE_NWAVE == DRONE_FORMULA + 1 && DRONE_RUNGLER == DRONE_STRING + 1 && DRONE_METAL == DRONE_STRING + 2
+              && DRONE_FORMULA == DRONE_STRING + DRONE_NSOURCE && DRONE_RUNGLER == DRONE_STRING + 1 && DRONE_METAL == DRONE_STRING + 2
               && value[0] == drone_source_spec[0].start && value[1] == drone_source_spec[1].start && value[2] == drone_source_spec[2].start
               && value[3] == drone_source_spec[3].start);
         check("FORMULA's clock is FREQ's phase step times 64 (a note of 125 Hz: 8000 steps of t a second), held at the largest step the engine takes",
@@ -8587,6 +8848,7 @@ int main(void)
     howl_invert_tests();
     howl_low_last_tests();
     env_vca_tests();
+    pd_tests();
 #ifndef STAGE_NO_CLOCK
     stage_tests();
 #endif

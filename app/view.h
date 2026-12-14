@@ -310,7 +310,8 @@ static void view_speed_text(char *to, uint32_t speed)
 }
 
 static const char *const view_wave_name[DRONE_NWAVE] = { [DRONE_SAW] = "SAW", [DRONE_SQUARE] = "SQUARE", [DRONE_TRIANGLE] = "TRIANGLE", [DRONE_STRING] = "STRING",
-                                                         [DRONE_RUNGLER] = "RUNGLER", [DRONE_METAL] = "METAL", [DRONE_FORMULA] = "FORMULA" };
+                                                         [DRONE_RUNGLER] = "RUNGLER", [DRONE_METAL] = "METAL", [DRONE_FORMULA] = "FORMULA",
+                                                         [DRONE_PD_SAW] = "PD SAW", [DRONE_PD_SQUARE] = "PD SQUARE", [DRONE_PD_RESO] = "PD RESO" };
 static const char *const view_lfo_wave_name[DRONE_LFO_NWAVE] = {
     [DRONE_LFO_SINE] = "SINE", [DRONE_LFO_TRIANGLE] = "TRIANGLE", [DRONE_LFO_SAW] = "SAW", [DRONE_LFO_SQUARE] = "SQUARE",
 };
@@ -582,7 +583,7 @@ static char *view_amount_text(char *to, const char *name, int32_t amount)
     return view_put_number(to, (uint32_t)(amount < 0 ? -amount : amount));
 }
 static const char *const view_cable_name[DRONE_NBLOCK][DRONE_BLOCK_NPARAM] = {
-    [DRONE_BLOCK_NONE] = { "", "", "" }, [DRONE_BLOCK_VCO] = { "PIT", "", "" }, [DRONE_BLOCK_VCF] = { "CUT", "RES", "" },
+    [DRONE_BLOCK_NONE] = { "", "", "" }, [DRONE_BLOCK_VCO] = { "PIT", "", "PD" }, [DRONE_BLOCK_VCF] = { "CUT", "RES", "" },
     [DRONE_BLOCK_VCA] = { "LVL", "", "" }, [DRONE_BLOCK_FX] = { "MIX", "", "" },
 };
 static const char *const view_out_cable_name[DRONE_OUT_NCABLED] = { [DRONE_OUT_LEVEL] = "LVL", [DRONE_OUT_SEND] = "SND" };

@@ -2094,8 +2094,9 @@ int main(int argc, char **argv)
             view_play_value_text(text, &src, PLAY_STYLE);
             check("ALGORITHM on FORMULA: its name on the value line, FORM", same(text, "FORM"));
         }
-        check("the VCO's waves have names for the PATCH page: RUNGLER, METAL, FORMULA", same(view_wave_name[DRONE_RUNGLER], "RUNGLER")
-              && same(view_wave_name[DRONE_METAL], "METAL") && same(view_wave_name[DRONE_FORMULA], "FORMULA"));
+        check("the VCO's waves have names for the PATCH page: RUNGLER, METAL, FORMULA, PD SAW, PD SQUARE, PD RESO", same(view_wave_name[DRONE_RUNGLER], "RUNGLER")
+              && same(view_wave_name[DRONE_METAL], "METAL") && same(view_wave_name[DRONE_FORMULA], "FORMULA")
+              && same(view_wave_name[DRONE_PD_SAW], "PD SAW") && same(view_wave_name[DRONE_PD_SQUARE], "PD SQUARE") && same(view_wave_name[DRONE_PD_RESO], "PD RESO"));
         view_show(&m);
     }
     check("the layers' squares at the left of the dials: on the play page keys 1 and 2 and the defaults, 6 to 10, in sixteen small places; the first layer in hand: yellow, the others lilac frames",

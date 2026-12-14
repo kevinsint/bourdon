@@ -155,8 +155,10 @@ enum { DRONE_PART_BANK_CLEAR, DRONE_PART_BANK_LFOS, DRONE_PART_BANK_ENVS, DRONE_
 #define DRONE_STOP_FRAMES 512u          /* STOP: the sound goes down to 0 over this many frames (11.6 ms) before it is cut */
 #define DRONE_MASTER_MAX 256u
 enum { DRONE_LEVEL, DRONE_FADE, DRONE_NPARAM };     /* a voice's own, after its chain */
-enum { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE, DRONE_STRING, DRONE_RUNGLER, DRONE_METAL, DRONE_FORMULA, DRONE_NWAVE };
-#define DRONE_NSOURCE 3u                /* the waves from DRONE_RUNGLER on: each one a voice's own source (rungler.h, metal.h, formula.h) */
+/* a VCO's wave. The phase distortion waves (drone_pd_oscillator) come after the sources, so that every wave before them keeps its number */
+enum { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE, DRONE_STRING, DRONE_RUNGLER, DRONE_METAL, DRONE_FORMULA, DRONE_PD_SAW, DRONE_PD_SQUARE, DRONE_PD_RESO, DRONE_NWAVE };
+#define DRONE_NSOURCE 3u                /* the waves DRONE_RUNGLER .. DRONE_FORMULA: each one a voice's own source (rungler.h, metal.h, formula.h) */
+_Static_assert(DRONE_FORMULA - DRONE_RUNGLER + 1 == DRONE_NSOURCE, "a source for each wave from RUNGLER to FORMULA, and no other");
 enum { DRONE_LADDER, DRONE_MS20, DRONE_POLIVOKS, DRONE_WASP, DRONE_NFILTER };
 enum { DRONE_LFO_SPEED, DRONE_LFO_WAVE, DRONE_LFO_DEPTH, DRONE_LFO_NPARAM };
 enum { DRONE_LFO_SINE, DRONE_LFO_TRIANGLE, DRONE_LFO_SAW, DRONE_LFO_SQUARE, DRONE_LFO_NWAVE };
@@ -164,7 +166,7 @@ enum { DRONE_REVERB_DECAY, DRONE_REVERB_TONE, DRONE_REVERB_RETURN, DRONE_REVERB_
 #define DRONE_SLOTS 6u                  /* the most blocks in a patch */
 enum { DRONE_BLOCK_NONE, DRONE_BLOCK_VCO, DRONE_BLOCK_VCF, DRONE_BLOCK_VCA, DRONE_BLOCK_FX, DRONE_NBLOCK };
 #define DRONE_BLOCK_NPARAM 3u
-enum { DRONE_VCO_PITCH, DRONE_VCO_FINE };
+enum { DRONE_VCO_PITCH, DRONE_VCO_FINE, DRONE_VCO_PD };    /* PD: the phase distortion waves' amount; the other waves do not take it */
 enum { DRONE_VCF_CUTOFF, DRONE_VCF_RESONANCE };
 enum { DRONE_VCA_LEVEL };
 enum { DRONE_FX_MIX, DRONE_FX_DECAY, DRONE_FX_TONE };
@@ -292,10 +294,11 @@ static const param_spec_t drone_lfo_spec[DRONE_LFO_NPARAM] = {
     [DRONE_LFO_DEPTH] = { 127, 4, 127 },        /* all of it: its cables say how far it moves a value */
 };
 /* a block's parameters; top 0: the block has no such parameter. The pitch in semitones, as MIDI numbers them: 42 is
- * F sharp 2, 92.5 Hz; the fine tuning half a semitone down .. up, 64 is in tune; the cutoff 20 Hz .. 7 kHz, 15 steps
- * an octave */
+ * F sharp 2, 92.5 Hz; the fine tuning half a semitone down .. up, 64 is in tune; a phase distortion wave's amount, 0 a sine (drone_pd_shape);
+ * the cutoff 20 Hz .. 7 kHz, 15 steps an octave */
 static const param_spec_t drone_block_spec[DRONE_NBLOCK][DRONE_BLOCK_NPARAM] = {
-    [DRONE_BLOCK_VCO] = { [DRONE_VCO_PITCH] = { 127, 1, 42 }, [DRONE_VCO_FINE] = { 127, 1, 64 } },
+    /* the PD amount starts at 0, so that a VCO made at its start has the bytes it had before there was one */
+    [DRONE_BLOCK_VCO] = { [DRONE_VCO_PITCH] = { 127, 1, 42 }, [DRONE_VCO_FINE] = { 127, 1, 64 }, [DRONE_VCO_PD] = { 127, 4, 0 } },
     [DRONE_BLOCK_VCF] = { [DRONE_VCF_CUTOFF] = { 127, 2, 90 }, [DRONE_VCF_RESONANCE] = { 127, 4, 0 } },
     [DRONE_BLOCK_VCA] = { [DRONE_VCA_LEVEL] = { 127, 4, 127 } },
     /* an FX block does nothing now (the sound goes through it); its values stay for the screen, which draws the end of the chain's reverb as one */
@@ -338,9 +341,9 @@ static const param_spec_t drone_source_spec[DRONE_SOURCE_NCTL] = {
     { 127, 4, DRONE_SOURCE1_START }, { 127, 4, DRONE_SOURCE2_START }, { 127, 4, DRONE_SOURCE3_START }, { 127, 4, DRONE_SOURCE4_START },
 };
 /* how far an LFO with its amount at the top moves a block's value each way, in the value's own steps: an octave of
- * pitch, four octaves of cutoff, the whole resonance, the whole level. 0: the LFOs do not move it */
+ * pitch, the whole PD amount, four octaves of cutoff, the whole resonance, the whole level. 0: the LFOs do not move it */
 static const uint8_t drone_block_reach[DRONE_NBLOCK][DRONE_BLOCK_NPARAM] = {
-    [DRONE_BLOCK_VCO] = { [DRONE_VCO_PITCH] = 12 },
+    [DRONE_BLOCK_VCO] = { [DRONE_VCO_PITCH] = 12, [DRONE_VCO_PD] = 127 },
     [DRONE_BLOCK_VCF] = { [DRONE_VCF_CUTOFF] = 64, [DRONE_VCF_RESONANCE] = 127 },
     [DRONE_BLOCK_VCA] = { [DRONE_VCA_LEVEL] = 127 },
     [DRONE_BLOCK_FX] = { [DRONE_FX_MIX] = 127 },
@@ -700,7 +703,7 @@ typedef struct {                        /* a value on its way to a new one, in 1
 
 typedef struct {                        /* what one block keeps from a render to the next: an oscillator's, a filter's, a level's */
     uint32_t phase, phase_step;
-    int32_t state[4];                   /* the filter's states, 256 times a 16-bit sample */
+    int32_t state[4];                   /* the filter's states, 256 times a 16-bit sample; a PD wave's shape (drone_pd_oscillator) */
     drone_glide_t cutoff, resonance;    /* the filter's two coefficients */
     drone_glide_t level;                /* a VCA's, 256 a step */
     uint8_t type, kind;                 /* what the states are of */
@@ -1135,6 +1138,23 @@ static inline int32_t drone_edge(uint32_t since, uint32_t step)
     return 0;
 }
 
+/* what an oscillator's phase step moves each frame, to be at step_to at the end of the frames */
+static inline int32_t drone_step_change(const drone_block_t *v, uint32_t step_to, uint32_t frames)
+{
+    return ((int32_t)step_to - (int32_t)v->phase_step) / (int32_t)frames;
+}
+/* an oscillator's next frame, the one way every wave of a VCO goes round: its phase step one move nearer where it goes, bent by `bend` (drone_oscillator), and its phase on by
+ * that step. `step`: 0, or where the frame's step goes */
+static inline uint32_t drone_phase_next(drone_block_t *v, int32_t step_change, const int16_t *bend, int32_t bend_depth, uint32_t i, uint32_t *step)
+{
+    uint32_t moved = v->phase_step += (uint32_t)step_change;
+    if (bend)                                       /* 17 bits of the step times 15 bits: it stays in 32 */
+        moved += (uint32_t)((int32_t)(moved >> 15) * ((bend[i] * bend_depth) >> 7));
+    if (step)
+        *step = moved;
+    return v->phase += moved;
+}
+
 /* the wave, -32768..32767, added to what `out` has; its pitch on the way to step_to. The block's phase_step is
  * never below 2^15 (pitch 0 is 24 times that).
  * `bend`: 0, or a sound that bends the pitch a frame at a time (a disruptor), by `bend_depth` 0..128: a full sample
@@ -1142,14 +1162,11 @@ static inline int32_t drone_edge(uint32_t since, uint32_t step)
 static void drone_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_to, int32_t *restrict out, uint32_t frames,
                              const int16_t *bend, int32_t bend_depth)
 {
-    int32_t step_change = ((int32_t)step_to - (int32_t)v->phase_step) / (int32_t)frames;
+    int32_t step_change = drone_step_change(v, step_to, frames);
     uint32_t i;
     for (i = 0; i < frames; i++) {
-        uint32_t step = v->phase_step += (uint32_t)step_change, phase;
+        uint32_t step, phase = drone_phase_next(v, step_change, bend, bend_depth, i, &step);
         int32_t sample;
-        if (bend)                                       /* 17 bits of the step times 15 bits: it stays in 32 */
-            step += (uint32_t)((int32_t)(step >> 15) * ((bend[i] * bend_depth) >> 7));
-        phase = v->phase += step;
         if (wave == DRONE_SQUARE) {                     /* it falls at the half cycle and rises at the start */
             sample = (phase & 0x80000000u ? -32767 : 32767) + drone_edge(phase - 0x80000000u, step) - drone_edge(phase, step);
         } else if (wave == DRONE_TRIANGLE) {
@@ -1160,6 +1177,146 @@ static void drone_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_to, 
         }
         out[i] += sample;
     }
+}
+
+/* ---- the phase distortion waves (Kevin, 2026-12-13: "I want to play with phase distorsion"), as Casio's CZ made them: the VCO's phase goes round as the other waves' do
+ * (drone_phase_next), and is bent before it reads a cosine. How much is the VCO's third value, the PD amount 0 .. 127 (drone_pd_shape):
+ *   PD SAW     the first part of the cycle, up to a knee d, goes through the first half of the cosine, the rest through its second half: a sine at 0, a saw as d gets short
+ *   PD SQUARE  each half of the cycle goes through its half of the cosine in d and holds there: a sine at 0, a square with round edges as d gets short
+ *   PD RESO    a sine r times faster than the note, faded out over each cycle (1 - phase) and started again at its start: a resonance at r times the note, 1 .. 16
+ * The values that make the shape are worked out once a piece and glide in a straight line over its frames, from where the last piece left them: no division a frame ---- */
+/* a sine, 2^32 a cycle: a table of 256 steps and a straight line between two, at most 2.5 of 32767 off (-82 dB). The LFOs' two parabolas are 1.5 % off, too far for a wave that
+ * is heard on its own */
+static const int16_t drone_sine_table[257] = {
+    0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179, 7962, 8739, 9512, 10278, 11039, 11793,
+    12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159, 20787, 21403, 22005, 22594,
+    23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790, 27245, 27683, 28105, 28510, 28898, 29268, 29621, 29956,
+    30273, 30571, 30852, 31113, 31356, 31580, 31785, 31971, 32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757,
+    32767, 32757, 32728, 32678, 32609, 32521, 32412, 32285, 32137, 31971, 31785, 31580, 31356, 31113, 30852, 30571,
+    30273, 29956, 29621, 29268, 28898, 28510, 28105, 27683, 27245, 26790, 26319, 25832, 25329, 24811, 24279, 23731,
+    23170, 22594, 22005, 21403, 20787, 20159, 19519, 18868, 18204, 17530, 16846, 16151, 15446, 14732, 14010, 13279,
+    12539, 11793, 11039, 10278, 9512, 8739, 7962, 7179, 6393, 5602, 4808, 4011, 3212, 2410, 1608, 804,
+    0, -804, -1608, -2410, -3212, -4011, -4808, -5602, -6393, -7179, -7962, -8739, -9512, -10278, -11039, -11793,
+    -12539, -13279, -14010, -14732, -15446, -16151, -16846, -17530, -18204, -18868, -19519, -20159, -20787, -21403, -22005, -22594,
+    -23170, -23731, -24279, -24811, -25329, -25832, -26319, -26790, -27245, -27683, -28105, -28510, -28898, -29268, -29621, -29956,
+    -30273, -30571, -30852, -31113, -31356, -31580, -31785, -31971, -32137, -32285, -32412, -32521, -32609, -32678, -32728, -32757,
+    -32767, -32757, -32728, -32678, -32609, -32521, -32412, -32285, -32137, -31971, -31785, -31580, -31356, -31113, -30852, -30571,
+    -30273, -29956, -29621, -29268, -28898, -28510, -28105, -27683, -27245, -26790, -26319, -25832, -25329, -24811, -24279, -23731,
+    -23170, -22594, -22005, -21403, -20787, -20159, -19519, -18868, -18204, -17530, -16846, -16151, -15446, -14732, -14010, -13279,
+    -12539, -11793, -11039, -10278, -9512, -8739, -7962, -7179, -6393, -5602, -4808, -4011, -3212, -2410, -1608, -804,
+    0
+};
+static inline int32_t drone_sine(uint32_t phase)
+{
+    int32_t at = drone_sine_table[phase >> 24], next = drone_sine_table[(phase >> 24) + 1u];
+    return at + (((next - at) * (int32_t)(phase >> 8 & 0xFFFFu)) >> 16);    /* 10 bits of difference times 16 */
+}
+/* what a PD wave keeps in its block's states (a VCO has no filter): PD SAW's and PD SQUARE's knee d (2^32 a cycle, at most just under its half) and the two slopes, 0.5 / d and
+ * 0.5 / (1 - d) (65536 a slope of 1); PD RESO's ratio r (65536 a ratio of 1) and its wave's mean (32767 a full sample) */
+enum { DRONE_PD_KNEE, DRONE_PD_RISE, DRONE_PD_FALL, DRONE_PD_NSHAPE };
+enum { DRONE_PD_RATIO, DRONE_PD_MEAN };
+#define DRONE_PD_HALF 0x80000000u
+#define DRONE_PD_SIXTH 0x2AAAAAAAu      /* PD RESO's sine stays under a sixth of the sample rate (7.4 kHz) */
+_Static_assert(DRONE_PD_NSHAPE <= 4, "a PD wave's shape fits a block's four states");
+/* 2^(log / 4096): further down, with the compressor, whose gains it makes */
+static int32_t drone_exp_q12(int32_t log);
+/* the shape of the PD wave `wave` for an amount of `amount_q8` (1/256 of a step) at the phase step `step`. The knee: half the cycle at 0, half as long each 21 steps or so (the sound
+ * gets brighter as a cutoff opens, an octave for the same turn), 1/128 of the cycle at 127, and never shorter than 4 frames, so that the fast part of the wave is not lost between
+ * two frames (a false tone). The ratio: twice as high each 32 steps or so, 1 .. 16, not held to whole numbers, and never over a sixth of the sample rate; the mean that it leaves
+ * (1 / k - sin(k) / k^2, k = 2 pi r) is taken away, so that PD RESO has no DC at any ratio */
+static void drone_pd_shape(uint32_t wave, int32_t amount_q8, uint32_t step, int32_t shape[DRONE_PD_NSHAPE])
+{
+    int32_t amount = amount_q8 < 0 ? 0 : amount_q8 > 127 * 256 ? 127 * 256 : amount_q8;
+    if (wave == DRONE_PD_RESO) {
+        uint32_t ratio = (uint32_t)drone_exp_q12((16 << 12) + amount * 64 / 127), most = (DRONE_PD_SIXTH / (step >> 8)) << 8;
+        int32_t inverse, sine;
+        ratio = ratio < most ? ratio : most;
+        ratio = ratio > 65536u ? ratio : 65536u;
+        inverse = (int32_t)(341782638u / ratio);        /* 1 / (2 pi r), 32768 a 1: 2^31 / (2 pi) over r's 65536 */
+        sine = drone_sine(ratio << 16);                 /* sin(2 pi r): the part of r past its whole number, as a phase */
+        shape[DRONE_PD_RATIO] = (int32_t)ratio;
+        shape[DRONE_PD_MEAN] = ((inverse - ((((sine * inverse) >> 15) * inverse) >> 15)) * 32767) >> 15;
+        shape[DRONE_PD_FALL] = 0;
+    } else {
+        uint32_t knee = (uint32_t)drone_exp_q12((19 << 12) - amount * 96 / 127) << 12;     /* 2^31 * 2^(-6 a / 127), 2^31 .. 2^25 */
+        uint32_t least = step >= 1u << 29 ? DRONE_PD_HALF - 1u : step * 4u;
+        knee = knee > least ? knee : least;
+        knee = knee < DRONE_PD_HALF - 1u ? knee : DRONE_PD_HALF - 1u;         /* just under the half: it stays in 31 bits, and its slopes are 1 to the bit */
+        shape[DRONE_PD_KNEE] = (int32_t)knee;
+        shape[DRONE_PD_RISE] = (int32_t)((DRONE_PD_HALF / (knee >> 14)) << 2);
+        shape[DRONE_PD_FALL] = (int32_t)(DRONE_PD_HALF / ((0u - knee) >> 16));
+    }
+}
+/* `part` of a cycle at a slope of `slope` (65536 a slope of 1), no more than half a cycle. While the knee and its slopes glide apart, the two may be more than half a cycle at
+ * the knee: the wave then holds at the top a moment (no jump), and is at the knee's shape again at the piece's end */
+static inline uint32_t drone_pd_part(uint32_t part, uint32_t slope)
+{
+    uint64_t bent = ((uint64_t)part * slope) >> 16;
+    return bent < DRONE_PD_HALF ? (uint32_t)bent : DRONE_PD_HALF;
+}
+/* the three PD waves' frames: each value of the shape one move a frame (`move`) from the block's states, which have the last piece's shape */
+static void drone_pd_saw(drone_block_t *v, const int32_t *move, int32_t step_change, int32_t *restrict out, uint32_t frames, const int16_t *bend, int32_t bend_depth)
+{
+    uint32_t knee = (uint32_t)v->state[DRONE_PD_KNEE], rise = (uint32_t)v->state[DRONE_PD_RISE], fall = (uint32_t)v->state[DRONE_PD_FALL], i;
+    for (i = 0; i < frames; i++) {
+        uint32_t phase = drone_phase_next(v, step_change, bend, bend_depth, i, 0), bent;
+        knee += (uint32_t)move[DRONE_PD_KNEE], rise += (uint32_t)move[DRONE_PD_RISE], fall += (uint32_t)move[DRONE_PD_FALL];
+        /* the second part from the cycle's end back: it is a whole cycle exactly when the phase goes round, whatever the slope */
+        bent = phase < knee ? drone_pd_part(phase, rise) : 0u - drone_pd_part(0u - phase, fall);
+        out[i] += drone_sine(bent - DRONE_PD_HALF / 2u);       /* -cos */
+    }
+}
+static void drone_pd_square(drone_block_t *v, const int32_t *move, int32_t step_change, int32_t *restrict out, uint32_t frames, const int16_t *bend, int32_t bend_depth)
+{
+    uint32_t rise = (uint32_t)v->state[DRONE_PD_RISE], i;
+    for (i = 0; i < frames; i++) {
+        uint32_t phase = drone_phase_next(v, step_change, bend, bend_depth, i, 0);
+        rise += (uint32_t)move[DRONE_PD_RISE];
+        out[i] += drone_sine((phase & DRONE_PD_HALF) + drone_pd_part(phase & (DRONE_PD_HALF - 1u), rise) - DRONE_PD_HALF / 2u);
+    }
+}
+static void drone_pd_reso(drone_block_t *v, const int32_t *move, int32_t step_change, int32_t *restrict out, uint32_t frames, const int16_t *bend, int32_t bend_depth)
+{
+    uint32_t ratio = (uint32_t)v->state[DRONE_PD_RATIO], i;
+    int32_t mean = v->state[DRONE_PD_MEAN];
+    for (i = 0; i < frames; i++) {
+        uint32_t phase = drone_phase_next(v, step_change, bend, bend_depth, i, 0);
+        uint32_t formant = (uint32_t)(((uint64_t)phase * (ratio += (uint32_t)move[DRONE_PD_RATIO])) >> 16);     /* r times the phase, past its whole cycles */
+        int32_t fade = (int32_t)((0xFFFFFFFFu - phase) >> 16);         /* 1 - phase: 0 when the phase goes round, where the sine starts again */
+        mean += move[DRONE_PD_MEAN];
+        out[i] += ((drone_sine(formant) * fade) >> 16) - mean;
+    }
+}
+/* a PD wave, a full sample at most, added to what `out` has; its pitch on the way to step_to as drone_oscillator's, its shape on the way to the one of `amount_q8` (the VCO's
+ * DRONE_VCO_PD, 1/256 of a step). `at_once`: the VCO did not play this wave in the piece before (new, from rest, or another wave): its shape is there from the first frame */
+static void drone_pd_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_to, int32_t amount_q8, int at_once, int32_t *restrict out, uint32_t frames,
+                                const int16_t *bend, int32_t bend_depth)
+{
+    int32_t shape[DRONE_PD_NSHAPE], move[DRONE_PD_NSHAPE], step_change = drone_step_change(v, step_to, frames);
+    uint32_t k;
+    drone_pd_shape(wave, amount_q8, step_to > v->phase_step ? step_to : v->phase_step, shape);
+    for (k = 0; k < DRONE_PD_NSHAPE; k++) {
+        if (at_once)
+            v->state[k] = shape[k];
+        move[k] = (shape[k] - v->state[k]) / (int32_t)frames;
+    }
+    if (wave == DRONE_PD_RESO)
+        drone_pd_reso(v, move, step_change, out, frames, bend, bend_depth);
+    else if (wave == DRONE_PD_SQUARE)
+        drone_pd_square(v, move, step_change, out, frames, bend, bend_depth);
+    else
+        drone_pd_saw(v, move, step_change, out, frames, bend, bend_depth);
+    for (k = 0; k < DRONE_PD_NSHAPE; k++)       /* where the glide was going, not the rounding of its moves: the next piece starts from the shape itself */
+        v->state[k] = shape[k];
+}
+/* a VCO's own wave (not a STRING, not a source) into `out`: a PD wave, with its shape at once when `fresh`, or one of the three plain ones */
+static void drone_vco_wave(drone_block_t *v, uint32_t wave, uint32_t step_to, int32_t amount_q8, int fresh, int32_t *restrict out, uint32_t frames,
+                           const int16_t *bend, int32_t bend_depth)
+{
+    if (wave >= DRONE_PD_SAW)
+        drone_pd_oscillator(v, wave, step_to, amount_q8, fresh, out, frames, bend, bend_depth);
+    else
+        drone_oscillator(v, wave, step_to, out, frames, bend, bend_depth);
 }
 
 /* ---- the string: a bowed string as a waveguide (as STK's Bowed), a loop of two delay lines. The bow pushes the string
@@ -2106,6 +2263,11 @@ static void drone_string_rest(drone_string_t *string, uint32_t slot)     /* the 
     string->loop.cut_on = string->loop.cut_moving = string->loop.moving = string->loop.on = 0;
 }
 
+/* a wave that is a voice's own source (DRONE_RUNGLER .. DRONE_FORMULA), not a wave the VCO makes itself */
+static inline int drone_wave_is_source(uint32_t wave)
+{
+    return wave >= DRONE_RUNGLER && wave <= DRONE_FORMULA;
+}
 /* the place of the chain's first VCO of the source `wave` (DRONE_RUNGLER ..), which has the voice's engine of it, or DRONE_SLOTS */
 static uint32_t drone_source_slot(const drone_block_controls_t *blocks, uint32_t wave)
 {
@@ -3488,7 +3650,7 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
         const int32_t *value_q8 = values[s];
         uint32_t type = blocks[s].type < DRONE_NBLOCK ? blocks[s].type : DRONE_BLOCK_NONE;
         uint32_t kind = blocks[s].kind <= drone_block_kind_spec[type].top ? blocks[s].kind : 0u;
-        int at_once;
+        int at_once, kind_changed = b->kind != kind;
         if (fb_on && s == fb_to)
             for (i = 0; i < frames; i++)        /* 127 * 256 of 16384: twice */
                 wave[i] += (v->fb[(fb_from_at + i) % DRONE_FB_RING] * DRONE_GLIDE(v->fb_level)) >> 14;
@@ -3506,7 +3668,7 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
                 if (string && s == string->slot)
                     drone_string(string, step, wave, frames, bend, bend_depth, string_q8, loop_q8);
                 b->phase_step = step;           /* so that a wave after it starts at the pitch */
-            } else if (kind >= DRONE_RUNGLER) { /* a source: added as an oscillator's wave; a second one of the same lets the sound through */
+            } else if (drone_wave_is_source(kind)) {    /* a source: added as an oscillator's wave; a second one of the same lets the sound through */
                 if (s == v->source_slot[kind - DRONE_RUNGLER]) {
                     drone_source_render(v, kind, step, source, source_wave, frames);
                     for (i = 0; i < frames; i++)
@@ -3514,7 +3676,7 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
                 }
                 b->phase_step = step;
             } else {
-                drone_oscillator(b, kind, step, wave, frames, bend, bend_depth);
+                drone_vco_wave(b, kind, step, value_q8[DRONE_VCO_PD], at_once || kind_changed, wave, frames, bend, bend_depth);
             }
         } else if (type == DRONE_BLOCK_VCF) {
             drone_filter(b, kind, value_q8[DRONE_VCF_CUTOFF], value_q8[DRONE_VCF_RESONANCE], wave, frames, at_once);
