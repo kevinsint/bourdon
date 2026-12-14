@@ -71,11 +71,11 @@ static void put_voice(uint32_t style)
         put(comp_name[n], comp_field[n], "U8", 0, drone_comp_spec[n].top, drone_comp_spec[n].start);
 }
 
-/* where a byte of the style's patch is, as a field of the controls: the blocks, the LFOs, their cables and the feedback are all the walk reaches */
+/* where a byte of the style's patch is, as a field of the controls: the blocks, the LFOs, their cables, the feedback and a modulator's depths are all the walk reaches */
 static void field_of(const drone_voice_controls_t *patch, const uint8_t *at, char *text, size_t room)
 {
     size_t o = (size_t)(at - (const uint8_t *)patch), block = offsetof(drone_voice_controls_t, block), lfo = offsetof(drone_voice_controls_t, lfo);
-    size_t cable = offsetof(drone_voice_controls_t, lfo_amount), fb = offsetof(drone_voice_controls_t, fb);
+    size_t cable = offsetof(drone_voice_controls_t, lfo_amount), fb = offsetof(drone_voice_controls_t, fb), source = offsetof(drone_voice_controls_t, source);
     if (o >= block && o < block + sizeof patch->block) {
         size_t s = (o - block) / sizeof patch->block[0], r = (o - block) % sizeof patch->block[0];
         if (r == offsetof(drone_block_controls_t, kind))
@@ -92,6 +92,8 @@ static void field_of(const drone_voice_controls_t *patch, const uint8_t *at, cha
         snprintf(text, room, "lfo_amount[%zu][%zu][%zu]", (o - cable) / (DRONE_LFO_NCABLED * DRONE_LFOS), (o - cable) / DRONE_LFOS % DRONE_LFO_NCABLED, (o - cable) % DRONE_LFOS);
     else if (o >= fb && o < fb + sizeof patch->fb)
         snprintf(text, room, "fb[%zu]", o - fb);
+    else if (o >= source && o < source + sizeof patch->source)     /* a PD wave's modulator's depths (REED's) */
+        snprintf(text, room, "source[%zu]", o - source);
     else
         goto unknown;
     return;

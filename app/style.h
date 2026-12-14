@@ -28,8 +28,9 @@
  * start (style_heard: its knobs, its band, its howl, the LFO amounts onto them), the voice's own stay as they are for another style, and the design moves the controls after the mixer
  * (main.c's play_apply: design_apply with the voice's `design_place`). A style that has no design is played as before (Kevin, 2026-12-07: "don't change other not yet crafted").
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
- * REED (made again on 2026-12-13) is one phase distortion oscillator (drone.h: PD SAW) and a level: its TONE moves the oscillator's PD amount, from a sine to a bright saw, and its
- * GRIT moves nothing yet: Kevin crafts it in Macro Craft.
+ * REED (made again on 2026-12-13, two oscillators since 2026-12-14) is a phase distortion oscillator (drone.h: PD SAW) and a second VCO that is not heard and moves it at audio
+ * rate (DRONE_MOD: its phase, its frequency, its PD amount, by three depths that are the voice's `source` places, Macro Craft's to set): its TONE moves the PD oscillator's amount,
+ * from a sine to a bright saw, and its GRIT and SPEED (it has no LFO) move nothing yet: Kevin crafts them in Macro Craft.
  * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
  * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way),
  * GAIN (its level, the mixer's), and the band's HP, POSITION and LP (their whole range each way), and a BOW's BOUNCE, RING, BRIGHT, STRUCTURE and its loop's five,
@@ -217,7 +218,6 @@ _Static_assert(STYLE_ROUTES == DRONE_BANK_ROUTES && STYLE_TO_FB == DRONE_SLOTS, 
         .param = STYLE_FADE,                                                                                            \
     }
 #define STYLE_SOURCE_CUTOFF 112         /* 3.5 kHz */
-#define STYLE_REED_LEVEL 127            /* all of it: REED at its start is then 0.2 dB under the REED before it (a square through the MS-20), over 4 s */
 static const style_t style_list[STYLE_NSTYLE] = {
     [STYLE_FLOOR] = { "FLOOR", {                /* two saws a little apart, slow: a deep, wide drone */
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_SAW, { 42, 64 } ),
@@ -227,13 +227,15 @@ static const style_t style_list[STYLE_NSTYLE] = {
         .lfo = { STYLE_LFO(30, DRONE_LFO_SINE, 64), STYLE_LFO(22, DRONE_LFO_TRIANGLE, 64) },
         .param = STYLE_FADE,
     }, { { 0 } } },                             /* no route: its knobs are its design's (style_design) */
-    /* REED made again from nothing (Kevin, 2026-12-13: "Will redo REED voice from scratch. I want to play with phase distorsion. Create a simple voice to start with"): one
-     * PD SAW (drone.h's phase distortion) half way to a saw, a slow LFO that moves its PD amount, then a level. No filter, no feedback. Its second LFO is fast and goes nowhere yet:
-     * Kevin may give it a vibrato in Macro Craft. TONE moves the PD amount (a sine to a bright saw); GRIT does nothing on REED until he crafts it */
+    /* REED made again from nothing (Kevin, 2026-12-13: "Will redo REED voice from scratch. I want to play with phase distorsion"), then two oscillators and nothing else
+     * (2026-12-14: "just vco and phase distorsion control, vco apply to phase, freq, distorsion", then his D2: "A second VCO, at audio rate, no LFO"): a PD SAW (drone.h's phase
+     * distortion) half way to a saw, and a modulator after it that is not heard (DRONE_MOD), 3 cents above it, which moves its PD amount (`source`: the depths, DRONE_MOD_...), so
+     * that the sound breathes slowly with no LFO. No VCA, no filter, no feedback, no LFO. TONE moves the PD amount (a sine to a bright saw); GRIT and SPEED move nothing on REED
+     * (it has no LFO) until Kevin crafts them */
     [STYLE_REED] = { "REED", {
-        .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_PD_SAW, { 42, 64, 64 }, { [DRONE_VCO_PD] = { 25 } } ),
-                   STYLE_BLOCK(DRONE_BLOCK_VCA, 0, { STYLE_REED_LEVEL } ) },
-        .lfo = { STYLE_LFO(36, DRONE_LFO_SINE, 64), STYLE_LFO(100, DRONE_LFO_SINE, 64) },
+        .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_PD_SAW, { 42, 64, 64 } ),
+                   STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_MOD, { 42, 68 } ) },
+        .source = { [DRONE_MOD_PHASE] = 0, [DRONE_MOD_FREQ] = 0, [DRONE_MOD_PD] = 40 },
         .param = STYLE_FADE,
     }, { { PLAY_TONE, 0, DRONE_VCO_PD, 50 } } },
     [STYLE_GLASS] = { "GLASS", {                /* a triangle with a short cable round the Wasp: thin, it rings as metal */

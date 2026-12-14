@@ -25,13 +25,18 @@ static void design_walk(style_t *style, design_visit_t one, void *who)
             continue;
         if (b->kind <= DRONE_TRIANGLE)
             one(who, "Oscillators", vco_name[n], " Wave", &b->kind, 0, 0, DRONE_TRIANGLE, SHOW_WAVE, 0);
-        if (b->kind >= DRONE_PD_SAW) {          /* a phase distortion wave: another of the three, and its amount (drone.h's drone_pd_shape) */
+        if (drone_wave_is_pd(b->kind)) {        /* a phase distortion wave: another of the three, and its amount (drone.h's drone_pd_knee ..) */
             one(who, "Oscillators", vco_name[n], " Wave", &b->kind, 0, DRONE_PD_SAW, DRONE_PD_RESO, SHOW_WAVE, 0);
             one(who, "Oscillators", vco_name[n], " PD Amount", &b->param[DRONE_VCO_PD], 0, 0, 127, SHOW_PERCENT, 0);
         }
         if (b != first) {
             one(who, "Oscillators", vco_name[n], " Pitch", &b->param[DRONE_VCO_PITCH], 0, first->param[DRONE_VCO_PITCH] - 24, first->param[DRONE_VCO_PITCH] + 24, SHOW_SEMITONES, first->param[DRONE_VCO_PITCH]);
             one(who, "Oscillators", vco_name[n], " Detune", &b->param[DRONE_VCO_FINE], 0, 0, 127, SHOW_CENTS, first->param[DRONE_VCO_FINE]);
+        }
+        if (b->kind == DRONE_MOD) {             /* a PD wave's modulator: its three depths, the voice's source places (drone.h: DRONE_MOD_...) */
+            one(who, "Oscillators", vco_name[n], " to Phase", &p->source[DRONE_MOD_PHASE], 0, 0, 127, SHOW_PERCENT, 0);
+            one(who, "Oscillators", vco_name[n], " to Freq", &p->source[DRONE_MOD_FREQ], 0, 0, 127, SHOW_PERCENT, 0);
+            one(who, "Oscillators", vco_name[n], " to PD Amount", &p->source[DRONE_MOD_PD], 0, 0, 127, SHOW_PERCENT, 0);
         }
         n++;
     }
@@ -55,7 +60,7 @@ static void design_walk(style_t *style, design_visit_t one, void *who)
             drone_block_controls_t *b = &p->block[s];
             if (b->type == DRONE_BLOCK_VCO) {
                 one(who, lfo_name[l], lfo_name[l], to_pitch[n], (uint8_t *)&b->amount[DRONE_VCO_PITCH][l], 1, -100, 100, SHOW_TO_PITCH, drone_block_reach[DRONE_BLOCK_VCO][DRONE_VCO_PITCH] * 100 * depth / 128);
-                if (b->kind >= DRONE_PD_SAW)
+                if (drone_wave_is_pd(b->kind))
                     one(who, lfo_name[l], lfo_name[l], to_pd[n], (uint8_t *)&b->amount[DRONE_VCO_PD][l], 1, -100, 100, SHOW_TO_PERCENT, drone_block_reach[DRONE_BLOCK_VCO][DRONE_VCO_PD] * depth / 128);
                 n++;
             } else if (b->type == DRONE_BLOCK_VCF) {

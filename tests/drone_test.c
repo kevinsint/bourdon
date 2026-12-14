@@ -4592,6 +4592,7 @@ static void env_vca_tests(void)
 /* ---- the phase distortion waves (2026-12-13, Kevin: "I want to play with phase distorsion"): PD SAW, PD SQUARE and PD RESO, a VCO's wave whose shape is its
  * third value, the PD amount. A VCO alone through drone_chain, its sound as it comes out of the oscillator ---- */
 static drone_voice_controls_t pd_voice;
+static uint8_t pd_depth[DRONE_SOURCE_NCTL];     /* the voice's source values: a modulator's three depths (DRONE_MOD_PHASE ..) */
 static int32_t pd_lfo_now[DRONE_LFOS], pd_banked_q8[DRONE_SLOTS + 1u][DRONE_BLOCK_NPARAM];
 #define PD_CALLS_SECOND 173u                    /* calls of DRONE_BLOCK_FRAMES that fill a second of mono[] */
 static double pd_hz(uint32_t pitch)
@@ -4604,17 +4605,17 @@ static void pd_start(uint32_t wave, uint32_t pitch, uint32_t amount)     /* the 
     memset(&pd_voice, 0, sizeof pd_voice);
     memset(pd_lfo_now, 0, sizeof pd_lfo_now);
     memset(pd_banked_q8, 0, sizeof pd_banked_q8);
+    memset(pd_depth, 0, sizeof pd_depth);
     pd_voice.block[0] = block_of(DRONE_BLOCK_VCO, wave, pitch, 64, amount);
 }
 static void pd_calls(uint32_t call_at, uint32_t calls)      /* `calls` calls of the chain into mono[] from the call `call_at` */
 {
     static int32_t source_wave[DRONE_BLOCK_FRAMES];
     int32_t string_q8[DRONE_STRING_NCTL] = { 0 }, loop_q8[DRONE_LOOP_NCTL] = { 0 };
-    uint8_t source[DRONE_SOURCE_NCTL] = { 0 };
     uint32_t n;
     for (n = call_at; n < call_at + calls; n++) {
         memset(mono + n * DRONE_BLOCK_FRAMES, 0, DRONE_BLOCK_FRAMES * sizeof mono[0]);
-        drone_chain(&engine.voice[0], 0, &pd_voice, pd_lfo_now, mono + n * DRONE_BLOCK_FRAMES, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, pd_banked_q8, string_q8, loop_q8, source,
+        drone_chain(&engine.voice[0], 0, &pd_voice, pd_lfo_now, mono + n * DRONE_BLOCK_FRAMES, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, pd_banked_q8, string_q8, loop_q8, pd_depth,
                     source_wave);
     }
 }
@@ -4751,7 +4752,9 @@ static void pd_level_tests(void)
 
 /* a jump of the amount between two calls: the largest move from a frame to the next is no more than the wave's own at rest with either amount, at the same pitch (the shape glides
  * over the call from one to the other, and a shape between two is no steeper than the steeper of the two), and a quarter more: the shape moves while the phase goes, which adds
- * its own speed to the wave's (PD RESO's sine is r times the phase, and r goes up to 15 more in a call). A click is a jump of the order of a full sample, far over that */
+ * its own speed to the wave's. PD RESO's sine is r times the phase, and the amount's glide moves r by r (1 - 2^(-4 a / 127 / 256)) a frame for a move of a a frame, 0.17 at the
+ * top on a jump 0 <-> 127 (the amount glides in steps, and r is exponential in it: round 1 glided r itself, 0.06 a frame): its phase then moves that much more, by phase (1 - phase)
+ * of a full sample at most, a quarter. A click is a jump of the order of a full sample, far over that */
 static void pd_click_tests(void)
 {
     static const uint8_t jumps[2][2] = { { 0, 127 }, { 0, 40 } };
@@ -4771,7 +4774,9 @@ static void pd_click_tests(void)
                 pd_calls(i, 1);
             }
             jumping = pd_most_step(0, 60u * DRONE_BLOCK_FRAMES);
-            printf("    PD wave %u, the amount jumping %u <-> %u: the largest step %d, at rest %d\n", pd_waves[w], jumps[j][0], jumps[j][1], jumping, at_rest);
+            if (pd_waves[w] == DRONE_PD_RESO)
+                at_rest += (int32_t)(2.0 * M_PI * 32767.0 / 4.0 * pow(2.0, 4.0 * jumps[j][1] / 127.0) * (1.0 - pow(2.0, -4.0 * jumps[j][1] / 127.0 / 256.0)));
+            printf("    PD wave %u, the amount jumping %u <-> %u: the largest step %d, at rest %d (PD RESO: and its sweep)\n", pd_waves[w], jumps[j][0], jumps[j][1], jumping, at_rest);
             if (jumping > at_rest + at_rest / 4) {
                 printf("FAIL: wave %u, the amount jumping %u <-> %u: a frame moves %d, at rest at most %d\n", pd_waves[w], jumps[j][0], jumps[j][1], jumping, at_rest);
                 ok = 0;
@@ -4787,7 +4792,7 @@ static void pd_wiring_tests(void)
     uint32_t s;
     int sounds;
     check("a PD wave comes after the sources: the sources' numbers stay", DRONE_PD_SAW == DRONE_FORMULA + 1 && DRONE_PD_SQUARE == DRONE_PD_SAW + 1
-          && DRONE_PD_RESO == DRONE_PD_SAW + 2 && DRONE_NWAVE == DRONE_PD_RESO + 1 && DRONE_VCO_PD == 2);
+          && DRONE_PD_RESO == DRONE_PD_SAW + 2 && DRONE_MOD == DRONE_PD_RESO + 1 && DRONE_NWAVE == DRONE_MOD + 1 && DRONE_VCO_PD == 2);
     check("the PD amount: 0 .. 127, 0 at a start (a new VCO has the bytes it had), and the LFOs and the bank move it over its whole range",
           drone_block_spec[DRONE_BLOCK_VCO][DRONE_VCO_PD].top == 127 && drone_block_spec[DRONE_BLOCK_VCO][DRONE_VCO_PD].start == 0
           && drone_block_reach[DRONE_BLOCK_VCO][DRONE_VCO_PD] == 127);
@@ -4848,6 +4853,227 @@ static void pd_tests(void)
     pd_click_tests();
     pd_wiring_tests();
     pd_fresh_tests();
+}
+
+/* ---- a PD wave's modulator (Kevin, 2026-12-14: "A second VCO, at audio rate, no LFO"): the VCO just after it, DRONE_MOD, a sine not heard that moves its phase, its frequency
+ * and its amount, by the voice's three depths (source[DRONE_MOD_PHASE ..]) ---- */
+static void pd_mod_start(uint32_t wave, uint32_t pitch, uint32_t amount, uint32_t mod_pitch, uint32_t phase, uint32_t freq, uint32_t pd)
+{
+    pd_start(wave, pitch, amount);
+    pd_voice.block[1] = block_of(DRONE_BLOCK_VCO, DRONE_MOD, mod_pitch, 64, 0);
+    pd_depth[DRONE_MOD_PHASE] = (uint8_t)phase, pd_depth[DRONE_MOD_FREQ] = (uint8_t)freq, pd_depth[DRONE_MOD_PD] = (uint8_t)pd;
+}
+static void pd_frames(uint32_t frames)          /* `frames` from the call 0 into mono[], the last call shorter */
+{
+    static int32_t source_wave[DRONE_BLOCK_FRAMES];
+    int32_t string_q8[DRONE_STRING_NCTL] = { 0 }, loop_q8[DRONE_LOOP_NCTL] = { 0 };
+    uint32_t at;
+    for (at = 0; at < frames; at += DRONE_BLOCK_FRAMES) {
+        uint32_t n = frames - at < DRONE_BLOCK_FRAMES ? frames - at : DRONE_BLOCK_FRAMES;
+        memset(mono + at, 0, n * sizeof mono[0]);
+        drone_chain(&engine.voice[0], 0, &pd_voice, pd_lfo_now, mono + at, n, 0, 0, 0, 0, pd_banked_q8, string_q8, loop_q8, pd_depth, source_wave);
+    }
+}
+static double pd_sidebands(uint32_t n, double hz)      /* harmonics 2 .. 8 against the fundamental, in energy */
+{
+    double side = 0, part;
+    uint32_t k;
+    for (k = 2; k <= 8u; k++)
+        part = part_at(n, k * hz), side += part * part;
+    part = part_at(n, hz);
+    return side / (part * part);
+}
+
+static void pd_mod_quiet_tests(void)
+{
+    static int32_t alone[20u * DRONE_BLOCK_FRAMES];
+    uint32_t w;
+    int ok = 1;
+    for (w = 0; w < 3u; w++) {
+        pd_start(pd_waves[w], 45, 64);
+        pd_calls(0, 20);
+        memcpy(alone, mono, sizeof alone);
+        pd_mod_start(pd_waves[w], 45, 64, 33, 0, 0, 0);
+        pd_calls(0, 20);
+        ok &= !memcmp(alone, mono, sizeof alone);
+    }
+    check("a PD wave with a modulator after it, its three depths at 0: the same frames as with none, to the bit", ok);
+    pd_start(DRONE_MOD, 45, 0);
+    pd_calls(0, 20);
+    check("a modulator alone is not heard: silence", peak_in(mono, 0, 20u * DRONE_BLOCK_FRAMES) == 0);
+    pd_start(DRONE_SAW, 45, 0);
+    pd_calls(0, 20);
+    memcpy(alone, mono, sizeof alone);
+    pd_mod_start(DRONE_SAW, 45, 0, 45, 127, 127, 127);
+    pd_calls(0, 20);
+    check("a SAW then a modulator: the saw, to the bit (a modulator plays only after a PD wave)", !memcmp(alone, mono, sizeof alone) && DRONE_MOD == DRONE_PD_RESO + 1
+          && !drone_wave_is_source(DRONE_MOD) && !drone_wave_is_pd(DRONE_MOD) && drone_wave_is_pd(DRONE_PD_RESO));
+}
+
+/* PHASE alone on a sine (PD SAW at 0), the modulator at the carrier's pitch: the sound is -cos(2 pi (phase + 2 m (P / 127)^2)), phase modulation; its harmonics against the
+ * same made in double, from the same steps and the same start, within 1 % of the reference's largest (the table sine is at -82 dB, the square of the depth within 0.02 %) */
+static void pd_mod_phase_tests(void)
+{
+    static const uint8_t depths[3] = { 0, 32, 64 };
+    uint32_t step = drone_pitch_step(45, 64), d, k, i;
+    double hz = pd_hz(45), was = -1.0, engine_part[7], largest = 0;
+    int ok = 1;
+    for (d = 0; d < 3u; d++) {
+        double now;
+        pd_mod_start(DRONE_PD_SAW, 45, 0, 45, depths[d], 0, 0);
+        pd_calls(0, PD_CALLS_SECOND);
+        now = pd_sidebands(SECOND, hz);
+        ok &= now > was;
+        was = now;
+    }
+    check("PHASE alone: the sidebands at whole harmonics grow with the depth (0, 32, 64)", ok);
+    for (k = 1; k <= 6u; k++)
+        engine_part[k] = part_at(SECOND, k * hz);
+    ok = part_at(SECOND, 1.5 * hz) < engine_part[1] / 100.0 && part_at(SECOND, 2.5 * hz) < engine_part[1] / 100.0;
+    for (i = 0; i < SECOND; i++) {
+        double phase = fmod((double)(i + 1u) * step / 4294967296.0, 1.0), m = sin(2.0 * M_PI * fmod((double)(i + 1u) * step / 4294967296.0, 1.0));
+        mono[i] = (int32_t)lround(-32767.0 * cos(2.0 * M_PI * (phase + 2.0 * m * (64.0 / 127.0) * (64.0 / 127.0))));
+    }
+    for (k = 1; k <= 6u; k++)
+        largest = part_at(SECOND, k * hz) > largest ? part_at(SECOND, k * hz) : largest;
+    for (k = 1; k <= 6u; k++)
+        ok &= fabs(engine_part[k] - part_at(SECOND, k * hz)) < largest / 100.0;
+    check("PHASE 64 at the carrier's pitch: phase modulation of index 2 pi 2 (64 / 127)^2, harmonics 1 .. 6 within 1 %, and nothing between them (the pitch stays)", ok);
+    pd_mod_start(DRONE_PD_SAW, 45, 0, 57, 64, 0, 0);
+    pd_calls(0, PD_CALLS_SECOND);
+    check("the modulator's pitch is its own block's: an octave up, the sidebands an octave apart (the odd harmonics alone: the wave's second half is its first upside down)",
+          part_at(SECOND, 3 * hz) > part_at(SECOND, hz) / 20.0 && part_at(SECOND, 2 * hz) < part_at(SECOND, 3 * hz) / 100.0
+          && part_at(SECOND, 4 * hz) < part_at(SECOND, 3 * hz) / 100.0 && part_at(SECOND, 6 * hz) < part_at(SECOND, 3 * hz) / 100.0);
+}
+
+/* FREQ alone at 127, the modulator 2 octaves under: the step goes from 5 times its own to 3 times it backwards. Over whole periods of the modulator the carrier's phase is on by as
+ * much as with none (its mean pitch); a frame moves no more than the sine at rest at 5 times its pitch would (5 times its largest move at rest), and 1/20 more for the rounding */
+static void pd_mod_freq_tests(void)
+{
+    uint32_t step = drone_pitch_step(45, 64), mod_step = drone_pitch_step(21, 64), periods = (uint32_t)(SECOND / (4294967296.0 / mod_step));
+    uint32_t frames = (uint32_t)lround(periods * 4294967296.0 / mod_step);
+    int32_t at_rest, most, off;
+    pd_mod_start(DRONE_PD_SAW, 45, 0, 21, 0, 0, 0);
+    pd_frames(frames);
+    at_rest = pd_most_step(0, frames);
+    pd_mod_start(DRONE_PD_SAW, 45, 0, 21, 0, 127, 0);
+    pd_frames(frames);
+    most = pd_most_step(0, frames);
+    off = (int32_t)(engine.voice[0].block[0].phase - frames * step);
+    printf("    FREQ 127, the modulator 2 octaves under: after %u whole periods the phase is %.4f of a cycle from a plain sine's; the largest move %d, at rest %d\n", periods,
+           off / 4294967296.0, most, at_rest);
+    check("FREQ alone: through zero and back, the mean pitch stays the carrier's (its phase over whole periods of the modulator within 1/20 of a cycle)", abs(off) < (int32_t)(4294967296.0 / 20.0));
+    check("and with no click: no move over 5 times the wave's at rest", most <= 5 * at_rest + at_rest / 4 && most > 3 * at_rest);
+}
+
+/* PD alone at 127 on a PD SAW at 64, the modulator at 13.75 Hz: the amount swings from 0 to its top and back once a period; the brightness (the energy of a frame's move against
+ * the wave's own, an eighth of a period at a time) rises and falls with it */
+static void pd_mod_pd_tests(void)
+{
+    uint32_t mod_step = drone_pitch_step(9, 64), window = (uint32_t)(4294967296.0 / mod_step / 8.0), at, i, rises = 0, cycles_in = (uint32_t)(SECOND * (mod_step / 4294967296.0));
+    double bright[128], middle = 0;
+    int below = 0;
+    pd_mod_start(DRONE_PD_SAW, 45, 64, 9, 0, 0, 127);
+    pd_calls(0, PD_CALLS_SECOND);
+    for (at = 0; at < 128u && (at + 1u) * window <= SECOND; at++) {
+        double moves = 0, power = 0;
+        for (i = at * window + 1u; i < (at + 1u) * window; i++)
+            moves += (double)(mono[i] - mono[i - 1u]) * (mono[i] - mono[i - 1u]), power += (double)mono[i] * mono[i];
+        bright[at] = moves / power;
+        middle += bright[at];
+    }
+    middle /= at;
+    for (i = 0; i < at; i++) {
+        below |= bright[i] < middle * 0.7;
+        if (below && bright[i] > middle * 1.3)
+            rises++, below = 0;
+    }
+    printf("    PD alone: %u rises of the brightness in %u periods\n", rises, cycles_in);
+    check("PD alone: the brightness rises and falls at the modulator's rate (13.75 periods in the second: 13 or 14 rises)", rises >= 13u && rises <= 14u && cycles_in == 13u);
+    check("and never over a full sample", peak_in(mono, 0, SECOND) <= 32767);
+}
+
+/* every wave, every depth at 127 at once, five pitches, the depths jumping: never over a full sample; a depth jump 0 <-> 127 or 0 <-> 40 between calls makes no click (round 1's bound: no more
+ * than the wave at rest with either depth, and a quarter more for the glide) */
+static void pd_mod_level_tests(void)
+{
+    static const uint8_t pitches[5] = { 0, 30, 60, 96, 127 };
+    uint32_t w, p, k, i, e;
+    int ok = 1;
+    for (w = 0; w < 3u; w++)
+        for (p = 0; p < 5u; p++) {
+            pd_mod_start(pd_waves[w], pitches[p], 127, pitches[p] > 12u ? pitches[p] - 12u : 0u, 127, 127, 127);
+            for (i = 0; i < 40u; i++) {
+                pd_depth[i % 3u] = (uint8_t)(i % 2u ? 127u : 0u);
+                pd_calls(i, 1);
+            }
+            ok &= peak_in(mono, 0, 40u * DRONE_BLOCK_FRAMES) <= 32767;
+        }
+    check("a PD wave with its modulator never goes over a full sample: every depth, pitches 0 .. 127, the depths jumping between calls", ok);
+    for (k = 0, ok = 1; k < 6u; k++) {           /* each depth jumping 0 <-> 127, then 0 <-> 40 */
+        uint32_t top = k < 3u ? 127u : 40u;
+        int32_t at_rest = 0, jumping;
+        for (e = 0; e < 2u; e++) {
+            pd_mod_start(DRONE_PD_SAW, 45, 64, 45, 0, 0, 0);
+            pd_depth[k % 3u] = (uint8_t)(e ? top : 0u);
+            pd_calls(0, 20);
+            at_rest = pd_most_step(0, 20u * DRONE_BLOCK_FRAMES) > at_rest ? pd_most_step(0, 20u * DRONE_BLOCK_FRAMES) : at_rest;
+        }
+        pd_mod_start(DRONE_PD_SAW, 45, 64, 45, 0, 0, 0);
+        for (i = 0; i < 60u; i++) {
+            pd_depth[k % 3u] = (uint8_t)(i / 3u % 2u ? top : 0u);
+            pd_calls(i, 1);
+        }
+        jumping = pd_most_step(0, 60u * DRONE_BLOCK_FRAMES);
+        printf("    the modulator's depth %u jumping 0 <-> %u: the largest step %d, at rest %d\n", k % 3u, top, jumping, at_rest);
+        ok &= jumping <= at_rest + at_rest / 4;
+    }
+    check("a jump of a modulator's depth between two calls makes no click", ok);
+}
+
+/* the shape's tables: every 1/256 of a step of the amount within 0.35 % of the exact value, and the two parts of the knee each reach the half cycle there (rise * knee and
+ * fall * (1 - knee) at least half), so that PD SAW never jumps at its knee; and the bank moves a modulator's depths, as a source's values */
+static void pd_mod_table_tests(void)
+{
+    static drone_voice_controls_t one;
+    int32_t bank_now[DRONE_BANK_LFOS] = { 0 };
+    uint8_t depth[DRONE_SOURCE_NCTL] = { 9, 9, 9, 9 };
+    uint32_t a;
+    double worst = 0;
+    int meets = 1;
+    for (a = 0; a <= DRONE_PD_TOP; a++) {
+        double x = a / 256.0, want[5] = { 2147483648.0 * pow(2.0, -6.0 * x / 127.0), 65536.0 * pow(2.0, 6.0 * x / 127.0), 32768.0 / (1.0 - pow(2.0, -1.0 - 6.0 * x / 127.0)),
+                                           65536.0 * pow(2.0, 4.0 * x / 127.0), 1048576.0 / (2.0 * M_PI * pow(2.0, 4.0 * x / 127.0)) };
+        double got[5] = { drone_pd_at(drone_pd_knee, a, DRONE_PD_SHIFT), drone_pd_at(drone_pd_rise, a, DRONE_PD_SHIFT), drone_pd_at(drone_pd_fall, a, DRONE_PD_FALL_SHIFT),
+                          drone_pd_at(drone_pd_ratio, a, DRONE_PD_SHIFT), drone_pd_at(drone_pd_inverse, a, DRONE_PD_SHIFT) };
+        uint32_t t;
+        meets &= (uint64_t)got[0] * (uint64_t)got[1] >= (1ull << 47) - 65536u && (uint64_t)got[2] * (4294967296ull - (uint64_t)got[0]) >= 1ull << 47;
+        for (t = 0; t < 5u; t++)
+            worst = fabs(got[t] - want[t]) / want[t] > worst ? fabs(got[t] - want[t]) / want[t] : worst;
+    }
+    printf("    the PD tables: at most %.4f %% from the exact value\n", worst * 100.0);
+    check("the PD shape's tables, a straight line between two entries: within 0.35 % of the exact value at every 1/256 of a step", worst < 0.0035);
+    check("and PD SAW's two parts each reach the half cycle at the knee, at every amount: no jump there", meets);
+    one.block[0] = block_of(DRONE_BLOCK_VCO, DRONE_PD_SAW, 45, 64, 64);
+    drone_voice_sources(&one, bank_now, depth);
+    check("a voice with neither a source nor a modulator: its source values are 0", !depth[0] && !depth[1] && !depth[2] && !depth[3]);
+    one.block[1] = block_of(DRONE_BLOCK_VCO, DRONE_MOD, 45, 64, 0);
+    one.source[DRONE_MOD_PHASE] = 10;
+    one.bank_amount[DRONE_BANKED_SOURCE + DRONE_MOD_PD][0] = 50;
+    bank_now[0] = 32767;
+    drone_voice_sources(&one, bank_now, depth);
+    check("with a modulator they are worked out, and the bank moves them as a source's: PD 0 + 63.5 (a cable falls 1/256 short), PHASE 10",
+          depth[DRONE_MOD_PD] >= 63 && depth[DRONE_MOD_PD] <= 64 && depth[DRONE_MOD_PHASE] == 10);
+}
+
+static void pd_mod_tests(void)
+{
+    pd_mod_quiet_tests();
+    pd_mod_phase_tests();
+    pd_mod_freq_tests();
+    pd_mod_pd_tests();
+    pd_mod_level_tests();
+    pd_mod_table_tests();
 }
 
 int main(void)
@@ -8849,6 +9075,7 @@ int main(void)
     howl_low_last_tests();
     env_vca_tests();
     pd_tests();
+    pd_mod_tests();
 #ifndef STAGE_NO_CLOCK
     stage_tests();
 #endif

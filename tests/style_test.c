@@ -103,46 +103,57 @@ static uint32_t walked_at(const char *name)     /* its place in the list, or wal
 }
 static void reed_walk_tests(void)
 {
+    static const char *const want[7] = { "VCO 1 Wave", "VCO 1 PD Amount", "VCO 2 Pitch", "VCO 2 Detune", "VCO 2 to Phase", "VCO 2 to Freq", "VCO 2 to PD Amount" };
     static style_t reed, floor_style;
-    uint32_t wave, amount, pitch_cable, cable, n, pd_named = 0;
+    const uint8_t *place[7];
+    uint32_t n, named = 0, in_order = 1, pd_named = 0, wave;
     reed = style_list[STYLE_REED];
+    place[0] = &reed.patch.block[0].kind, place[1] = &reed.patch.block[0].param[DRONE_VCO_PD], place[2] = &reed.patch.block[1].param[DRONE_VCO_PITCH];
+    place[3] = &reed.patch.block[1].param[DRONE_VCO_FINE], place[4] = &reed.patch.source[DRONE_MOD_PHASE], place[5] = &reed.patch.source[DRONE_MOD_FREQ];
+    place[6] = &reed.patch.source[DRONE_MOD_PD];
     walked_count = 0;
     design_walk(&reed, walk_into_list, 0);
-    wave = walked_at("VCO 1 Wave"), amount = walked_at("VCO 1 PD Amount");
-    check("REED's walk: its wave, among the three PD waves", wave < walked_count && walked[wave].low == DRONE_PD_SAW && walked[wave].high == DRONE_PD_RESO
-          && walked[wave].show == SHOW_WAVE && walked[wave].place == &reed.patch.block[0].kind);
-    check("then its PD amount, 0 .. 127, in percent: the VCO's third value", amount == wave + 1u && walked[amount].low == 0 && walked[amount].high == 127
-          && walked[amount].show == SHOW_PERCENT && walked[amount].place == &reed.patch.block[0].param[DRONE_VCO_PD]);
-    pitch_cable = walked_at("LFO 1 to VCO 1 Pitch"), cable = walked_at("LFO 1 to VCO 1 PD");
-    check("each LFO's cable onto it, after its cable onto the pitch: -100 .. 100, the whole range at the LFO's depth", cable == pitch_cable + 1u && cable < walked_count
-          && walked[cable].low == -100 && walked[cable].high == 100 && walked[cable].show == SHOW_TO_PERCENT && walked[cable].from == 127 * 64 / 128
-          && walked[cable].place == (const uint8_t *)&reed.patch.block[0].amount[DRONE_VCO_PD][0]
-          && walked_at("LFO 2 to VCO 1 PD") == walked_at("LFO 2 to VCO 1 Pitch") + 1u
-          && walked[walked_at("LFO 2 to VCO 1 PD")].place == (const uint8_t *)&reed.patch.block[0].amount[DRONE_VCO_PD][1]);
-    check("and its TONE's route is named for what it moves", walked_at("RANGE TONE to PD Amount") < walked_count && walked_at("RANGE TONE to Resonance") == walked_count);
+    for (n = 0; n < walked_count; n++) {
+        if (!strncmp(walked[n].name, "RANGE ", 6))
+            continue;
+        in_order &= named < 7u && !strcmp(walked[n].name, want[named]) && walked[n].place == place[named];
+        named++;
+    }
+    check("REED's walk: VCO 1 Wave, VCO 1 PD Amount, VCO 2 Pitch, VCO 2 Detune, VCO 2 to Phase, VCO 2 to Freq, VCO 2 to PD Amount, in order, in the two blocks and the source places,"
+          " and nothing more (no LFO, no level)", in_order && named == 7u);
+    wave = walked_at("VCO 1 Wave");
+    check("its wave among the three PD waves; the depths 0 .. 127 in percent", walked[wave].low == DRONE_PD_SAW && walked[wave].high == DRONE_PD_RESO && walked[wave].show == SHOW_WAVE
+          && walked[walked_at("VCO 2 to Phase")].high == 127 && walked[walked_at("VCO 2 to PD Amount")].show == SHOW_PERCENT && walked[walked_at("VCO 1 PD Amount")].high == 127);
+    check("and its TONE's route is named for what it moves", walked_at("RANGE TONE to PD Amount") < walked_count);
     floor_style = style_list[STYLE_FLOOR];
     walked_count = 0;
     design_walk(&floor_style, walk_into_list, 0);
     for (n = 0; n < walked_count; n++)
-        pd_named += strstr(walked[n].name, "PD") != 0;
+        pd_named += strstr(walked[n].name, "PD") != 0 || strstr(walked[n].name, " to Phase") != 0;
     check("a style with no PD wave has no PD value in its walk", !pd_named && walked_at("VCO 1 Wave") < walked_count && walked[walked_at("VCO 1 Wave")].high == DRONE_TRIANGLE);
 }
 
-/* REED (Kevin, 2026-12-13: "Will redo REED voice from scratch"): one PD oscillator and a level; TONE moves the PD amount 50 each way, GRIT nothing until he crafts it */
+/* REED (Kevin, 2026-12-13: "Will redo REED voice from scratch"; 2026-12-14, his D2: "A second VCO, at audio rate, no LFO"): a PD SAW and its modulator, nothing else; TONE moves the
+ * PD amount 50 each way, GRIT and the SOURCE knobs nothing */
 static void reed_patch_tests(void)
 {
     play_voice_t play = plain(STYLE_REED);
     drone_voice_controls_t other, low, high;
-    uint32_t s, k, vco = 0, vca = 0, others = 0;
+    uint32_t s, k, l, vco = 0, others = 0, cabled = 0;
     style_patch(&play, &other);
     for (s = 0; s < DRONE_SLOTS; s++) {
         vco += other.block[s].type == DRONE_BLOCK_VCO;
-        vca += other.block[s].type == DRONE_BLOCK_VCA;
-        others += other.block[s].type != DRONE_BLOCK_VCO && other.block[s].type != DRONE_BLOCK_VCA && other.block[s].type != DRONE_BLOCK_NONE;
+        others += other.block[s].type != DRONE_BLOCK_VCO && other.block[s].type != DRONE_BLOCK_NONE;
+        for (k = 0; k < DRONE_BLOCK_NPARAM; k++)
+            for (l = 0; l < DRONE_LFOS; l++)
+                cabled |= (uint32_t)(other.block[s].amount[k][l] != 0);
     }
-    check("REED is one PD SAW at its amount 64, an LFO onto the amount, then a level: no filter, no feedback", vco == 1 && vca == 1 && !others
-          && other.block[0].param[DRONE_VCO_PD] == 64 && other.block[0].amount[DRONE_VCO_PD][0] == 25 && other.fb[DRONE_FB_LEVEL] == 0
-          && other.lfo[0][DRONE_LFO_DEPTH] && other.lfo[1][DRONE_LFO_DEPTH] && !other.block[0].amount[DRONE_VCO_PITCH][1]);
+    for (l = 0; l < DRONE_LFOS; l++)
+        cabled |= (uint32_t)(other.lfo[l][DRONE_LFO_DEPTH] != 0);
+    check("REED is a PD SAW at its amount 64 and a modulator 3 cents above it, its PD depth 40: no VCA, no filter, no feedback, no LFO", vco == 2 && !others && !cabled
+          && other.block[0].kind == DRONE_PD_SAW && other.block[0].param[DRONE_VCO_PD] == 64 && other.block[1].kind == DRONE_MOD
+          && style_vco_freq(&other.block[1]) - style_vco_freq(&other.block[0]) == 4 && other.source[DRONE_MOD_PHASE] == 0 && other.source[DRONE_MOD_FREQ] == 0
+          && other.source[DRONE_MOD_PD] == 40 && other.fb[DRONE_FB_LEVEL] == 0);
     play.knob[PLAY_TONE] = 0;
     style_patch(&play, &low);
     play.knob[PLAY_TONE] = 127;
@@ -156,6 +167,10 @@ static void reed_patch_tests(void)
     style_patch(&play, &low);
     play.knob[PLAY_GRIT] = 127;
     play.bank_amount[PLAY_BANKED_GRIT][2] = 60;
+    for (k = 0; k < DRONE_SOURCE_NCTL; k++) {   /* the SOURCE knobs are a source style's (style_source): REED keeps its own depths */
+        play.knob[PLAY_SOURCE1 + k] = (uint8_t)(10u + k);
+        play.bank_amount[PLAY_BANKED_SOURCE1 + k][1] = 70;
+    }
     style_patch(&play, &high);
     for (k = 0; k < DRONE_STRING_NCTL; k++) {   /* GRIT is a BOW's POINT: the string's values follow the knobs on every style, and the engine reads them on a BOW alone */
         high.string[k] = low.string[k];
@@ -163,7 +178,7 @@ static void reed_patch_tests(void)
         high.bank_low[DRONE_BANKED_STRING + k] = low.bank_low[DRONE_BANKED_STRING + k];
         high.bank_high[DRONE_BANKED_STRING + k] = low.bank_high[DRONE_BANKED_STRING + k];
     }
-    check("REED's GRIT changes nothing in its patch but a string's values (until Kevin crafts it)", !memcmp(&low, &high, sizeof low));
+    check("REED's GRIT and SOURCE knobs change nothing in its patch but a string's values (until Kevin crafts them)", !memcmp(&low, &high, sizeof low));
 }
 
 int main(void)
@@ -324,8 +339,8 @@ int main(void)
           && play_knob_spec[PLAY_STYLE].per_click == 1 && play_knob_spec[PLAY_STYLE].start == STYLE_FLOOR);
     play = plain(STYLE_REED);
     style_patch(&play, &other);
-    check("the STYLE knob on REED: the patch is REED's, a PD SAW and a level", style_now(&play) == STYLE_REED
-          && other.block[0].kind == DRONE_PD_SAW && other.block[1].type == DRONE_BLOCK_VCA);
+    check("the STYLE knob on REED: the patch is REED's, a PD SAW and its modulator", style_now(&play) == STYLE_REED
+          && other.block[0].kind == DRONE_PD_SAW && other.block[1].kind == DRONE_MOD);
     reed_patch_tests();
     play = plain(STYLE_FLOOR);
     style_patch(&play, &patch);
@@ -768,12 +783,12 @@ int main(void)
             }
             style_patch(&play, &patch);
             for (who = 0; who < DRONE_SOURCE_NCTL; who++) {
-                ok &= patch.source[who] == 0;
+                ok &= patch.source[who] == style_list[st].patch.source[who];     /* 0, or REED's modulator's depths */
                 for (l = 0; l < DRONE_BANK_LFOS; l++)
                     ok &= patch.bank_amount[DRONE_BANKED_SOURCE + who][l] == 0;
             }
         }
-        check("a voice of another style: the four are 0 for the engine, with no LFO on them, whatever the knobs hold", ok);
+        check("a voice of another style: the four are the style's own for the engine (0, or REED's modulator's depths), with no LFO on them, whatever the knobs hold", ok);
         check("style_source says which styles have a source of their own", style_source(STYLE_RUNGLER) && style_source(STYLE_METAL) && style_source(STYLE_FORMULA)
               && !style_source(STYLE_BOW) && !style_source(STYLE_FLOOR) && !style_source(STYLE_PULSE) && !style_source(STYLE_NSTYLE));
         {   /* a voice that goes from one of the three to another, and on, and back: the engine goes on, and each one sounds */
