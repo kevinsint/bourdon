@@ -5157,8 +5157,80 @@ static void pd_noise_tests(void)
     check("at its top: the wave stays within a full sample", held);
     check("the engine runs the noise for its depth alone, and rests it when that is back at 0; the voice sounds on", pd_noise_runs(80) && pd_noise_runs(0));
 }
+/* ---- PD RESO backward (Kevin, 2026-12-16: "create a switch to revert the resonance waive form, like it is backward"): the voice's `pd_back`, each cycle read from its end ---- */
+/* PD RESO's exact wave at the phase `phase` (2^32 a cycle) and the ratio r, in samples: a sine r times the note that fades out over the cycle, less its mean; `back`: read from the end */
+static double pd_reso_exact(uint32_t phase, double r, int back)
+{
+    double p = (back ? ~phase : phase) / 4294967296.0, k = 2.0 * M_PI * r;
+    return 32767.0 * (sin(k * p) * (1.0 - p) - (1.0 / k - sin(k) / (k * k)));
+}
+static uint32_t pd_back_phase(uint32_t i, uint32_t frames)      /* the VCO's phase at the frame i of mono[], from where its block is after `frames` of them at one pitch */
+{
+    const drone_block_t *b = &engine.voice[0].block[0];
+    return b->phase - (frames - 1u - i) * b->phase_step;
+}
+/* how many of mono[from .. to) are further than `near` from the exact wave read as `back` */
+static uint32_t pd_reso_off(uint32_t from, uint32_t to, uint32_t frames, double r, int back, double near)
+{
+    uint32_t i, off = 0;
+    for (i = from; i < to; i++)
+        off += fabs(mono[i] - pd_reso_exact(pd_back_phase(i, frames), r, back)) > near;
+    return off;
+}
+/* the first frame from `from` where the phase went round, and that is not a call's first one (the wave goes over there: drone_pd_reso) */
+static uint32_t pd_back_turn(uint32_t from, uint32_t frames)
+{
+    uint32_t i;
+    for (i = from; i < frames; i++)
+        if (i % DRONE_BLOCK_FRAMES && pd_back_phase(i, frames) < pd_back_phase(i - 1u, frames))
+            return i;
+    return frames;
+}
+static void pd_back_tests(void)
+{
+    static int32_t forward[20u * DRONE_BLOCK_FRAMES];
+    const uint32_t part = 20u * DRONE_BLOCK_FRAMES, frames = 3u * part;
+    const double r = pow(2.0, 4.0 * 64.0 / 127.0), near = 100.0;
+    uint32_t w, to_back, to_forward, same = 1;
+    int32_t steady;
+    pd_start(DRONE_PD_RESO, 33, 64);
+    pd_calls(0, 20);
+    steady = pd_most_step(0, part);
+    check("PD RESO forward is its exact wave: a sine r times the note that fades out over each cycle",
+          !pd_reso_off(0, part, part, r, 0, near) && pd_reso_off(0, part, part, r, 1, near) > part / 2u);
+    pd_start(DRONE_PD_RESO, 33, 64);
+    pd_voice.pd_back = 1;
+    pd_calls(0, 20);
+    check("PD RESO backward from rest: the same cycle read from its end, the sine fades in", !pd_reso_off(0, part, part, r, 1, near));
+    pd_start(DRONE_PD_RESO, 33, 64);            /* the switch moved while it sounds: forward, backward, forward */
+    pd_calls(0, 20);
+    pd_voice.pd_back = 255;                     /* its low bit */
+    pd_calls(20, 20);
+    pd_voice.pd_back = 0;
+    pd_calls(40, 20);
+    to_back = pd_back_turn(part, frames), to_forward = pd_back_turn(2u * part, frames);
+    check("the switch moved while it sounds: the wave goes over where its phase next goes round, within two cycles, each way",
+          to_back < part + 2u * 802u && to_forward < 2u * part + 2u * 802u && !pd_reso_off(0, to_back, frames, r, 0, near)
+          && !pd_reso_off(to_back, to_forward, frames, r, 1, near) && !pd_reso_off(to_forward, frames, frames, r, 0, near));
+    check("and no click: no move from a frame to the next larger than the steady wave's (5 % of room)", pd_most_step(0, frames) <= steady + steady / 20);
+    for (w = 0; w < 2u; w++) {                  /* PD SAW and PD SQUARE have no backward */
+        pd_mod_start(pd_waves[w], 45, 64, 45, 40, 40, 40);
+        pd_calls(0, 20);
+        memcpy(forward, mono, sizeof forward);
+        pd_mod_start(pd_waves[w], 45, 64, 45, 40, 40, 40);
+        pd_voice.pd_back = 1;
+        pd_calls(0, 20);
+        same &= !memcmp(forward, mono, sizeof forward);
+    }
+    check("PD SAW and PD SQUARE with the switch: the same frames, to the bit", same);
+    pd_mod_start(DRONE_PD_RESO, 45, 127, 33, 127, 127, 127);
+    pd_voice.pd_back = 1;
+    pd_calls(0, PD_CALLS_SECOND);
+    check("PD RESO backward with its modulator's three depths at their top: within a full sample", peak_in(mono, 0, SECOND) <= 32768);
+}
 static void pd_mod_tests(void)
 {
+    pd_back_tests();
     pd_mod_detune_tests();
     pd_noise_tests();
     pd_mod_quiet_tests();

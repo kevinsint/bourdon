@@ -1542,6 +1542,28 @@ int main(int argc, char **argv)
             check("the value texts fit the line and use the font's characters", font_text_width("- INVERTED", 2) <= VIEW_DIAL_VALUE_W && font_text_width("FOLD > LP", 2) <= VIEW_DIAL_VALUE_W
                   && font_rows('+') && font_rows('-') && font_rows('>') && font_rows('1') && font_rows('2'));
         }
+        {   /* a REED's switch (Kevin, 2026-12-16: "create a switch to revert the resonance waive form, like it is backward"): its KNOB2 says the way the wave is read */
+            static const design_target_t target[] = { { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, pd_back), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0 } };
+            static const design_link_t link[] = { { 4, 3, DESIGN_EVEN, 0, 100 }, { 5, 2, DESIGN_EVEN, 0, 1 }, { 6, 0, DESIGN_EVEN, 0, 1 }, { 7, 1, DESIGN_EVEN, 0, 1 } };
+            static const design_t backward = { .key_name = { [0] = "SOUND", [1] = "FEEDBACK" }, .knob_name = VIEW_TEST_NAMES, .designed = 0xF0ull, .switched = 0xE0ull, .freq_slot = DESIGN_NO_SLOT,
+                                               .target = target, .targets = 4, .link = link, .links = 4 };
+            view_model_t s = d;
+            int ok;
+            s.design = &backward;
+            memset(s.design_place, 0, sizeof s.design_place);
+            s.touched = PANEL_ENC_VALUES + 1;
+            view_show(&s);
+            view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
+            ok = same(text, "FORWARD");
+            s.design_place[5] = 127;
+            view_show(&s);
+            view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
+            check("a PD RESO's switch says FORWARD and BACKWARD, within the line", ok && same(text, "BACKWARD") && font_text_width("BACKWARD", 2) <= VIEW_DIAL_VALUE_W
+                  && font_text_width("FORWARD", 2) <= VIEW_DIAL_VALUE_W);
+        }
         d.layer = PANEL_PLAY_BAND_LAYER;        /* white key 3: the band, as on every voice (Kevin, 2026-12-08) */
         d.touched = PANEL_ENC_VALUES;
         d.knob[PLAY_HP] = 40;

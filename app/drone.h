@@ -651,7 +651,9 @@ typedef struct {
     int8_t vca_bank[DRONE_BANK_LFOS];   /* the bank LFOs' amounts onto it, -100 .. 100 */
     int8_t vca_env[DRONE_ENVS];         /* the envelopes' amounts onto it, -100 .. 100 */
     uint8_t noise_to;                   /* its own noise onto the frequency of its PD wave's modulator, 0 (none) .. 127, by the law of DRONE_MOD_FREQ (Kevin, 2026-12-15: "apply only to
-                                         * vco 2 freq"). Last: the bytes before it are as they were (tests/voice_patch_golden.h) */
+                                         * vco 2 freq"). After the last: the bytes before it are as they were (tests/voice_patch_golden.h) */
+    uint8_t pd_back;                    /* its PD RESO wave backward (Kevin, 2026-12-16: "create a switch to revert the resonance waive form, like it is backward"): 0 as it was; 1 (its low bit)
+                                         * each cycle read from its end, so the sine fades in (drone_pd_reso) */
 } drone_voice_controls_t;
 
 /* the KICK (OP6): not a voice, a drum of its own, kick.h's engine. Its eight knobs, in the order of its page: the engine's three parts' MOD LEVELs (CLICK, BODY,
@@ -718,6 +720,7 @@ typedef struct {                        /* what one block keeps from a render to
     drone_glide_t level;                /* a VCA's, 256 a step */
     uint8_t type, kind;                 /* what the states are of */
     uint8_t moving;                     /* it ran in the last block: its values glide from where they are */
+    uint8_t back;                       /* a PD RESO wave: it plays backward now (drone_pd_reso) */
 } drone_block_t;
 
 typedef struct {                        /* the bow's tip, a frame at a time (drone_tip_step): where it is and how fast it goes */
@@ -1201,7 +1204,8 @@ static void drone_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_to, 
  * (drone_phase_next), and is bent before it reads a cosine. How much is the VCO's third value, the PD amount 0 .. 127 (drone_pd_knee ..):
  *   PD SAW     the first part of the cycle, up to a knee d, goes through the first half of the cosine, the rest through its second half: a sine at 0, a saw as d gets short
  *   PD SQUARE  each half of the cycle goes through its half of the cosine in d and holds there: a sine at 0, a square with round edges as d gets short
- *   PD RESO    a sine r times faster than the note, faded out over each cycle (1 - phase) and started again at its start: a resonance at r times the note, 1 .. 16
+ *   PD RESO    a sine r times faster than the note, faded out over each cycle (1 - phase) and started again at its start: a resonance at r times the note, 1 .. 16;
+ *              or the same cycle read from its end, the voice's switch (pd_back): the sine fades in, and stops where it started
  * The shape follows the amount a frame at a time: tables over the amount, a straight line between two entries, and the amount glides in a straight line over the piece, from
  * where the last piece left it: no division a frame. A PD wave plays the VCO just after it when that one is a modulator (DRONE_MOD; Kevin, 2026-12-14: "just vco and phase
  * distorsion control, vco apply to phase, freq, distorsion", then his D2: "A second VCO, at audio rate, no LFO"): a sine that is not heard, whose frames move the PD wave's
@@ -1321,6 +1325,7 @@ typedef struct {
     const uint8_t *depth;
     const int16_t *noise;               /* the voice's own noise, a frame each (0: none), and how far it moves the modulator's frequency (noise_to) */
     uint8_t noise_depth;
+    uint8_t back;                       /* and what the voice asks of the PD wave itself: a PD RESO read backward (pd_back) */
 } drone_mod_t;
 /* what glides over a PD wave's piece (the PD wave's block keeps where each got to: a VCO has no filter, and its four states are free): its amount, 1/256 of a step, and its
  * modulator's three depths, PHASE's and FREQ's 32768 at 127 (the frame takes their square), PD's in 1/256 of a step of the amount */
@@ -1335,6 +1340,7 @@ typedef struct {                        /* a PD wave's piece, a frame at a time 
     int32_t step_change, mod_step_change;
     const int16_t *bend;
     int32_t bend_depth;
+    uint8_t back;                       /* the voice asks for PD RESO backward, 0 or 1 */
 } drone_pd_piece_t;
 /* the voice's noise onto the modulator's frequency in the frame `i`, by the law of the modulator's own FREQ (4 n F^2 of a step, through zero): its phase moved by that */
 static inline void drone_pd_noise(drone_pd_piece_t *p, uint32_t i)
@@ -1383,11 +1389,19 @@ static void drone_pd_square(drone_block_t *v, drone_pd_piece_t *p, int32_t *rest
         out[i] += drone_sine((phase & DRONE_PD_HALF) + drone_pd_part(phase & (DRONE_PD_HALF - 1u), rise) - DRONE_PD_HALF / 2u);
     }
 }
+/* PD RESO backward (p->back, the voice's switch): the phase is read from the cycle's end, so the sine fades in and stops where it started. Where the phase goes round the two
+ * ways are at the same value (no sine: the mean alone), so the block goes over there and nowhere else (v->back: the way it plays): no jump, whenever the switch moves. A turn
+ * of the phase between two calls is not seen: the next one is */
 static void drone_pd_reso(drone_block_t *v, drone_pd_piece_t *p, int32_t *restrict out, uint32_t frames)
 {
-    uint32_t i, amount;
+    uint32_t i, amount, last = 0, flip = v->back ? 0xFFFFFFFFu : 0u;
+    int waits = v->back != p->back;
     for (i = 0; i < frames; i++) {
         uint32_t phase = drone_pd_frame(v, p, i, &amount), ratio = drone_pd_at(drone_pd_ratio, amount, DRONE_PD_SHIFT);
+        if (waits && i && ((int32_t)(phase - last) < 0) != (phase < last))      /* it went round, up or down */
+            v->back = p->back, flip = ~flip, waits = 0;
+        last = phase;
+        phase ^= flip;
         int32_t inverse = (int32_t)(drone_pd_at(drone_pd_inverse, amount, DRONE_PD_SHIFT) >> 5), sine = drone_sine(ratio << 16);     /* 32768 a 1; sin(2 pi r) */
         int32_t mean = ((inverse - ((((sine * inverse) >> 15) * inverse) >> 15)) * 32767) >> 15;
         uint32_t formant = (uint32_t)(((uint64_t)phase * ratio) >> 16);    /* r times the phase, past its whole cycles */
@@ -1418,11 +1432,13 @@ static void drone_pd_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_t
                                 const int16_t *bend, int32_t bend_depth)
 {
     drone_block_t still = { 0 };       /* no modulator: a sine that stays at 0 */
-    drone_pd_piece_t p = { .mod = mod.block ? mod.block : &still, .bend = bend, .bend_depth = bend_depth, .noise = mod.noise };
+    drone_pd_piece_t p = { .mod = mod.block ? mod.block : &still, .bend = bend, .bend_depth = bend_depth, .noise = mod.noise, .back = mod.back & 1u };
     int mod_fresh = at_once || !mod.block || !mod.block->moving || mod.block->type != DRONE_BLOCK_VCO || mod.block->kind != DRONE_MOD;
     int32_t to[DRONE_PD_NGLIDE];
     uint32_t k;
     p.top = drone_pd_top(wave, step_to > v->phase_step ? step_to : v->phase_step);
+    if (at_once)
+        v->back = p.back;
     drone_pd_targets(amount_q8, p.top, mod.block ? mod.depth : 0, to);
     if (mod_fresh)
         p.mod->phase_step = mod.step_to;
@@ -3851,7 +3867,7 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
                 b->phase_step = step;
             } else {
                 mod = drone_mod_of(v, blocks, values, s, source);
-                mod.noise = noise, mod.noise_depth = controls->noise_to;
+                mod.noise = noise, mod.noise_depth = controls->noise_to, mod.back = controls->pd_back;
                 drone_vco_wave(b, kind, step, value_q8[DRONE_VCO_PD], at_once || kind_changed, mod, wave, frames, bend, bend_depth);
             }
         } else if (type == DRONE_BLOCK_VCF) {
