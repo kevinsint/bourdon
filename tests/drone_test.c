@@ -5095,50 +5095,57 @@ static void pd_mod_table_tests(void)
           depth[DRONE_MOD_PD] >= 63 && depth[DRONE_MOD_PD] <= 64 && depth[DRONE_MOD_PHASE] == 10);
 }
 
-/* the voice's noise onto a PD wave (Kevin, 2026-12-15: "add choice to what i apply the noise"): its phase, its frequency and its PD amount, each by its own depth (`noise_to`) */
+/* the voice's noise onto a PD wave (Kevin, 2026-12-15: "keep only to freq, but add to freq of vco2"): its frequency and its modulator's, each by its own depth (`noise_to`) */
 static int16_t pd_noise[DRONE_BLOCK_FRAMES];
-static void pd_noise_start(uint32_t wave, int32_t level, uint32_t phase, uint32_t freq, uint32_t pd)     /* the noise here: steps of 32 frames, up and down by `level` */
+static void pd_noise_start(uint32_t wave, int32_t level, uint32_t freq, uint32_t mod_freq)     /* the noise here: steps of 32 frames, up and down by `level` */
 {
     uint32_t i;
-    pd_mod_start(wave, 45, 64, 45, 0, 0, 0);
+    pd_mod_start(wave, 45, 64, 45, 0, 0, 40);
     for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
         pd_noise[i] = (int16_t)(i / 32u % 2u ? -level : level);
     engine.voice[0].noise_now = pd_noise;
-    pd_voice.noise_to[DRONE_MOD_PHASE] = (uint8_t)phase, pd_voice.noise_to[DRONE_MOD_FREQ] = (uint8_t)freq, pd_voice.noise_to[DRONE_MOD_PD] = (uint8_t)pd;
+    pd_voice.noise_to[DRONE_NOISE_TO_FREQ] = (uint8_t)freq, pd_voice.noise_to[DRONE_NOISE_TO_MOD_FREQ] = (uint8_t)mod_freq;
 }
 static void pd_noise_tests(void)
 {
-    static int32_t alone[20u * DRONE_BLOCK_FRAMES], each[3][20u * DRONE_BLOCK_FRAMES];
+    static int32_t alone[20u * DRONE_BLOCK_FRAMES], each[2][20u * DRONE_BLOCK_FRAMES];
     static drone_controls_t c;
     static int32_t out_two[2u * DRONE_BLOCK_FRAMES];
     uint32_t w, k, n, i, ok = 1, quiet = 1, apart = 1, held = 1, back = 1;
     for (w = 0; w < 3u; w++) {
-        pd_mod_start(pd_waves[w], 45, 64, 45, 0, 0, 0);
+        pd_mod_start(pd_waves[w], 45, 64, 45, 0, 0, 40);
         pd_calls(0, 20);
         memcpy(alone, mono, sizeof alone);
-        pd_noise_start(pd_waves[w], 32767, 0, 0, 0);
+        pd_noise_start(pd_waves[w], 32767, 0, 0);
         pd_calls(0, 20);
         quiet &= !memcmp(alone, mono, sizeof alone);
-        for (k = 0; k < 3u; k++) {
-            pd_noise_start(pd_waves[w], 0, k == 0 ? 127 : 0, k == 1 ? 127 : 0, k == 2 ? 127 : 0);
+        for (k = 0; k < 2u; k++) {
+            pd_noise_start(pd_waves[w], 0, k ? 0 : 127, k ? 127 : 0);
             pd_calls(0, 20);
             quiet &= !memcmp(alone, mono, sizeof alone);
-            pd_noise_start(pd_waves[w], 32767, k == 0 ? 60 : 0, k == 1 ? 60 : 0, k == 2 ? 60 : 0);
+            pd_noise_start(pd_waves[w], 32767, k ? 0 : 60, k ? 60 : 0);
             pd_calls(0, 20);
             ok &= memcmp(alone, mono, sizeof alone) != 0;
             memcpy(each[k], mono, sizeof each[k]);
         }
-        apart &= memcmp(each[0], each[1], sizeof each[0]) && memcmp(each[1], each[2], sizeof each[1]) && memcmp(each[0], each[2], sizeof each[0]);
-        pd_noise_start(pd_waves[w], 32767, 127, 127, 127);
-        pd_voice.noise_to[DRONE_MOD_PHASE] = 255;       /* past its top: its low seven bits */
+        apart &= memcmp(each[0], each[1], sizeof each[0]) != 0;
+        pd_noise_start(pd_waves[w], 32767, 0, 60);
+        pd_depth[DRONE_MOD_PD] = 0;             /* the modulator moves nothing: its frequency is not heard */
+        pd_calls(0, 20);
+        memcpy(each[1], mono, sizeof each[1]);
+        pd_mod_start(pd_waves[w], 45, 64, 45, 0, 0, 0);
+        pd_calls(0, 20);
+        quiet &= !memcmp(each[1], mono, sizeof each[1]);
+        pd_noise_start(pd_waves[w], 32767, 127, 127);
+        pd_voice.noise_to[DRONE_NOISE_TO_FREQ] = 255;       /* past its top: its low seven bits */
         pd_calls(0, PD_CALLS_SECOND);
         held &= peak_in(mono, 0, PD_CALLS_SECOND * DRONE_BLOCK_FRAMES) <= 32768 * 2;
     }
-    check("a PD wave with its noise's three depths at 0, or a noise that is 0: the same frames as with none, to the bit", quiet);
-    check("the noise onto the phase, the frequency or the PD amount: each is heard, and each is another sound, on the three PD waves", ok && apart);
-    check("all three at their top: the wave stays within its size", held);
+    check("a PD wave with its noise's two depths at 0, or a noise that is 0, or one onto a modulator that moves nothing: the same frames as with none, to the bit", quiet);
+    check("the noise onto the wave's frequency or its modulator's: each is heard, and each is another sound, on the three PD waves", ok && apart);
+    check("the two at their top: the wave stays within its size", held);
     /* the whole engine, as REED is: the noise runs for a depth alone, with none into the sound, and it rests when all are back at 0 */
-    for (k = 0; k < 4u; k++) {
+    for (k = 0; k < 3u; k++) {
         memset(&c, 0, sizeof c);
         drone_init(&engine);
         c.master = DRONE_MASTER_MAX;
@@ -5149,11 +5156,11 @@ static void pd_noise_tests(void)
         c.voice[0].block[1] = block_of(DRONE_BLOCK_VCO, DRONE_MOD, 45, 64, 64);
         c.voice[0].noise_own[DRONE_NOISE_RATE] = 90, c.voice[0].noise_own[DRONE_NOISE_BITS] = 11;
         for (n = 0; n < 60u; n++) {
-            if (k < 3u)
+            if (k < 2u)
                 c.voice[0].noise_to[k] = n < 30u ? 80 : 0;
             drone_render(&engine, &c, out_two, DRONE_BLOCK_FRAMES);
             if (n == 20u)
-                back &= k == 3u ? engine.voice[0].noise_now == 0 && engine.voice[0].noise.phase == 0 : engine.voice[0].noise_now != 0 && engine.voice[0].noise.phase != 0;
+                back &= k == 2u ? engine.voice[0].noise_now == 0 && engine.voice[0].noise.phase == 0 : engine.voice[0].noise_now != 0 && engine.voice[0].noise.phase != 0;
         }
         back &= engine.voice[0].noise_now == 0;
         for (i = 0, n = 0; i < 2u * DRONE_BLOCK_FRAMES; i++)

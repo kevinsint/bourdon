@@ -1401,7 +1401,7 @@ int main(void)
                         patch.block[1].param[DRONE_MOD_DETUNE] = 0;
                         patch.block[0].kind = DRONE_PD_SAW;     /* and its wave was this one */
                     }
-                    same = voice_cases_hash(&patch, VOICE_CASES_BYTES) == voice_patch_golden[st][n] && !patch.noise_to[0] && !patch.noise_to[1] && !patch.noise_to[2];
+                    same = voice_cases_hash(&patch, VOICE_CASES_BYTES) == voice_patch_golden[st][n] && !patch.noise_to[0] && !patch.noise_to[1];
                 }
                 if (style_design(st))
                     designed++, same_designed += (uint32_t)same;
