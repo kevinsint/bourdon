@@ -184,7 +184,7 @@ FREQ: notes. ALGORITHM does not snap. A
 value that is a list inside the knob's 0 to 127 (FORMULA's FORM, A, B and LOOP: 16 zones of 8) goes a choice a click as well, at any speed, with or without OCT-: `panel_zone_turned`. (Until V0.35 OCT- was the shift key: the knobs' second set, and the
 smallest steps. The second sets are layers now, on the leftmost white keys, the first layer on the first key (V0.37; in V0.36 they were on the rightmost).)
 
-A knob at 64 leaves the patch as its style has it. The screen shows a still scene for the voice's type (see the scene above), a dial for each right knob (a round knob with a dark line where it is set, in a ring; each of the four knobs has its own colour: pink, yellow, turquoise and violet), and the name and
+A knob at 64 leaves the patch as its style has it. The screen shows a still scene for the voice's type (see the scene above), a dial for each right knob (a round knob with a dark line where it is set, in a ring; each of the four knobs has its own colour: violet, turquoise, yellow and pink, from the left), and the name and
 the value of the knob turned last. Under each dial (V0.32), twelve small marks: one for each of the bank's LFOs,
 taller and lilac when it has an amount on that knob for the selected voice. When the bank moves a knob's value, a
 yellow arc on the ring shows the range the LFOs move it over, and a lit dot on the ring shows the value now. The range

@@ -1285,7 +1285,7 @@ static int view_freq_note_text(char *to, uint32_t freq)
  * the range LFOs move the value over (as each one's RANGE, LEVEL and OFFSET are set: an LFO that goes up only moves it
  * to one side of the knob's line only), and a lit dot, the value as the LFOs have it now. A position on the dial is one of VIEW_DIAL_STEPS + 1, 0 at the bottom left. Both are drawn in a block of
  * pixels that is sent at once: smooth edges (each edge pixel takes its share of the colour), and no flicker.
- * Each of the four knobs on the row has its own colour (pink, yellow, turquoise, violet, by its place), for its face, lighter to the top left, and its
+ * Each of the four knobs on the row has its own colour (violet, turquoise, yellow, pink, by its place), for its face, lighter to the top left, and its
  * contour; its line is dark (the ground's colour: white would not read on the yellow face).
  * The sizes are in 1/16 of a pixel. */
 #define VIEW_DIAL_STEPS 192u
@@ -1363,8 +1363,8 @@ static uint16_t view_glow(uint16_t under, uint16_t light, uint32_t much)       /
     uint32_t b = (under & 31) + (light & 31) * much / 256u;
     return (uint16_t)((r > 31 ? 31 : r) << 11 | (g > 63 ? 63 : g) << 5 | (b > 31 ? 31 : b));
 }
-/* the four knobs' own colours, by the knob's place on the row (RGB888): pink, yellow, turquoise, violet. They are not palette roles */
-static const uint8_t view_knob_face[4][3] = { { 0xE8, 0x1B, 0x86 }, { 0xEB, 0xCD, 0x31 }, { 0x39, 0xC5, 0xC7 }, { 0x8A, 0x66, 0xE0 } };
+/* the four knobs' own colours, by the knob's place on the row (RGB888): violet, turquoise, yellow, pink. They are not palette roles */
+static const uint8_t view_knob_face[4][3] = { { 0x8A, 0x66, 0xE0 }, { 0x39, 0xC5, 0xC7 }, { 0xEB, 0xCD, 0x31 }, { 0xE8, 0x1B, 0x86 } };
 static uint16_t view_knob_colour(uint32_t knob, int32_t much)  /* knob's colour, each channel * much / 255; much 0 .. 255 */
 {
     uint32_t r = view_knob_face[knob][0] * (uint32_t)much / 255u, g = view_knob_face[knob][1] * (uint32_t)much / 255u, b = view_knob_face[knob][2] * (uint32_t)much / 255u;

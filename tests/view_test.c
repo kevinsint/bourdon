@@ -162,7 +162,7 @@ static void ground_covered(const char *name)
     memcpy(screen, kept, sizeof screen);
 }
 /* the four knobs' own colours, written out here as the brief of the palette has them (RGB888), and a pixel of one scaled by `much` / 255 */
-static const uint8_t knob_rgb[4][3] = { { 0xE8, 0x1B, 0x86 }, { 0xEB, 0xCD, 0x31 }, { 0x39, 0xC5, 0xC7 }, { 0x8A, 0x66, 0xE0 } };
+static const uint8_t knob_rgb[4][3] = { { 0x8A, 0x66, 0xE0 }, { 0x39, 0xC5, 0xC7 }, { 0xEB, 0xCD, 0x31 }, { 0xE8, 0x1B, 0x86 } };
 static uint16_t knob_scaled(uint32_t n, int much)
 {
     int r = knob_rgb[n][0] * much / 255, g = knob_rgb[n][1] * much / 255, b = knob_rgb[n][2] * much / 255;
@@ -183,7 +183,7 @@ static void dials_have_faces(const char *name)
               : screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 205);
     if (!ok)
         printf("  %s: the faces are not the knobs' own\n", name);
-    check("each page with dials shows the four faces: pink, yellow, turquoise, violet", ok);
+    check("each page with dials shows the four faces: violet, turquoise, yellow, pink", ok);
 }
 static void save(const char *directory, const char *name)
 {
@@ -1159,7 +1159,7 @@ int main(int argc, char **argv)
                 line_ok &= near(knob_line(n), 96) && pixels_of(VIEW_WHITE, VIEW_DIAL_X(n) - 14, VIEW_DIAL_Y - 14, 29, 29) == 0;
                 contour_ok &= contour_of(n) > 40;
             }
-            check("each knob's face is its own colour: pink, yellow, turquoise, violet, by its position on the row", ok && in_range);
+            check("each knob's face is its own colour: violet, turquoise, yellow, pink, by its position on the row", ok && in_range);
             check("its line is the dark ground's colour, not white; the contour is the knob's colour", line_ok && contour_ok);
             check("the four faces differ", knob_scaled(0, 205) != knob_scaled(1, 205) && knob_scaled(1, 205) != knob_scaled(2, 205)
                   && knob_scaled(2, 205) != knob_scaled(3, 205) && knob_scaled(0, 205) != knob_scaled(3, 205));
