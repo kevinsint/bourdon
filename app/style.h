@@ -231,12 +231,12 @@ static const style_t style_list[STYLE_NSTYLE] = {
     }, { { 0 } } },                             /* no route: its knobs are its design's (style_design) */
     /* REED made again from nothing (Kevin, 2026-12-13: "Will redo REED voice from scratch. I want to play with phase distorsion"), then two oscillators and nothing else
      * (2026-12-14: "just vco and phase distorsion control, vco apply to phase, freq, distorsion", then his D2: "A second VCO, at audio rate, no LFO"): a PD SAW, since
-     * 2026-12-15 a PD RESO ("this voice is only reso"; drone.h's phase distortion: a sine 8.6 times the note, faded over each cycle), and a modulator after it that is not heard (DRONE_MOD), 3 cents above it (its detune 80, DRONE_MOD_DETUNE), which moves its PD amount (`source`: the depths, DRONE_MOD_...), so
+     * 2026-12-15 a PD RESO ("this voice is only reso"; drone.h's phase distortion: a sine 8.6 times the note, faded over each cycle), and a modulator after it that is not heard (DRONE_MOD), 3 cents above it (in its pitch's fine part, 68: it has no detune of its own, Kevin 2026-12-16: "remove vco detune, not useful"), which moves its PD amount (`source`: the depths, DRONE_MOD_...), so
      * that the sound breathes slowly with no LFO. No VCA, no filter, no feedback, no LFO. TONE moves the PD amount (the sine 2.7 to 14 times the note); GRIT and SPEED move nothing on REED
      * (it has no LFO) until Kevin crafts them */
     [STYLE_REED] = { "REED", {
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_PD_RESO, { 42, 64, 64 } ),
-                   STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_MOD, { 42, 64, 80 } ) },
+                   STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_MOD, { 42, 68 } ) },
         .source = { [DRONE_MOD_PHASE] = 0, [DRONE_MOD_FREQ] = 0, [DRONE_MOD_PD] = 40 },
         .param = STYLE_FADE,
     }, { { PLAY_TONE, 0, DRONE_VCO_PD, 50 } } },

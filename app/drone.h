@@ -167,10 +167,7 @@ enum { DRONE_REVERB_DECAY, DRONE_REVERB_TONE, DRONE_REVERB_RETURN, DRONE_REVERB_
 #define DRONE_SLOTS 6u                  /* the most blocks in a patch */
 enum { DRONE_BLOCK_NONE, DRONE_BLOCK_VCO, DRONE_BLOCK_VCF, DRONE_BLOCK_VCA, DRONE_BLOCK_FX, DRONE_NBLOCK };
 #define DRONE_BLOCK_NPARAM 3u
-enum { DRONE_VCO_PITCH, DRONE_VCO_FINE, DRONE_VCO_PD };    /* PD: the phase distortion waves' amount; a modulator's detune; the other waves do not take it */
-/* a modulator's (DRONE_MOD) third value: its detune, on top of its PITCH and FINE: 64 none, 1/512 of a semitone a place (0.2 cent), 12.5 cents each way, a quarter of FINE's
- * range (Kevin, 2026-12-15: "detune vco 2 freely., 1/4 of the current detune max") */
-#define DRONE_MOD_DETUNE DRONE_VCO_PD
+enum { DRONE_VCO_PITCH, DRONE_VCO_FINE, DRONE_VCO_PD };    /* PD: the phase distortion waves' amount; the other waves do not take it */
 enum { DRONE_VCF_CUTOFF, DRONE_VCF_RESONANCE };
 enum { DRONE_VCA_LEVEL };
 enum { DRONE_FX_MIX, DRONE_FX_DECAY, DRONE_FX_TONE };
@@ -1463,19 +1460,13 @@ static inline int drone_wave_is_pd(uint32_t wave)       /* PD SAW, PD SQUARE or 
 {
     return wave >= DRONE_PD_SAW && wave <= DRONE_PD_RESO;
 }
-/* a modulator's phase step: its pitch, 1/256 of a semitone, and its detune's places from 64, each half of that: an odd one is half way between two steps */
-static uint32_t drone_mod_step(int32_t pitch_q8, uint32_t detune)
-{
-    uint32_t half = detune & 1u, low = drone_step_q8(pitch_q8 + ((int32_t)(detune & 126u) - 64) / 2);
-    return half ? low + (drone_step_q8(pitch_q8 + ((int32_t)(detune & 126u) - 64) / 2 + 1) - low) / 2u : low;
-}
-/* the modulator of the VCO at place `s`: the VCO after it when that is a DRONE_MOD, at its own pitch (`values`, its FINE, its detune), with the voice's depths */
+/* the modulator of the VCO at place `s`: the VCO after it when that is a DRONE_MOD, at its own pitch (`values`, its FINE), with the voice's depths */
 static drone_mod_t drone_mod_of(drone_voice_t *v, const drone_block_controls_t *blocks, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t s, const uint8_t *depth)
 {
     drone_mod_t mod = { .depth = depth };
     if (s + 1u < DRONE_SLOTS && blocks[s + 1u].type == DRONE_BLOCK_VCO && blocks[s + 1u].kind == DRONE_MOD) {
         mod.block = &v->block[s + 1u];
-        mod.step_to = drone_mod_step(values[s + 1u][DRONE_VCO_PITCH] + ((int32_t)(blocks[s + 1u].param[DRONE_VCO_FINE] & 127) - 64) * 2, blocks[s + 1u].param[DRONE_MOD_DETUNE]);
+        mod.step_to = drone_step_q8(values[s + 1u][DRONE_VCO_PITCH] + ((int32_t)(blocks[s + 1u].param[DRONE_VCO_FINE] & 127) - 64) * 2);
     }
     return mod;
 }
@@ -3851,7 +3842,7 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
         at_once = !b->moving;
         if (type == DRONE_BLOCK_VCO) {
             int32_t pitch_q8 = value_q8[DRONE_VCO_PITCH] + ((int32_t)(param[DRONE_VCO_FINE] & 127) - 64) * 2;
-            uint32_t step = kind == DRONE_MOD ? drone_mod_step(pitch_q8, param[DRONE_MOD_DETUNE]) : drone_step_q8(pitch_q8);      /* a modulator's: as the PD wave before it plays it */
+            uint32_t step = drone_step_q8(pitch_q8);
             if (at_once)
                 b->phase_step = step;
             if (kind == DRONE_STRING) {         /* a second one lets the sound through, and one on a voice with no string */

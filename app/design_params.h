@@ -6,7 +6,8 @@
 #pragma once
 #include "style.h"
 
-enum { SHOW_WAVE, SHOW_FILTER, SHOW_LFO_WAVE, SHOW_SEMITONES, SHOW_CENTS, SHOW_CUTOFF, SHOW_PERCENT, SHOW_DB, SHOW_LFO_SPEED, SHOW_TO_PITCH, SHOW_TO_CUTOFF, SHOW_TO_PERCENT, SHOW_TO_SPEED, SHOW_FB_TIME, SHOW_FINE_CENTS, SHOW_FREE_PITCH };
+enum { SHOW_WAVE, SHOW_FILTER, SHOW_LFO_WAVE, SHOW_SEMITONES, SHOW_CENTS, SHOW_CUTOFF, SHOW_PERCENT, SHOW_DB, SHOW_LFO_SPEED, SHOW_TO_PITCH, SHOW_TO_CUTOFF, SHOW_TO_PERCENT, SHOW_TO_SPEED, SHOW_FB_TIME, SHOW_FREE_PITCH };
+#define SHOW_FREE_PITCH SHOW_FREE_PITCH /* so that the test page's engine, which also builds on an app/ of before, sees that this one has it */
 /* SHOW_FREE_PITCH: the value is two bytes from `place`, an oscillator's pitch and fine tuning, as one number, 128 * pitch + fine; every other value is one byte */
 /* one value: its group and name (the name is `a` and `b` put together), where it is, whether it is a signed byte, its range, how it is shown (SHOW_...) and `from` for that */
 typedef void (*design_visit_t)(void *who, const char *group, const char *a, const char *b, uint8_t *place, int is_signed, int32_t low, int32_t high, int show, int32_t from);
@@ -34,9 +35,7 @@ static void design_walk(style_t *style, design_visit_t one, void *who)
                     (first->param[DRONE_VCO_PITCH] + 24) * 128 + first->param[DRONE_VCO_FINE], SHOW_FREE_PITCH, first->param[DRONE_VCO_PITCH] * 128 + first->param[DRONE_VCO_FINE]);
             else
                 one(who, "Oscillators", vco_name[n], " Pitch", &b->param[DRONE_VCO_PITCH], 0, first->param[DRONE_VCO_PITCH] - 24, first->param[DRONE_VCO_PITCH] + 24, SHOW_SEMITONES, first->param[DRONE_VCO_PITCH]);
-            if (b->kind == DRONE_MOD)           /* a quarter of the others' range, in steps a quarter as wide (DRONE_MOD_DETUNE) */
-                one(who, "Oscillators", vco_name[n], " Detune", &b->param[DRONE_MOD_DETUNE], 0, 0, 127, SHOW_FINE_CENTS, 64);
-            else
+            if (b->kind != DRONE_MOD)           /* a modulator has none (Kevin, 2026-12-16: "remove vco detune, not useful"): its free pitch has the fine steps */
                 one(who, "Oscillators", vco_name[n], " Detune", &b->param[DRONE_VCO_FINE], 0, 0, 127, SHOW_CENTS, first->param[DRONE_VCO_FINE]);
         }
         if (b->kind == DRONE_MOD) {             /* a PD wave's modulator: its three depths, the voice's source places (drone.h: DRONE_MOD_...) */

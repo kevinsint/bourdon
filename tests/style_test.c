@@ -103,29 +103,26 @@ static uint32_t walked_at(const char *name)     /* its place in the list, or wal
 }
 static void reed_walk_tests(void)
 {
-    static const char *const want[6] = { "VCO 1 PD Amount", "VCO 2 Pitch", "VCO 2 Detune", "VCO 2 to Phase", "VCO 2 to Freq", "VCO 2 to PD Amount" };
+    static const char *const want[5] = { "VCO 1 PD Amount", "VCO 2 Pitch", "VCO 2 to Phase", "VCO 2 to Freq", "VCO 2 to PD Amount" };
     static style_t reed, floor_style;
-    const uint8_t *place[6];
+    const uint8_t *place[5];
     uint32_t n, named = 0, in_order = 1, pd_named = 0;
     reed = style_list[STYLE_REED];
     place[0] = &reed.patch.block[0].param[DRONE_VCO_PD], place[1] = &reed.patch.block[1].param[DRONE_VCO_PITCH];
-    place[2] = &reed.patch.block[1].param[DRONE_MOD_DETUNE], place[3] = &reed.patch.source[DRONE_MOD_PHASE], place[4] = &reed.patch.source[DRONE_MOD_FREQ];
-    place[5] = &reed.patch.source[DRONE_MOD_PD];
+    place[2] = &reed.patch.source[DRONE_MOD_PHASE], place[3] = &reed.patch.source[DRONE_MOD_FREQ], place[4] = &reed.patch.source[DRONE_MOD_PD];
     walked_count = 0;
     design_walk(&reed, walk_into_list, 0);
     for (n = 0; n < walked_count; n++) {
         if (!strncmp(walked[n].name, "RANGE ", 6))
             continue;
-        in_order &= named < 6u && !strcmp(walked[n].name, want[named]) && walked[n].place == place[named];
+        in_order &= named < 5u && !strcmp(walked[n].name, want[named]) && walked[n].place == place[named];
         named++;
     }
-    check("REED's walk: no wave (it is PD RESO alone, Kevin 2026-12-15), VCO 1 PD Amount, VCO 2 Pitch, VCO 2 Detune, VCO 2 to Phase, VCO 2 to Freq, VCO 2 to PD Amount, in order, in the two blocks and the source places,"
-          " and nothing more (no LFO, no level)", in_order && named == 6u && walked_at("VCO 1 Wave") == walked_count);
+    check("REED's walk: no wave (it is PD RESO alone, Kevin 2026-12-15), VCO 1 PD Amount, VCO 2 Pitch, VCO 2 to Phase, VCO 2 to Freq, VCO 2 to PD Amount, in order, in the two blocks and the source places,"
+          " and nothing more (no LFO, no level, no detune: Kevin, 2026-12-16)", in_order && named == 5u && walked_at("VCO 1 Wave") == walked_count && walked_at("VCO 2 Detune") == walked_count);
     check("the depths 0 .. 127 in percent", walked[walked_at("VCO 2 to Phase")].high == 127 && walked[walked_at("VCO 2 to PD Amount")].show == SHOW_PERCENT && walked[walked_at("VCO 1 PD Amount")].high == 127);
     check("its Pitch is free, two bytes as one number in 1/128 semitone, 24 semitones each way (Kevin, 2026-12-15: \"vco free pitch too\")",
           walked[walked_at("VCO 2 Pitch")].show == SHOW_FREE_PITCH && walked[walked_at("VCO 2 Pitch")].low == 18 * 128 + 64 && walked[walked_at("VCO 2 Pitch")].high == 66 * 128 + 64);
-    check("its Detune is 0 .. 127 from 64, in tenths of a cent", walked[walked_at("VCO 2 Detune")].high == 127 && walked[walked_at("VCO 2 Detune")].low == 0
-          && walked[walked_at("VCO 2 Detune")].show == SHOW_FINE_CENTS);
     check("and its TONE's route is named for what it moves", walked_at("RANGE TONE to PD Amount") < walked_count);
     floor_style = style_list[STYLE_FLOOR];
     walked_count = 0;
@@ -154,7 +151,7 @@ static void reed_patch_tests(void)
         cabled |= (uint32_t)(other.lfo[l][DRONE_LFO_DEPTH] != 0);
     check("REED is a PD RESO at its amount 64 and a modulator 3 cents above it, its PD depth 40: no VCA, no filter, no feedback, no LFO", vco == 2 && !others && !cabled
           && other.block[0].kind == DRONE_PD_RESO && other.block[0].param[DRONE_VCO_PD] == 64 && other.block[1].kind == DRONE_MOD
-          && style_vco_freq(&other.block[1]) == style_vco_freq(&other.block[0]) && other.block[1].param[DRONE_MOD_DETUNE] == 80 && other.source[DRONE_MOD_PHASE] == 0 && other.source[DRONE_MOD_FREQ] == 0
+          && style_vco_freq(&other.block[1]) - style_vco_freq(&other.block[0]) == 4 && other.block[1].param[DRONE_VCO_PD] == 0 && other.source[DRONE_MOD_PHASE] == 0 && other.source[DRONE_MOD_FREQ] == 0
           && other.source[DRONE_MOD_PD] == 40 && other.fb[DRONE_FB_LEVEL] == 0);
     play.knob[PLAY_TONE] = 0;
     style_patch(&play, &low);
@@ -1367,7 +1364,7 @@ int main(void)
          * at random of each style are ddaca67's, byte for byte (their hash, tests/voice_patch_golden.h). A designed style's only change from ddaca67 is its raw howl, heard at its start:
          * its loop is its design's alone, as Macro Craft plays it (Kevin's D16); its golden was made with the howl at its start. REED's row is REED's as it was made again on 2026-12-13, with the raw howl
          * it had until 2026-12-15 */
-        uint32_t st, n, same_undesigned = 0, same_designed = 0, undesigned = 0, designed = 0, band_pass = 0, no_pass_moved = 0, no_howl = 0, detuned = 0;
+        uint32_t st, n, same_undesigned = 0, same_designed = 0, undesigned = 0, designed = 0, band_pass = 0, no_pass_moved = 0, no_howl = 0;
         for (st = 0; st < STYLE_NSTYLE; st++)
             for (n = 0; n < VOICE_CASES; n++) {
                 play_voice_t voice;
@@ -1378,7 +1375,6 @@ int main(void)
                 {
                     int by_hand = drone_band_pass(voice.knob[PLAY_HP] & 127u, voice.knob[PLAY_LP] & 127u);
                     drone_voice_controls_t patch;
-                    int32_t both;
                     uint32_t l;
                     memset(&patch, 0, sizeof patch);
                     play_voice_patch(&voice, &channel, duck, muted, &patch);
@@ -1394,12 +1390,7 @@ int main(void)
                         for (l = 0; l < DRONE_HOWL_NPARAM; l++)
                             patch.howl[l] = voice.howl[l] > drone_howl_spec[l].top ? drone_howl_spec[l].top : voice.howl[l];
                         patch.howl_fine = (uint8_t)(play_howl_pitch(&voice) % 128u);
-                        /* the same day: its modulator's 3 cents are in its detune (80), not in its fine tuning (4 of 128 a semitone), the same sound to the bit (drone_test.c) */
-                        detuned += patch.block[1].param[DRONE_MOD_DETUNE] == 80u;
-                        both = style_kept((voice.freq > PLAY_FREQ_TOP ? (int32_t)PLAY_FREQ_TOP : (int32_t)voice.freq) + 4 + 64, 127 * 128 + 127);
-                        patch.block[1].param[DRONE_VCO_PITCH] = (uint8_t)(both / 128), patch.block[1].param[DRONE_VCO_FINE] = (uint8_t)(both % 128);
-                        patch.block[1].param[DRONE_MOD_DETUNE] = 0;
-                        patch.block[0].kind = DRONE_PD_SAW;     /* and its wave was this one */
+                        patch.block[0].kind = DRONE_PD_SAW;     /* the same day: its wave was this one */
                     }
                     same = voice_cases_hash(&patch, VOICE_CASES_BYTES) == voice_patch_golden[st][n] && !patch.noise_to && !patch.pd_back;
                 }
@@ -1412,7 +1403,7 @@ int main(void)
                same_undesigned, undesigned, same_designed, designed);
         printf("style_test: %u voices with a band-pass by hand; %u with none whose POSITION was off its middle, now not heard\n", band_pass, no_pass_moved);
         check("the voices at random have band-passes and voices with a POSITION that now does nothing: the proof sees both", band_pass > 0 && no_pass_moved > 0);
-        check("and REEDs whose MIX was up, now with no howl, their modulator's 3 cents in its detune", no_howl > 250u && detuned == VOICE_CASES);
+        check("and REEDs whose MIX was up, now with no howl", no_howl > 250u);
         check("every voice of a style with no design (the BOW too) is heard as in ddaca67, byte for byte, a REED but for its wave, its howl and where its modulator's 3 cents are", undesigned == 9u * VOICE_CASES && same_undesigned == undesigned);
         check("a designed voice (FLOOR) is heard as in ddaca67 with its raw howl at its start, and nothing else changed", designed == VOICE_CASES && same_designed == designed);
     }

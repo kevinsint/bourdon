@@ -4884,34 +4884,22 @@ static double pd_sidebands(uint32_t n, double hz)      /* harmonics 2 .. 8 again
     return side / (part * part);
 }
 
-/* the modulator's detune (Kevin, 2026-12-15: "detune vco 2 freely., 1/4 of the current detune max"): its third value, 64 none, 12.5 cents each way, about 0.2 cent a place */
-static void pd_mod_detune_tests(void)
+/* a modulator has no detune of its own (Kevin, 2026-12-16: "remove vco detune, not useful"): its pitch is its PITCH and its FINE, as any VCO's, and its third value moves nothing */
+static void pd_mod_pitch_tests(void)
 {
-    uint32_t place, before = 0, ok = 1, even = 1;
-    double widest = 0, narrowest = 1e9, low = 0, high = 0;
-    for (place = 0; place < 128u; place++) {
-        double cents;
-        uint32_t step;
+    uint32_t third, ok = 1;
+    for (third = 0; third < 128u; third++) {
         pd_mod_start(DRONE_PD_SAW, 45, 64, 45, 0, 0, 40);
-        pd_voice.block[1].param[DRONE_MOD_DETUNE] = (uint8_t)place;
+        pd_voice.block[1].param[DRONE_VCO_PD] = (uint8_t)third;
         pd_calls(0, 1);
-        step = engine.voice[0].block[1].phase_step;
-        cents = 1200.0 * log2((double)step / drone_pitch_step(45, 64));
-        if (place) {
-            double move = 1200.0 * log2((double)step / before);
-            widest = move > widest ? move : widest, narrowest = move < narrowest ? move : narrowest;
-        }
-        even &= place % 2u || step == drone_step_q8(45 * 256 + ((int32_t)place - 64) / 2);
-        ok &= place != 64u || step == drone_pitch_step(45, 64);
-        low = place ? low : cents, high = cents, before = step;
+        ok &= engine.voice[0].block[1].phase_step == drone_pitch_step(45, 64);
     }
-    check("a modulator's detune: none at 64; 12.5 cents down at 0, 12.3 up at 127", ok && fabs(low + 12.5) < 0.4 && fabs(high - 12.3) < 0.4);    /* drone_step_q8 goes in a straight line between two notes: 0.3 cent off here */
-    check("and each of its 128 places is another pitch, 0.19 to 0.21 cent from the next", narrowest > 0.18 && widest < 0.21 && even);
+    check("a modulator's third value moves nothing: its pitch is the note's at each of its 128 places", ok);
     pd_mod_start(DRONE_PD_SAW, 45, 64, 45, 0, 0, 40);
-    pd_voice.block[1].param[DRONE_MOD_DETUNE] = 80;
+    pd_voice.block[1].param[DRONE_VCO_FINE] = 68;
     pd_calls(0, 20);
-    ok = engine.voice[0].block[1].phase_step == drone_pitch_step(45, 68);
-    check("80 is the 3 cents that FINE 68 was, to the bit: REED at its start sounds as before", ok);
+    check("its FINE moves it: 68 is 3 cents up, where REED starts", engine.voice[0].block[1].phase_step == drone_pitch_step(45, 68)
+          && drone_pitch_step(45, 68) > drone_pitch_step(45, 64));
 }
 static void pd_mod_quiet_tests(void)
 {
@@ -5231,7 +5219,7 @@ static void pd_back_tests(void)
 static void pd_mod_tests(void)
 {
     pd_back_tests();
-    pd_mod_detune_tests();
+    pd_mod_pitch_tests();
     pd_noise_tests();
     pd_mod_quiet_tests();
     pd_mod_phase_tests();
