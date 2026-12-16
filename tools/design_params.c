@@ -36,6 +36,8 @@ static void put_voice(uint32_t style)
     static const char *const source_name[][DRONE_SOURCE_NCTL] = { [STYLE_RUNGLER] = { "RATE", "RUNG", "LOOP", "XOR" }, [STYLE_METAL] = { "SHAPE", "RING", "DUST", "HIT" },
                                                                   [STYLE_FORMULA] = { "FORM", "A", "B", "LOOP" } };
     static const char *const noise_name[DRONE_DIS_NPARAM] = { "Noise Rate", "Noise Bits", "Noise Dust" };
+    static const char *const noise_to_name[DRONE_MOD_NDEPTH] = { "Noise to Phase", "Noise to Freq", "Noise to PD Amount" };
+    static const char *const noise_to_field[DRONE_MOD_NDEPTH] = { "noise_to[0]", "noise_to[1]", "noise_to[2]" };
     static const char *const noise_field[DRONE_DIS_NPARAM] = { "noise_own[0]", "noise_own[1]", "noise_own[2]" };
     static const char *const howl_name[DRONE_HOWL_NPARAM] = { "Loop Mix", "Loop Pitch", "Loop Feedback", "Loop Detune", "Loop Cutoff", "Loop Resonance", "Loop Fold" };
     static const char *const howl_field[DRONE_HOWL_NPARAM] = { "howl[0]", "howl[1]", "howl[2]", "howl[3]", "howl[4]", "howl[5]", "howl[6]" };
@@ -47,12 +49,15 @@ static void put_voice(uint32_t style)
     put("GAIN", "param[DRONE_LEVEL]", "LEVEL", 0, DRONE_FADER_TOP, DRONE_FADER_UNITY);
     put("LOW", "band_low", "U8", 0, play_knob_spec[PLAY_HP].top, play_knob_spec[PLAY_HP].start);
     put("HIGH", "band_high_less", "U8_LESS", 0, play_knob_spec[PLAY_LP].top, play_knob_spec[PLAY_LP].start);       /* the byte is 127 less the knob */
-    if (style == STYLE_FLOOR) {
+    if (style == STYLE_FLOOR || style == STYLE_REED) {      /* a REED's noise has its sample rate alone */
         put("Noise to Sound", "noise", "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
-        for (n = 0; n < DRONE_DIS_NPARAM; n++)
+        for (n = 0; n < DRONE_MOD_NDEPTH && style == STYLE_REED; n++)      /* onto its PD wave */
+            put(noise_to_name[n], noise_to_field[n], "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
+        for (n = 0; n < (style == STYLE_REED ? DRONE_NOISE_RATE + 1u : DRONE_DIS_NPARAM); n++)
             put(noise_name[n], noise_field[n], "U8", 0, drone_dis_spec[DRONE_DIS_NOISE][n].top, drone_dis_spec[DRONE_DIS_NOISE][n].start);
-        put("Fold", "fold", "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
     }
+    if (style == STYLE_FLOOR)
+        put("Fold", "fold", "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
     for (n = 0; n < DRONE_SOURCE_NCTL && source_name[style][n]; n++) {
         char field[32];
         snprintf(field, sizeof field, "source[%u]", n);
@@ -107,7 +112,7 @@ static const drone_voice_controls_t *walking;
 static void visit(void *who, const char *group, const char *a, const char *b, uint8_t *place, int is_signed, int32_t low, int32_t high, int show, int32_t from)
 {
     char name[80], field[64];
-    const char *kind = is_signed ? "S8" : show == SHOW_SEMITONES ? "OSC_PITCH" : show == SHOW_CENTS ? "OSC_FINE" : "U8";
+    const char *kind = is_signed ? "S8" : show == SHOW_SEMITONES ? "OSC_PITCH" : show == SHOW_CENTS || show == SHOW_FREE_PITCH ? "OSC_FINE" : "U8";
     uint8_t *at = place;
     static char names[MOST_PARAMS][80];
     (void)who, (void)from;
@@ -118,7 +123,7 @@ static void visit(void *who, const char *group, const char *a, const char *b, ui
         at = place - 1;
     field_of(walking, at, field, sizeof field);
     snprintf(names[params], sizeof names[params], "%s", name);
-    put(names[params], field, kind, low, high, is_signed ? (int8_t)*place : *place);
+    put(names[params], field, kind, low, high, show == SHOW_FREE_PITCH ? place[0] * 128 + place[1] : is_signed ? (int8_t)*place : *place);
 }
 
 int main(void)

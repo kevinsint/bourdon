@@ -167,7 +167,10 @@ enum { DRONE_REVERB_DECAY, DRONE_REVERB_TONE, DRONE_REVERB_RETURN, DRONE_REVERB_
 #define DRONE_SLOTS 6u                  /* the most blocks in a patch */
 enum { DRONE_BLOCK_NONE, DRONE_BLOCK_VCO, DRONE_BLOCK_VCF, DRONE_BLOCK_VCA, DRONE_BLOCK_FX, DRONE_NBLOCK };
 #define DRONE_BLOCK_NPARAM 3u
-enum { DRONE_VCO_PITCH, DRONE_VCO_FINE, DRONE_VCO_PD };    /* PD: the phase distortion waves' amount; the other waves do not take it */
+enum { DRONE_VCO_PITCH, DRONE_VCO_FINE, DRONE_VCO_PD };    /* PD: the phase distortion waves' amount; a modulator's detune; the other waves do not take it */
+/* a modulator's (DRONE_MOD) third value: its detune, on top of its PITCH and FINE: 64 none, 1/512 of a semitone a place (0.2 cent), 12.5 cents each way, a quarter of FINE's
+ * range (Kevin, 2026-12-15: "detune vco 2 freely., 1/4 of the current detune max") */
+#define DRONE_MOD_DETUNE DRONE_VCO_PD
 enum { DRONE_VCF_CUTOFF, DRONE_VCF_RESONANCE };
 enum { DRONE_VCA_LEVEL };
 enum { DRONE_FX_MIX, DRONE_FX_DECAY, DRONE_FX_TONE };
@@ -207,7 +210,7 @@ enum { DRONE_LOOP_FEEDBACK, DRONE_LOOP_COMB, DRONE_LOOP_COMB_FREQ, DRONE_LOOP_CU
 /* a voice whose chain has a PD wave and a modulator just after it (DRONE_MOD) takes the same places for the modulator's three depths, each 0 .. 127 (0: none), drone_pd_frame:
  * how far it moves the PD wave's phase (2 cycles at 127, by the square of the depth), its frequency (4 times its step each way at 127, by the square: through zero) and its PD amount
  * (the amount's whole range each way at 127) */
-enum { DRONE_MOD_PHASE, DRONE_MOD_FREQ, DRONE_MOD_PD };
+enum { DRONE_MOD_PHASE, DRONE_MOD_FREQ, DRONE_MOD_PD, DRONE_MOD_NDEPTH };
 _Static_assert(RUNGLER_NVALUE == DRONE_SOURCE_NCTL && METAL_NVALUE == DRONE_SOURCE_NCTL && FORMULA_NVALUE == DRONE_SOURCE_NCTL, "the three sources have four values each");
 _Static_assert(DRONE_BLOCK_FRAMES <= METAL_MOST_FRAMES, "METAL renders a whole call");
 #define DRONE_COMB_LINE 2208u           /* the comb's line: its longest delay (20 Hz, 2205.9 frames) and a frame to read between two, in 32 bits (8.6 KB) */
@@ -647,6 +650,8 @@ typedef struct {
     uint8_t vca_less;                   /* its VCA's level, DRONE_VCA_TOP less it: 0 is 100 %, as with no VCA (drone_vca) */
     int8_t vca_bank[DRONE_BANK_LFOS];   /* the bank LFOs' amounts onto it, -100 .. 100 */
     int8_t vca_env[DRONE_ENVS];         /* the envelopes' amounts onto it, -100 .. 100 */
+    uint8_t noise_to[DRONE_MOD_NDEPTH]; /* its own noise onto its PD waves, each 0 (none) .. 127, by the same laws as their modulator's depths (DRONE_MOD_PHASE ..; Kevin,
+                                         * 2026-12-15: "add choice to what i apply the noise"). Last: the bytes before it are as they were (tests/voice_patch_golden.h) */
 } drone_voice_controls_t;
 
 /* the KICK (OP6): not a voice, a drum of its own, kick.h's engine. Its eight knobs, in the order of its page: the engine's three parts' MOD LEVELs (CLICK, BODY,
@@ -790,6 +795,8 @@ typedef struct {
     int32_t band[8];                    /* its band's four filters' states, 16 times a sample: the low cut's two, the high cut's two */
     int32_t band_was[2];                /* the band's low cut and high cut at the end of the last call, 1/256 of a step */
     drone_noise_t noise;                /* the noise of its own */
+    const int16_t *noise_now;           /* this call's frames of it, for its PD waves; 0: none of it goes to them */
+    uint8_t noise_to_was;               /* some went to them in the last call: it runs one call more, in which the depths go to 0 */
     int32_t vca_base;                   /* its VCA's level and bank LFOs at the end of the last call, 32768 all (drone_vca): they glide from there */
     int32_t vca_env_was[DRONE_ENVS];    /* and each envelope's amount onto it, 32768 all: the same */
     uint16_t vca_envs;                  /* the envelopes it took in the last call, a bit each */
@@ -981,7 +988,8 @@ typedef struct {
     drone_chop_t chop;
     drone_ring_t ring;
     int16_t dis_out[DRONE_DISRUPTORS][DRONE_BLOCK_FRAMES];      /* each disruptor in this call, when a voice takes some */
-    int16_t bend[DRONE_BLOCK_FRAMES];           /* the disruptors together, for a voice with more than one into its pitch; before that, a voice's own noise */
+    int16_t bend[DRONE_BLOCK_FRAMES];           /* the disruptors together, for a voice with more than one into its pitch */
+    int16_t noise_out[DRONE_BLOCK_FRAMES];      /* a voice's own noise in this call */
     int32_t echo[DRONE_BLOCK_FRAMES];           /* out of the delay, at its level */
     int32_t one_voice[DRONE_BLOCK_FRAMES];
     int32_t source_wave[DRONE_BLOCK_FRAMES];    /* a voice's own source's sound, before it is added to the voice's (drone_chain) */
@@ -1311,36 +1319,56 @@ typedef struct {
     drone_block_t *block;
     uint32_t step_to;
     const uint8_t *depth;
+    const int16_t *noise;               /* the voice's own noise, a frame each (0: none), and its three depths (noise_to) */
+    const uint8_t *noise_depth;
 } drone_mod_t;
 /* what glides over a PD wave's piece (the PD wave's block keeps where each got to: a VCO has no filter, and its four states are free): its amount, 1/256 of a step, and its
  * modulator's three depths, PHASE's and FREQ's 32768 at 127 (the frame takes their square), PD's in 1/256 of a step of the amount */
 enum { DRONE_PD_AMOUNT, DRONE_PD_TO_PHASE, DRONE_PD_TO_FREQ, DRONE_PD_TO_PD, DRONE_PD_NGLIDE };
-_Static_assert(DRONE_PD_NGLIDE <= 4, "a PD wave's glides fit a block's four states");
+_Static_assert(DRONE_PD_NGLIDE <= 4 && DRONE_PD_TO_FREQ - DRONE_PD_TO_PHASE == DRONE_MOD_FREQ && DRONE_PD_TO_PD - DRONE_PD_TO_PHASE == DRONE_MOD_PD,
+               "a PD wave's glides fit a block's four states, and the modulator's three are in its depths' order");
 typedef struct {                        /* a PD wave's piece, a frame at a time (drone_pd_frame) */
     drone_block_t *mod;                 /* its modulator's block, or a still one */
     int32_t glide[DRONE_PD_NGLIDE], move[DRONE_PD_NGLIDE];      /* where each is, and its move a frame */
+    const int16_t *noise;               /* the voice's own noise, or 0; its three depths glide as the modulator's do (the modulator's block keeps where they got to) */
+    int32_t noise_glide[DRONE_MOD_NDEPTH], noise_move[DRONE_MOD_NDEPTH];
     int32_t top;                        /* the amount's top in the piece (drone_pd_top) */
     int32_t step_change, mod_step_change;
     const int16_t *bend;
     int32_t bend_depth;
 } drone_pd_piece_t;
+/* the voice's noise onto the frame `i`, by the modulator's own laws: its part of the amount added to `moved`, its part of the frequency (2^30 at its top) in `freq`; gives its part of the phase */
+static inline uint32_t drone_pd_noise(drone_pd_piece_t *p, uint32_t i, int32_t *moved, int32_t *freq)
+{
+    int32_t n = p->noise[i];
+    uint32_t k;
+    for (k = 0; k < DRONE_MOD_NDEPTH; k++)
+        p->noise_glide[k] += p->noise_move[k];
+    *moved += (n * p->noise_glide[DRONE_MOD_PD]) >> 15;
+    *freq = n * ((p->noise_glide[DRONE_MOD_FREQ] * p->noise_glide[DRONE_MOD_FREQ]) >> 15);
+    return (uint32_t)(n * ((p->noise_glide[DRONE_MOD_PHASE] * p->noise_glide[DRONE_MOD_PHASE]) >> 15)) * 8u;
+}
 /* the frame `i`: the modulator one frame on (m, its sine), each glide one move on, and the PD wave's phase on by its step, which FREQ moves by 4 m F^2 of it (F the depth over
  * 127: under 0 the phase runs back). Gives the phase that the shape reads, PHASE's 2 m P^2 cycles from the wave's own (which it does not change), and the frame's amount in
  * `amount`, PD's m D steps from the gliding one, held to 0 .. the top. Each depth adds x m depth to its x, so that a modulator at 0 or a depth of 0 adds nothing, to the bit */
 static inline uint32_t drone_pd_frame(drone_block_t *v, drone_pd_piece_t *p, uint32_t i, uint32_t *amount)
 {
-    int32_t m = drone_sine(drone_phase_next(p->mod, p->mod_step_change, p->bend, p->bend_depth, i, 0)), to_phase, to_freq, moved;
-    uint32_t step, k;
+    int32_t m = drone_sine(drone_phase_next(p->mod, p->mod_step_change, p->bend, p->bend_depth, i, 0)), to_phase, to_freq, moved, noise_freq = 0;
+    uint32_t step, k, noise_phase = 0;
     for (k = 0; k < DRONE_PD_NGLIDE; k++)
         p->glide[k] += p->move[k];
     to_phase = (p->glide[DRONE_PD_TO_PHASE] * p->glide[DRONE_PD_TO_PHASE]) >> 15;     /* P^2, 32768 all */
     to_freq = (p->glide[DRONE_PD_TO_FREQ] * p->glide[DRONE_PD_TO_FREQ]) >> 15;
     moved = p->glide[DRONE_PD_AMOUNT] + ((m * p->glide[DRONE_PD_TO_PD]) >> 15);
+    if (p->noise)
+        noise_phase = drone_pd_noise(p, i, &moved, &noise_freq);
     *amount = (uint32_t)(moved < 0 ? 0 : moved > p->top ? p->top : moved);
     step = drone_step_next(v, p->step_change, p->bend, p->bend_depth, i);
     /* m F^2 is 2^30 at its top: 4 times the step is >> 28, of the step's half (in 31 bits) >> 27. Over 32 bits (4 times a step of more than a quarter cycle) it goes round */
     v->phase += step + (uint32_t)(((int64_t)(int32_t)(step >> 1) * (m * to_freq)) >> 27);
-    return v->phase + (uint32_t)(m * to_phase) * 8u;    /* 2^30 * 8: 2 cycles; the wrap of 32 bits is the phase's */
+    if (noise_freq)
+        v->phase += (uint32_t)(((int64_t)(int32_t)(step >> 1) * noise_freq) >> 27);
+    return v->phase + noise_phase + (uint32_t)(m * to_phase) * 8u;    /* 2^30 * 8: 2 cycles; the wrap of 32 bits is the phase's */
 }
 /* the three PD waves' frames, each from the phase and the amount that drone_pd_frame gives */
 static void drone_pd_saw(drone_block_t *v, drone_pd_piece_t *p, int32_t *restrict out, uint32_t frames)
@@ -1374,13 +1402,30 @@ static void drone_pd_reso(drone_block_t *v, drone_pd_piece_t *p, int32_t *restri
         out[i] += ((drone_sine(formant) * fade) >> 16) - mean;  /* the fade and the sine from the same phase, the mean at the same ratio: under a full sample (0.974 at most) */
     }
 }
+/* where three depths go, a modulator's or the noise's (0: none of them): PHASE's and FREQ's 32768 at 127, PD's in 1/256 of a step */
+static void drone_mod_targets(const uint8_t *depth, int32_t *to)
+{
+    to[DRONE_MOD_PHASE] = depth ? (int32_t)(depth[DRONE_MOD_PHASE] & 127u) * 32768 / 127 : 0;
+    to[DRONE_MOD_FREQ] = depth ? (int32_t)(depth[DRONE_MOD_FREQ] & 127u) * 32768 / 127 : 0;
+    to[DRONE_MOD_PD] = depth ? (int32_t)(depth[DRONE_MOD_PD] & 127u) * 256 : 0;
+}
+/* the noise's glides over a piece of `frames`: from where the modulator's block has them (a VCO has no filter, and its four states are free), at once when that is `fresh` */
+static void drone_pd_noise_glides(drone_pd_piece_t *p, const uint8_t *depth, int fresh, uint32_t frames)
+{
+    int32_t to[DRONE_MOD_NDEPTH];
+    uint32_t k;
+    drone_mod_targets(p->noise ? depth : 0, to);
+    for (k = 0; k < DRONE_MOD_NDEPTH; k++) {
+        p->noise_glide[k] = fresh ? to[k] : p->mod->state[k];
+        p->noise_move[k] = (to[k] - p->noise_glide[k]) / (int32_t)frames;
+        p->mod->state[k] = to[k];
+    }
+}
 /* where the four glides go in this piece: the amount, held to the top; the three depths (0 with no modulator) */
 static void drone_pd_targets(int32_t amount_q8, int32_t top, const uint8_t *depth, int32_t *to)
 {
     to[DRONE_PD_AMOUNT] = amount_q8 < 0 ? 0 : amount_q8 > top ? top : amount_q8;
-    to[DRONE_PD_TO_PHASE] = depth ? (int32_t)(depth[DRONE_MOD_PHASE] & 127u) * 32768 / 127 : 0;
-    to[DRONE_PD_TO_FREQ] = depth ? (int32_t)(depth[DRONE_MOD_FREQ] & 127u) * 32768 / 127 : 0;
-    to[DRONE_PD_TO_PD] = depth ? (int32_t)(depth[DRONE_MOD_PD] & 127u) * 256 : 0;
+    drone_mod_targets(depth, to + DRONE_PD_TO_PHASE);
 }
 /* a PD wave, a full sample at most, added to what `out` has; its pitch on the way to step_to as drone_oscillator's, its amount on the way to `amount_q8` (the VCO's DRONE_VCO_PD,
  * 1/256 of a step). `at_once`: the VCO did not play this wave in the piece before (new, from rest, or another wave): its amount is there from the first frame. `mod`: its
@@ -1389,7 +1434,7 @@ static void drone_pd_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_t
                                 const int16_t *bend, int32_t bend_depth)
 {
     drone_block_t still = { 0 };       /* no modulator: a sine that stays at 0 */
-    drone_pd_piece_t p = { .mod = mod.block ? mod.block : &still, .bend = bend, .bend_depth = bend_depth };
+    drone_pd_piece_t p = { .mod = mod.block ? mod.block : &still, .bend = bend, .bend_depth = bend_depth, .noise = mod.noise };
     int mod_fresh = at_once || !mod.block || !mod.block->moving || mod.block->type != DRONE_BLOCK_VCO || mod.block->kind != DRONE_MOD;
     int32_t to[DRONE_PD_NGLIDE];
     uint32_t k;
@@ -1404,6 +1449,7 @@ static void drone_pd_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_t
         p.move[k] = (to[k] - v->state[k]) / (int32_t)frames;
         v->state[k] = to[k];            /* where the glide goes, not the rounding of its moves: the next piece starts from there */
     }
+    drone_pd_noise_glides(&p, mod.noise_depth, mod_fresh, frames);
     p.step_change = drone_step_change(v, step_to, frames);
     p.mod_step_change = drone_step_change(p.mod, mod.step_to, frames);
     if (wave == DRONE_PD_RESO)
@@ -1417,13 +1463,19 @@ static inline int drone_wave_is_pd(uint32_t wave)       /* PD SAW, PD SQUARE or 
 {
     return wave >= DRONE_PD_SAW && wave <= DRONE_PD_RESO;
 }
-/* the modulator of the VCO at place `s`: the VCO after it when that is a DRONE_MOD, at its own pitch (`values`, its FINE), with the voice's depths */
+/* a modulator's phase step: its pitch, 1/256 of a semitone, and its detune's places from 64, each half of that: an odd one is half way between two steps */
+static uint32_t drone_mod_step(int32_t pitch_q8, uint32_t detune)
+{
+    uint32_t half = detune & 1u, low = drone_step_q8(pitch_q8 + ((int32_t)(detune & 126u) - 64) / 2);
+    return half ? low + (drone_step_q8(pitch_q8 + ((int32_t)(detune & 126u) - 64) / 2 + 1) - low) / 2u : low;
+}
+/* the modulator of the VCO at place `s`: the VCO after it when that is a DRONE_MOD, at its own pitch (`values`, its FINE, its detune), with the voice's depths */
 static drone_mod_t drone_mod_of(drone_voice_t *v, const drone_block_controls_t *blocks, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t s, const uint8_t *depth)
 {
-    drone_mod_t mod = { 0, 0, depth };
+    drone_mod_t mod = { .depth = depth };
     if (s + 1u < DRONE_SLOTS && blocks[s + 1u].type == DRONE_BLOCK_VCO && blocks[s + 1u].kind == DRONE_MOD) {
         mod.block = &v->block[s + 1u];
-        mod.step_to = drone_step_q8(values[s + 1u][DRONE_VCO_PITCH] + ((int32_t)(blocks[s + 1u].param[DRONE_VCO_FINE] & 127) - 64) * 2);
+        mod.step_to = drone_mod_step(values[s + 1u][DRONE_VCO_PITCH] + ((int32_t)(blocks[s + 1u].param[DRONE_VCO_FINE] & 127) - 64) * 2, blocks[s + 1u].param[DRONE_MOD_DETUNE]);
     }
     return mod;
 }
@@ -3769,10 +3821,10 @@ static void drone_fold(drone_voice_t *v, uint32_t fold, int32_t *wave, uint32_t 
  * starts from rest. `values`: each block's values, in 1/256 of a step, with the filters' cutoffs moved by the disruptors, and
  * [DRONE_SLOTS][0] the feedback cable's level (drone_chain). With the feedback on (`fb_on`), the piece is not longer than the cable's
  * time: before the cable's second block it gets what was after the first one that time ago. A STRING oscillator plays `string` when it has it (its `slot`);
- * with no string (0: not the string's voice) it lets the sound through. The rest is drone_chain's */
+ * with no string (0: not the string's voice) it lets the sound through. `noise`: the voice's own, for its PD waves, or 0. The rest is drone_chain's */
 static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const drone_voice_controls_t *controls, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t fb_on,
                               int32_t *wave, uint32_t frames, const int16_t *bend, int32_t bend_depth,
-                              const int32_t *string_q8, const int32_t *loop_q8, const uint8_t *source, int32_t *source_wave)
+                              const int32_t *string_q8, const int32_t *loop_q8, const uint8_t *source, int32_t *source_wave, const int16_t *noise)
 {
     const drone_block_controls_t *blocks = controls->block;
     uint32_t s, i;
@@ -3782,6 +3834,7 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
     if (fb_on)
         drone_glide_to(&v->fb_level, values[DRONE_SLOTS][0], frames, !v->moving);
     for (s = 0; s < DRONE_SLOTS; s++) {
+        drone_mod_t mod;
         drone_block_t *b = &v->block[s];
         const uint8_t *param = blocks[s].param;
         const int32_t *value_q8 = values[s];
@@ -3798,7 +3851,7 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
         at_once = !b->moving;
         if (type == DRONE_BLOCK_VCO) {
             int32_t pitch_q8 = value_q8[DRONE_VCO_PITCH] + ((int32_t)(param[DRONE_VCO_FINE] & 127) - 64) * 2;
-            uint32_t step = drone_step_q8(pitch_q8);
+            uint32_t step = kind == DRONE_MOD ? drone_mod_step(pitch_q8, param[DRONE_MOD_DETUNE]) : drone_step_q8(pitch_q8);      /* a modulator's: as the PD wave before it plays it */
             if (at_once)
                 b->phase_step = step;
             if (kind == DRONE_STRING) {         /* a second one lets the sound through, and one on a voice with no string */
@@ -3813,7 +3866,9 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
                 }
                 b->phase_step = step;
             } else {
-                drone_vco_wave(b, kind, step, value_q8[DRONE_VCO_PD], at_once || kind_changed, drone_mod_of(v, blocks, values, s, source), wave, frames, bend, bend_depth);
+                mod = drone_mod_of(v, blocks, values, s, source);
+                mod.noise = noise, mod.noise_depth = controls->noise_to;
+                drone_vco_wave(b, kind, step, value_q8[DRONE_VCO_PD], at_once || kind_changed, mod, wave, frames, bend, bend_depth);
             }
         } else if (type == DRONE_BLOCK_VCF) {
             drone_filter(b, kind, value_q8[DRONE_VCF_CUTOFF], value_q8[DRONE_VCF_RESONANCE], wave, frames, at_once);
@@ -3831,6 +3886,20 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
     v->fb_at = (uint16_t)((v->fb_at + frames) % DRONE_FB_RING);
 }
 
+/* a voice's own noise in this call, into `out`: as the disruptor's into its sound (`wave`), and to its PD waves (`noise_now`), which take it by `noise_to`. With none of them up it does not run */
+static void drone_own_noise(drone_voice_t *v, const drone_voice_controls_t *controls, int16_t *out, int32_t *wave, uint32_t frames)
+{
+    int32_t into_sound = controls->noise & 127;
+    int to_waves = ((controls->noise_to[DRONE_MOD_PHASE] | controls->noise_to[DRONE_MOD_FREQ] | controls->noise_to[DRONE_MOD_PD]) & 127) != 0;
+    uint32_t i;
+    v->noise_now = to_waves || v->noise_to_was ? out : 0;
+    v->noise_to_was = (uint8_t)to_waves;
+    if (!into_sound && !v->noise_now)
+        return;
+    drone_noise(&v->noise, controls->noise_own, out, frames);
+    for (i = 0; i < frames && into_sound; i++)
+        wave[i] += (out[i] * into_sound) >> 7;
+}
 /* a patch over `frames` of sound, a piece at a time (drone_chain_piece): with the feedback on, pieces no longer than the cable's time.
  * Its values are worked out once, as they are the same for every piece.
  * `cutoff_q8`: what the disruptors add to every filter's cutoff, in 1/256 of a step.
@@ -3873,7 +3942,7 @@ static void drone_chain(drone_voice_t *v, drone_string_t *string, const drone_vo
                                             drone_cabled_q8(lfo_now, controls->fb_amount, 127) + banked_q8[DRONE_SLOTS][0]);
     for (at = 0; at < frames; at += piece)
         drone_chain_piece(v, string, controls, values, fb_on, wave + at, frames - at < piece ? frames - at : piece, bend ? bend + at : 0, bend_depth,
-                          string_q8, loop_q8, source, source_wave);
+                          string_q8, loop_q8, source, source_wave, v->noise_now ? v->noise_now + at : 0);
 }
 
 /* what the FADE (0 .. 127) moves a fade by each frame, of DRONE_LEVEL_TOP: 6 s .. 5 ms for the whole fade */
@@ -4649,11 +4718,7 @@ static void drone_play(drone_t *d, const drone_controls_t *c, int32_t *out, uint
         lfo_speed_q8 = drone_banked_q8(controls, bank_now, DRONE_BANKED_LFO_SPEED, drone_banked_reach[DRONE_BANKED_LFO_SPEED]);
         for (i = 0; i < frames; i++)
             wave[i] = 0;
-        if (controls->noise & 127u) {           /* its own noise, as the disruptor's into its sound */
-            drone_noise(&v->noise, controls->noise_own, d->bend, frames);
-            for (i = 0; i < frames; i++)
-                wave[i] += (d->bend[i] * (controls->noise & 127)) >> 7;
-        }
+        drone_own_noise(v, controls, d->noise_out, wave, frames);
         for (k = 0; k < DRONE_DISRUPTORS; k++) {        /* its amount of each disruptor, where it takes it */
             int32_t amount = controls->dis[k] & 127, to = controls->dis_to[k];
             if (!amount)

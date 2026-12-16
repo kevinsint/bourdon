@@ -6,7 +6,8 @@
 #pragma once
 #include "style.h"
 
-enum { SHOW_WAVE, SHOW_FILTER, SHOW_LFO_WAVE, SHOW_SEMITONES, SHOW_CENTS, SHOW_CUTOFF, SHOW_PERCENT, SHOW_DB, SHOW_LFO_SPEED, SHOW_TO_PITCH, SHOW_TO_CUTOFF, SHOW_TO_PERCENT, SHOW_TO_SPEED, SHOW_FB_TIME };
+enum { SHOW_WAVE, SHOW_FILTER, SHOW_LFO_WAVE, SHOW_SEMITONES, SHOW_CENTS, SHOW_CUTOFF, SHOW_PERCENT, SHOW_DB, SHOW_LFO_SPEED, SHOW_TO_PITCH, SHOW_TO_CUTOFF, SHOW_TO_PERCENT, SHOW_TO_SPEED, SHOW_FB_TIME, SHOW_FINE_CENTS, SHOW_FREE_PITCH };
+/* SHOW_FREE_PITCH: the value is two bytes from `place`, an oscillator's pitch and fine tuning, as one number, 128 * pitch + fine; every other value is one byte */
 /* one value: its group and name (the name is `a` and `b` put together), where it is, whether it is a signed byte, its range, how it is shown (SHOW_...) and `from` for that */
 typedef void (*design_visit_t)(void *who, const char *group, const char *a, const char *b, uint8_t *place, int is_signed, int32_t low, int32_t high, int show, int32_t from);
 static void design_walk(style_t *style, design_visit_t one, void *who)
@@ -25,13 +26,18 @@ static void design_walk(style_t *style, design_visit_t one, void *who)
             continue;
         if (b->kind <= DRONE_TRIANGLE)
             one(who, "Oscillators", vco_name[n], " Wave", &b->kind, 0, 0, DRONE_TRIANGLE, SHOW_WAVE, 0);
-        if (drone_wave_is_pd(b->kind)) {        /* a phase distortion wave: another of the three, and its amount (drone.h's drone_pd_knee ..) */
-            one(who, "Oscillators", vco_name[n], " Wave", &b->kind, 0, DRONE_PD_SAW, DRONE_PD_RESO, SHOW_WAVE, 0);
+        if (drone_wave_is_pd(b->kind))          /* a phase distortion wave's amount (drone.h's drone_pd_knee ..); the wave is the style's (Kevin, 2026-12-15, REED: "this voice is only reso") */
             one(who, "Oscillators", vco_name[n], " PD Amount", &b->param[DRONE_VCO_PD], 0, 0, 127, SHOW_PERCENT, 0);
-        }
         if (b != first) {
-            one(who, "Oscillators", vco_name[n], " Pitch", &b->param[DRONE_VCO_PITCH], 0, first->param[DRONE_VCO_PITCH] - 24, first->param[DRONE_VCO_PITCH] + 24, SHOW_SEMITONES, first->param[DRONE_VCO_PITCH]);
-            one(who, "Oscillators", vco_name[n], " Detune", &b->param[DRONE_VCO_FINE], 0, 0, 127, SHOW_CENTS, first->param[DRONE_VCO_FINE]);
+            if (b->kind == DRONE_MOD)           /* free, in 1/128 semitone (Kevin, 2026-12-15: "vco free pitch too") */
+                one(who, "Oscillators", vco_name[n], " Pitch", &b->param[DRONE_VCO_PITCH], 0, (first->param[DRONE_VCO_PITCH] - 24) * 128 + first->param[DRONE_VCO_FINE],
+                    (first->param[DRONE_VCO_PITCH] + 24) * 128 + first->param[DRONE_VCO_FINE], SHOW_FREE_PITCH, first->param[DRONE_VCO_PITCH] * 128 + first->param[DRONE_VCO_FINE]);
+            else
+                one(who, "Oscillators", vco_name[n], " Pitch", &b->param[DRONE_VCO_PITCH], 0, first->param[DRONE_VCO_PITCH] - 24, first->param[DRONE_VCO_PITCH] + 24, SHOW_SEMITONES, first->param[DRONE_VCO_PITCH]);
+            if (b->kind == DRONE_MOD)           /* a quarter of the others' range, in steps a quarter as wide (DRONE_MOD_DETUNE) */
+                one(who, "Oscillators", vco_name[n], " Detune", &b->param[DRONE_MOD_DETUNE], 0, 0, 127, SHOW_FINE_CENTS, 64);
+            else
+                one(who, "Oscillators", vco_name[n], " Detune", &b->param[DRONE_VCO_FINE], 0, 0, 127, SHOW_CENTS, first->param[DRONE_VCO_FINE]);
         }
         if (b->kind == DRONE_MOD) {             /* a PD wave's modulator: its three depths, the voice's source places (drone.h: DRONE_MOD_...) */
             one(who, "Oscillators", vco_name[n], " to Phase", &p->source[DRONE_MOD_PHASE], 0, 0, 127, SHOW_PERCENT, 0);

@@ -10,6 +10,7 @@
 #include "style.h"
 
 #define VOICE_CASES 300u                /* for each style */
+#define VOICE_CASES_BYTES offsetof(drone_voice_controls_t, noise_to)   /* the controls as the hashes were made, before noise_to (2026-12-15), which no style sets */
 static uint32_t voice_cases_seed;
 static uint32_t voice_cases_next(void)
 {
@@ -70,5 +71,5 @@ static uint64_t voice_case_heard(const play_voice_t *play, const mixer_channel_t
     drone_voice_controls_t patch;
     memset(&patch, 0, sizeof patch);
     play_voice_patch(play, channel, duck, muted, &patch);
-    return voice_cases_hash(&patch, sizeof patch);
+    return voice_cases_hash(&patch, VOICE_CASES_BYTES);
 }
