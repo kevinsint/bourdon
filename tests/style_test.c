@@ -485,7 +485,7 @@ int main(void)
             style_patch_with(&moved, &designed, &patch);
             style_patch_with(&heard, 0, &other);
             for (k = 0; k < DRONE_DIS_NPARAM; k++)     /* and the values a design may move that no knob of the voice holds, where Macro Craft's page starts them */
-                other.noise_own[k] = (uint8_t)drone_dis_spec[DRONE_DIS_NOISE][k].start;
+                other.noise_own[k] = (uint8_t)(k == DRONE_NOISE_RATE ? style_noise_rate_top(s) : drone_dis_spec[DRONE_DIS_NOISE][k].start);
             for (k = 0; k < DRONE_HOWL_LFO_NPARAM; k++)
                 other.howl_lfo[k] = (uint8_t)drone_howl_lfo_spec[k].start;
             for (k = 0; k < DRONE_COMP_NPARAM; k++)
@@ -1401,7 +1401,7 @@ int main(void)
                         patch.block[1].param[DRONE_MOD_DETUNE] = 0;
                         patch.block[0].kind = DRONE_PD_SAW;     /* and its wave was this one */
                     }
-                    same = voice_cases_hash(&patch, VOICE_CASES_BYTES) == voice_patch_golden[st][n] && !patch.noise_to[0] && !patch.noise_to[1];
+                    same = voice_cases_hash(&patch, VOICE_CASES_BYTES) == voice_patch_golden[st][n] && !patch.noise_to;
                 }
                 if (style_design(st))
                     designed++, same_designed += (uint32_t)same;

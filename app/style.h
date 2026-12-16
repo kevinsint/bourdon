@@ -31,7 +31,7 @@
  * REED (made again on 2026-12-13, two oscillators since 2026-12-14) is a phase distortion oscillator (drone.h: PD RESO, Kevin 2026-12-15: "this voice is only reso") and a second VCO that is not heard and moves it at audio
  * rate (DRONE_MOD: its phase, its frequency, its PD amount, by three depths that are the voice's `source` places, Macro Craft's to set): its TONE moves the PD oscillator's amount,
  * the resonance's place from near the note to high above it, and its GRIT and SPEED (it has no LFO) move nothing yet: Kevin crafts them in Macro Craft, where it also has a noise
- * with its sample rate, onto the frequency of its two oscillators (`noise_to`, `noise_own`), off until a design moves it.
+ * with its sample rate, up to 10 kHz, onto the frequency of the second oscillator (`noise_to`, `noise_own`), off until a design moves it.
  * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
  * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way),
  * GAIN (its level, the mixer's), and the band's HP, POSITION and LP (their whole range each way), and a BOW's BOUNCE, RING, BRIGHT, STRUCTURE and its loop's five,
@@ -348,6 +348,12 @@ static int style_has_howl(uint32_t style)
 {
     return style != STYLE_REED;
 }
+/* the top of a style's own noise's RATE, and where it starts: every frame, but a REED's 10 kHz (Kevin, 2026-12-15: "max rate 10k") */
+#define STYLE_REED_RATE_TOP 110u
+static uint32_t style_noise_rate_top(uint32_t style)
+{
+    return style == STYLE_REED ? STYLE_REED_RATE_TOP : drone_dis_spec[DRONE_DIS_NOISE][DRONE_NOISE_RATE].top;
+}
 /* how many choices a knob has, when its 0 .. 127 value is a choice from a list (panel_zone_turned goes one choice a click), else 0: FORMULA's four SOURCE knobs
  * (FORM, A, B, LOOP) are 16 each (formula_zone); RUNGLER's and METAL's are continuous */
 static uint32_t style_knob_zones(uint32_t style, uint32_t knob)
@@ -498,7 +504,7 @@ static void style_patch_with(const play_voice_t *voice, const design_t *design, 
     for (s = 0; s < DRONE_ENVS; s++)
         patch->vca_env[s] = play->vca_env[s];
     for (s = 0; s < DRONE_DIS_NPARAM && design; s++)    /* a designed style: the values its design may move start where Macro Craft's page has them (no knob of the voice holds them) */
-        patch->noise_own[s] = (uint8_t)drone_dis_spec[DRONE_DIS_NOISE][s].start;
+        patch->noise_own[s] = (uint8_t)(s == DRONE_NOISE_RATE ? style_noise_rate_top(style_now(play)) : drone_dis_spec[DRONE_DIS_NOISE][s].start);
     for (s = 0; s < DRONE_HOWL_LFO_NPARAM && design; s++)       /* AMOUNT 0: none */
         patch->howl_lfo[s] = (uint8_t)drone_howl_lfo_spec[s].start;
     for (s = 0; s < DRONE_COMP_NPARAM && design; s++)   /* RATIO 0, GAIN 0: none */

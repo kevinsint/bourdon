@@ -36,8 +36,6 @@ static void put_voice(uint32_t style)
     static const char *const source_name[][DRONE_SOURCE_NCTL] = { [STYLE_RUNGLER] = { "RATE", "RUNG", "LOOP", "XOR" }, [STYLE_METAL] = { "SHAPE", "RING", "DUST", "HIT" },
                                                                   [STYLE_FORMULA] = { "FORM", "A", "B", "LOOP" } };
     static const char *const noise_name[DRONE_DIS_NPARAM] = { "Noise Rate", "Noise Bits", "Noise Dust" };
-    static const char *const noise_to_name[DRONE_NNOISE_TO] = { "Noise to Freq", "Noise to VCO 2 Freq" };
-    static const char *const noise_to_field[DRONE_NNOISE_TO] = { "noise_to[0]", "noise_to[1]" };
     static const char *const noise_field[DRONE_DIS_NPARAM] = { "noise_own[0]", "noise_own[1]", "noise_own[2]" };
     static const char *const howl_name[DRONE_HOWL_NPARAM] = { "Loop Mix", "Loop Pitch", "Loop Feedback", "Loop Detune", "Loop Cutoff", "Loop Resonance", "Loop Fold" };
     static const char *const howl_field[DRONE_HOWL_NPARAM] = { "howl[0]", "howl[1]", "howl[2]", "howl[3]", "howl[4]", "howl[5]", "howl[6]" };
@@ -49,14 +47,14 @@ static void put_voice(uint32_t style)
     put("GAIN", "param[DRONE_LEVEL]", "LEVEL", 0, DRONE_FADER_TOP, DRONE_FADER_UNITY);
     put("LOW", "band_low", "U8", 0, play_knob_spec[PLAY_HP].top, play_knob_spec[PLAY_HP].start);
     put("HIGH", "band_high_less", "U8_LESS", 0, play_knob_spec[PLAY_LP].top, play_knob_spec[PLAY_LP].start);       /* the byte is 127 less the knob */
-    if (style == STYLE_FLOOR || style == STYLE_REED) {      /* a REED's noise goes to its oscillators' frequencies, not into the sound, and has its sample rate alone */
-        if (style == STYLE_FLOOR)
-            put("Noise to Sound", "noise", "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
-        for (n = 0; n < DRONE_NNOISE_TO && style == STYLE_REED; n++)
-            put(noise_to_name[n], noise_to_field[n], "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
-        for (n = 0; n < (style == STYLE_REED ? DRONE_NOISE_RATE + 1u : DRONE_DIS_NPARAM); n++)
-            put(noise_name[n], noise_field[n], "U8", 0, drone_dis_spec[DRONE_DIS_NOISE][n].top, drone_dis_spec[DRONE_DIS_NOISE][n].start);
-    }
+    if (style == STYLE_FLOOR)
+        put("Noise to Sound", "noise", "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
+    if (style == STYLE_REED)                    /* a REED's noise goes to its second oscillator's frequency alone, and has its sample rate alone */
+        put("Noise to VCO 2 Freq", "noise_to", "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
+    if (style == STYLE_FLOOR || style == STYLE_REED)
+        put(noise_name[DRONE_NOISE_RATE], noise_field[DRONE_NOISE_RATE], "U8", 0, (int32_t)style_noise_rate_top(style), (int32_t)style_noise_rate_top(style));
+    for (n = DRONE_NOISE_BITS; n < DRONE_DIS_NPARAM && style == STYLE_FLOOR; n++)
+        put(noise_name[n], noise_field[n], "U8", 0, drone_dis_spec[DRONE_DIS_NOISE][n].top, drone_dis_spec[DRONE_DIS_NOISE][n].start);
     if (style == STYLE_FLOOR)
         put("Fold", "fold", "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
     for (n = 0; n < DRONE_SOURCE_NCTL && source_name[style][n]; n++) {
