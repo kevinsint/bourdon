@@ -58,6 +58,8 @@ static void put_voice(uint32_t style)
         snprintf(field, sizeof field, "source[%u]", n);
         put(source_name[style][n], field, "U8", 0, play_knob_spec[PLAY_SOURCE1 + n].top, play_knob_spec[PLAY_SOURCE1 + n].start);
     }
+    if (!style_has_howl(style))                 /* a REED: no loop, so no compressor of one */
+        return;
     for (n = 0; n < DRONE_HOWL_NPARAM; n++)
         if (n == DRONE_HOWL_PITCH)
             put(howl_name[n], howl_field[n], "HOWL_PITCH", 0, DRONE_HOWL_PITCH_TOP, drone_howl_spec[n].start * 128);

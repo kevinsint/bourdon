@@ -326,19 +326,21 @@ int main(void)
 #define LOOP_B(k) { N, k, H + DRONE_HOWL_CUTOFF, H + DRONE_HOWL_RESONANCE, H + DRONE_HOWL_FOLD, N, N }
 #define NONE(k) { N, k, N, N, N, N, N }
 #define FIXED(k) { N, k, N, N, G, N, N }, { N, k, PLAY_HP, PLAY_POS, N, PLAY_LP, N }, { N, k, N, N, N, V, N }
-            static const int8_t held[3][PANEL_PLAY_KEYS][7] = {
+            static const int8_t held[4][PANEL_PLAY_KEYS][7] = {
                 { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, N, N, N }, LOOP_A(PLAY_STYLE), LOOP_B(PLAY_STYLE),
                   NONE(PLAY_STYLE), NONE(PLAY_STYLE), NONE(PLAY_STYLE), FIXED(PLAY_STYLE) },
                 { { N, SRC, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, SRC, F, PLAY_RING, N, PLAY_BOUNCE, N }, { N, SRC, N, N, PLAY_BRIGHT, N, N },
                   { N, SRC, PLAY_STRUCTURE, PLAY_FEEDBACK, N, N, N }, { N, SRC, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE, N }, LOOP_A(SRC), LOOP_B(SRC), FIXED(SRC) },
                 { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, N, N, N }, NONE(PLAY_STYLE),
                   { N, PLAY_STYLE, PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4, N }, LOOP_A(PLAY_STYLE), LOOP_B(PLAY_STYLE), NONE(PLAY_STYLE), FIXED(PLAY_STYLE) },
+                { { N, PLAY_STYLE, PLAY_TONE, PLAY_SPEED, PLAY_GRIT, N, N }, { N, PLAY_STYLE, F, N, N, N, N }, NONE(PLAY_STYLE), NONE(PLAY_STYLE),       /* a REED: no loop */
+                  NONE(PLAY_STYLE), NONE(PLAY_STYLE), NONE(PLAY_STYLE), FIXED(PLAY_STYLE) },
             };
 #undef LOOP_A
 #undef LOOP_B
 #undef NONE
 #undef FIXED
-            static const int kind_of[3] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE };
+            static const int kind_of[4] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE, PANEL_PLAY_NO_LOOP };
             static const int8_t banked_of[PLAY_NKNOB] = {
                 [PLAY_TONE] = PLAY_BANKED_TONE, [PLAY_STYLE] = PLAY_BANKED_STYLE, [PLAY_GRIT] = PLAY_BANKED_GRIT, [PLAY_SPEED] = PLAY_BANKED_SPEED, [PLAY_HP] = PLAY_BANKED_HP,
                 [PLAY_POS] = PLAY_BANKED_POS, [PLAY_LP] = PLAY_BANKED_LP, [PLAY_RING] = PLAY_BANKED_RING, [PLAY_BRIGHT] = PLAY_BANKED_BRIGHT, [PLAY_BOUNCE] = PLAY_BANKED_BOUNCE,
@@ -347,7 +349,7 @@ int main(void)
                 [PLAY_SOURCE3] = PLAY_BANKED_SOURCE3, [PLAY_SOURCE4] = PLAY_BANKED_SOURCE4,
             };
             uint32_t kind, layer, n, ok = 1, amounts = 1, none = 1, presets = 1, source_alone = 1;
-            for (kind = 0; kind < 3u; kind++)
+            for (kind = 0; kind < 4u; kind++)
                 for (layer = 0; layer < PANEL_PLAY_KEYS; layer++)
                     for (n = 0; n < 7u; n++) {
                         int32_t knob = panel_play_knob(n, (int)layer, kind_of[kind]), banked = panel_banked(n, (int)layer, kind_of[kind]);
@@ -389,6 +391,11 @@ int main(void)
               && panel_layer_of_keys(1u << 7, panel_play_layers(PANEL_PLAY_SOURCE)) == 4 && panel_layer_of_keys(1u << 9, panel_play_layers(PANEL_PLAY_SOURCE)) == 5
               && panel_layer_of_keys(1u << 11, panel_play_layers(PANEL_PLAY_SOURCE)) < 0 && panel_layer_of_keys(1u << 7, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0
               && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6));
+        check("a REED has no loop (Kevin, 2026-12-15): white keys 1, 2 and 8 to 10 alone; keys 3 and 4 do nothing, and a voice that becomes a REED with one of them open shows the first",
+              panel_play_kind(STYLE_REED) == PANEL_PLAY_NO_LOOP && panel_play_kind(STYLE_FLOOR) == 0 && panel_play_kind(STYLE_GLASS) == 0
+              && panel_play_layers(PANEL_PLAY_NO_LOOP) == (0x03u | 0x380u) && panel_layer_of_keys(1u << 4, panel_play_layers(PANEL_PLAY_NO_LOOP)) < 0
+              && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_NO_LOOP)) < 0 && panel_play_layer_in(2, PANEL_PLAY_NO_LOOP) == 0 && panel_play_layer_in(3, PANEL_PLAY_NO_LOOP) == 0
+              && panel_play_layer_in(8, PANEL_PLAY_NO_LOOP) == 8);
         check("a voice whose style has no such layer shows the first; the fixed three are kept on every voice",
               panel_play_layer_in(3, 0) == 3 && panel_play_layer_in(3, PANEL_PLAY_BOW) == 3 && panel_play_layer_in(5, PANEL_PLAY_SOURCE) == 5 && panel_play_layer_in(6, PANEL_PLAY_SOURCE) == 0
               && panel_play_layer_in(4, 0) == 0 && panel_play_layer_in(2, PANEL_PLAY_SOURCE) == 0 && panel_play_layer_in(6, PANEL_PLAY_BOW) == 6

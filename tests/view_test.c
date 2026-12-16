@@ -1240,7 +1240,7 @@ int main(int argc, char **argv)
     check("a frequency between two notes has no name", !view_freq_note_text(text, 69u * 128u + 1u) && !view_freq_note_text(text, 69u * 128u - 1u));
     m = plain();
     m.page = PANEL_PLAY;
-    m.style = STYLE_REED;
+    m.style = STYLE_GLASS;
     m.freq = 43u * 128u;
     m.touched = PANEL_ENC_VALUES;
     view_reset();
@@ -1724,7 +1724,7 @@ int main(int argc, char **argv)
         view_show(&bow);
         check("an LFO on BRIGHT: its marks under the dial, and its range on the dial", pixels_of(VIEW_LILAC, 125 + 2 * 4, 166, 3, 5) > 5 && !no_arc(2) && as_if_drawn_again(&bow));
         (void)lfo_amount;
-        bow.style = STYLE_REED;
+        bow.style = STYLE_GLASS;
         view_show(&bow);
         check("the voice's style changes to another one: its third key is its loop (Kevin's D15), KNOB3 the loop's FEEDBACK, with no LFO marks",
               panel_play_knob(PANEL_ENC_VALUES + 2u, 2, 0) == PANEL_PLAY_HOWL + DRONE_HOWL_FEEDBACK && knob_line(2) >= 0 && pixels_of(VIEW_LILAC, 125 + 2 * 4, 166, 3, 5) == 0
@@ -1825,14 +1825,14 @@ int main(int argc, char **argv)
             bow.layer = 0;
             view_show(&bow);
             check("a BOW in the first layer: its squares, the third, fourth and fifth lilac frames", squares_are(panel_play_layers(PANEL_PLAY_BOW), 0) && as_if_drawn_again(&bow));
-            bow.style = STYLE_REED;             /* it stops being a BOW: three squares, and the places of the fourth and fifth are cleared */
+            bow.style = STYLE_GLASS;             /* it stops being a BOW: three squares, and the places of the fourth and fifth are cleared */
             view_show(&bow);
             check("the style changes to another one: its squares, the places of the third, fourth and fifth cleared (nothing there, as if drawn from the start)",
                   squares_are(panel_play_layers(0), 0) && as_if_drawn_again(&bow));
             bow.style = STYLE_BOW;
             bow.layer = 3;
             view_show(&bow);
-            bow.style = STYLE_REED;             /* from the fourth layer: main.c has the first in hand when the style changes, the page shows it at once */
+            bow.style = STYLE_GLASS;             /* from the fourth layer: main.c has the first in hand when the style changes, the page shows it at once */
             bow.layer = 0;
             view_show(&bow);
             check("a voice on the fourth layer that stops being a BOW: the first layer, its squares, no STRUCT dial", squares_are(panel_play_layers(0), 0) && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 14) > 20 && as_if_drawn_again(&bow));
@@ -2056,7 +2056,7 @@ int main(int argc, char **argv)
                 view_show(&src);
                 check("the LFO key held in the fourth layer: the amount line, in turquoise the range", pixels_of(VIEW_WHITE, 8, 174, 224, 14) > 30 && as_if_drawn_again(&src));
                 src.lfo_held = 0;
-                src.style = STYLE_REED;
+                src.style = STYLE_GLASS;
                 src.layer = 0;
                 view_show(&src);
                 check("from the fourth layer to a style of three: its squares, the fourth place cleared", squares_are(panel_play_layers(0), 0) && as_if_drawn_again(&src));
@@ -2722,9 +2722,9 @@ int main(int argc, char **argv)
         view_show(&m);
     }
     check("the play page with any values: nothing drawn outside the screen", !outside);
-    {   /* the howl's two layers, the sixth and the seventh, on a REED, a METAL and a BOW (a designed voice has none): the dials' words, each value's text on the value line, and the MIX line when the two
+    {   /* the howl's two layers, on a GLASS, a METAL and a BOW (a designed voice and a REED have none): the dials' words, each value's text on the value line, and the MIX line when the two
          * howls are other voices'; the seven squares, the howl's two at their own places on every voice */
-        static const uint8_t styles[3] = { STYLE_REED, STYLE_METAL, STYLE_BOW };
+        static const uint8_t styles[3] = { STYLE_GLASS, STYLE_METAL, STYLE_BOW };
         static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "" } };
         static const struct { uint8_t n, value; const char *text; uint8_t fine; } line[] = {
             { DRONE_HOWL_MIX, 0, "MIX OFF", 0 }, { DRONE_HOWL_MIX, 127, "MIX 100%", 0 }, { DRONE_HOWL_MIX, 64, "MIX 50%", 0 },
@@ -2759,11 +2759,11 @@ int main(int argc, char **argv)
                              && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, styles[st], 0)), word[layer][n]);
                 squares &= squares_are(panel_play_layers(kind), h.layer);     /* every voice's own layers, then the defaults' five at their places */
                 ok &= as_if_drawn_again(&h) && (!layer || knob_line(3) == -1);        /* KNOB4 of the loop's second: nothing (the VCA is on key 10) */
-                save(directory, st == 0u ? (layer ? "9m1_play_reed_howl_layer7" : "9m0_play_reed_howl_layer6")
+                save(directory, st == 0u ? (layer ? "9m1_play_glass_howl_layer7" : "9m0_play_glass_howl_layer6")
                                 : st == 1u ? (layer ? "9n1_play_metal_howl_layer7" : "9n0_play_metal_howl_layer6")
                                 : (layer ? "9o1_play_bow_howl_layer7" : "9o0_play_bow_howl_layer6"));
             }
-        check("the howl's layers on a REED, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD and nothing under the dials", words && ok);
+        check("the howl's layers on a GLASS, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD and nothing under the dials", words && ok);
         check("the squares: each voice's own layers and the five defaults, at their own places, the one in hand yellow", squares);
         for (k = 0; k < sizeof line / sizeof line[0]; k++) {
             h.howl[line[k].n] = line[k].value;
@@ -2784,8 +2784,17 @@ int main(int argc, char **argv)
                      && (away || same(text, "PITCH 0 ST")) && (!away || text[6] == (away > 0 ? '+' : '-'));
         }
         check("all 6145 pitches: a line that fits, hundredths below a whole semitone and none on one, a sign off the middle", lines);
+        h.selected = 1;                         /* a REED: no loop (Kevin, 2026-12-15) */
         h.style = STYLE_REED;
         h.knob[PLAY_STYLE] = STYLE_REED;
+        h.layer = 1;
+        h.touched = PANEL_ENC_VALUES;
+        view_reset();
+        view_show(&h);
+        check("a REED: the squares of white keys 1, 2 and 8 to 10 alone, none for a loop", squares_are(0x03u | PANEL_PLAY_FIXED, 1) && as_if_drawn_again(&h));
+        save(directory, "9m2_play_reed_no_howl");
+        h.style = STYLE_GLASS;
+        h.knob[PLAY_STYLE] = STYLE_GLASS;
         h.selected = 2;
         h.layer = (uint8_t)panel_play_loop_layer(0);
         h.howl[DRONE_HOWL_MIX] = 100;

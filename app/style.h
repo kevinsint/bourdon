@@ -39,7 +39,7 @@
  * voice has now (style_pushed, style_now). OP5, the BOW, has no amount onto its STYLE.
  * Each style of OP1 to OP4 keeps its own values (style_memory_t, play_style_set): when the STYLE knob leaves a style, the voice's knobs, its GAIN and the LFO amounts onto them stay in that
  * style's memory, and the ones of the style it comes to come back, so that a player who goes back finds the style as it was. Its FREQ, the amounts onto FREQ (the pitch) and onto STYLE,
- * its SOURCE, its disruptors, its HOWL (a feedback effect after its GAIN, drone.h: seven values of its own, `howl`) and its designed knobs (`design_place`) are the voice's, whatever the style. An LFO that pushes the style does not: the voice plays the pushed style with the values in hand.
+ * its SOURCE, its disruptors, its HOWL (a feedback effect after its GAIN, drone.h: seven values of its own, `howl`) and its designed knobs (`design_place`) are the voice's, whatever the style (a REED has no HOWL: the voice keeps its values, not heard, style_has_howl). An LFO that pushes the style does not: the voice plays the pushed style with the values in hand.
  * style_patch() makes the engine's controls for a voice from its style, its frequency and its knobs. */
 #pragma once
 #include <stddef.h>
@@ -342,6 +342,11 @@ static int style_source(uint32_t style)
 {
     return style == STYLE_RUNGLER || style == STYLE_METAL || style == STYLE_FORMULA;
 }
+/* a style whose voice has its HOWL, the feedback loop (drone.h): every one but REED (Kevin, 2026-12-15: "remove the feedback loop on the reed voice"), two oscillators and nothing else */
+static int style_has_howl(uint32_t style)
+{
+    return style != STYLE_REED;
+}
 /* how many choices a knob has, when its 0 .. 127 value is a choice from a list (panel_zone_turned goes one choice a click), else 0: FORMULA's four SOURCE knobs
  * (FORM, A, B, LOOP) are 16 each (formula_zone); RUNGLER's and METAL's are continuous */
 static uint32_t style_knob_zones(uint32_t style, uint32_t knob)
@@ -483,9 +488,9 @@ static void style_patch_with(const play_voice_t *voice, const design_t *design, 
         patch->dis[s] = play->dis[s] & 127u;
         patch->dis_to[s] = play->dis_to[s] < DRONE_NTO ? play->dis_to[s] : DRONE_TO_SOUND;
     }
-    for (s = 0; s < DRONE_HOWL_NPARAM; s++)     /* the voice's, on any style */
-        patch->howl[s] = play->howl[s] > drone_howl_spec[s].top ? drone_howl_spec[s].top : play->howl[s];
-    patch->howl_fine = (uint8_t)(play_howl_pitch(play) % 128u);     /* with the pitch at its top, 0 */
+    for (s = 0; s < DRONE_HOWL_NPARAM; s++)     /* the voice's, on any style but REED, which has none: at its start (MIX 0); the voice keeps its values for another style */
+        patch->howl[s] = !style_has_howl(style_now(play)) ? drone_howl_spec[s].start : play->howl[s] > drone_howl_spec[s].top ? drone_howl_spec[s].top : play->howl[s];
+    patch->howl_fine = style_has_howl(style_now(play)) ? (uint8_t)(play_howl_pitch(play) % 128u) : 0;     /* with the pitch at its top, 0 */
     patch->vca_less = (uint8_t)(DRONE_VCA_TOP - play_vca(play));      /* the voice's, on any style */
     for (s = 0; s < DRONE_BANK_LFOS; s++)
         patch->vca_bank[s] = play->vca_bank[s];

@@ -774,12 +774,13 @@ static uint8_t panel_switch_turned(int32_t clicks)
 }
 #define PANEL_PLAY_BOW 1
 #define PANEL_PLAY_SOURCE 2
+#define PANEL_PLAY_NO_LOOP 4            /* a REED: no loop (style_has_howl) */
 #define PANEL_PLAY_SOURCE_LAYER 3       /* a SOURCE voice's fourth layer: its four values, where a BOW's fourth is its own */
 /* the loop's first layer on a voice of this kind (its second is the next): the first free key after the style's own (Kevin's D15, 2026-12-08): white key 3 on a voice of another style, 5 on a
- * RUNGLER, METAL or FORMULA (its own is key 4), 6 on a BOW (its own are keys 3 to 5) */
+ * RUNGLER, METAL or FORMULA (its own is key 4), 6 on a BOW (its own are keys 3 to 5); on a REED, which has no loop, past every key */
 static int panel_play_loop_layer(int kind)
 {
-    return kind & PANEL_PLAY_BOW ? (int)PANEL_PLAY_LAYERS : kind & PANEL_PLAY_SOURCE ? PANEL_PLAY_SOURCE_LAYER + 1 : 2;
+    return kind & PANEL_PLAY_NO_LOOP ? (int)PANEL_LAYER_KEYS : kind & PANEL_PLAY_BOW ? (int)PANEL_PLAY_LAYERS : kind & PANEL_PLAY_SOURCE ? PANEL_PLAY_SOURCE_LAYER + 1 : 2;
 }
 static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
 {
@@ -801,7 +802,7 @@ static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
 /* the kind of a voice, for panel_play_knob and panel_banked: its style (now) */
 static int panel_play_kind(uint32_t style)
 {
-    return (style == STYLE_BOW ? PANEL_PLAY_BOW : 0) | (style_source(style) ? PANEL_PLAY_SOURCE : 0);
+    return (style == STYLE_BOW ? PANEL_PLAY_BOW : 0) | (style_source(style) ? PANEL_PLAY_SOURCE : 0) | (style_has_howl(style) ? 0 : PANEL_PLAY_NO_LOOP);
 }
 /* a BOW's SOURCE after SELECT-less clicks of ALGORITHM: the choices are SELF, then the other four voices (OP1 to OP5 without `voice`'s own, 0 to 4; on OP5, the BOW: OP1 to OP4), a click a stop, and it stops at
  * both ends. A source that is the voice's own number, or past OP5, is SELF, as the engine takes it */
@@ -813,11 +814,11 @@ static uint32_t panel_bow_source_turned(uint32_t voice, uint32_t source, int32_t
     return stop ? (stop <= voice ? stop : stop + 1u) : DRONE_LOOP_SELF;
 }
 /* the layers a voice of this kind has, as a set: white keys 1 and 2 on every voice, 3 to 5 for a BOW (3: its BRIGHT alone), 4 for a RUNGLER, METAL or FORMULA, then the loop's two (on the first
- * free keys after them), and the three fixed keys on every voice; the keys between them do nothing there */
+ * free keys after them; none on a REED), and the three fixed keys on every voice; the keys between them do nothing there */
 static uint32_t panel_play_layers(int kind)
 {
     uint32_t own = kind & PANEL_PLAY_BOW ? PANEL_LAYERS_FIRST(PANEL_PLAY_LAYERS) : kind & PANEL_PLAY_SOURCE ? 1u << 0 | 1u << 1 | 1u << PANEL_PLAY_SOURCE_LAYER : PANEL_LAYERS_FIRST(2u);
-    return own | 3u << panel_play_loop_layer(kind) | PANEL_PLAY_FIXED;
+    return own | (kind & PANEL_PLAY_NO_LOOP ? 0u : 3u << panel_play_loop_layer(kind)) | PANEL_PLAY_FIXED;
 }
 /* the layer in hand for a voice of this kind: the first, when it has no such layer (its style changed while the fourth or fifth was open) */
 static uint32_t panel_play_layer_in(uint32_t layer, int kind)

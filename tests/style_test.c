@@ -1205,10 +1205,21 @@ int main(void)
             voice = plain(v);
             memcpy(voice.howl, set, sizeof voice.howl);
             style_patch(&voice, &patch_now);
-            for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+            for (k = 0; k < DRONE_HOWL_NPARAM && style_has_howl(v); k++)
                 ok &= patch_now.howl[k] == (set[k] > drone_howl_spec[k].top ? drone_howl_spec[k].top : set[k]);
         }
-        check("style_patch gives the engine the voice's howl on every style with no design, each value within its top", ok);
+        check("style_patch gives the engine the voice's howl on every style with no design but REED, each value within its top", ok);
+        for (v = 0, ok = 1; v < STYLE_NSTYLE; v++)
+            ok &= style_has_howl(v) == (v != STYLE_REED);
+        voice = plain(STYLE_REED);
+        memcpy(voice.howl, set, sizeof voice.howl);
+        voice.howl_fine = 77;
+        kept = voice;
+        style_patch(&voice, &patch_now);
+        for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+            ok &= patch_now.howl[k] == drone_howl_spec[k].start;
+        check("a REED has no howl (Kevin, 2026-12-15), and is the one style with none: the engine gets MIX 0, whatever the voice keeps for another style",
+              ok && patch_now.howl[DRONE_HOWL_MIX] == 0 && patch_now.howl_fine == 0 && !memcmp(&voice, &kept, sizeof voice));
         voice = plain(STYLE_REED);
         memcpy(voice.howl, set, sizeof voice.howl);
         kept = voice;
@@ -1222,7 +1233,7 @@ int main(void)
         play_set_voice(&voice);
         check("RANDOM VOICE and SET VOICE leave the howl as it is", ok && !memcmp(voice.howl, kept.howl, sizeof voice.howl));
         /* PITCH's fine: a voice starts with none, the engine gets it held (0 at PITCH's top), the pitch helpers split and join it, and a change of style, RANDOM VOICE and SET VOICE keep it */
-        play_voice_start(&voice, 1);            /* a REED */
+        play_voice_start(&voice, 2);            /* a GLASS: a REED has no howl */
         check("a voice starts with no fine PITCH, at 3072 (its FREQ itself)", voice.howl_fine == 0 && play_howl_pitch(&voice) == DRONE_HOWL_PITCH_MIDDLE * 128u);
         for (k = 0, ok = 1; k <= DRONE_HOWL_PITCH_TOP; k++) {
             play_howl_pitch_set(&voice, k);
@@ -1314,11 +1325,11 @@ int main(void)
         check("RESET LFO: the LFOs' amounts onto the VCA go too; its level and the envelopes' amounts stay",
               voice.vca_less == 80 && drone_bank_uncabled(voice.vca_bank) && !memcmp(voice.vca_env, kept.vca_env, sizeof kept.vca_env));
         {   /* the VCA at 100 % with an envelope's amount up (it stays at 100 %): the styles' own patches sound as with none, to the bit: a FLOOR,
-             * a REED with its HOWL, and the BOW on OP5 */
+             * a GLASS with its HOWL, and the BOW on OP5 */
             static drone_t twin;
             static drone_controls_t twin_controls;
             static int32_t twin_out[2u * DRONE_BLOCK_FRAMES];
-            static const uint8_t styles[3] = { STYLE_FLOOR, STYLE_REED, STYLE_BOW };
+            static const uint8_t styles[3] = { STYLE_FLOOR, STYLE_GLASS, STYLE_BOW };
             uint32_t e, p, block;
             for (s = 0, ok = 1; s < 3u; s++) {
                 voice = plain(styles[s]);
@@ -1346,14 +1357,15 @@ int main(void)
                 }
                 ok &= loudest(&patch_now) > 0u;
             }
-            check("a FLOOR, a REED with its HOWL and the BOW, their VCA at 100 % with an envelope's amount up: as with none, to the bit", ok);
+            check("a FLOOR, a GLASS with its HOWL and the BOW, their VCA at 100 % with an envelope's amount up: as with none, to the bit", ok);
         }
     }
 
     {   /* a change of the panel or the screen changes no voice's sound (Kevin, 2026-12-08: "Never transform a voice when we are making an ux ui change"): the controls of VOICE_CASES voices
          * at random of each style are ddaca67's, byte for byte (their hash, tests/voice_patch_golden.h). A designed style's only change from ddaca67 is its raw howl, heard at its start:
-         * its loop is its design's alone, as Macro Craft plays it (Kevin's D16); its golden was made with the howl at its start. REED's row is REED's as it was made again on 2026-12-13 */
-        uint32_t st, n, same_undesigned = 0, same_designed = 0, undesigned = 0, designed = 0, band_pass = 0, no_pass_moved = 0;
+         * its loop is its design's alone, as Macro Craft plays it (Kevin's D16); its golden was made with the howl at its start. REED's row is REED's as it was made again on 2026-12-13, with the raw howl
+         * it had until 2026-12-15 */
+        uint32_t st, n, same_undesigned = 0, same_designed = 0, undesigned = 0, designed = 0, band_pass = 0, no_pass_moved = 0, no_howl = 0;
         for (st = 0; st < STYLE_NSTYLE; st++)
             for (n = 0; n < VOICE_CASES; n++) {
                 play_voice_t voice;
@@ -1361,18 +1373,25 @@ int main(void)
                 uint32_t duck;
                 int muted, same = 0;
                 voice_case(st, n, &voice, &channel, &duck, &muted);
-                if (drone_band_pass(voice.knob[PLAY_HP] & 127u, voice.knob[PLAY_LP] & 127u)) {
-                    same = voice_case_heard(&voice, &channel, duck, muted) == voice_patch_golden[st][n];
-                    band_pass++;
-                } else {        /* Kevin, 2026-12-10: with no band-pass POSITION and its LFOs no longer go to the engine. Put back as ddaca67 had them, the rest is the same */
+                {
+                    int by_hand = drone_band_pass(voice.knob[PLAY_HP] & 127u, voice.knob[PLAY_LP] & 127u);
                     drone_voice_controls_t patch;
                     uint32_t l;
                     memset(&patch, 0, sizeof patch);
                     play_voice_patch(&voice, &channel, duck, muted, &patch);
-                    no_pass_moved += patch.band_shift == 0 && voice.knob[PLAY_POS] != PLAY_KNOB_MIDDLE;
-                    patch.band_shift = (int8_t)((int32_t)(voice.knob[PLAY_POS] & 127u) - PLAY_KNOB_MIDDLE);
-                    for (l = 0; l < DRONE_BANK_LFOS; l++)
-                        patch.bank_amount[DRONE_BANKED_BAND_SHIFT][l] = voice.bank_amount[PLAY_BANKED_POS][l];
+                    band_pass += (uint32_t)by_hand;
+                    if (!by_hand) {     /* Kevin, 2026-12-10: with no band-pass POSITION and its LFOs no longer go to the engine. Put back as ddaca67 had them, the rest is the same */
+                        no_pass_moved += patch.band_shift == 0 && voice.knob[PLAY_POS] != PLAY_KNOB_MIDDLE;
+                        patch.band_shift = (int8_t)((int32_t)(voice.knob[PLAY_POS] & 127u) - PLAY_KNOB_MIDDLE);
+                        for (l = 0; l < DRONE_BANK_LFOS; l++)
+                            patch.bank_amount[DRONE_BANKED_BAND_SHIFT][l] = voice.bank_amount[PLAY_BANKED_POS][l];
+                    }
+                    if (st == STYLE_REED) {     /* Kevin, 2026-12-15: a REED has no howl. Its raw howl put back, the rest of it is the same */
+                        no_howl += patch.howl[DRONE_HOWL_MIX] == 0 && voice.howl[DRONE_HOWL_MIX] != 0;
+                        for (l = 0; l < DRONE_HOWL_NPARAM; l++)
+                            patch.howl[l] = voice.howl[l] > drone_howl_spec[l].top ? drone_howl_spec[l].top : voice.howl[l];
+                        patch.howl_fine = (uint8_t)(play_howl_pitch(&voice) % 128u);
+                    }
                     same = voice_cases_hash(&patch, sizeof patch) == voice_patch_golden[st][n];
                 }
                 if (style_design(st))
@@ -1384,7 +1403,8 @@ int main(void)
                same_undesigned, undesigned, same_designed, designed);
         printf("style_test: %u voices with a band-pass by hand; %u with none whose POSITION was off its middle, now not heard\n", band_pass, no_pass_moved);
         check("the voices at random have band-passes and voices with a POSITION that now does nothing: the proof sees both", band_pass > 0 && no_pass_moved > 0);
-        check("every voice of a style with no design (the BOW too) is heard as in ddaca67, byte for byte", undesigned == 9u * VOICE_CASES && same_undesigned == undesigned);
+        check("and REEDs whose MIX was up, now with no howl", no_howl > 250u);
+        check("every voice of a style with no design (the BOW too) is heard as in ddaca67, byte for byte, a REED but for its howl", undesigned == 9u * VOICE_CASES && same_undesigned == undesigned);
         check("a designed voice (FLOOR) is heard as in ddaca67 with its raw howl at its start, and nothing else changed", designed == VOICE_CASES && same_designed == designed);
     }
 
