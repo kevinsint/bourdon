@@ -32,7 +32,8 @@
  * rate (DRONE_MOD: its phase, its frequency, its PD amount, by three depths that are the voice's `source` places, Macro Craft's to set): its TONE moves the PD oscillator's amount,
  * the resonance's place from near the note to high above it, and its GRIT and SPEED (it has no LFO) move nothing yet: Kevin crafts them in Macro Craft, where it also has a noise
  * with its sample rate, up to 10 kHz, onto the frequency of the second oscillator (`noise_to`, `noise_own`), off until a design moves it, and a switch that reads the PD RESO wave
- * backward (`pd_back`, Kevin 2026-12-16), forward until a design moves it.
+ * backward (`pd_back`, Kevin 2026-12-16), forward until a design moves it, and a copy of that wave read the other way, mixed in up to a half (`pd_flipped`, the same day), none
+ * until a design moves it.
  * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
  * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way),
  * GAIN (its level, the mixer's), and the band's HP, POSITION and LP (their whole range each way), and a BOW's BOUNCE, RING, BRIGHT, STRUCTURE and its loop's five,

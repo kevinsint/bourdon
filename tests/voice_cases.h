@@ -10,7 +10,7 @@
 #include "style.h"
 
 #define VOICE_CASES 300u                /* for each style */
-#define VOICE_CASES_BYTES offsetof(drone_voice_controls_t, noise_to)   /* the controls as the hashes were made, before noise_to (2026-12-15) and pd_back (2026-12-16), which no style sets */
+#define VOICE_CASES_BYTES offsetof(drone_voice_controls_t, noise_to)   /* the controls as the hashes were made, before noise_to (2026-12-15) and pd_back and pd_flipped (2026-12-16), which no style sets */
 static uint32_t voice_cases_seed;
 static uint32_t voice_cases_next(void)
 {
