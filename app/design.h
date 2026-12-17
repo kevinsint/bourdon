@@ -38,6 +38,7 @@ typedef struct {
     int16_t low, high;
     int16_t rest;                       /* the design's rest (Macro Craft's Make It the Rest) as its move from the style's own value, in the target's units; 0: the style's own. A target may have
                                          * a rest and no link: the value is then the rest */
+    int16_t home;                       /* a byte's own value in the style (design_switch_state: what a switch's moves start from); 0 for the other kinds */
 } design_target_t;
 typedef struct {
     uint8_t slot, target, curve;        /* target: its place in the design's `target` list */
@@ -47,8 +48,9 @@ typedef struct {
     const char *key_name[DESIGN_KEYS];          /* Macro Craft's button names; "" none */
     const char *knob_name[DESIGN_SLOTS];        /* its knob names, upper case as the FM-1 writes them; "" none */
     uint64_t designed;                          /* bit `slot`: a designed knob (it has a link or a name): it takes that knob's place on its key */
-    uint64_t switched;                          /* bit `slot`: a switch (Kevin, 2026-12-11: "when a button has only two values, rotate left value 1, rotate right value 2, no percent"): a designed knob, not the FREQ's, whose links
-                                                 * all move a value of two places (low .. low + 1, the style's own value its low). The converter decides it; the panel turns it to its place 0 or 127, the screen says the value's name */
+    uint64_t switched;                          /* bit `slot`: a switch (Kevin, 2026-12-11: "when a button has only two values, rotate left value 1, rotate right value 2, no percent"; 2026-12-16: "don'T use
+                                                 * percentage when it's discreet values for the knobs"): a designed knob, not the FREQ's, whose links all move a discrete value, a byte of 2 to 8 places. The
+                                                 * converter decides it; the panel turns it a value a click (design_stepped), the screen says the value's name, never a percent */
     uint8_t freq_slot;                          /* the knob that is the voice's FREQ (DESIGN_NO_SLOT: none): FREQ goes from freq_left at its place 0 to freq_right at its top, even. */
     int16_t freq_left, freq_right;              /* the voice's FREQ (play_voice_t's freq, 1/128 semitone) is that knob's place: its other links follow it, continuous */
     const design_target_t *target;
@@ -132,8 +134,8 @@ static int32_t design_switch_target(const design_t *design, uint32_t slot)
             return design->link[n].target;
     return -1;
 }
-/* a switch's value, 0 (its first) or 1 (its second): what design_apply makes of the first link's target at these places (the target's low is the style's own value, so the move is from it).
- * Places that are not 0 or 127 (a record from before the switch) are the value they gave: left 0, right 1, even: 0 to 63 the first, 64 to 127 the second */
+/* a switch's value, 0 (its first) .. its last: what design_apply makes of the first link's target at these places (the move is from the style's own value, the target's `home`).
+ * Places that are not a stop (a record from before the switch) are the value they gave: left 0, right 1, even: 0 to 63 the first, 64 to 127 the second */
 static uint32_t design_switch_state(const design_t *design, uint32_t slot, const uint8_t *place, uint32_t freq)
 {
     int32_t index = design_switch_target(design, slot);
@@ -142,7 +144,26 @@ static uint32_t design_switch_state(const design_t *design, uint32_t slot, const
     if (index < 0)
         return 0;
     move = design_target_move(design, (uint32_t)index, place, design->freq_slot != DESIGN_NO_SLOT ? design_freq_place(design, freq) : 0);
-    return (uint32_t)(design_held(target->low + move, target->low, target->high) - target->low);
+    return (uint32_t)(design_held(target->home + move, target->low, target->high) - target->low);
+}
+/* a switch's steps: the values its first link goes over, less one; 1 at least (a switch of two places: 1) */
+static uint32_t design_steps(const design_t *design, uint32_t slot)
+{
+    uint32_t n;
+    for (n = 0; n < design->links; n++)
+        if (design->link[n].slot == slot) {
+            int32_t over = design->link[n].right - design->link[n].left;
+            return over > 0 ? (uint32_t)over : over < 0 ? (uint32_t)-over : 1u;
+        }
+    return 1u;
+}
+/* a switch's place after `clicks`: its stops are even over the knob, one for each value (0 and 127 for two, 0, 64 and 127 for three); from the stop nearest to `place` it goes
+ * a stop a click, and holds at the ends. With no click: the stop nearest to the place */
+static uint8_t design_stepped(const design_t *design, uint32_t slot, uint32_t place, int32_t clicks)
+{
+    int32_t steps = (int32_t)design_steps(design, slot), at = ((int32_t)(place > 127u ? 127u : place) * steps * 2 + 127) / 254 + clicks;
+    at = at < 0 ? 0 : at > steps ? steps : at;
+    return (uint8_t)((at * 254 + steps) / (2 * steps));
 }
 static void design_apply_howl_pitch(const design_target_t *target, int32_t move, drone_voice_controls_t *controls)
 {

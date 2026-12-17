@@ -2614,20 +2614,36 @@ static uint32_t view_howl_pitch(const view_model_t *m)     /* the howl's PITCH i
     uint32_t whole = m->howl[DRONE_HOWL_PITCH] < drone_howl_spec[DRONE_HOWL_PITCH].top ? m->howl[DRONE_HOWL_PITCH] : drone_howl_spec[DRONE_HOWL_PITCH].top;
     return whole * 128u + (whole < drone_howl_spec[DRONE_HOWL_PITCH].top ? m->howl_fine & 127u : 0u);
 }
-/* a switch's two values by the value it moves, as the page says them (local/voice_test/engine.c); a value with no name here is "1" and "2" (Kevin, 2026-12-11: "value 1, value 2") */
+/* a switch's value by the value it moves, as the page says it (local/voice_test/engine.c): a name of its own, a VCO's wave, a filter's type or an LFO's wave; a value with no
+ * name here is its number, "1", "2" .. (Kevin, 2026-12-11: "value 1, value 2"; 2026-12-16: "don'T use percentage when it's discreet values for the knobs") */
 static const char *view_switch_text(const view_model_t *m, int32_t slot)
 {
-    static const struct { uint16_t at; const char *text[2]; } named[] = {
+    static const struct { uint16_t at; const char *text[3]; } named[] = {
         { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), { "+", "- INVERTED" } }, { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), { "LP > FOLD", "FOLD > LP" } },
-        { (uint16_t)offsetof(drone_voice_controls_t, pd_back), { "FORWARD", "BACKWARD" } } };
-    uint32_t state = design_switch_state(m->design, (uint32_t)slot, m->design_place, m->freq) ? 1u : 0u, n;
+        { (uint16_t)offsetof(drone_voice_controls_t, pd_back), { "FORWARD", "BACKWARD" } }, { (uint16_t)offsetof(drone_voice_controls_t, mod_sync), { "SYNC OFF", "SYNC RATIO", "SYNC HARD" } } };
+    static const char *const number[8] = { "1", "2", "3", "4", "5", "6", "7", "8" };
+    const uint32_t blocks = offsetof(drone_voice_controls_t, block), lfos = offsetof(drone_voice_controls_t, lfo);
+    uint32_t state = design_switch_state(m->design, (uint32_t)slot, m->design_place, m->freq), n, at, value;
     int32_t target = design_switch_target(m->design, (uint32_t)slot);
-    for (n = 0; target >= 0 && n < sizeof named / sizeof named[0]; n++)
-        if (named[n].at == m->design->target[target].at)
+    if (target < 0)
+        return number[0];
+    at = m->design->target[target].at, value = (uint32_t)m->design->target[target].low + state;
+    for (n = 0; n < sizeof named / sizeof named[0]; n++)
+        if (named[n].at == at && state < 3u && named[n].text[state])
             return named[n].text[state];
-    return state ? "2" : "1";
+    if (at >= blocks && at < blocks + DRONE_SLOTS * sizeof(drone_block_controls_t)
+        && (at - blocks) % sizeof(drone_block_controls_t) == offsetof(drone_block_controls_t, kind)) {     /* a block's kind: by the block's type in the voice's style */
+        uint32_t type = style_list[m->style < STYLE_NSTYLE ? m->style : 0u].patch.block[(at - blocks) / sizeof(drone_block_controls_t)].type;
+        if (type == DRONE_BLOCK_VCO && value < DRONE_NWAVE && view_wave_name[value])
+            return view_wave_name[value];
+        if (type == DRONE_BLOCK_VCF && value < DRONE_NFILTER)
+            return panel_filter_name[value];
+    }
+    if (at >= lfos && at < lfos + DRONE_LFOS * DRONE_LFO_NPARAM && (at - lfos) % DRONE_LFO_NPARAM == DRONE_LFO_WAVE && value < DRONE_LFO_NWAVE)
+        return view_lfo_wave_name[value];
+    return number[state < 8u ? state : 7u];
 }
-static int view_design_switch(const view_model_t *m, int32_t slot)     /* the knob is a switch: its dial is at an end (the side of its place: a click puts it at 0 or 127), its line the value's name */
+static int view_design_switch(const view_model_t *m, int32_t slot)     /* the knob is a switch: its dial is on a value's stop (the nearest to its place: a click goes a stop), its line the value's name */
 {
     return design_is_switch(m->design, (uint32_t)slot);
 }
@@ -2676,7 +2692,7 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
         : howl >= 0 ? drone_howl_spec[howl].top : 127u;
     value = knob == PANEL_PLAY_FREQ ? (m->design ? (int32_t)(freq - low) : (int32_t)m->freq) * 256 : knob == PANEL_PLAY_GAIN ? (int32_t)view_play_gain(m) * 256
                   : howl == DRONE_HOWL_PITCH ? (int32_t)view_howl_pitch(m) * 2     /* the dial's 1/256 of a semitone: its fine place is shown too */
-                  : slot >= 0 && view_design_switch(m, slot) ? (view_design_place(m, slot) >= 64u ? 127 : 0) * 256
+                  : slot >= 0 && view_design_switch(m, slot) ? design_stepped(m->design, (uint32_t)slot, view_design_place(m, slot), 0) * 256
                   : slot >= 0 ? (int32_t)view_design_place(m, slot) * 256
                   : howl >= 0 ? (int32_t)(m->howl[howl] < top ? m->howl[howl] : top) * 256 : knob < 0 || knob >= PLAY_NKNOB ? 0 : (m->knob[knob] & 127) * 256;    /* the VCA's: view_vca_dial */
     view_dial_t none = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_YELLOW };

@@ -7,32 +7,32 @@
 
 /* style 0 */
 static const design_target_t design_0_target[] = {
-    { (uint16_t)offsetof(drone_voice_controls_t, band_low), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* LOW */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[2].param[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Cutoff */
-    { (uint16_t)offsetof(drone_voice_controls_t, param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_ADD, 0, 188, 0 },    /* GAIN */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[2].param[1]), DESIGN_U8, DESIGN_STRONGEST, 0, 127, 0 },    /* Resonance */
-    { (uint16_t)offsetof(drone_voice_controls_t, fold), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Fold */
-    { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Noise to Sound */
-    { (uint16_t)offsetof(drone_voice_controls_t, noise_own[1]), DESIGN_U8, DESIGN_ADD, 0, 11, 0 },    /* Noise Bits */
-    { (uint16_t)offsetof(drone_voice_controls_t, noise_own[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Noise Dust */
-    { (uint16_t)offsetof(drone_voice_controls_t, noise_own[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Noise Rate */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to Cutoff */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[1].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to VCO 2 Pitch */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[0].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to VCO 1 Pitch */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[1][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to Resonance */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[1][1]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 2 to Resonance */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[1].param[0]), DESIGN_OSC_FINE, DESIGN_ADD, -72, 55, 0 },    /* VCO 2 Detune */
-    { (uint16_t)offsetof(drone_voice_controls_t, lfo[1][0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* LFO 2 Cycle */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[3].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to Level */
-    { (uint16_t)offsetof(drone_voice_controls_t, block[1].amount[0][1]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 2 to VCO 2 Pitch */
-    { (uint16_t)offsetof(drone_voice_controls_t, lfo[0][0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* LFO 1 Cycle */
-    { (uint16_t)offsetof(drone_voice_controls_t, lfo_amount[1][0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 },    /* LFO 1 to LFO 2 Speed */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Feedback */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Mix */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl[4]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Cutoff */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl[6]), DESIGN_U8, DESIGN_ADD, 0, 127, 0 },    /* Loop Fold */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },    /* Loop Polarity */
-    { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },    /* Loop Order */
+    { (uint16_t)offsetof(drone_voice_controls_t, band_low), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* LOW */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[2].param[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 70 },    /* Cutoff */
+    { (uint16_t)offsetof(drone_voice_controls_t, param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_ADD, 0, 188, 0, 0 },    /* GAIN */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[2].param[1]), DESIGN_U8, DESIGN_STRONGEST, 0, 127, 0, 20 },    /* Resonance */
+    { (uint16_t)offsetof(drone_voice_controls_t, fold), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* Fold */
+    { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* Noise to Sound */
+    { (uint16_t)offsetof(drone_voice_controls_t, noise_own[1]), DESIGN_U8, DESIGN_ADD, 0, 11, 0, 11 },    /* Noise Bits */
+    { (uint16_t)offsetof(drone_voice_controls_t, noise_own[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* Noise Dust */
+    { (uint16_t)offsetof(drone_voice_controls_t, noise_own[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 127 },    /* Noise Rate */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 1 to Cutoff */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[1].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 1 to VCO 2 Pitch */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[0].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 1 to VCO 1 Pitch */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[1][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 1 to Resonance */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[1][1]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 2 to Resonance */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[1].param[0]), DESIGN_OSC_FINE, DESIGN_ADD, -72, 55, 0, 0 },    /* VCO 2 Detune */
+    { (uint16_t)offsetof(drone_voice_controls_t, lfo[1][0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 22 },    /* LFO 2 Cycle */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[3].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 1 to Level */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[1].amount[0][1]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 2 to VCO 2 Pitch */
+    { (uint16_t)offsetof(drone_voice_controls_t, lfo[0][0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 30 },    /* LFO 1 Cycle */
+    { (uint16_t)offsetof(drone_voice_controls_t, lfo_amount[1][0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 1 to LFO 2 Speed */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 90 },    /* Loop Feedback */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* Loop Mix */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl[4]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 100 },    /* Loop Cutoff */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl[6]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* Loop Fold */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 },    /* Loop Polarity */
+    { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 },    /* Loop Order */
 };
 static const design_link_t design_0_link[] = {
     { 0, 0, DESIGN_LATE, 0, 39 },    /* LOW */

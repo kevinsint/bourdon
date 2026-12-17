@@ -1512,10 +1512,10 @@ int main(int argc, char **argv)
         save(directory, "9c1_play_designed_key2");
         {   /* a switch (Kevin, 2026-12-11: "rotate left value 1, rotate right value 2, no percent"): white key 2's KNOB2 an unnamed two-valued value, KNOB3 the loop's polarity, KNOB4 its order; KNOB1 a plain knob.
              * Its dial is at an end, its line the value's name alone (no knob name, no percent), the first at 0 to 63 and the second at 64 to 127 (a place saved before the switch) */
-            static const design_target_t target[] = { { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
-                                                      { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
-                                                      { (uint16_t)offsetof(drone_voice_controls_t, fold), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
-                                                      { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0 } };
+            static const design_target_t target[] = { { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, fold), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 } };
             static const design_link_t link[] = { { 4, 3, DESIGN_EVEN, 0, 100 }, { 5, 2, DESIGN_EVEN, 0, 1 }, { 6, 0, DESIGN_EVEN, 0, 1 }, { 7, 1, DESIGN_EVEN, 0, 1 } };
             static const design_t switches = { .key_name = { [0] = "SOUND", [1] = "FEEDBACK" }, .knob_name = VIEW_TEST_NAMES, .designed = 0xF0ull, .switched = 0xE0ull, .freq_slot = DESIGN_NO_SLOT,
                                                .target = target, .targets = 4, .link = link, .links = 4 };
@@ -1543,11 +1543,11 @@ int main(int argc, char **argv)
                   && font_rows('+') && font_rows('-') && font_rows('>') && font_rows('1') && font_rows('2'));
         }
         {   /* a REED's switch (Kevin, 2026-12-16: "create a switch to revert the resonance waive form, like it is backward"): its KNOB2 says the way the wave is read */
-            static const design_target_t target[] = { { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
-                                                      { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
-                                                      { (uint16_t)offsetof(drone_voice_controls_t, pd_back), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
-                                                      { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0 } };
-            static const design_link_t link[] = { { 4, 3, DESIGN_EVEN, 0, 100 }, { 5, 2, DESIGN_EVEN, 0, 1 }, { 6, 0, DESIGN_EVEN, 0, 1 }, { 7, 1, DESIGN_EVEN, 0, 1 } };
+            static const design_target_t target[] = { { (uint16_t)offsetof(drone_voice_controls_t, mod_sync), DESIGN_U8, DESIGN_ADD, 0, 2, 0, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, block[0].kind), DESIGN_U8, DESIGN_ADD, 0, 2, 0, 1 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, pd_back), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 },
+                                                      { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 } };
+            static const design_link_t link[] = { { 4, 3, DESIGN_EVEN, 0, 100 }, { 5, 2, DESIGN_EVEN, 0, 1 }, { 6, 0, DESIGN_EVEN, 0, 2 }, { 7, 1, DESIGN_EVEN, -1, 1 } };
             static const design_t backward = { .key_name = { [0] = "SOUND", [1] = "FEEDBACK" }, .knob_name = VIEW_TEST_NAMES, .designed = 0xF0ull, .switched = 0xE0ull, .freq_slot = DESIGN_NO_SLOT,
                                                .target = target, .targets = 4, .link = link, .links = 4 };
             view_model_t s = d;
@@ -1563,6 +1563,24 @@ int main(int argc, char **argv)
             view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
             check("a PD RESO's switch says FORWARD and BACKWARD, within the line", ok && same(text, "BACKWARD") && font_text_width("BACKWARD", 2) <= VIEW_DIAL_VALUE_W
                   && font_text_width("FORWARD", 2) <= VIEW_DIAL_VALUE_W);
+            {   /* a knob on a value of three places says the value's name too, never a percent (Kevin, 2026-12-16: "don'T use percentage when it's discreet values for the knobs"):
+                 * KNOB3 the sync of a REED's second oscillator, KNOB4 a VCO's wave (the style's own is its second, SQUARE); the dial is on the value's stop */
+                static const struct { uint32_t slot, place; const char *want; uint32_t stop; } says[] = {
+                    { 6, 0, "SYNC OFF", 0 }, { 6, 31, "SYNC OFF", 0 }, { 6, 64, "SYNC RATIO", 64 }, { 6, 70, "SYNC RATIO", 64 }, { 6, 127, "SYNC HARD", 127 },
+                    { 7, 0, "SAW", 0 }, { 7, 64, "SQUARE", 64 }, { 7, 127, "TRIANGLE", 127 } };
+                uint32_t i, ok_says = 1, ok_dials = 1;
+                for (i = 0; i < sizeof says / sizeof says[0]; i++) {
+                    memset(s.design_place, 0, sizeof s.design_place);
+                    s.design_place[says[i].slot] = (uint8_t)says[i].place;
+                    s.touched = PANEL_ENC_VALUES + says[i].slot - 4u;
+                    view_show(&s);
+                    view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
+                    ok_says &= same(text, says[i].want) && font_text_width(says[i].want, 2) <= VIEW_DIAL_VALUE_W;
+                    ok_dials &= near(knob_line(says[i].slot - 4u), says[i].stop * 192 / 127);
+                }
+                check("a knob on three values says each value's name, within the line: SYNC OFF, SYNC RATIO, SYNC HARD; SAW, SQUARE, TRIANGLE", ok_says);
+                check("and its dial is on the value's stop: left, middle, right", ok_dials);
+            }
         }
         d.layer = PANEL_PLAY_BAND_LAYER;        /* white key 3: the band, as on every voice (Kevin, 2026-12-08) */
         d.touched = PANEL_ENC_VALUES;

@@ -110,7 +110,7 @@ function convertVoice(file, voice, params) {
       target = out.targets.length;
       targetOf.set(param.name, target);
       out.targets.push({ field: param.field, kind: param.kind, mode, low: oscillator ? param.low - param.home : param.low, high: oscillator ? param.high - param.home : param.high,
-        rest: restValue(param) - param.home, name: param.name });
+        rest: restValue(param) - param.home, home: param.kind === 'U8' ? param.home : 0, name: param.name });
     }
     return target;
   };
@@ -147,8 +147,9 @@ function convertVoice(file, voice, params) {
         const target = targetFor(param);
         out.links.push({ slot, target, curve: link.response, left: link.left - restValue(param), right: link.right - restValue(param), name: param.name });
       }
-      // a switch: every value this knob moves has two places, and is the style's own value at its low (the panel and the screen read the move from it: design_switch_state)
-      if (moved.length && moved.every(param => param.kind === 'U8' && param.high - param.low === 1 && param.home === param.low)) out.switched |= 1n << BigInt(slot);
+      // a switch: every value this knob moves is discrete, a byte of 2 to 8 places (Kevin, 2026-12-11, and 2026-12-16: "don'T use percentage when it's discreet values for the knobs"):
+      // the panel turns it a value a click and the screen says the value's name (design_stepped, design_switch_state: the move is from the style's own value, the target's home)
+      if (moved.length && moved.every(param => param.kind === 'U8' && param.high - param.low >= 1 && param.high - param.low <= 7)) out.switched |= 1n << BigInt(slot);
     });
   });
   for (const [name, value] of restOf) {    // a rest with no link: the value is the rest
@@ -179,7 +180,7 @@ function emit(designs) {
   for (const d of designs) {
     const p = `design_${d.style}`;
     lines.push(`/* style ${d.style} */`, `static const design_target_t ${p}_target[] = {`);
-    d.targets.forEach(t => lines.push(`    { (uint16_t)offsetof(drone_voice_controls_t, ${t.field}), ${KINDS[t.kind]}, ${MODES[t.mode]}, ${t.low}, ${t.high}, ${t.rest} },    /* ${t.name} */`));
+    d.targets.forEach(t => lines.push(`    { (uint16_t)offsetof(drone_voice_controls_t, ${t.field}), ${KINDS[t.kind]}, ${MODES[t.mode]}, ${t.low}, ${t.high}, ${t.rest}, ${t.home} },    /* ${t.name} */`));
     if (!d.targets.length) lines.push('    { 0 },');
     lines.push('};', `static const design_link_t ${p}_link[] = {`);
     d.links.forEach(l => lines.push(`    { ${l.slot}, ${l.target}, ${CURVES[l.curve]}, ${l.left}, ${l.right} },    /* ${l.name} */`));

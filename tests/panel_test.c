@@ -498,7 +498,7 @@ int main(void)
                 for (slot = 0; slot < DESIGN_SLOTS && floor; slot++)
                     only &= design_is_switch(floor, slot) == (slot == 6u || slot == 7u);
                 for (click = 1; click <= 64; click++)
-                    ends &= panel_switch_turned(-click) == 0 && panel_switch_turned(click) == 127;
+                    ends &= panel_switch_turned(floor, 6, 127, -click) == 0 && panel_switch_turned(floor, 7, 0, click) == 127;
                 check("Kevin's FLOOR has two switches, POL and MODE, and no other knob is one; a click left is place 0, a click right 127, whatever its size", only && ends);
             }
             {   /* the FREQ knob of a design stays within its range, freq_left .. freq_right, as Macro Craft's knob does (Kevin's D19, 2026-12-08) */

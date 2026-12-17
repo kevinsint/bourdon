@@ -34,7 +34,7 @@ static design_t made(const design_target_t *target, uint8_t targets, const desig
 /* the value of one byte after one design of one target and its links, the knobs at `p` (all slots) */
 static int32_t band_low_after(int mode, const design_link_t *link, uint8_t links, uint8_t band_low, uint8_t p)
 {
-    design_target_t target = { AT(band_low), DESIGN_U8, (uint8_t)mode, 0, 127, 0 };
+    design_target_t target = { AT(band_low), DESIGN_U8, (uint8_t)mode, 0, 127, 0, 0 };
     design_t design = made(&target, 1, link, links);
     memset(place, p, sizeof place);
     memset(&controls, 0, sizeof controls);
@@ -93,7 +93,7 @@ static void held_ranges_and_kinds(void)
     check("U8 is held at its bottom", band_low_after(DESIGN_ADD, &small, 1, 30, 0) == 0);
 
     memset(&controls, 0, sizeof controls);
-    target = (design_target_t){ AT(bank_amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0 };
+    target = (design_target_t){ AT(bank_amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 };
     design = made(&target, 1, &small, 1);
     controls.bank_amount[0][0] = -20;
     design_apply(&design, place, 0, &controls);
@@ -103,7 +103,7 @@ static void held_ranges_and_kinds(void)
     design_apply(&design, place, 0, &controls);
     check("S8: -20 + 100 = 80", controls.bank_amount[0][0] == 80);
 
-    target = (design_target_t){ AT(param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_ADD, 0, DRONE_FADER_TOP, 0 };
+    target = (design_target_t){ AT(param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_ADD, 0, DRONE_FADER_TOP, 0, 0 };
     design = made(&target, 1, &big, 1);
     controls.param[DRONE_LEVEL] = 0;
     design_apply(&design, place, 0, &controls);
@@ -119,7 +119,7 @@ static void held_ranges_and_kinds(void)
     /* the high cut is stored as 127 less the knob (band_high_less): the move is the knob's, rounded as the knob's. -2 and -3 give -2.5, which goes up to -2: the knob is 125, the byte 2 */
     {
         const design_link_t two[2] = { { 0, 0, DESIGN_EVEN, -2, -2 }, { 0, 0, DESIGN_EVEN, -3, -3 } };
-        target = (design_target_t){ AT(band_high_less), DESIGN_U8_LESS, DESIGN_AVERAGE, 0, 127, 0 };
+        target = (design_target_t){ AT(band_high_less), DESIGN_U8_LESS, DESIGN_AVERAGE, 0, 127, 0, 0 };
         design = made(&target, 1, two, 2);
         controls.band_high_less = 0;
         design_apply(&design, place, 0, &controls);
@@ -140,7 +140,7 @@ static void held_ranges_and_kinds(void)
 static void howl_pitch(void)
 {
     const design_link_t more = { 0, 0, DESIGN_EVEN, 50, 50 }, less = { 0, 0, DESIGN_EVEN, -7000, -7000 }, top = { 0, 0, DESIGN_EVEN, 6000, 6000 };
-    design_target_t target = { AT(howl[DRONE_HOWL_PITCH]), DESIGN_HOWL_PITCH, DESIGN_ADD, 0, DRONE_HOWL_PITCH_TOP, 0 };
+    design_target_t target = { AT(howl[DRONE_HOWL_PITCH]), DESIGN_HOWL_PITCH, DESIGN_ADD, 0, DRONE_HOWL_PITCH_TOP, 0, 0 };
     design_t design = made(&target, 1, &more, 1);
     memset(&controls, 0, sizeof controls);
     controls.howl[DRONE_HOWL_PITCH] = 24, controls.howl_fine = 100;
@@ -158,7 +158,7 @@ static void howl_pitch(void)
 static void oscillator(void)
 {
     const design_link_t fine = { 0, 0, DESIGN_EVEN, 50, 50 }, octave = { 0, 0, DESIGN_EVEN, 12, 12 }, down = { 0, 0, DESIGN_EVEN, -127, -127 };
-    design_target_t target = { AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_FINE, DESIGN_ADD, -64, 63, 0 };
+    design_target_t target = { AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_FINE, DESIGN_ADD, -64, 63, 0, 0 };
     design_t design = made(&target, 1, &fine, 1);
     memset(&controls, 0, sizeof controls);
     controls.block[1].param[DRONE_VCO_PITCH] = 40, controls.block[1].param[DRONE_VCO_FINE] = 100;
@@ -169,12 +169,12 @@ static void oscillator(void)
     controls.block[1].param[DRONE_VCO_PITCH] = 40, controls.block[1].param[DRONE_VCO_FINE] = 100;
     design_apply(&design, place, 0, &controls);
     check("OSC_FINE: the move is held to the range of the move: 10", controls.block[1].param[DRONE_VCO_PITCH] == 40 && controls.block[1].param[DRONE_VCO_FINE] == 110);
-    target = (design_target_t){ AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_PITCH, DESIGN_ADD, -24, 24, 0 };
+    target = (design_target_t){ AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_PITCH, DESIGN_ADD, -24, 24, 0, 0 };
     design = made(&target, 1, &octave, 1);
     controls.block[1].param[DRONE_VCO_PITCH] = 40, controls.block[1].param[DRONE_VCO_FINE] = 100;
     design_apply(&design, place, 0, &controls);
     check("OSC_PITCH: 12 semitones are 1536", controls.block[1].param[DRONE_VCO_PITCH] == 52 && controls.block[1].param[DRONE_VCO_FINE] == 100);
-    target = (design_target_t){ AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_FINE, DESIGN_ADD, -127, 127, 0 };
+    target = (design_target_t){ AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_FINE, DESIGN_ADD, -127, 127, 0, 0 };
     design = made(&target, 1, &down, 1);
     controls.block[1].param[DRONE_VCO_PITCH] = 0, controls.block[1].param[DRONE_VCO_FINE] = 100;
     design_apply(&design, place, 0, &controls);
@@ -190,7 +190,7 @@ static void freq_knob(void)
 {
     const design_link_t follower = { 0, 0, DESIGN_EVEN, 0, 100 }, own = { 1, 0, DESIGN_EVEN, 0, 100 };
     design_link_t both[2];
-    design_target_t target = { AT(band_low), DESIGN_U8, DESIGN_ADD, 0, 127, 0 };
+    design_target_t target = { AT(band_low), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 };
     design_t design = made(&target, 1, &follower, 1);
     design.freq_slot = 0, design.freq_left = 1000, design.freq_right = 5000;
     memset(place, 0, sizeof place);
@@ -222,7 +222,7 @@ static void against_floats(void)
 {
     static const int16_t moves[] = { -97, -40, -3, 0, 1, 7, 22, 63, 120 };
     design_link_t link[3];
-    design_target_t target = { AT(band_low), DESIGN_U8, 0, 0, 255, 0 };
+    design_target_t target = { AT(band_low), DESIGN_U8, 0, 0, 255, 0, 0 };
     uint32_t mode, a, b, c, n = 0, odd = 0;
     int32_t p;
     for (mode = 0; mode < 3; mode++)
@@ -263,11 +263,11 @@ static void against_floats(void)
  * moves from the rest (macro.js: runner().run()), so the FM-1 adds the rest, then the moves, held once */
 static void rests(void)
 {
-    const design_target_t alone = { AT(band_low), DESIGN_U8, DESIGN_ADD, 0, 127, 15 };
-    const design_target_t moved = { AT(band_low), DESIGN_U8, DESIGN_AVERAGE, 0, 127, -10 };
-    const design_target_t low_rest = { AT(band_low), DESIGN_U8, DESIGN_STRONGEST, 0, 127, -40 };
-    const design_target_t level = { AT(param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_ADD, 0, DRONE_FADER_TOP, 20 };
-    const design_target_t osc = { AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_FINE, DESIGN_ADD, -72, 55, 9 };
+    const design_target_t alone = { AT(band_low), DESIGN_U8, DESIGN_ADD, 0, 127, 15, 0 };
+    const design_target_t moved = { AT(band_low), DESIGN_U8, DESIGN_AVERAGE, 0, 127, -10, 0 };
+    const design_target_t low_rest = { AT(band_low), DESIGN_U8, DESIGN_STRONGEST, 0, 127, -40, 0 };
+    const design_target_t level = { AT(param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_ADD, 0, DRONE_FADER_TOP, 20, 0 };
+    const design_target_t osc = { AT(block[1].param[DRONE_VCO_PITCH]), DESIGN_OSC_FINE, DESIGN_ADD, -72, 55, 9, 0 };
     const design_link_t two[2] = { { 0, 0, DESIGN_EVEN, 4, 4 }, { 1, 0, DESIGN_EVEN, 1, 1 } };     /* moves from the rest: 4 and 1, their mean 2.5 */
     design_t design = made(&alone, 1, 0, 0);
     memset(&controls, 0, sizeof controls);
@@ -300,7 +300,7 @@ static void rests(void)
 static void switch_state(void)
 {
     static const design_link_t go[] = { { 7, 0, DESIGN_EVEN, 0, 1 }, { 7, 0, DESIGN_EVEN, 1, 0 }, { 7, 0, DESIGN_LATE, 0, 1 }, { 7, 0, DESIGN_EARLY, 0, 1 }, { 7, 0, DESIGN_EVEN, 1, 1 } };
-    design_target_t target = { AT(howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 };
+    design_target_t target = { AT(howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 };
     uint32_t n, p, same = 1;
     for (n = 0; n < sizeof go / sizeof go[0]; n++) {
         design_t design = made(&target, 1, &go[n], 1);
@@ -322,7 +322,7 @@ static void switch_state(void)
         check("place 64 is the second value", design_switch_state(&design, 7, place, 0) == 1);
     }
     {   /* a rest on the value moves the state with it, as design_apply moves the byte */
-        design_target_t rested = { AT(howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 1 };
+        design_target_t rested = { AT(howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 1, 0 };
         design_link_t link = { 7, 0, DESIGN_EVEN, -1, 0 };      /* from the rest 1: the move is -1 .. 0 */
         design_t design = made(&rested, 1, &link, 1);
         memset(place, 0, sizeof place);
@@ -333,6 +333,52 @@ static void switch_state(void)
         memset(&controls, 0, sizeof controls);
         design_apply(&design, place, 0, &controls);
         check("with a rest, at the top", controls.howl_low_last == 1 && design_switch_state(&design, 7, place, 0) == 1);
+    }
+    {   /* a knob on a value of more places than two is a switch too, with a step for each (Kevin, 2026-12-16: "don'T use percentage when it's discreet values for the knobs"): a
+         * value of three places, a link over the three, then over two of them, down, and from a style whose own value is not the lowest (the target's `home`) */
+        static const design_link_t over[] = { { 7, 0, DESIGN_EVEN, 0, 2 }, { 7, 0, DESIGN_EVEN, 2, 0 }, { 7, 0, DESIGN_EVEN, 0, 1 }, { 7, 0, DESIGN_EVEN, -1, 1 } };
+        static const uint8_t stops[3] = { 0, 64, 127 };
+        design_target_t three = { AT(mod_sync), DESIGN_U8, DESIGN_ADD, 0, 2, 0, 0 }, from_middle = { AT(mod_sync), DESIGN_U8, DESIGN_ADD, 0, 2, 0, 1 };
+        uint32_t ok = 1, stepped = 1;
+        int32_t click;
+        for (n = 0; n < sizeof over / sizeof over[0]; n++) {
+            design_t design = made(n == 3u ? &from_middle : &three, 1, &over[n], 1);
+            for (p = 0; p < 128u; p++) {
+                memset(place, 0, sizeof place);
+                place[7] = (uint8_t)p;
+                memset(&controls, 0, sizeof controls);
+                controls.mod_sync = n == 3u ? 1 : 0;        /* the style's own value */
+                design_apply(&design, place, 0, &controls);
+                ok &= controls.mod_sync == design_switch_state(&design, 7, place, 0);
+            }
+            ok &= design_steps(&design, 7) == (n == 2u ? 1u : 2u);
+        }
+        check("a switch of three places: its state is the value the voice gets at each of the 128 places, up, down, over two of the three, and from a style's own value that is not the lowest", ok);
+        {
+            design_t design = made(&three, 1, &over[0], 1);
+            for (n = 0; n < 3u; n++)
+                for (p = 0; p < 128u; p++) {    /* from any place, no click puts it on the stop nearest to it; a click goes one stop, and it stays at the ends */
+                    uint32_t at = p < 32u ? 0u : p < 96u ? 1u : 2u;
+                    stepped &= design_stepped(&design, 7, p, 0) == stops[at] && design_stepped(&design, 7, p, 1) == stops[at < 2u ? at + 1u : 2u]
+                               && design_stepped(&design, 7, p, -1) == stops[at ? at - 1u : 0u];
+                }
+            for (click = 2; click <= 64; click++)
+                stepped &= design_stepped(&design, 7, 0, click) == 127 && design_stepped(&design, 7, 127, -click) == 0;
+            for (n = 0; n < 3u; n++) {          /* and each stop gives its value */
+                memset(place, 0, sizeof place);
+                place[7] = stops[n];
+                stepped &= design_switch_state(&design, 7, place, 0) == n;
+            }
+        }
+        check("its knob has a stop for each value, even over the knob (0, 64, 127): a click goes one stop, the ends hold, and each stop gives its value", stepped);
+        {
+            design_t design = made(&target, 1, &go[0], 1);
+            stepped = design_steps(&design, 7) == 1u && design_steps(&design, 6) == 1u;
+            for (click = 1; click <= 64; click++)
+                for (p = 0; p < 128u; p++)
+                    stepped &= design_stepped(&design, 7, p, -click) == 0 && design_stepped(&design, 7, p, click) == 127;
+            check("a switch of two places is as it was: a click left is place 0, a click right 127, whatever its size and wherever the knob was", stepped);
+        }
     }
     {
         design_t design = made(&target, 1, &go[0], 1);
