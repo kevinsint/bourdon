@@ -1543,7 +1543,7 @@ int main(int argc, char **argv)
                   && font_rows('+') && font_rows('-') && font_rows('>') && font_rows('1') && font_rows('2'));
         }
         {   /* a REED's switch (Kevin, 2026-12-16: "create a switch to revert the resonance waive form, like it is backward"): its KNOB2 says the way the wave is read */
-            static const design_target_t target[] = { { (uint16_t)offsetof(drone_voice_controls_t, mod_sync), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
+            static const design_target_t target[] = { { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
                                                       { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
                                                       { (uint16_t)offsetof(drone_voice_controls_t, pd_back), DESIGN_U8, DESIGN_ADD, 0, 1, 0 },
                                                       { (uint16_t)offsetof(drone_voice_controls_t, noise), DESIGN_U8, DESIGN_ADD, 0, 127, 0 } };
@@ -1563,14 +1563,6 @@ int main(int argc, char **argv)
             view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
             check("a PD RESO's switch says FORWARD and BACKWARD, within the line", ok && same(text, "BACKWARD") && font_text_width("BACKWARD", 2) <= VIEW_DIAL_VALUE_W
                   && font_text_width("FORWARD", 2) <= VIEW_DIAL_VALUE_W);
-            s.touched = PANEL_ENC_VALUES + 2;       /* its KNOB3: the sync of its second oscillator (Kevin, 2026-12-16: "add on/off to sync vco 2 to 1") */
-            view_show(&s);
-            view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
-            ok = same(text, "SYNC OFF");
-            s.design_place[6] = 127;
-            view_show(&s);
-            view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
-            check("the sync's switch says SYNC OFF and SYNC ON, within the line", ok && same(text, "SYNC ON") && font_text_width("SYNC OFF", 2) <= VIEW_DIAL_VALUE_W);
         }
         d.layer = PANEL_PLAY_BAND_LAYER;        /* white key 3: the band, as on every voice (Kevin, 2026-12-08) */
         d.touched = PANEL_ENC_VALUES;

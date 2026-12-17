@@ -5287,7 +5287,8 @@ static void pd_sync_ratio_tests(void)
     check("the sync on: over its two octaves each way the modulator is on the nearest of 11 ratios of the wave's frequency, to the step, whatever its fine pitch", ok
           && seen == (1u << 5 | 1u << 6 | 1u << 7 | 1u << 8 | 1u << 9 | 1u << 11 | 1u << 13 | 1u << 14 | 1u << 16 | 1u << 17 | 1u << 19));
     check("the ratio is of the wave as it is tuned: a wave 12 cents up, the modulator near 7 semitones, is 3 turns for 2 of that wave",
-          pd_sync_step(80, 7, 0, 255) == pd_sync_at(80, 3, 2) && pd_sync_step(80, 7, 0, 0) == drone_pitch_step(31, 64));
+          pd_sync_step(80, 7, 0, DRONE_SYNC_RATIO) == pd_sync_at(80, 3, 2) && pd_sync_step(80, 7, 0, 0) == drone_pitch_step(31, 64));
+    check("a sync value that is none of the three is no sync", pd_sync_step(64, 7, 20, 3) == drone_pitch_step(31, 84) && pd_sync_step(64, 7, 20, 255) == drone_pitch_step(31, 84));
     pd_mod_start(DRONE_PD_SAW, 24, 64, 24, 0, 0, 40);          /* a voice whose modulator is 40 cents off: with the sync it is on the wave's pitch, and locks to it */
     pd_voice.block[1].param[DRONE_VCO_FINE] = 115;
     pd_voice.mod_sync = 1;
@@ -5322,7 +5323,7 @@ static void pd_sync_tests(void)
     pd_mod_start(DRONE_PD_RESO, 33, 64, 33, 60, 60, 40);
     pd_voice.block[1].param[DRONE_VCO_FINE] = 90;
     pd_calls(0, 20);
-    pd_voice.mod_sync = 255;                    /* its low bit */
+    pd_voice.mod_sync = DRONE_SYNC_RATIO;
     pd_calls(20, 20);
     pd_voice.mod_sync = 0;
     pd_calls(40, 20);
@@ -5333,9 +5334,57 @@ static void pd_sync_tests(void)
     pd_calls(0, PD_CALLS_SECOND);
     check("the sync on with the modulator's three depths at their top: within a full sample", peak_in(mono, 0, SECOND) <= 32768);
 }
+/* the hard sync (Kevin, 2026-12-16: "add 3option hard sync"): mod_sync at DRONE_SYNC_HARD, the modulator starts again each time the wave's phase goes round, at any pitch */
+/* 100 calls of a PD RESO at the note 24, its modulator at 24 + `semitones` and FINE 90 (free: on no ratio), the sync at `mode`, the modulator onto the phase and the PD amount.
+ * Gives the most that the modulator's phase was, at a call's end, from the wave's phase times their two steps' ratio (where a modulator that started with the wave's cycle is),
+ * in cycles */
+static double pd_hard_gap(int32_t semitones, uint32_t mode)
+{
+    const drone_block_t *wave = &engine.voice[0].block[0], *mod = &engine.voice[0].block[1];
+    double most = 0;
+    uint32_t n;
+    pd_mod_start(DRONE_PD_RESO, 24, 64, (uint32_t)(24 + semitones), 40, 0, 40);
+    pd_voice.block[1].param[DRONE_VCO_FINE] = 90;
+    pd_voice.mod_sync = (uint8_t)mode;
+    for (n = 0; n < 100u; n++) {
+        double gap;
+        pd_calls(0, 1);
+        gap = fabs((int32_t)(mod->phase - (uint32_t)((uint64_t)wave->phase * mod->phase_step / wave->phase_step)) / 4294967296.0);
+        most = n >= 10u && gap > most ? gap : most;
+    }
+    return most;
+}
+static void pd_hard_tests(void)
+{
+    static int32_t free_run[40u * DRONE_BLOCK_FRAMES];
+    const uint32_t part = 20u * DRONE_BLOCK_FRAMES;
+    double step_part = (double)drone_pitch_step(24 + 19, 90) / 4294967296.0;
+    check("the hard sync: the modulator starts again with each cycle of the wave, at a pitch on no ratio, above the wave and under it (within a tenth of one of its frames)",
+          pd_hard_gap(7, DRONE_SYNC_HARD) < drone_pitch_step(31, 90) / 4294967296.0 / 10.0 && pd_hard_gap(19, DRONE_SYNC_HARD) < step_part / 10.0
+          && pd_hard_gap(-7, DRONE_SYNC_HARD) < drone_pitch_step(17, 90) / 4294967296.0 / 10.0 + 1e-6);
+    check("with no sync it does not, and on a ratio it is not at the wave's start either", pd_hard_gap(7, 0) > 0.01 && pd_hard_gap(7, DRONE_SYNC_RATIO) > 0.001);
+    check("its pitch stays free with the hard sync: its own step, on no ratio", pd_sync_step(64, 7, 26, DRONE_SYNC_HARD) == drone_pitch_step(31, 90)
+          && pd_sync_step(64, 7, 26, DRONE_SYNC_RATIO) != drone_pitch_step(31, 90));
+    pd_mod_start(DRONE_PD_RESO, 24, 64, 31, 40, 0, 40);         /* the switch moved while it sounds: none, then hard */
+    pd_voice.block[1].param[DRONE_VCO_FINE] = 90;
+    pd_calls(0, 40);
+    memcpy(free_run, mono, sizeof free_run);
+    pd_mod_start(DRONE_PD_RESO, 24, 64, 31, 40, 0, 40);
+    pd_voice.block[1].param[DRONE_VCO_FINE] = 90;
+    pd_calls(0, 20);
+    pd_voice.mod_sync = DRONE_SYNC_HARD;
+    pd_calls(20, 20);
+    check("the hard sync is heard: the same frames as with none before it, others from the call it is on",
+          !memcmp(free_run, mono, part * sizeof mono[0]) && memcmp(free_run + part, mono + part, part * sizeof mono[0]) != 0);
+    pd_mod_start(DRONE_PD_RESO, 45, 127, 33, 127, 127, 127);
+    pd_voice.mod_sync = DRONE_SYNC_HARD;
+    pd_calls(0, PD_CALLS_SECOND);
+    check("the hard sync with the modulator's three depths at their top (the wave's phase runs back too): within a full sample", peak_in(mono, 0, SECOND) <= 32768);
+}
 static void pd_mod_tests(void)
 {
     pd_back_tests();
+    pd_hard_tests();
     pd_sync_tests();
     pd_sync_ratio_tests();
     pd_mod_pitch_tests();

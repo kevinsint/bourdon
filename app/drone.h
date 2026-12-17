@@ -651,8 +651,10 @@ typedef struct {
                                          * vco 2 freq"). After the last: the bytes before it are as they were (tests/voice_patch_golden.h) */
     uint8_t pd_back;                    /* its PD RESO wave backward (Kevin, 2026-12-16: "create a switch to revert the resonance waive form, like it is backward"): 0 as it was; 1 (its low bit)
                                          * each cycle read from its end, so the sine fades in (drone_pd_reso) */
-    uint8_t mod_sync;                   /* its PD wave's modulator synced to the wave (Kevin, 2026-12-16: "add on/off to sync vco 2 to 1 where the pitch will easyly snap into sync but
-                                         * can also be a bit flexible and get out of sync"; his D10: a pull, not a snap): 0 free, as it was; 1 (its low bit) pulled (drone_pd_sync) */
+    uint8_t mod_sync;                   /* its PD wave's modulator synced to the wave, DRONE_SYNC_... (Kevin, 2026-12-16: "add on/off to sync vco 2 to 1", his D13: "Ratios only: 11
+                                         * places, always locked", then "add 3option hard sync"): 0 free, as it was; RATIO: on the simple ratio of the wave's frequency nearest to
+                                         * its pitch, their phases held together (drone_vco_step, drone_pd_sync); HARD: at its own pitch, started again with each cycle of the wave
+                                         * (drone_pd_frame). Any other value: free */
 } drone_voice_controls_t;
 
 /* the KICK (OP6): not a voice, a drum of its own, kick.h's engine. Its eight knobs, in the order of its page: the engine's three parts' MOD LEVELs (CLICK, BODY,
@@ -1325,7 +1327,7 @@ typedef struct {
     const int16_t *noise;               /* the voice's own noise, a frame each (0: none), and how far it moves the modulator's frequency (noise_to) */
     uint8_t noise_depth;
     uint8_t back;                       /* and what the voice asks of the PD wave itself: a PD RESO read backward (pd_back) */
-    uint8_t sync;                       /* and of the two together: the modulator pulled to the wave (mod_sync) */
+    uint8_t sync;                       /* and of the two together: the modulator synced to the wave, DRONE_SYNC_... (mod_sync) */
 } drone_mod_t;
 /* what glides over a PD wave's piece (the PD wave's block keeps where each got to: a VCO has no filter, and its four states are free): its amount, 1/256 of a step, and its
  * modulator's three depths, PHASE's and FREQ's 32768 at 127 (the frame takes their square), PD's in 1/256 of a step of the amount */
@@ -1343,7 +1345,10 @@ typedef struct {                        /* a PD wave's piece, a frame at a time 
     uint8_t back;                       /* the voice asks for PD RESO backward, 0 or 1 */
     int32_t pull;                       /* the sync: the most that the wave moves its modulator's phase in a frame (0: none), to sync_p turns of it for sync_q of the wave's */
     uint32_t sync_p, sync_q;
+    uint32_t hard_ratio;                /* the hard sync: the modulator's step for one of the wave's, 65536 the same (drone_pd_hard) */
+    uint8_t hard;                       /* the hard sync is on in this piece */
 } drone_pd_piece_t;
+enum { DRONE_SYNC_OFF, DRONE_SYNC_RATIO, DRONE_SYNC_HARD };    /* a voice's mod_sync */
 /* The sync of a PD wave's modulator to the wave (the voice's mod_sync). The voice puts the modulator on the simple ratio of the wave's frequency nearest to its own pitch,
  * p turns for q of the wave's, and nowhere between two (drone_vco_step; Kevin, 2026-12-16: "ok just snap it, now in between when sync", his D13: "Ratios only: 11 places,
  * always locked"). And in each frame the wave moves its modulator's phase by -pull * sin(q * its phase - p * the wave's), so that the two turn together from the same place
@@ -1369,6 +1374,15 @@ static void drone_pd_sync(drone_pd_piece_t *p, uint32_t step, uint32_t mod_step)
     p->sync_p = drone_sync_ratio[n].p, p->sync_q = drone_sync_ratio[n].q;
     p->pull = (int32_t)(((uint64_t)mod_step * DRONE_SYNC_PULL) >> 16);
 }
+/* The hard sync (the voice's mod_sync at DRONE_SYNC_HARD; Kevin, 2026-12-16: "add 3option hard sync"): the modulator keeps its own pitch, and starts again each time the wave's
+ * phase goes round (drone_pd_frame), so every cycle of the wave is moved the same way: the sound holds still at any pitch of the modulator, and its colour follows that pitch.
+ * The modulator starts where it would be had it started with the cycle: the wave's phase past its start, times the ratio of their steps (16 bits of the wave's step are
+ * enough for a part of one frame; a division of 32 bits, once a piece). Where it starts again it jumps: that is the hard sync's own edge */
+static void drone_pd_hard(drone_pd_piece_t *p, uint32_t step, uint32_t mod_step)
+{
+    p->hard = 1;
+    p->hard_ratio = mod_step / (step >> 16 ? step >> 16 : 1u);
+}
 /* the voice's noise onto the modulator's frequency in the frame `i`, by the law of the modulator's own FREQ (4 n F^2 of a step, through zero): its phase moved by that */
 static inline void drone_pd_noise(drone_pd_piece_t *p, uint32_t i)
 {
@@ -1381,7 +1395,7 @@ static inline void drone_pd_noise(drone_pd_piece_t *p, uint32_t i)
 static inline uint32_t drone_pd_frame(drone_block_t *v, drone_pd_piece_t *p, uint32_t i, uint32_t *amount)
 {
     int32_t m, to_phase, to_freq, moved;
-    uint32_t step, k;
+    uint32_t step, k, was, move;
     if (p->noise)
         drone_pd_noise(p, i);
     if (p->pull)                                /* the sync (drone_pd_sync) */
@@ -1391,11 +1405,16 @@ static inline uint32_t drone_pd_frame(drone_block_t *v, drone_pd_piece_t *p, uin
         p->glide[k] += p->move[k];
     to_phase = (p->glide[DRONE_PD_TO_PHASE] * p->glide[DRONE_PD_TO_PHASE]) >> 15;     /* P^2, 32768 all */
     to_freq = (p->glide[DRONE_PD_TO_FREQ] * p->glide[DRONE_PD_TO_FREQ]) >> 15;
-    moved = p->glide[DRONE_PD_AMOUNT] + ((m * p->glide[DRONE_PD_TO_PD]) >> 15);
-    *amount = (uint32_t)(moved < 0 ? 0 : moved > p->top ? p->top : moved);
     step = drone_step_next(v, p->step_change, p->bend, p->bend_depth, i);
     /* m F^2 is 2^30 at its top: 4 times the step is >> 28, of the step's half (in 31 bits) >> 27. Over 32 bits (4 times a step of more than a quarter cycle) it goes round */
-    v->phase += step + (uint32_t)(((int64_t)(int32_t)(step >> 1) * (m * to_freq)) >> 27);
+    was = v->phase, move = step + (uint32_t)(((int64_t)(int32_t)(step >> 1) * (m * to_freq)) >> 27);
+    v->phase += move;
+    if (p->hard && ((int32_t)move < 0 ? v->phase > was : v->phase < was)) {   /* the hard sync: the wave's phase went round, up or down; the modulator starts again from there */
+        p->mod->phase = (uint32_t)(((int64_t)(int32_t)v->phase * p->hard_ratio) >> 16);
+        m = drone_sine(p->mod->phase);
+    }
+    moved = p->glide[DRONE_PD_AMOUNT] + ((m * p->glide[DRONE_PD_TO_PD]) >> 15);
+    *amount = (uint32_t)(moved < 0 ? 0 : moved > p->top ? p->top : moved);
     return v->phase + (uint32_t)(m * to_phase) * 8u;    /* 2^30 * 8: 2 cycles; the wrap of 32 bits is the phase's */
 }
 /* the three PD waves' frames, each from the phase and the amount that drone_pd_frame gives */
@@ -1468,8 +1487,10 @@ static void drone_pd_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_t
     p.top = drone_pd_top(wave, step_to > v->phase_step ? step_to : v->phase_step);
     if (at_once)
         v->back = p.back;
-    if (mod.block && (mod.sync & 1u))
+    if (mod.block && mod.sync == DRONE_SYNC_RATIO)
         drone_pd_sync(&p, step_to, mod.step_to);
+    else if (mod.block && mod.sync == DRONE_SYNC_HARD)
+        drone_pd_hard(&p, step_to, mod.step_to);
     drone_pd_targets(amount_q8, p.top, mod.block ? mod.depth : 0, to);
     if (mod_fresh)
         p.mod->phase_step = mod.step_to;
@@ -1499,12 +1520,12 @@ static inline int32_t drone_vco_pitch_q8(const drone_block_controls_t *blocks, i
 {
     return values[s][DRONE_VCO_PITCH] + ((int32_t)(blocks[s].param[DRONE_VCO_FINE] & 127) - 64) * 2;
 }
-/* the phase step of the VCO at place `s`: its pitch's. A modulator after a VCO, with the voice's sync on (`sync`, mod_sync), is on the simple ratio of that VCO's step nearest
+/* the phase step of the VCO at place `s`: its pitch's. A modulator after a VCO, with the voice's sync on a ratio (`sync`, mod_sync at DRONE_SYNC_RATIO), is on the simple ratio of that VCO's step nearest
  * to its own pitch, to the step, and nowhere else (drone_sync_ratio): 11 places in its four octaves */
 static uint32_t drone_vco_step(const drone_block_controls_t *blocks, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t s, uint32_t sync)
 {
     uint32_t own = drone_step_q8(drone_vco_pitch_q8(blocks, values, s)), wave, n;
-    if (!(sync & 1u) || !s || blocks[s].kind != DRONE_MOD || blocks[s - 1u].type != DRONE_BLOCK_VCO)
+    if (sync != DRONE_SYNC_RATIO || !s || blocks[s].kind != DRONE_MOD || blocks[s - 1u].type != DRONE_BLOCK_VCO)
         return own;
     wave = drone_step_q8(drone_vco_pitch_q8(blocks, values, s - 1u));
     n = drone_sync_nearest(wave, own);

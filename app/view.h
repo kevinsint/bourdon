@@ -2619,7 +2619,7 @@ static const char *view_switch_text(const view_model_t *m, int32_t slot)
 {
     static const struct { uint16_t at; const char *text[2]; } named[] = {
         { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), { "+", "- INVERTED" } }, { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), { "LP > FOLD", "FOLD > LP" } },
-        { (uint16_t)offsetof(drone_voice_controls_t, pd_back), { "FORWARD", "BACKWARD" } }, { (uint16_t)offsetof(drone_voice_controls_t, mod_sync), { "SYNC OFF", "SYNC ON" } } };
+        { (uint16_t)offsetof(drone_voice_controls_t, pd_back), { "FORWARD", "BACKWARD" } } };
     uint32_t state = design_switch_state(m->design, (uint32_t)slot, m->design_place, m->freq) ? 1u : 0u, n;
     int32_t target = design_switch_target(m->design, (uint32_t)slot);
     for (n = 0; target >= 0 && n < sizeof named / sizeof named[0]; n++)
