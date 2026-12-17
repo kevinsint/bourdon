@@ -1392,7 +1392,7 @@ int main(void)
                         patch.howl_fine = (uint8_t)(play_howl_pitch(&voice) % 128u);
                         patch.block[0].kind = DRONE_PD_SAW;     /* the same day: its wave was this one */
                     }
-                    same = voice_cases_hash(&patch, VOICE_CASES_BYTES) == voice_patch_golden[st][n] && !patch.noise_to && !patch.pd_back;
+                    same = voice_cases_hash(&patch, VOICE_CASES_BYTES) == voice_patch_golden[st][n] && !patch.noise_to && !patch.pd_back && !patch.mod_sync;
                 }
                 if (style_design(st))
                     designed++, same_designed += (uint32_t)same;

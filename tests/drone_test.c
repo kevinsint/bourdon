@@ -5216,9 +5216,82 @@ static void pd_back_tests(void)
     pd_calls(0, PD_CALLS_SECOND);
     check("PD RESO backward with its modulator's three depths at their top: within a full sample", peak_in(mono, 0, SECOND) <= 32768);
 }
+/* ---- the modulator's sync to its PD wave (Kevin, 2026-12-16: "add on/off to sync vco 2 to 1 where the pitch will easyly snap into sync but can also be a bit flexible and get
+ * out of sync", then his D10: "Pull: locks near a ratio, slips when further"): the voice's `mod_sync`. The wave pulls its modulator to the nearest simple ratio of their
+ * frequencies: within half a semitone of it the modulator locks, further it slips ---- */
+static double pd_sync_ratio, pd_sync_drift;     /* over the last `window` calls of three seconds: the modulator's turns for one of the wave's, and the most that q of its phase
+                                                 * less p of the wave's moved from where it was at the window's start, in cycles (pd_sync_run) */
+/* three seconds of a PD RESO at the note 24 with its modulator `fine` (1/128 semitone, 0.78 cent) from the note 24 + `semitones`, the sync `on`; both stay under a cycle a call,
+ * so their turns are counted */
+static void pd_sync_run(int32_t semitones, int32_t fine, uint32_t on, uint32_t p, uint32_t q, uint32_t window)
+{
+    const drone_block_t *wave = &engine.voice[0].block[0], *mod = &engine.voice[0].block[1];
+    const uint32_t calls = 3u * PD_CALLS_SECOND;
+    double wave_turns = 0, mod_turns = 0, drift = 0;
+    uint32_t n, wave_was, mod_was, held = 0;
+    pd_mod_start(DRONE_PD_RESO, 24, 64, (uint32_t)(24 + semitones), 0, 0, 40);
+    pd_voice.block[1].param[DRONE_VCO_FINE] = (uint8_t)(64 + fine);
+    pd_voice.mod_sync = (uint8_t)on;
+    for (n = 0; n < calls; n++) {
+        wave_was = wave->phase, mod_was = mod->phase;
+        pd_calls(0, 1);
+        if (n < calls - window)
+            continue;
+        if (n == calls - window)
+            held = q * mod->phase - p * wave->phase;
+        wave_turns += (uint32_t)(wave->phase - wave_was) / 4294967296.0, mod_turns += (uint32_t)(mod->phase - mod_was) / 4294967296.0;
+        drift = fabs((int32_t)(q * mod->phase - p * wave->phase - held) / 4294967296.0) > drift ? fabs((int32_t)(q * mod->phase - p * wave->phase - held) / 4294967296.0) : drift;
+    }
+    pd_sync_ratio = mod_turns / wave_turns, pd_sync_drift = drift;
+}
+static int pd_sync_locked(int32_t semitones, int32_t fine, uint32_t p, uint32_t q)      /* with the sync on: p turns of the modulator for q of the wave, and their phases held together */
+{
+    pd_sync_run(semitones, fine, 1, p, q, 100);
+    return fabs(pd_sync_ratio * q / p - 1.0) < 0.0002 && pd_sync_drift < 0.01;
+}
+static void pd_sync_tests(void)
+{
+    static int32_t off[40u * DRONE_BLOCK_FRAMES];
+    const uint32_t part = 20u * DRONE_BLOCK_FRAMES;
+    double cents;
+    int32_t steady;
+    pd_sync_run(0, 4, 0, 1, 1, 100);
+    check("with no sync the modulator is free: 3 cents above the wave, it turns 3 cents faster, and their phases part", fabs(1200.0 * log2(pd_sync_ratio) - 3.1) < 0.3 && pd_sync_drift > 0.02);
+    check("the sync on: 3 cents from the wave it locks to it, one turn for one, their phases held together", pd_sync_locked(0, 4, 1, 1));
+    check("it locks from 40 cents above and from 40 cents under", pd_sync_locked(0, 51, 1, 1) && pd_sync_locked(0, -51, 1, 1));
+    pd_sync_run(1, -26, 1, 1, 1, 2u * PD_CALLS_SECOND);         /* about two of its slow beats */
+    cents = 1200.0 * log2(pd_sync_ratio);
+    check("80 cents away it does not lock: it slips, pulled to the wave (some 62 cents from it, not its 80)", pd_sync_drift > 0.05 && cents > 50.0 && cents < 72.0);
+    check("near the octave above it locks at two turns for one, near the octave under at one for two", pd_sync_locked(12, 26, 2, 1) && pd_sync_locked(-12, -26, 1, 2));
+    check("and at the other simple ratios in its two octaves each way: 3 for 2, 2 for 3, 4 for 3, 3 for 4, 3 and 4 for 1, 1 for 3 and 4", pd_sync_locked(7, 13, 3, 2)
+          && pd_sync_locked(-7, -13, 2, 3) && pd_sync_locked(5, 13, 4, 3) && pd_sync_locked(-5, -13, 3, 4) && pd_sync_locked(19, 13, 3, 1) && pd_sync_locked(24, -19, 4, 1)
+          && pd_sync_locked(-19, -13, 1, 3) && pd_sync_locked(-24, 19, 1, 4));
+    pd_sync_run(6, 0, 1, 4, 3, 2u * PD_CALLS_SECOND);
+    check("half way between two ratios (6 semitones up) it is near free: within 25 cents of its own pitch, locked to none",
+          fabs(1200.0 * log2(pd_sync_ratio) - 600.0) < 25.0 && pd_sync_drift > 0.05);
+    pd_mod_start(DRONE_PD_RESO, 33, 64, 33, 60, 60, 40);        /* the switch moved while it sounds: off, on, off */
+    pd_voice.block[1].param[DRONE_VCO_FINE] = 90;
+    pd_calls(0, 40);
+    memcpy(off, mono, sizeof off);
+    steady = pd_most_step(0, 2u * part);
+    pd_mod_start(DRONE_PD_RESO, 33, 64, 33, 60, 60, 40);
+    pd_voice.block[1].param[DRONE_VCO_FINE] = 90;
+    pd_calls(0, 20);
+    pd_voice.mod_sync = 255;                    /* its low bit */
+    pd_calls(20, 20);
+    pd_voice.mod_sync = 0;
+    pd_calls(40, 20);
+    check("the switch moved while it sounds: the same frames as with none before it, others with it, and no move from a frame to the next larger than without (10 % of room)",
+          !memcmp(off, mono, part * sizeof mono[0]) && memcmp(off + part, mono + part, part * sizeof mono[0]) != 0 && pd_most_step(0, 3u * part) <= steady + steady / 10);
+    pd_mod_start(DRONE_PD_RESO, 45, 127, 33, 127, 127, 127);
+    pd_voice.mod_sync = 1;
+    pd_calls(0, PD_CALLS_SECOND);
+    check("the sync on with the modulator's three depths at their top: within a full sample", peak_in(mono, 0, SECOND) <= 32768);
+}
 static void pd_mod_tests(void)
 {
     pd_back_tests();
+    pd_sync_tests();
     pd_mod_pitch_tests();
     pd_noise_tests();
     pd_mod_quiet_tests();
