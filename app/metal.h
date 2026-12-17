@@ -235,15 +235,15 @@ static void metal_rest(metal_t *voice)
 typedef struct {
     int32_t low2, sum;      /* the grain after its two low-passes, which every mode takes; the sum of the modes */
 } metal_call_frame_t;
-/* a call, frame by frame (metal_render), low2 and the sum side by side so that a mode moves one address: the voices take turns, so one is enough */
-static metal_call_frame_t metal_call[METAL_MOST_FRAMES];
+/* a call, frame by frame (metal_render), low2 and the sum side by side so that a mode moves one address. The caller gives the room for it (`call`, METAL_MOST_FRAMES
+ * of them): the voices of one core take turns in one, and two cores that render at the same time have one each (drone.h's drone_side_t) */
 
 /* one mode over the call, its two states in registers: e moves by `change` a frame, and the decay is applied on the first of every mask + 1 frames.
  * `gliding` is a constant at each of its two places: with 0 (a change of 0) the parts of e are made once */
-static METAL_IN_LOOP void metal_mode_run(int32_t *state_x, int32_t *state_y, int32_t e, int32_t change, int32_t decay, uint32_t mask, uint32_t frames, int gliding)
+static METAL_IN_LOOP void metal_mode_run(int32_t *state_x, int32_t *state_y, int32_t e, int32_t change, int32_t decay, uint32_t mask, uint32_t frames, metal_call_frame_t *at,
+                                          int gliding)
 {
     int32_t x = *state_x, y = *state_y, hi8 = metal_hi8(e), lo = metal_lo(e), fall_hi8 = metal_hi8(decay), fall_lo = metal_lo(decay);
-    metal_call_frame_t *at = metal_call;
     uint32_t n;
     for (n = 0u; n < frames; n++, at++) {
         int32_t xi;
@@ -262,18 +262,19 @@ static METAL_IN_LOOP void metal_mode_run(int32_t *state_x, int32_t *state_y, int
     *state_y = y;
 }
 
-static METAL_APART void metal_mode(int32_t *state_x, int32_t *state_y, int32_t e, int32_t change, int32_t decay, uint32_t mask, uint32_t frames)
+/* `call` last: with it third, the FM-1's compiler keeps the decay's mask on the stack, a load each frame of each mode; here the loops are the ones of a table at a fixed address */
+static METAL_APART void metal_mode(int32_t *state_x, int32_t *state_y, int32_t e, int32_t change, int32_t decay, uint32_t mask, uint32_t frames, metal_call_frame_t *call)
 {
     if (change)
-        metal_mode_run(state_x, state_y, e, change, decay, mask, frames, 1);
+        metal_mode_run(state_x, state_y, e, change, decay, mask, frames, call, 1);
     else      /* a steady pitch and SHAPE: the usual case */
-        metal_mode_run(state_x, state_y, e, 0, decay, mask, frames, 0);
+        metal_mode_run(state_x, state_y, e, 0, decay, mask, frames, call, 0);
 }
 
-/* `frames` samples (at most METAL_MOST_FRAMES) of the voice into out. step: FREQ's phase step (2^32 a cycle), the lowest mode. Over the
+/* `frames` samples (at most METAL_MOST_FRAMES) of the voice into out, with `call` (METAL_MOST_FRAMES of room) for its work. step: FREQ's phase step (2^32 a cycle), the lowest mode. Over the
  * call each mode's e glides to the one of the new step and SHAPE; RING, DUST and HIT take their new values at the call's
  * start, as the page's block(n) */
-static METAL_APART void metal_render(metal_t *voice, uint32_t step, const uint8_t *value, int32_t *out, uint32_t frames)
+static METAL_APART void metal_render(metal_t *voice, metal_call_frame_t *call, uint32_t step, const uint8_t *value, int32_t *out, uint32_t frames)
 {
     uint32_t ring = metal_knob(value[METAL_RING]), dust = metal_knob(value[METAL_DUST]), hit = metal_knob(value[METAL_HIT]);
     uint32_t fall = METAL_RING_FALL / metal_ring_ms[ring], threshold = metal_dust_step[dust], count = 0u, k, n, grain;
@@ -325,8 +326,8 @@ static METAL_APART void metal_render(metal_t *voice, uint32_t step, const uint8_
         }
         low1 += metal_lowpass(amp - low1, alpha);
         low2 += metal_lowpass(low1 - low2, alpha);
-        metal_call[n].low2 = low2;
-        metal_call[n].sum = 0;
+        call[n].low2 = low2;
+        call[n].sum = 0;
     }
     voice->seed = seed;
     voice->low1 = low1;
@@ -334,11 +335,11 @@ static METAL_APART void metal_render(metal_t *voice, uint32_t step, const uint8_
     /* then one mode at a time over the call: a mode takes nothing from another, and the sum of the modes is the
      * same in any order (xi is under 2^30, so each xi >> 4 is under 2^26 and the eight together under 2^29) */
     for (k = 0u; k < count; k++) {
-        metal_mode(&voice->x[k], &voice->y[k], voice->turn[k], change[k], decay[k], mask[k], frames);
+        metal_mode(&voice->x[k], &voice->y[k], voice->turn[k], change[k], decay[k], mask[k], frames, call);
         voice->turn[k] = turn_to[k];
     }
     for (n = 0u; n < frames; n++)
-        out[n] = metal_soft(metal_call[n].sum >> 6);
+        out[n] = metal_soft(call[n].sum >> 6);
 }
 
 /* what the screen shows for a knob's value, as the page's metalShown: SHAPE in percent from the string (0) to the bell

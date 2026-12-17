@@ -63,6 +63,8 @@ int main(void)
     check("M: a bad second digit cancels", feed("M1G", &a, &b) == SERIAL_CANCEL);
     check("H: whole at once", feed("H", &a, &b) == SERIAL_HIT);
     check("P: whole at once", feed("P", &a, &b) == SERIAL_PLAY);
+    check("K: whole at once", feed("K", &a, &b) == SERIAL_CORES);
+    check("K inside another command cancels it, and is no command then", feed("M", &a, &b) == SERIAL_WAIT && feed("K", &a, &b) == SERIAL_CANCEL && feed("?", &a, &b) == SERIAL_PLAIN);
     check("P inside a waiting command cancels it and is dropped, and 'u' and 'r' are still plain", feed("S1P", &a, &b) == SERIAL_CANCEL && feed("MP", &a, &b) == SERIAL_CANCEL
           && feed("D0P", &a, &b) == SERIAL_CANCEL && feed("u", &a, &b) == SERIAL_PLAIN && feed("r", &a, &b) == SERIAL_PLAIN);
     check("a cancelled command, then a good one", feed("S6", &a, &b) == SERIAL_CANCEL && feed("S23", &a, &b) == SERIAL_STYLE && a == 1 && b == 3);

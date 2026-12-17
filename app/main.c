@@ -3,11 +3,11 @@
 /* SINT_BOURDON (was SINT_FM1_DR1): the empty firmware. It has only what keeps the FM-1 replaceable:
  *   - the boot guard: two starts in a row that do not stay up 2 s end in the chip's update mode
  *   - the update entry: the installer (bsp/tools/fm1_install.py) replaces this firmware over USB-MIDI
- *   - update mode on request: the USB-MIDI command, or 'u' on the serial port; 'r' restarts, any other character prints the status line
+ *   - update mode on request: the USB-MIDI command, or 'u' on the serial port; 'r' restarts, 'c' prints the last crash's record, any other character prints the status line
  *   - test commands on the serial port, each answered with the status line (serial_cmd.h): S<voice 1-4><style 0-9 but 6> sets a voice's style as
  *     the play page's STYLE knob does (OP5 is the BOW always, and no other voice is: it does nothing for voice 5 and for style 6, BOW), M<hex><hex> sets the mutes (bit 0 to 4 OP1 to OP5, bit 5 the kick), H hits the kick once, D<0-5><hh> sets a voice's DUCK
  *     (1 to 5) or the duck's DEPTH (0), hh from 00 to 7F, as OCT- with the level's knob and KNOB4 of the DUCK page do, Q<0-E><hh> sets a value of the kick's sequencer
- *     (0 HITS .. E the DICE, kept in its range), P is a press of PLAY/STOP. V<hh> changes nothing: it gives part hh of the values as SAVE would keep them
+ *     (0 HITS .. E the DICE, kept in its range), P is a press of PLAY/STOP, K puts the render on one core, or again on two (the same sound: a measure). V<hh> changes nothing: it gives part hh of the values as SAVE would keep them
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
  *   - a press of the voice's key selects it, on every page (in the end of the chain the mixer opens on its channel); a muted voice rests, except while the BOW (OP5) that is heard takes it as its SOURCE
@@ -50,6 +50,8 @@
  *     version and how much of its time the processor spends on the sound
  * The screen (view.h) shows the selected voice as its chain, each block a picture, and below it what the open page
  * is for. The load is also a thin line at the bottom, red above 80 %.
+ * The render runs from RAM (audio.c: no flash cache in its way) and on the FM-1's two cores, a side of the voices on each at the same time (sides_on_two_cores; drone.h's
+ * sides): the same samples as one core from the flash. On an FM-1 whose second core does not run right, the first one renders all.
  * The chip and board code is felucca-bsp's (bsp/, MPL-2.0), included unchanged. */
 #include <stdint.h>
 #include "app_id.h"
@@ -60,6 +62,10 @@
 #define FELUCCA_USB_MANUFACTURER "KevinSint"
 #define FELUCCA_USB_PRODUCT APP_NAME
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
+/* the second core (fm1_cpu1.h), which renders half of the voices: on an FM-1 that cannot run it (some read memory wrong on it), one core again until power-off, no restart */
+#define FM1_CPU1 1
+#define FM1_CPU1_FALLBACK 1
+#define FM1_CPU1_USTACK_BYTES 8192              /* its stack, for a side of the voices (2.1 KB measured, a METAL voice); scripts/compile.sh gives fm1_cpu1.S the same */
 #include "fm1_time.h"
 #include "fm1_sys.h"
 #include "fm1_irq.h"
@@ -70,6 +76,7 @@
 #include "fm1_audio.h"
 #include "fm1_lcd.h"
 #include "fm1_flash.h"
+#include "fm1_cpu1.h"
 #include "libc.c"
 #include "usb.c"
 #include "ota.c"
@@ -78,6 +85,7 @@
 #include "params.h"
 #define DRONE_STAGE_NOW() fm1_ticks()           /* the engine times its stages (DRONE_NSTAGE) in the processor's ticks */
 #include "drone.h"
+#include "audio.h"
 #include "panel.h"
 #include "store.h"
 #include "serial_cmd.h"
@@ -125,8 +133,39 @@ static volatile uint32_t voices_sounding;               /* the voices that ran i
 static volatile uint32_t voices_resting;                /* a bit for each voice on that rested in it: muted, and the BOW does not take it as its SOURCE */
 static volatile uint32_t kick_resting;                  /* the kick rested in it: muted, or silent (drone_kick_run) */
 static volatile uint32_t ends_resting;                  /* the delay (bit 0) and the reverb (bit 1) rested in it: nothing in, all they hold 0 */
-static int audio_start_error;                           /* not 0: the audio did not start (FM1_AUDIO_ERR_*) */
+static int audio_start_error;                           /* not 0: the audio did not start (FM1_AUDIO_ERR_*, AUDIO_ERR_ENGINE) */
+#define AUDIO_ERR_ENGINE (-100)                         /* the engine in RAM (audio.c) was built with another drone_t or drone_controls_t than this file's: it must not run on them */
 extern void isr_alnk0(void);
+
+/* The two sides of a call (drone.h's sides_run), each on a core at the same time: side 1 is the second core's job, side 0 runs here, then this waits for the job. With the
+ * second core off (an FM-1 that cannot run it, or held after a failure: fm1_cpu1.h) the two run here, one then the other: the same samples, the time of one core.
+ * The frames are DRONE_BLOCK_FRAMES always (audio.h). A job that fails in its side leaves what it had done of it in this call (a click, one time); fm1_cpu1_wait has held
+ * the second core by then, for good, and the calls after it run on one core.
+ * The first core runs the engine in RAM (audio.c). The second core runs this file's copy of it, in the flash (side_one), as felucca-bsp's jobs do: the two cores must not run
+ * the same code in RAM at the same time. Measured on Kevin's FM-1 (2026-12-17) with four METAL voices, a METAL on each core in the same loop in RAM: a fault of one core
+ * or the other in 6 to 15 s, four times of four (a wrong instruction: no cause in the code, and the same code is clean on two threads of a computer); with the second
+ * core's copy in the flash, none in the 10 minutes of the same test, and the same load (Kevin's patch 47 %) */
+typedef struct { drone_t *engine; const drone_controls_t *controls; } side_job_t;
+static side_job_t side_job;                     /* the job's values: not on this interrupt's stack, the second core reads them */
+static volatile uint32_t side_jobs_failed;      /* the jobs that did not come back done */
+static void side_one(uint32_t job)              /* the second core's job: side 1 of the call, from the flash */
+{
+    const side_job_t *in = (const side_job_t *)(uintptr_t)job;
+    drone_play_side(in->engine, in->controls, 1u, DRONE_BLOCK_FRAMES);
+}
+static void sides_on_two_cores(drone_t *d, const drone_controls_t *c, uint32_t frames)
+{
+    int handed;
+    (void)frames;
+    side_job.engine = d;
+    side_job.controls = c;
+    handed = fm1_cpu1_run(side_one, (uint32_t)(uintptr_t)&side_job);
+    FL_FAR(audio_side)(d, c, 0u);
+    if (!handed)
+        FL_FAR(audio_side)(d, c, 1u);
+    else if (fm1_cpu1_wait())
+        side_jobs_failed++;
+}
 
 void fm1_alnk0_irq(void)
 {
@@ -136,8 +175,8 @@ void fm1_alnk0_irq(void)
         uint32_t started = fm1_ticks(), took, stage;
         static drone_controls_t controls_now;   /* not on the interrupt's stack: 8.8 KB. This interrupt does not come inside itself */
         controls_now = drone_controls;
-        drone_render(&drone_engine, &controls_now, audio_buffer + fm1_audio_free_half() * AUDIO_HALF_WORDS,
-                     DRONE_BLOCK_FRAMES);
+        /* the engine in RAM (audio.c); the flash to RAM is out of a call's range: through a pointer */
+        FL_FAR(audio_render)(&drone_engine, &controls_now, audio_buffer + fm1_audio_free_half() * AUDIO_HALF_WORDS);
         fm1_audio_ack_half();
         voices_sounding = drone_voices_sounding(&drone_engine);
         voices_resting = drone_voices_resting(&drone_engine, &controls_now);
@@ -1424,7 +1463,52 @@ static void serial_status(uint32_t flash_id)
     serial_text(" seq=");                       /* the kick's sequencer's fifteen values, HITS .. the DICE */
     for (i = 0; i < KICKSEQ_NVALUE; i++)
         serial_hex(drone_controls.kick.seq[i], 2);
+    /* the second core: 1 it runs, then why it does not (FM1_CPU1_*: 1 a misread, 2 late, 3 barred, 4 a fault, 5 no start; 0 it runs), then 1 the render gives it a side
+     * (K: 0, all on the first core); its jobs that failed; the ticks (24 a microsecond) of each side of the last call */
+    serial_text(" core2=");
+    serial_hex(fm1_cpu1_on, 1);
+    serial_hex(fm1_cpu1_gave_up, 1);
+    serial_hex(drone_engine.sides_run != 0, 1);
+    serial_text(" lost=");
+    serial_hex(side_jobs_failed, 2);
+    serial_text(" sides=");
+    serial_hex(drone_engine.side_ticks[0], 5);
+    serial_hex(drone_engine.side_ticks[1], 5);
     serial_text("  (u: update mode, r: restart)\r\n");
+}
+
+/* 'c': the last crash, as felucca-bsp's record has it (fm1_irq.h; it stays over a restart and an install, not over power-off): how many, the vector, where (pc, rets), the
+ * debug unit's words, the stack, the time since the start (it goes round each 179 s), the last branches, then the registers r0 to r15 and the two stacks of that crash when
+ * the record still has them; and the second core's own last fault since this start (fm1_cpu1.h): where, its debug words, the jobs it refused and ran, its stack's depth */
+static void serial_word(const char *name, uint32_t value)
+{
+    serial_text(name);
+    serial_hex(value, 8);
+}
+static void serial_crash(void)
+{
+    const fm1_crash_ctx_t *ctx = &fm1_crash_ctx[fm1_crash.count % FM1_CRASH_CTX_N];
+    uint32_t r;
+    if (fm1_crash.magic != FM1_CRASH_MAGIC) {
+        serial_text("no crash on record");
+    } else {
+        serial_word("crash count=", fm1_crash.count), serial_word(" vec=", fm1_crash.vec), serial_word(" pc=", fm1_crash.pc), serial_word(" rets=", fm1_crash.rets);
+        serial_word(" emu=", fm1_crash.emu), serial_word(" dbg=", fm1_crash.dbg), serial_word(" sp=", fm1_crash.sp), serial_word(" psr=", fm1_crash.psr);
+        serial_word(" icfg=", fm1_crash.icfg), serial_word(" up_ms=", fm1_crash.uptime_ms), serial_word(" early=", fm1_crash.early);
+        serial_text(" etm=");
+        for (r = 0; r < 4u; r++)
+            serial_word(r ? "," : "", fm1_crash.etm[r]);
+        if (ctx->count == fm1_crash.count) {
+            serial_text(" r=");
+            for (r = 0; r < 16u; r++)
+                serial_word(r ? "," : "", ctx->r[r]);
+            serial_word(" usp=", ctx->usp), serial_word(" ssp=", ctx->ssp);
+        }
+    }
+    serial_word(" | core2 faults=", fm1_cpu1_fault.count), serial_word(" cpu=", fm1_cpu1_fault.cpu), serial_word(" dbg=", fm1_cpu1_fault.dbg);
+    serial_word(" emu=", fm1_cpu1_fault.emu), serial_word(" pc=", fm1_cpu1_fault.pc), serial_word(" rets=", fm1_cpu1_fault.rets);
+    serial_word(" rejected=", fm1_cpu1_mb.rejected), serial_word(" jobs=", fm1_cpu1_mb.jobs), serial_word(" stack=", fm1_cpu1_stack_used());
+    serial_text("\r\n");
 }
 
 /* the status line is the answer to every command, and to any other character. A style is set as the play page's STYLE knob sets it
@@ -1450,6 +1534,9 @@ static void serial_command(char c, uint32_t flash_id)
         break;
     case SERIAL_PLAY:                           /* one press of PLAY/STOP */
         transport_press();
+        break;
+    case SERIAL_CORES:                          /* the render on the first core alone, or again with the second: the same samples, for a measure of what the second one wins */
+        drone_engine.sides_run = drone_engine.sides_run ? 0 : sides_on_two_cores;
         break;
     case SERIAL_DUCK:                           /* a voice's DUCK as OCT- and the level's knob sets it; 0: the DEPTH, as KNOB4 of the DUCK page */
         if (a) {
@@ -1487,11 +1574,27 @@ static void serial_command(char c, uint32_t flash_id)
             fm1_reboot();
             return;
         }
+        if (c == 'c') {
+            serial_crash();
+            return;
+        }
         break;
     default:
         break;
     }
     serial_status(flash_id);
+}
+
+/* The second core, at power-on, before the audio and the timers and with the interrupts off: the start that works (fm1_cpu1.h). A failure of it at an earlier start bars it
+ * until power-off; a new version starts with two cores again. Its result is fm1_cpu1_on: with 0 the first core renders all, as an FM-1 with one core */
+static void second_core_start(void)
+{
+    static const char version[] = APP_VERSION;
+    uint32_t build = 2166136261u, i;
+    for (i = 0; i < sizeof version; i++)
+        build = (build ^ (uint8_t)version[i]) * 16777619u;
+    fm1_cpu1_bar_build(build);
+    (void)fm1_cpu1_start();                     /* -1: it stays held, and fm1_cpu1_on says so */
 }
 
 static void app_main(void)
@@ -1534,13 +1637,16 @@ static void app_main(void)
     drone_controls.key.mode = 1;                /* C major: the root and the scale are 0 */
     store_load();                               /* what SAVE wrote, over the values at their start */
     drone_init(&drone_engine);
+    second_core_start();
+    drone_engine.sides_run = sides_on_two_cores;
     fm1_lcd_init();
     fm1_input_init();
     fm1_adc_init();
     usb_start();
     fm1_timer5_start(isr_timer5, 4);            /* above the audio: a long render does not delay the key scan */
-    audio_start_error = fm1_audio_init_checked(audio_buffer, sizeof audio_buffer / sizeof audio_buffer[0],
-                                               AUDIO_HALF_WORDS, FM1_AUDIO_RATE, isr_alnk0, 3);
+    audio_start_error = audio_engine_bytes != sizeof drone_engine || audio_controls_bytes != sizeof drone_controls ? AUDIO_ERR_ENGINE
+                        : fm1_audio_init_checked(audio_buffer, sizeof audio_buffer / sizeof audio_buffer[0],
+                                                 AUDIO_HALF_WORDS, FM1_AUDIO_RATE, isr_alnk0, 3);
     screen_draw();
     fm1_guard_lock_top();
     fm1_irq_enable_all();

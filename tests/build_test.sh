@@ -17,4 +17,10 @@ grep -qa FELUCCA-LOADER-1 "$ROOT/build/loader/ota.bin" || fail "ota.bin has no l
 # the identity the installer checks after the install, and the USB name
 grep -qa FM-1_2090041 "$ROOT/build/app/app.bin" || fail "app.bin has no identity"
 grep -qa SINT_BOURDON "$ROOT/build/app/app.bin" || fail "app.bin has no name"
+# the first core's render runs from RAM (app/audio.c, app/app.ld): the engine's entries and its sides are in .ram_text. The second core's side is the flash's copy
+# (side_one in app/main.c): the two cores must not run the same code in RAM at the same time
+for name in audio_render audio_side drone_play_side; do
+    grep -q "\.ram_text.* $name\$" "$ROOT/build/app/symbols.txt" || fail "$name is not in RAM"
+done
+grep -q " \.text.* side_one\$" "$ROOT/build/app/symbols.txt" || fail "the second core's side is not in the flash"
 echo "build_test: ok"

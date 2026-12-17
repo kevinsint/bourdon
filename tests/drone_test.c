@@ -36,6 +36,10 @@ static void check(const char *what, int ok)
 #define SECOND 44118u
 static drone_t engine;
 static int32_t out[2u * DRONE_BLOCK_FRAMES];
+static const int32_t *kick_wave(const drone_t *d)  /* the kick's sound after the call: in its side's room */
+{
+    return d->side[d->call.kick_side].source_wave;
+}
 static int32_t mono[SECOND + DRONE_BLOCK_FRAMES], kept[SECOND], side[SECOND + DRONE_BLOCK_FRAMES];    /* side: left less right */
 
 /* the first voice: a saw at F3 (the oscillator), the filter open with no resonance, a level all open, then loud,
@@ -80,7 +84,7 @@ static void render_bent(drone_t *e, const drone_controls_t *c, int32_t *o, uint3
     for (i = 0; i < frames; i++) {
         int32_t back = (e->reverb.back.now - e->reverb.back.step * (int32_t)(frames - 1u - i)) >> 15;
         for (s = 0; s < 2u; s++) {
-            int32_t sound = drone_limited(drone_soft(e->mix[2u * i + s]) + e->echo[i] + ((e->wet[2u * i + s] * back) >> 15), 32767) * master;
+            int32_t sound = drone_limited(drone_soft(e->side[0].mix[2u * i + s]) + e->echo[i] + ((e->wet[2u * i + s] * back) >> 15), 32767) * master;
             if (c->stopped)
                 sound = i < fading ? (sound * (int32_t)(((left - i - 1u) * 257u) >> 9)) >> 8 : 0;
             o[2u * i + s] = sound;
@@ -796,10 +800,10 @@ static void kick_calls(const drone_controls_t *c, uint32_t calls)
     for (n = 0; n < calls; n++) {
         render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-            kick_heard = abs(engine.mix[2u * i]) > kick_heard ? abs(engine.mix[2u * i]) : kick_heard;
-            kick_heard = abs(engine.mix[2u * i + 1u]) > kick_heard ? abs(engine.mix[2u * i + 1u]) : kick_heard;
-            kick_sent = abs(engine.send[i]) > kick_sent ? abs(engine.send[i]) : kick_sent;
-            kick_sent_reverb = abs(engine.send_reverb[i]) > kick_sent_reverb ? abs(engine.send_reverb[i]) : kick_sent_reverb;
+            kick_heard = abs(engine.side[0].mix[2u * i]) > kick_heard ? abs(engine.side[0].mix[2u * i]) : kick_heard;
+            kick_heard = abs(engine.side[0].mix[2u * i + 1u]) > kick_heard ? abs(engine.side[0].mix[2u * i + 1u]) : kick_heard;
+            kick_sent = abs(engine.side[0].send[i]) > kick_sent ? abs(engine.side[0].send[i]) : kick_sent;
+            kick_sent_reverb = abs(engine.side[0].send_reverb[i]) > kick_sent_reverb ? abs(engine.side[0].send_reverb[i]) : kick_sent_reverb;
         }
     }
 }
@@ -825,10 +829,10 @@ static void kick_twin_calls(const drone_controls_t *c, uint32_t calls)
         render_bent(&kick_twin, c, kick_twin_out, DRONE_BLOCK_FRAMES);
         kick_rested |= engine.kick.resting != 0;
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-            int32_t d = abs(engine.mix[2u * i] - kick_twin.mix[2u * i]);
-            d = abs(engine.mix[2u * i + 1u] - kick_twin.mix[2u * i + 1u]) > d ? abs(engine.mix[2u * i + 1u] - kick_twin.mix[2u * i + 1u]) : d;
-            d = abs(engine.send[i] - kick_twin.send[i]) > d ? abs(engine.send[i] - kick_twin.send[i]) : d;
-            d = abs(engine.send_reverb[i] - kick_twin.send_reverb[i]) > d ? abs(engine.send_reverb[i] - kick_twin.send_reverb[i]) : d;
+            int32_t d = abs(engine.side[0].mix[2u * i] - kick_twin.side[0].mix[2u * i]);
+            d = abs(engine.side[0].mix[2u * i + 1u] - kick_twin.side[0].mix[2u * i + 1u]) > d ? abs(engine.side[0].mix[2u * i + 1u] - kick_twin.side[0].mix[2u * i + 1u]) : d;
+            d = abs(engine.side[0].send[i] - kick_twin.side[0].send[i]) > d ? abs(engine.side[0].send[i] - kick_twin.side[0].send[i]) : d;
+            d = abs(engine.side[0].send_reverb[i] - kick_twin.side[0].send_reverb[i]) > d ? abs(engine.side[0].send_reverb[i] - kick_twin.side[0].send_reverb[i]) : d;
             if (!kick_rested)
                 kick_exact &= d == 0;
             kick_gap = d > kick_gap ? d : kick_gap;
@@ -863,7 +867,7 @@ static void kick_second(const drone_controls_t *c)     /* a second of the kick's
     for (n = 0; n * DRONE_BLOCK_FRAMES < SECOND; n++) {
         render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
-            mono[n * DRONE_BLOCK_FRAMES + i] = engine.source_wave[i];
+            mono[n * DRONE_BLOCK_FRAMES + i] = kick_wave(&engine)[i];
     }
 }
 static double kick_part(double hz)              /* how much of it is at this frequency: all of the kick is in the second, so there is nothing to fade (part_at) */
@@ -960,8 +964,8 @@ static void kick_tests(void)
         kick_from_rest(&c);
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
         for (i = 0, n = 1, k = 0; i < DRONE_BLOCK_FRAMES; i++) {
-            n &= engine.mix[2u * i + 1u] == 0;
-            k |= engine.mix[2u * i] != 0;
+            n &= engine.side[0].mix[2u * i + 1u] == 0;
+            k |= engine.side[0].mix[2u * i] != 0;
         }
         check("panned all to the left: nothing at the right", n && k);
         c = kicked();
@@ -994,7 +998,7 @@ static void kick_tests(void)
         for (n = 0; n < 40u; n++) {
             render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
             kick_render(&twin, value_q8, n ? KICK_NO_HIT : 0, wave, DRONE_BLOCK_FRAMES);
-            same_all &= !memcmp(wave, engine.source_wave, sizeof wave);
+            same_all &= !memcmp(wave, kick_wave(&engine), sizeof wave);
         }
         check("HP 0, LP 127 (its LPQ is then nothing), DRIVE 0: the kick as its engine makes it, to the bit", same_all);
         for (n = 0; n < 2u; n++) {              /* a high-pass, DRIVE: each a sound of its own, within a full sample */
@@ -1007,11 +1011,11 @@ static void kick_tests(void)
                 render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
                 kick_render(&twin, value_q8, i ? KICK_NO_HIT : 0, wave, DRONE_BLOCK_FRAMES);
                 for (k = 0; k < DRONE_BLOCK_FRAMES; k++) {
-                    differs |= wave[k] != engine.source_wave[k];
-                    ok &= abs(engine.source_wave[k]) <= 32767;
+                    differs |= wave[k] != kick_wave(&engine)[k];
+                    ok &= abs(kick_wave(&engine)[k]) <= 32767;
                     if (n) {
                         peak_was = abs(wave[k]) > peak_was ? abs(wave[k]) : peak_was;
-                        peak_now = abs(engine.source_wave[k]) > peak_now ? abs(engine.source_wave[k]) : peak_now;
+                        peak_now = abs(kick_wave(&engine)[k]) > peak_now ? abs(kick_wave(&engine)[k]) : peak_now;
                     }
                 }
             }
@@ -1036,7 +1040,7 @@ static void kick_tests(void)
         for (n = 0; n < 172u; n++) {
             render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
             for (k = 0; k < DRONE_BLOCK_FRAMES; k++) {
-                int32_t now = engine.source_wave[k], bend = abs(now - 2 * was + was2);
+                int32_t now = kick_wave(&engine)[k], bend = abs(now - 2 * was + was2);
                 if (n > 1u)                     /* past the hit's own start */
                     corner = bend > corner ? bend : corner;
                 flat = now == was && now ? flat + 1 : 0;
@@ -1060,7 +1064,7 @@ static void kick_tests(void)
             static int32_t other[2u * DRONE_BLOCK_FRAMES];
             render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
             render_bent(&plain, &c, other, DRONE_BLOCK_FRAMES);
-            same_all &= !memcmp(engine.source_wave, plain.source_wave, sizeof plain.source_wave);
+            same_all &= !memcmp(kick_wave(&engine), kick_wave(&plain), sizeof plain.side[0].source_wave);
         }
         check("later its gain is back at 1: a plain kick is as it was, to the bit", same_all && engine.kick.top_gain == DRONE_KICK_TOP_ONE);
     }
@@ -1077,7 +1081,7 @@ static void kick_tests(void)
                 c.kick.knob[DRONE_KICK_HP] = way == 2u ? n / 40u & 1u ? 4 : 0 : way ? 4 : 0;
                 render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
                 for (k = 0; k < DRONE_BLOCK_FRAMES; k++) {
-                    int32_t now = engine.source_wave[k];
+                    int32_t now = kick_wave(&engine)[k];
                     if (n > 3u)
                         corner = abs(now - 2 * before + before2) > corner ? abs(now - 2 * before + before2) : corner;
                     before2 = before;
@@ -1136,7 +1140,7 @@ static void kick_tests(void)
                         c.kick.knob[DRONE_KICK_LP] = way == 0u || (way == 2u && !(n / 40u & 1u)) ? 127 : i ? 100 : 126;
                         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
                         for (k = 0; k < DRONE_BLOCK_FRAMES; k++) {
-                            int32_t now = engine.source_wave[k];
+                            int32_t now = kick_wave(&engine)[k];
                             if (n > 3u)
                                 corner[way] = abs(now - 2 * before + before2) > corner[way] ? abs(now - 2 * before + before2) : corner[way];
                             before2 = before;
@@ -1176,7 +1180,7 @@ static void kick_tests(void)
             for (i = 0; i < 4u * 172u; i++) {
                 render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
                 for (k = 0; k < DRONE_BLOCK_FRAMES; k++) {
-                    int32_t now = engine.source_wave[k];
+                    int32_t now = kick_wave(&engine)[k];
                     double over = kick_over_10k(now);
                     step = abs(now - before) > step ? abs(now - before) : step;
                     high = over > high && i ? over : high;
@@ -1204,11 +1208,11 @@ static void kick_tests(void)
             c.kick.knob[DRONE_KICK_DRIVE] = n / 4u & 1u ? 127 : 0;
             render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
             if (n > 3u) {
-                jump = abs(engine.source_wave[0] - before) > jump ? abs(engine.source_wave[0] - before) : jump;
+                jump = abs(kick_wave(&engine)[0] - before) > jump ? abs(kick_wave(&engine)[0] - before) : jump;
                 for (k = 1; k < DRONE_BLOCK_FRAMES; k++)
-                    inside = abs(engine.source_wave[k] - engine.source_wave[k - 1u]) > inside ? abs(engine.source_wave[k] - engine.source_wave[k - 1u]) : inside;
+                    inside = abs(kick_wave(&engine)[k] - kick_wave(&engine)[k - 1u]) > inside ? abs(kick_wave(&engine)[k] - kick_wave(&engine)[k - 1u]) : inside;
             }
-            before = engine.source_wave[DRONE_BLOCK_FRAMES - 1u];
+            before = kick_wave(&engine)[DRONE_BLOCK_FRAMES - 1u];
         }
         printf("kick: DRIVE stepped 0 to 127 and back: the biggest step at a call's border %d, inside a call %d\n", (int)jump, (int)inside);
         check("DRIVE stepped: no step at a call's border is bigger than inside a call", jump <= inside && jump > 0);
@@ -1225,7 +1229,7 @@ static void kick_tests(void)
         for (n = 0, k = 0; n < 8u * SECOND / DRONE_BLOCK_FRAMES && !engine.kick.resting; n++) {
             kick_twin_calls(&c, 1);
             for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
-                k = kick_twin.source_wave[i] ? n : k;           /* the twin's last call with a sound */
+                k = kick_wave(&kick_twin)[i] ? n : k;           /* the twin's last call with a sound */
         }
         check("after a hit it rests, within 8 s", engine.kick.resting == 1);
         check("not before its tail is over and DRONE_KICK_QUIET_FRAMES after it", (n - 1u - k) * DRONE_BLOCK_FRAMES >= DRONE_KICK_QUIET_FRAMES);
@@ -1248,7 +1252,7 @@ static void kick_tests(void)
             if (engine.kick.resting)
                 break;
             for (i = 0, left = 0; i < DRONE_BLOCK_FRAMES; i++)      /* its sound after HP, LP and DRIVE in the last call before the rest */
-                left = engine.source_wave[i] > left ? engine.source_wave[i] : -engine.source_wave[i] > left ? -engine.source_wave[i] : left;
+                left = kick_wave(&engine)[i] > left ? kick_wave(&engine)[i] : -kick_wave(&engine)[i] > left ? -kick_wave(&engine)[i] : left;
         }
         check(k ? "a kick whose LP rings rests too, within 5 s" : "a kick whose HP rings rests too, within 5 s", engine.kick.resting == 1);
         check("it rests when no more is left of the ringing than the filter's rounding (36 of 32767)", left <= 36);
@@ -1257,7 +1261,7 @@ static void kick_tests(void)
             n &= engine.kick.filter.state[0][k][i] == 0;
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
-            n &= engine.mix[2u * i] == 0;
+            n &= engine.side[0].mix[2u * i] == 0;
         check("and nothing of it is left after", n);
     }
     {   /* a hit after a rest, against the same hit with no rest: plain, then with the texture at its top, HP, LP and DRIVE up */
@@ -1328,9 +1332,9 @@ static void kick_tests(void)
             if (engine.kick.resting)
                 break;
             for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-                int32_t d = abs(engine.mix[2u * i] - last);
+                int32_t d = abs(engine.side[0].mix[2u * i] - last);
                 step = d > step ? d : step;
-                last = engine.mix[2u * i];
+                last = engine.side[0].mix[2u * i];
             }
         }
         check("muted: it rests after its mute's fade", engine.kick.resting == 2 && engine.kick.out.heard_q16 == 0);
@@ -1342,8 +1346,8 @@ static void kick_tests(void)
                 c.kick.hits++;
             render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
             for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
-                quiet_at_rest &= engine.mix[2u * i] == 0 && engine.mix[2u * i + 1u] == 0 && engine.send[i] == 0 && engine.send_reverb[i] == 0
-                                 && engine.source_wave[i] == 0;
+                quiet_at_rest &= engine.side[0].mix[2u * i] == 0 && engine.side[0].mix[2u * i + 1u] == 0 && engine.side[0].send[i] == 0 && engine.side[0].send_reverb[i] == 0
+                                 && kick_wave(&engine)[i] == 0;
             quiet_at_rest &= engine.kick.resting == 2;
         }
         check("muted at rest: hits by hand and by the sequencer play nothing", quiet_at_rest);
@@ -1921,12 +1925,12 @@ static void duck_step(const drone_controls_t *c)       /* one call of the engine
     render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
     render_bent(&twin, &off, twin_out, DRONE_BLOCK_FRAMES);
     for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-        mix[0] += (double)engine.mix[2u * i] * engine.mix[2u * i];
-        mix[1] += (double)twin.mix[2u * i] * twin.mix[2u * i];
-        send[0] += (double)engine.send[i] * engine.send[i];
-        send[1] += (double)twin.send[i] * twin.send[i];
-        reverb[0] += (double)engine.send_reverb[i] * engine.send_reverb[i];
-        reverb[1] += (double)twin.send_reverb[i] * twin.send_reverb[i];
+        mix[0] += (double)engine.side[0].mix[2u * i] * engine.side[0].mix[2u * i];
+        mix[1] += (double)twin.side[0].mix[2u * i] * twin.side[0].mix[2u * i];
+        send[0] += (double)engine.side[0].send[i] * engine.side[0].send[i];
+        send[1] += (double)twin.side[0].send[i] * twin.side[0].send[i];
+        reverb[0] += (double)engine.side[0].send_reverb[i] * engine.side[0].send_reverb[i];
+        reverb[1] += (double)twin.side[0].send_reverb[i] * twin.side[0].send_reverb[i];
     }
     for (v = 0; v < DRONE_VOICES; v++)
         duck_same_sent &= !memcmp(engine.voice[v].sent, twin.voice[v].sent, sizeof engine.voice[v].sent);
@@ -1957,8 +1961,8 @@ static int duck_all_same(const drone_controls_t *c, const drone_controls_t *othe
             a.kick.hits++, b.kick.hits++;
         render_bent(&engine, &a, out, DRONE_BLOCK_FRAMES);
         render_bent(&twin, &b, twin_out, DRONE_BLOCK_FRAMES);
-        same &= !memcmp(out, twin_out, sizeof out) && !memcmp(engine.mix, twin.mix, sizeof engine.mix) && !memcmp(engine.send, twin.send, sizeof engine.send)
-                && !memcmp(engine.send_reverb, twin.send_reverb, sizeof engine.send_reverb) && engine.duck.e == 0;
+        same &= !memcmp(out, twin_out, sizeof out) && !memcmp(engine.side[0].mix, twin.side[0].mix, sizeof engine.side[0].mix) && !memcmp(engine.side[0].send, twin.side[0].send, sizeof engine.side[0].send)
+                && !memcmp(engine.side[0].send_reverb, twin.side[0].send_reverb, sizeof engine.side[0].send_reverb) && engine.duck.e == 0;
     }
     return same;
 }
@@ -2045,7 +2049,7 @@ static void duck_tests(void)
             c.kick.hits++;
         duck_step(&c);
         bottom31 = duck_db_mix < bottom31 ? duck_db_mix : bottom31;
-        v &= !memcmp(&engine.kick, &twin.kick, sizeof engine.kick) && !memcmp(engine.source_wave, twin.source_wave, sizeof engine.source_wave);
+        v &= !memcmp(&engine.kick, &twin.kick, sizeof engine.kick) && !memcmp(kick_wave(&engine), kick_wave(&twin), sizeof engine.side[0].source_wave);
     }
     check("the kick is never ducked: its whole state and its sound are the same with and without the ducks set", v && bottom31 < -10.0);
 
@@ -2132,9 +2136,9 @@ static void seq_calls(const drone_controls_t *c, uint32_t calls)
     for (n = 0; n < calls; n++) {
         render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++, frame++) {
-            if (engine.source_wave[i] && quiet >= SEQ_QUIET && seq_onsets < SEQ_ONSETS)
+            if (kick_wave(&engine)[i] && quiet >= SEQ_QUIET && seq_onsets < SEQ_ONSETS)
                 seq_onset[seq_onsets++] = frame;
-            quiet = engine.source_wave[i] ? 0 : quiet + 1u;
+            quiet = kick_wave(&engine)[i] ? 0 : quiet + 1u;
         }
     }
 }
@@ -2159,10 +2163,10 @@ static void gain_run(const drone_controls_t *c, uint32_t calls)
     for (n = 0; n < calls; n++) {
         render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-            gain_top = abs(engine.mix[2u * i]) > gain_top ? abs(engine.mix[2u * i]) : gain_top;
-            gain_mix += (double)engine.mix[2u * i] * engine.mix[2u * i];
-            gain_send += (double)engine.send[i] * engine.send[i];
-            gain_reverb += (double)engine.send_reverb[i] * engine.send_reverb[i];
+            gain_top = abs(engine.side[0].mix[2u * i]) > gain_top ? abs(engine.side[0].mix[2u * i]) : gain_top;
+            gain_mix += (double)engine.side[0].mix[2u * i] * engine.side[0].mix[2u * i];
+            gain_send += (double)engine.side[0].send[i] * engine.side[0].send[i];
+            gain_reverb += (double)engine.side[0].send_reverb[i] * engine.side[0].send_reverb[i];
         }
     }
     gain_mix = sqrt(gain_mix / (calls * DRONE_BLOCK_FRAMES));
@@ -2191,7 +2195,7 @@ static int32_t corner_call(const drone_controls_t *c)
     uint32_t i;
     render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
     for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-        int32_t now = engine.mix[2u * i], bend = abs(now - 2 * corner_before + corner_before2);
+        int32_t now = engine.side[0].mix[2u * i], bend = abs(now - 2 * corner_before + corner_before2);
         corner = bend > corner ? bend : corner;
         corner_before2 = corner_before;
         corner_before = now;
@@ -2440,7 +2444,7 @@ static double seq_energy(const drone_controls_t *c, uint32_t from, uint32_t to) 
     while (frame < to)
         for (render_bent(&engine, c, out, DRONE_BLOCK_FRAMES), i = 0; i < DRONE_BLOCK_FRAMES; i++, frame++)
             if (frame >= from && frame < to)
-                sum += (double)engine.source_wave[i] * engine.source_wave[i];
+                sum += (double)kick_wave(&engine)[i] * kick_wave(&engine)[i];
     return sum;
 }
 static void kickseq_tests(void)
@@ -2505,7 +2509,7 @@ static void kickseq_tests(void)
         for (n = 0; n < 160u; n++) {             /* the next hit is a beat later, at 60 BPM: 172 calls */
             render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
             kick_render(&twin, value_q8, n ? KICK_NO_HIT : 0, wave, DRONE_BLOCK_FRAMES);
-            same_all &= !memcmp(wave, engine.source_wave, sizeof wave);
+            same_all &= !memcmp(wave, kick_wave(&engine), sizeof wave);
         }
         check("the sequencer's first hit with GATE 0: the kick's own hit at the first frame, to the bit", same_all);
     }
@@ -3131,7 +3135,8 @@ static void string_voice_tests(void)
     }
 
     printf("sizeof(drone_t): %u bytes\n", (unsigned)sizeof(drone_t));
-    check("the engine has one string, not one in each voice, and two howls (21.8 KB): under 232,000 bytes", sizeof(drone_t) < 232000u);
+    check("the engine has one string, not one in each voice, two howls (21.8 KB) and two sides' rooms (10 KB each, METAL's call in them): under 240,000 bytes",
+          sizeof(drone_t) < 240000u);
 }
 
 /* what a bank LFO keeps from a call to the next (its pattern's cells, a free one's move a frame): after a change of each value it comes from,
@@ -3216,8 +3221,8 @@ static int32_t howl_jump_call(const drone_controls_t *c)
     uint32_t i;
     render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
     for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-        jump = abs(engine.mix[2u * i] - howl_was) > jump ? abs(engine.mix[2u * i] - howl_was) : jump;
-        howl_was = engine.mix[2u * i];
+        jump = abs(engine.side[0].mix[2u * i] - howl_was) > jump ? abs(engine.side[0].mix[2u * i] - howl_was) : jump;
+        howl_was = engine.side[0].mix[2u * i];
     }
     return jump;
 }
@@ -3231,8 +3236,8 @@ static void howl_calls(drone_t *e, const drone_controls_t *c, uint32_t calls)
     for (n = 0; n < calls; n++) {
         render_bent(e, c, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++) {
-            howl_mix_peak = abs(e->mix[i]) > howl_mix_peak ? abs(e->mix[i]) : howl_mix_peak;
-            sum += (double)e->mix[i] * e->mix[i];
+            howl_mix_peak = abs(e->side[0].mix[i]) > howl_mix_peak ? abs(e->side[0].mix[i]) : howl_mix_peak;
+            sum += (double)e->side[0].mix[i] * e->side[0].mix[i];
         }
     }
     howl_mix_rms = sqrt(sum / (2.0 * calls * DRONE_BLOCK_FRAMES));
@@ -3252,11 +3257,11 @@ static void howl_part_calls(const drone_controls_t *c, uint32_t calls)
         render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
         render_bent(&twin, &voice_c, twin_out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++) {
-            int32_t part = engine.mix[i] - twin.mix[i];
-            howl_mix_peak = abs(engine.mix[i]) > howl_mix_peak ? abs(engine.mix[i]) : howl_mix_peak;
+            int32_t part = engine.side[0].mix[i] - twin.side[0].mix[i];
+            howl_mix_peak = abs(engine.side[0].mix[i]) > howl_mix_peak ? abs(engine.side[0].mix[i]) : howl_mix_peak;
             howl_part_peak = abs(part) > howl_part_peak ? abs(part) : howl_part_peak;
             sum += (double)part * part;
-            whole += (double)engine.mix[i] * engine.mix[i];
+            whole += (double)engine.side[0].mix[i] * engine.side[0].mix[i];
         }
     }
     howl_part_rms = sqrt(sum / (2.0 * calls * DRONE_BLOCK_FRAMES));
@@ -3271,7 +3276,7 @@ static void howl_part_into_mono(const drone_controls_t *c, uint32_t frames)   /*
         render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
         render_bent(&twin, &voice_c, twin_out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
-            mono[at + i] = engine.mix[2u * i] - twin.mix[2u * i];
+            mono[at + i] = engine.side[0].mix[2u * i] - twin.side[0].mix[2u * i];
     }
 }
 /* the engine and the twin, `calls` calls, each with its own controls: 1 when every call gave the same samples, the mix, the sends and each voice's `sent`, to the bit */
@@ -3282,8 +3287,8 @@ static int howl_twins_same(const drone_controls_t *c, const drone_controls_t *tw
     for (n = 0; n < calls; n++) {
         render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
         render_bent(&twin, twin_c, twin_out, DRONE_BLOCK_FRAMES);
-        same &= !memcmp(out, twin_out, sizeof out) && !memcmp(engine.mix, twin.mix, sizeof engine.mix) && !memcmp(engine.send, twin.send, sizeof engine.send)
-                && !memcmp(engine.send_reverb, twin.send_reverb, sizeof engine.send_reverb);
+        same &= !memcmp(out, twin_out, sizeof out) && !memcmp(engine.side[0].mix, twin.side[0].mix, sizeof engine.side[0].mix) && !memcmp(engine.side[0].send, twin.side[0].send, sizeof engine.side[0].send)
+                && !memcmp(engine.side[0].send_reverb, twin.side[0].send_reverb, sizeof engine.side[0].send_reverb);
         for (v = 0; v < DRONE_VOICES; v++)
             same &= !memcmp(engine.voice[v].sent, twin.voice[v].sent, sizeof engine.voice[v].sent);
     }
@@ -3309,7 +3314,7 @@ static void howl_into_mono(const drone_controls_t *c, uint32_t frames)    /* the
     for (at = 0; at < frames; at += DRONE_BLOCK_FRAMES) {
         render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
-            mono[at + i] = engine.mix[2u * i];
+            mono[at + i] = engine.side[0].mix[2u * i];
     }
 }
 /* the howl's LFO: a triangle on its CUTOFF, SPEED (the bank LFOs' law) and AMOUNT (0: none, up to an octave each way). Macro Craft's alone for now: the panel and the save
@@ -3492,7 +3497,7 @@ static void tame_record(const drone_controls_t *c, int32_t *into)  /* 1 s of war
     for (at = 0; at < 2u * SECOND; at += DRONE_BLOCK_FRAMES) {
         render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES && at + i < 2u * SECOND; i++)
-            into[at + i] = engine.mix[2u * i];
+            into[at + i] = engine.side[0].mix[2u * i];
     }
 }
 static double tame_rms(const int32_t *x, uint32_t from, uint32_t to)
@@ -3704,7 +3709,7 @@ static void howl_low_last_tests(void)
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
         render_bent(&twin, &plain_c, twin_out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-            int32_t part = engine.mix[2u * i] - twin.mix[2u * i];
+            int32_t part = engine.side[0].mix[2u * i] - twin.side[0].mix[2u * i];
             jump = abs(part - howl_was);
             howl_was = part;
             if (k > 100u && k < 300u)
@@ -3954,8 +3959,8 @@ static void howl_tests(void)
                     c.voice[0].howl[DRONE_HOWL_MIX] = (uint8_t)((k / 50u) & 1u ? 0 : 127);
                 render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
                 for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-                    int32_t step = abs(engine.send[i] - send_was);
-                    send_was = engine.send[i];
+                    int32_t step = abs(engine.side[0].send[i] - send_was);
+                    send_was = engine.side[0].send[i];
                     if (k > 200u && k < 400u)
                         send_still = step > send_still ? step : send_still;
                     else if (k >= 400u)
@@ -4081,29 +4086,31 @@ static void stage_call(drone_t *d, const drone_controls_t *c, uint32_t jump_at)
     stage_clock_on = 0;
 }
 
-/* The reads of one call, in order (the counting clock): read 0 starts it; reads 1 to 6 end the BANK's parts (CLEAR, LFOS, ENVS, SEQ, DUCK, PRE); 7 to 11 end OP1 to OP5; 12 ends the kick's VALUES,
- * 13 and 14 are kick_take's own (the start and the end of its time, which moves from the ENGINE to VALUES), 15 ends ENGINE, 16 SCAN, 17 FILTER, 18 DRIVE, 19 OUT; 20 ends DELAY, 21 REVERB, 22 END. */
-#define STAGE_CALL_READS 23u
-/* the part and the stage that a jump of 1000 at read `k` (1 .. 22) lands in: a part's baseline is 1 tick, but VALUES and ENGINE: 2 (the take's 1 moves from one to the other) */
+/* The reads of one call, in order (the counting clock), all on side 0: read 0 starts it (drone_play_start); reads 1 to 6 end the BANK's parts (CLEAR, LFOS, ENVS, SEQ, DUCK, PRE);
+ * 7 starts side 0; 8 to 12 end OP1 to OP5; 13 ends the kick's VALUES, 14 and 15 are kick_take's own (the start and the end of its time, which moves from the ENGINE to VALUES),
+ * 16 ends ENGINE, 17 SCAN, 18 FILTER, 19 DRIVE, 20 OUT; 21 starts side 1 (it has nothing); 22 starts drone_play_end; 23 ends DELAY, 24 REVERB, 25 END. */
+#define STAGE_CALL_READS 26u
+/* the part and the stage that a jump of 1000 at read `k` (1 .. 25) lands in: a part's baseline is 1 tick, but VALUES and ENGINE: 2 (the take's 1 moves from one to the other).
+ * A jump at a read that starts a side or the end lands in no stage: the time between two of the call's functions is no stage's */
 static void stage_expect(uint32_t k, uint32_t part[DRONE_NPART], uint32_t stage[DRONE_NSTAGE])
 {
-    static const uint8_t part_ends[DRONE_NPART] = { 1, 2, 3, 4, 5, 6, 12, 15, 16, 17, 18, 19 };
+    static const uint8_t part_ends[DRONE_NPART] = { 1, 2, 3, 4, 5, 6, 13, 16, 17, 18, 19, 20 };
     uint32_t n;
     for (n = 0; n < DRONE_NPART; n++)
         part[n] = 1u + (n == DRONE_PART_KICK_VALUES || n == DRONE_PART_KICK_ENGINE);
     for (n = 0; n < DRONE_NPART; n++)
         part[n] += part_ends[n] == k ? 1000u : 0u;
-    if (k == 13u) part[DRONE_PART_KICK_ENGINE] += 1000u;        /* before kick_take's own read: the engine's */
-    if (k == 14u) part[DRONE_PART_KICK_VALUES] += 1000u;        /* inside kick_take: its time is the values' */
+    if (k == 14u) part[DRONE_PART_KICK_ENGINE] += 1000u;        /* before kick_take's own read: the engine's */
+    if (k == 15u) part[DRONE_PART_KICK_VALUES] += 1000u;        /* inside kick_take: its time is the values' */
     for (n = 0; n < DRONE_NSTAGE; n++)
         stage[n] = 1u;
     stage[DRONE_STAGE_BANK] = 6u + (k >= 1u && k <= 6u ? 1000u : 0u);
     for (n = 0; n < DRONE_VOICES; n++)
-        stage[DRONE_STAGE_OP1 + n] += k == 7u + n ? 1000u : 0u;
-    stage[DRONE_STAGE_KICK] = 8u + (k >= 12u && k <= 19u ? 1000u : 0u);
-    stage[DRONE_STAGE_DELAY] += k == 20u ? 1000u : 0u;
-    stage[DRONE_STAGE_REVERB] += k == 21u ? 1000u : 0u;
-    stage[DRONE_STAGE_END] += k == 22u ? 1000u : 0u;
+        stage[DRONE_STAGE_OP1 + n] += k == 8u + n ? 1000u : 0u;
+    stage[DRONE_STAGE_KICK] = 8u + (k >= 13u && k <= 20u ? 1000u : 0u);
+    stage[DRONE_STAGE_DELAY] += k == 23u ? 1000u : 0u;
+    stage[DRONE_STAGE_REVERB] += k == 24u ? 1000u : 0u;
+    stage[DRONE_STAGE_END] += k == 25u ? 1000u : 0u;
 }
 
 static void stage_tests(void)
@@ -4111,7 +4118,7 @@ static void stage_tests(void)
     drone_controls_t c = plain(), stopped;
     drone_t *d = &engine;
     uint32_t n, k, sum, least = 0xFFFFFFFFu, part[DRONE_NPART], stage[DRONE_NSTAGE];
-    int in_order = 1, all_above_0 = 1, rest_least = 1, parts_in_order = 1, bank_adds = 1, kick_adds = 1, kick_rested = 0, kick_played = 0;
+    int in_order = 1, all_above_0 = 1, rest_least = 1, parts_in_order = 1, bank_adds = 1, kick_adds = 1, kick_rested = 0, kick_played = 0, sides_in_order = 1;
 
     check("the stages are ten: BANK, OP1 to OP5, KICK, DELAY, REVERB, END", DRONE_NSTAGE == 10u && DRONE_STAGE_BANK == 0u && DRONE_STAGE_OP1 == 1u
           && DRONE_STAGE_KICK == 1u + DRONE_VOICES && DRONE_STAGE_DELAY == 7u && DRONE_STAGE_REVERB == 8u && DRONE_STAGE_END == 9u);
@@ -4120,6 +4127,7 @@ static void stage_tests(void)
           && DRONE_PART_KICK_VALUES == 6u && DRONE_PART_KICK_ENGINE == 7u
           && DRONE_PART_KICK_SCAN == 8u && DRONE_PART_KICK_FILTER == 9u && DRONE_PART_KICK_DRIVE == 10u && DRONE_PART_KICK_OUT == 11u);
     drone_init(d);
+    d->side_forced = DRONE_SIDE_FORCED;         /* all on side 0, in the order of the reads below: the policy would take the ticks of the call before */
     render(&c, 4u * DRONE_BLOCK_FRAMES);        /* OP1 sounds, OP2 to OP5 and the kick rest */
     stage_call(d, &c, 0xFFFFFFFFu);
     for (n = 0, sum = 0; n < DRONE_NSTAGE; n++) {
@@ -4127,7 +4135,11 @@ static void stage_tests(void)
         all_above_0 &= d->stage_ticks[n] > 0u;
     }
     check("each stage that ran has ticks above 0 (a rest voice's and the kick's too: they are read once)", all_above_0);
-    check("the stages together are the reads of the call less one: one read to start, one at the end of each stage and each part", stage_reads == STAGE_CALL_READS && sum == stage_reads - 1u);
+    check("the stages together are the reads of the call less four: one read to start the call, each side and the end, one at the end of each stage and each part",
+          stage_reads == STAGE_CALL_READS && sum == stage_reads - 4u);
+    check("a side's ticks are the time of its voices and its kick: all of them on side 0, none on side 1",
+          d->side_ticks[0] == sum - d->stage_ticks[DRONE_STAGE_BANK] - d->stage_ticks[DRONE_STAGE_DELAY] - d->stage_ticks[DRONE_STAGE_REVERB] - d->stage_ticks[DRONE_STAGE_END]
+          && d->side_ticks[1] == 0u);
     for (n = 0; n < DRONE_NSTAGE; n++)
         least = d->stage_ticks[n] < least ? d->stage_ticks[n] : least;
     for (n = DRONE_STAGE_OP1 + 1u; n < DRONE_STAGE_KICK; n++)     /* a voice that rests takes no more than any stage: with a counter, the same 1 as the least */
@@ -4140,12 +4152,20 @@ static void stage_tests(void)
             in_order &= d->stage_ticks[n] == stage[n];
         for (n = 0; n < DRONE_NPART; n++)
             parts_in_order &= d->part_ticks[n] == part[n];
+        sides_in_order &= d->side_ticks[0] == 13u + (k >= 8u && k <= 20u ? 1000u : 0u) && d->side_ticks[1] == 0u;
     }
+    check("side 0's ticks are its reads, from its start to its kick's end, and take a jump in them; side 1 with nothing has none", sides_in_order);
+    d->side_forced = DRONE_SIDE_FORCED | 0x2Au;         /* OP2, OP4 and the kick on side 1 */
+    stage_call(d, &c, 0xFFFFFFFFu);
+    check("each side's ticks are its voices' and its kick's: OP1, OP3, OP5 on side 0; OP2, OP4, the kick on side 1",
+          d->side_ticks[0] == d->stage_ticks[DRONE_STAGE_OP1] + d->stage_ticks[DRONE_STAGE_OP1 + 2u] + d->stage_ticks[DRONE_STAGE_OP1 + 4u]
+          && d->side_ticks[1] == d->stage_ticks[DRONE_STAGE_OP1 + 1u] + d->stage_ticks[DRONE_STAGE_OP1 + 3u] + d->stage_ticks[DRONE_STAGE_KICK] && d->side_ticks[1] > 8u);
     check("the stages are filled in order: BANK, OP1 .. OP5, KICK, DELAY, REVERB, END, each by its own read", in_order);
     check("the parts are filled in order, each by its own read, and kick_take's time moves from ENGINE to VALUES", parts_in_order);
 
     for (n = 0; n < 2u; n++) {                  /* a kick at rest (n 0: kick_idle) and a kick that plays (n 1: a hit by hand, kick_render) */
         drone_init(d);
+        d->side_forced = DRONE_SIDE_FORCED;
         c = plain();
         render(&c, 4u * DRONE_BLOCK_FRAMES);
         if (n)
@@ -4173,7 +4193,9 @@ static void stage_tests(void)
         sum |= d->stage_ticks[n];
     for (n = 0; n < DRONE_NPART; n++)
         sum |= d->part_ticks[n];
-    check("STOP, after the fade (nothing is rendered): all the stages and the parts are 0", sum == 0u && stage_reads == 0u);
+    sum |= d->side_ticks[0] | d->side_ticks[1];
+    check("STOP, after the fade (nothing is rendered): all the stages, the parts and the sides are 0", sum == 0u && stage_reads == 0u);
+    d->side_forced = 0;
     drone_init(d);
 }
 #endif
@@ -4323,10 +4345,10 @@ static void env_twin_call(const drone_controls_t *c, const drone_controls_t *twi
     render_bent(&twin, twin_c, twin_out, DRONE_BLOCK_FRAMES);
     env_ratio_sum = env_ratio_twin = 0;
     for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++)
-        env_twin_gap = abs(engine.mix[i] - twin.mix[i]) > env_twin_gap ? abs(engine.mix[i] - twin.mix[i]) : env_twin_gap;
+        env_twin_gap = abs(engine.side[0].mix[i] - twin.side[0].mix[i]) > env_twin_gap ? abs(engine.side[0].mix[i] - twin.side[0].mix[i]) : env_twin_gap;
     for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-        env_ratio_sum += (double)engine.mix[2u * i] * engine.mix[2u * i];
-        env_ratio_twin += (double)twin.mix[2u * i] * twin.mix[2u * i];
+        env_ratio_sum += (double)engine.side[0].mix[2u * i] * engine.side[0].mix[2u * i];
+        env_ratio_twin += (double)twin.side[0].mix[2u * i] * twin.side[0].mix[2u * i];
     }
 }
 static void vca_tests(void)
@@ -4367,7 +4389,7 @@ static void vca_tests(void)
     for (n = 0, ok = 1; n < 20u; n++) {
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
-            ok &= !engine.mix[2u * i] && !engine.mix[2u * i + 1u] && !engine.send[i] && !engine.send_reverb[i];
+            ok &= !engine.side[0].mix[2u * i] && !engine.side[0].mix[2u * i + 1u] && !engine.side[0].send[i] && !engine.side[0].send_reverb[i];
     }
     check("the VCA at 0 %: silence, in the mix and in the two sends, from the first call", ok);
 
@@ -4396,7 +4418,7 @@ static void vca_tests(void)
         if (env->stage == DRONE_ENV_IDLE && !level_before) {
             idle++;
             for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++)
-                ok &= !engine.mix[i];
+                ok &= !engine.side[0].mix[i];
         }
     }
     printf("    VCA at 0 %% and envelope 1 at +100: %u calls in the SUSTAIN at 50 %%, the power %.4f of the voice's; %u calls at rest\n",
@@ -4414,7 +4436,7 @@ static void vca_tests(void)
     for (n = 0, ok = 1; n < 600u; n++) {
         const int32_t *gain;
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
-        gain = drone_vca(&twin, &twin.voice[0], &c.voice[0], (const int32_t[DRONE_BANK_LFOS]){ engine.bank.lfo[0].out }, DRONE_BLOCK_FRAMES);
+        gain = drone_vca(&twin, &twin.side[0], &twin.voice[0], &c.voice[0], (const int32_t[DRONE_BANK_LFOS]){ engine.bank.lfo[0].out }, DRONE_BLOCK_FRAMES);
         high |= !gain;                          /* all of it, the whole call */
         for (i = 0; gain && i < DRONE_BLOCK_FRAMES; i++) {
             ok &= gain[i] >= 0 && gain[i] <= 32768;
@@ -4428,7 +4450,7 @@ static void vca_tests(void)
     drone_init(&twin);
     for (n = 0, ok = 1; n < 600u; n++) {
         int32_t now[DRONE_BANK_LFOS] = { (int32_t)(n * 997u % 65535u) - 32767 };
-        const int32_t *gain = drone_vca(&twin, &twin.voice[0], &c.voice[0], now, DRONE_BLOCK_FRAMES);
+        const int32_t *gain = drone_vca(&twin, &twin.side[0], &twin.voice[0], &c.voice[0], now, DRONE_BLOCK_FRAMES);
         twin.voice[0].moving = 1;
         for (i = 0; gain && i < DRONE_BLOCK_FRAMES; i++)
             ok &= gain[i] >= 0 && gain[i] <= 32768;
@@ -4504,10 +4526,10 @@ static void vca_tests(void)
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
         render_bent(&twin, &twin_c, twin_out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-            mix += abs(engine.mix[2u * i]);
-            mix_twin += abs(twin.mix[2u * i]);
-            send += abs(engine.send[i]) + abs(engine.send_reverb[i]);
-            send_twin += abs(twin.send[i]) + abs(twin.send_reverb[i]);
+            mix += abs(engine.side[0].mix[2u * i]);
+            mix_twin += abs(twin.side[0].mix[2u * i]);
+            send += abs(engine.side[0].send[i]) + abs(engine.side[0].send_reverb[i]);
+            send_twin += abs(twin.side[0].send[i]) + abs(twin.side[0].send_reverb[i]);
         }
         sent_same &= !memcmp(engine.voice[0].sent, twin.voice[0].sent, sizeof engine.voice[0].sent);
         if (n > 2u && mix_twin > 1000)
@@ -4522,8 +4544,8 @@ static void vca_tests(void)
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
         render_bent(&twin, &twin_c, twin_out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-            send += abs(engine.send[i]);
-            send_twin += abs(twin.send[i]);
+            send += abs(engine.side[0].send[i]);
+            send_twin += abs(twin.side[0].send[i]);
         }
         if (n > 2u && send_twin > 1000)
             ok &= fabs(send / send_twin - 0.5) < 0.01;
@@ -4610,13 +4632,12 @@ static void pd_start(uint32_t wave, uint32_t pitch, uint32_t amount)     /* the 
 }
 static void pd_calls(uint32_t call_at, uint32_t calls)      /* `calls` calls of the chain into mono[] from the call `call_at` */
 {
-    static int32_t source_wave[DRONE_BLOCK_FRAMES];
     int32_t string_q8[DRONE_STRING_NCTL] = { 0 }, loop_q8[DRONE_LOOP_NCTL] = { 0 };
     uint32_t n;
     for (n = call_at; n < call_at + calls; n++) {
         memset(mono + n * DRONE_BLOCK_FRAMES, 0, DRONE_BLOCK_FRAMES * sizeof mono[0]);
         drone_chain(&engine.voice[0], 0, &pd_voice, pd_lfo_now, mono + n * DRONE_BLOCK_FRAMES, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, pd_banked_q8, string_q8, loop_q8, pd_depth,
-                    source_wave);
+                    &engine.side[0]);
     }
 }
 static double pd_energy_above_fifth(uint32_t n, double hz)      /* of the harmonics 1 .. 40: the part of their energy in the 6th and up */
@@ -4865,13 +4886,12 @@ static void pd_mod_start(uint32_t wave, uint32_t pitch, uint32_t amount, uint32_
 }
 static void pd_frames(uint32_t frames)          /* `frames` from the call 0 into mono[], the last call shorter */
 {
-    static int32_t source_wave[DRONE_BLOCK_FRAMES];
     int32_t string_q8[DRONE_STRING_NCTL] = { 0 }, loop_q8[DRONE_LOOP_NCTL] = { 0 };
     uint32_t at;
     for (at = 0; at < frames; at += DRONE_BLOCK_FRAMES) {
         uint32_t n = frames - at < DRONE_BLOCK_FRAMES ? frames - at : DRONE_BLOCK_FRAMES;
         memset(mono + at, 0, n * sizeof mono[0]);
-        drone_chain(&engine.voice[0], 0, &pd_voice, pd_lfo_now, mono + at, n, 0, 0, 0, 0, pd_banked_q8, string_q8, loop_q8, pd_depth, source_wave);
+        drone_chain(&engine.voice[0], 0, &pd_voice, pd_lfo_now, mono + at, n, 0, 0, 0, 0, pd_banked_q8, string_q8, loop_q8, pd_depth, &engine.side[0]);
     }
 }
 static double pd_sidebands(uint32_t n, double hz)      /* harmonics 2 .. 8 against the fundamental, in energy */
@@ -5480,6 +5500,312 @@ static void pd_mod_tests(void)
     pd_mod_pd_tests();
     pd_mod_level_tests();
     pd_mod_table_tests();
+}
+
+/* ---- the two sides (Kevin, 2026-12-17: the voices on the FM-1's two cores, the render in half the time with no sample changed) ----
+ * Random settings, each rendered with every voice and the kick on side 0 (the reference), then again with other assignments: all on side 1, the two that
+ * alternate, 20 random ones, a new random one each call, and the policy with random costs of the call before. Each run renders the two sides in both orders
+ * (0 then 1, and 1 then 0), as two cores can end in any order: a side that read what the other one writes would differ in one of the two. Every frame out
+ * must be the reference's, and so must the engine's state at the end of the run, to the bit. The BOW and the voice it takes are always on one side ---- */
+#define SIDES_SETTINGS 24u
+#define SIDES_CALLS 16u
+#define SIDES_FIXED 23u                         /* all on side 1, the two that alternate, and 20 random */
+#define SIDES_RUNS (SIDES_FIXED + 4u)           /* and two with a new mask each call, two with the policy on random costs */
+#define SIDES_ALL ((1u << (DRONE_VOICES + 1u)) - 1u)
+static uint32_t sides_seed;
+static uint32_t sides_next(void)                /* xorshift: the same numbers on every computer */
+{
+    sides_seed ^= sides_seed << 13, sides_seed ^= sides_seed >> 17, sides_seed ^= sides_seed << 5;
+    return sides_seed;
+}
+static uint32_t sides_below(uint32_t n) { return sides_next() % n; }
+static uint8_t sides_often_0(void) { return (uint8_t)(sides_below(3) ? 0u : sides_below(128)); }
+static int8_t sides_amount(void) { return (int8_t)(sides_below(4) ? 0 : (int32_t)sides_below(201) - 100); }
+static void sides_blocks(drone_voice_controls_t *v, uint32_t n)       /* a chain: a VCO first (the BOW's STRING now and then on OP5), then any blocks */
+{
+    static const uint8_t first[] = { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE, DRONE_RUNGLER, DRONE_METAL, DRONE_FORMULA, DRONE_PD_SAW, DRONE_PD_SQUARE, DRONE_PD_RESO };
+    uint32_t s, p, l;
+    for (s = 0; s < DRONE_SLOTS; s++) {
+        drone_block_controls_t *b = &v->block[s];
+        b->type = (uint8_t)(s ? sides_below(DRONE_NBLOCK) : DRONE_BLOCK_VCO);
+        b->kind = (uint8_t)(b->type == DRONE_BLOCK_VCO ? (s ? sides_below(DRONE_NWAVE) : first[sides_below(sizeof first)])
+                            : b->type == DRONE_BLOCK_VCF ? sides_below(DRONE_NFILTER) : 0u);
+        for (p = 0; p < DRONE_BLOCK_NPARAM; p++)
+            for (b->param[p] = (uint8_t)sides_below(128), l = 0; l < DRONE_LFOS; l++)
+                b->amount[p][l] = sides_amount();
+    }
+    if (n == DRONE_STRING_VOICE && sides_below(3))
+        v->block[0].kind = DRONE_STRING;
+    if (!sides_below(3))                        /* a PD wave with its modulator after it */
+        v->block[0].kind = (uint8_t)(DRONE_PD_SAW + sides_below(3)), v->block[1].type = DRONE_BLOCK_VCO, v->block[1].kind = DRONE_MOD;
+}
+static void sides_voice(drone_voice_controls_t *v, uint32_t n)
+{
+    uint32_t k, l;
+    memset(v, 0, sizeof *v);
+    sides_blocks(v, n);
+    v->on = sides_below(5) != 0, v->muted = sides_below(6) == 0, v->post = (uint8_t)sides_below(2), v->level_log = (uint8_t)sides_below(2);
+    v->param[DRONE_LEVEL] = (uint8_t)(64u + sides_below(64)), v->param[DRONE_FADE] = (uint8_t)sides_below(128);
+    v->send = sides_often_0(), v->send_reverb = sides_often_0(), v->duck = sides_often_0(), v->pan = (int8_t)((int32_t)sides_below(129) - 64);
+    for (l = 0; l < DRONE_LFOS; l++)
+        for (k = 0; k < DRONE_LFO_NPARAM; k++)
+            v->lfo[l][k] = (uint8_t)sides_below(128), v->lfo_amount[l][k % DRONE_LFO_NCABLED][k] = sides_amount();
+    v->out_amount[sides_below(DRONE_OUT_NCABLED)][sides_below(DRONE_LFOS)] = sides_amount();
+    v->fb[DRONE_FB_FROM] = (uint8_t)sides_below(DRONE_SLOTS), v->fb[DRONE_FB_TO] = (uint8_t)sides_below(DRONE_SLOTS);
+    v->fb[DRONE_FB_LEVEL] = sides_often_0(), v->fb[DRONE_FB_TIME] = (uint8_t)sides_below(128);
+    for (k = 0; k < DRONE_DISRUPTORS; k++)
+        v->dis[k] = sides_often_0(), v->dis_to[k] = (uint8_t)sides_below(DRONE_NTO);
+    v->fold = sides_often_0(), v->band_low = sides_often_0(), v->band_high_less = sides_often_0(), v->band_shift = (int8_t)((int32_t)sides_below(128) - 64);
+    for (k = 0; k < 4u; k++)                    /* a few of the bank's cables, and a route */
+        v->bank_amount[sides_below(DRONE_NBANKED)][sides_below(DRONE_BANK_LFOS)] = sides_amount();
+    v->bank_route[0] = (drone_bank_route_t){ (uint8_t)sides_below(DRONE_SLOTS + 1u), (uint8_t)sides_below(DRONE_BLOCK_NPARAM), (int16_t)sides_below(60) };
+    for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+        v->howl[k] = (uint8_t)sides_below(128);
+    v->howl[DRONE_HOWL_MIX] = (uint8_t)(sides_below(2) ? sides_below(128) : 0u);     /* half of the voices want a howl: more than the two there are */
+    v->howl_lfo[0] = sides_often_0(), v->howl_lfo[1] = (uint8_t)sides_below(128), v->howl_fine = (uint8_t)sides_below(128);
+    v->howl_comp[0] = sides_often_0(), v->howl_invert = (uint8_t)sides_below(2), v->howl_low_last = (uint8_t)sides_below(2);
+    v->vca_less = sides_often_0(), v->vca_bank[sides_below(DRONE_BANK_LFOS)] = sides_amount(), v->vca_env[sides_below(DRONE_ENVS)] = sides_amount();
+    v->noise = sides_often_0(), v->noise_to = sides_often_0(), v->pd_back = (uint8_t)sides_below(2), v->mod_sync = (uint8_t)sides_below(4);
+    for (k = 0; k < DRONE_DIS_NPARAM; k++)
+        v->noise_own[k] = (uint8_t)sides_below(128);
+    for (k = 0; k < DRONE_STRING_NCTL; k++)
+        v->string[k] = (uint8_t)sides_below(128);
+    for (k = 0; k < DRONE_LOOP_NCTL; k++)
+        v->loop[k] = (uint8_t)sides_below(128);
+    v->loop[DRONE_LOOP_FEEDBACK] = (uint8_t)(sides_below(3) ? 1u + sides_below(127) : 0u);
+    v->loop_source = (uint8_t)sides_below(DRONE_VOICES + 2u);     /* SELF, a voice (its own number too), or past the last */
+    for (k = 0; k < DRONE_SOURCE_NCTL; k++)
+        v->source[k] = (uint8_t)sides_below(128);
+}
+static drone_controls_t sides_controls(void)    /* a whole random setting */
+{
+    drone_controls_t c;
+    uint32_t n, k, l;
+    memset(&c, 0, sizeof c);
+    for (n = 0; n < DRONE_VOICES; n++)
+        sides_voice(&c.voice[n], n);
+    for (k = 0; k < DRONE_KICK_NKNOB; k++)
+        c.kick.knob[k] = (uint8_t)sides_below(128), c.kick.bank_amount[k][sides_below(DRONE_BANK_LFOS)] = sides_amount();
+    for (k = 0; k < KICKSEQ_NVALUE; k++)
+        c.kick.seq[k] = (uint8_t)sides_below(128);
+    c.kick.level = (uint8_t)(64u + sides_below(64)), c.kick.send = sides_often_0(), c.kick.send_reverb = sides_often_0();
+    c.kick.post = (uint8_t)sides_below(2), c.kick.muted = sides_below(6) == 0, c.kick.pan = (int8_t)((int32_t)sides_below(129) - 64);
+    for (k = 0; k < DRONE_REVERB_NPARAM; k++)
+        c.reverb[k] = (uint8_t)sides_below(128);
+    for (k = 0; k < DRONE_DELAY_NPARAM; k++)
+        c.delay[k] = (uint8_t)sides_below(128);
+    for (k = 0; k < DRONE_COMP_NPARAM; k++)
+        c.comp[k] = sides_often_0();
+    for (k = 0; k < DRONE_DUCK_NPARAM; k++)
+        c.duck[k] = (uint8_t)sides_below(128);
+    for (k = 0; k < DRONE_DJ_CUTS; k++)
+        c.dj_cut[k] = (uint16_t)(sides_below(3) ? 0u : sides_below(127u * 256u + 1u)), c.dj_res[k] = (uint8_t)sides_below(128);
+    for (l = 0; l < DRONE_DISRUPTORS; l++)
+        for (k = 0; k < DRONE_DIS_NPARAM; k++)
+            c.dis[l][k] = (uint8_t)sides_below(128);
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        for (k = 0; k < DRONE_BANK_NPARAM; k++)
+            c.bank[l][k] = (uint8_t)sides_below(128);
+    for (l = 0; l < DRONE_ENVS; l++)
+        for (k = 0; k < DRONE_ENV_NPARAM; k++)
+            c.env[l][k] = (uint8_t)sides_below(128);
+    c.bank_amount[sides_below(DRONE_BANK_LFOS)][sides_below(DRONE_BANK_NCABLED)][sides_below(DRONE_BANK_LFOS)] = sides_amount();
+    c.tempo = (uint16_t)(DRONE_TEMPO_LOW + sides_below(DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW + 1u));
+    c.master = DRONE_MASTER_MAX;
+    return c;
+}
+static void sides_move(drone_controls_t *c)    /* a call's change: now and then a voice on or off, muted, its howl, a knob, the BOW's SOURCE, a hit, STOP or PLAY */
+{
+    drone_voice_controls_t *v = &c->voice[sides_below(DRONE_VOICES)];
+    switch (sides_below(16)) {
+    case 0: v->on = !v->on; break;
+    case 1: v->muted = !v->muted; break;
+    case 2: v->howl[DRONE_HOWL_MIX] = (uint8_t)(v->howl[DRONE_HOWL_MIX] ? 0u : 1u + sides_below(127)); break;
+    case 3: v->block[sides_below(DRONE_SLOTS)].param[sides_below(DRONE_BLOCK_NPARAM)] = (uint8_t)sides_below(128); break;
+    case 4: c->voice[DRONE_STRING_VOICE].loop_source = (uint8_t)sides_below(DRONE_VOICES + 2u); break;
+    case 5: case 6: c->kick.hits++; break;
+    case 7: c->stopped = !c->stopped; break;
+    default: break;
+    }
+}
+/* the engine's state that the sound comes from, the same in two engines: the voices (but the pointer to the side's noise), the string, the kick, the
+ * bank, the effects; and the sums and the kick's sound of the last call, `frames` of them (0: it did not play, the engine was stopped, and they are an older
+ * call's: the kick's sound then in a room that the voices of an older call used). Not the sides' rooms, the call's values and the ticks */
+static int sides_same_state(const drone_t *a, const drone_t *b, uint32_t frames)
+{
+    static drone_voice_t voice_a, voice_b;
+    uint32_t n;
+    int same = 1;
+    for (n = 0; n < DRONE_VOICES; n++) {
+        memcpy(&voice_a, &a->voice[n], sizeof voice_a), memcpy(&voice_b, &b->voice[n], sizeof voice_b);
+        voice_a.noise_now = voice_b.noise_now = 0;
+        same &= !memcmp(&voice_a, &voice_b, sizeof voice_a);
+    }
+#define SIDES_SAME(field) (!memcmp(&a->field, &b->field, sizeof a->field))
+    same &= SIDES_SAME(string) && SIDES_SAME(kick) && SIDES_SAME(duck) && SIDES_SAME(bank) && SIDES_SAME(reverb) && SIDES_SAME(delay) && SIDES_SAME(comp)
+            && SIDES_SAME(ahead) && SIDES_SAME(dj) && SIDES_SAME(howl) && SIDES_SAME(noise) && SIDES_SAME(chop) && SIDES_SAME(ring) && SIDES_SAME(dis_out)
+            && SIDES_SAME(echo) && SIDES_SAME(wet) && SIDES_SAME(env_at) && SIDES_SAME(stop) && a->out_held == b->out_held;
+#undef SIDES_SAME
+    same &= !memcmp(a->side[0].mix, b->side[0].mix, 2u * frames * sizeof a->side[0].mix[0]) && !memcmp(a->side[0].send, b->side[0].send, frames * sizeof a->side[0].send[0])
+            && !memcmp(a->side[0].send_reverb, b->side[0].send_reverb, frames * sizeof a->side[0].send_reverb[0])
+            && !memcmp(kick_wave(a), kick_wave(b), frames * sizeof kick_wave(a)[0]);
+    return same;
+}
+/* a call as drone_render makes it, the two sides in the order `backward` says. 1: it played (drone_play ran), 0: stopped, it gave 0 and ran nothing */
+static int sides_call(drone_t *d, const drone_controls_t *c, int32_t *o, uint32_t frames, int backward)
+{
+    if (c->stopped || d->stop.state != DRONE_STOP_NONE) {
+        int plays = !c->stopped || d->stop.state == DRONE_STOP_NONE || d->stop.state == DRONE_STOP_FADING;
+        drone_render(d, c, o, frames);
+        return plays;
+    }
+    drone_play_start(d, c, frames);
+    drone_play_side(d, c, backward ? 1u : 0u, frames);
+    drone_play_side(d, c, backward ? 0u : 1u, frames);
+    drone_play_end(d, c, o, frames);
+    return 1;
+}
+typedef struct { uint32_t calls, taken, apart, two_howls, metal_second, kick_second, stopped, split; } sides_seen_t;
+static void sides_count(const drone_t *d, const drone_controls_t *c, sides_seen_t *seen)       /* what a call that played went through, and the BOW's rule */
+{
+    uint32_t n, metal = 0, on_second = 0;
+    seen->calls++;
+    if (d->call.from < DRONE_VOICES) {
+        seen->taken += d->call.taken_voice < DRONE_VOICES;
+        seen->apart += d->call.side_of[d->call.from] != d->call.side_of[DRONE_STRING_VOICE];
+    }
+    seen->two_howls += d->howl[0].voice < DRONE_VOICES && d->howl[1].voice < DRONE_VOICES;
+    for (n = 0; n < DRONE_VOICES; n++) {
+        metal |= d->call.runs[n] && d->call.side_of[n] == 1u && c->voice[n].block[0].kind == DRONE_METAL;
+        on_second += d->call.runs[n] && d->call.side_of[n] == 1u;
+    }
+    seen->metal_second += metal;
+    seen->split += on_second && on_second < DRONE_VOICES;
+    seen->kick_second += d->call.kick_hit_at != KICK_NO_HIT && d->call.kick_side == 1u;
+}
+static void sides_tests(void)
+{
+    static drone_t reference, other, reference_end;
+    static int32_t reference_out[SIDES_CALLS][2u * DRONE_BLOCK_FRAMES], other_out[2u * DRONE_BLOCK_FRAMES];
+    static drone_controls_t moved[SIDES_CALLS];
+    uint32_t setting, run, call, n, frames[SIDES_CALLS], mask[SIDES_FIXED];
+    int same_out = 1, same_state = 1, played = 0;
+    sides_seen_t seen = { 0 };
+    sides_seed = 12345u;
+    for (setting = 0; setting < SIDES_SETTINGS; setting++) {
+        drone_controls_t c = sides_controls();
+        for (call = 0; call < SIDES_CALLS; call++) {        /* the settings of each call and its length, the same for every run */
+            if (call)
+                sides_move(&c);
+            moved[call] = c;
+            frames[call] = sides_below(4) ? DRONE_BLOCK_FRAMES : 1u + sides_below(DRONE_BLOCK_FRAMES);
+        }
+        mask[0] = SIDES_ALL, mask[1] = 0x15u, mask[2] = 0x2Au;
+        for (n = 3; n < SIDES_FIXED; n++)
+            mask[n] = sides_below(SIDES_ALL + 1u);
+        memset(&reference, 0, sizeof reference);
+        drone_init(&reference);
+        reference.side_forced = DRONE_SIDE_FORCED;              /* all on side 0 */
+        for (call = 0; call < SIDES_CALLS; call++)
+            sides_call(&reference, &moved[call], reference_out[call], frames[call], 0);
+        memcpy(&reference_end, &reference, sizeof reference);
+        for (run = 0; run < 2u * SIDES_RUNS; run++) {
+            uint32_t way = run % SIDES_RUNS;
+            memset(&other, 0, sizeof other);
+            drone_init(&other);
+            other.side_forced = (uint8_t)(way < SIDES_FIXED ? DRONE_SIDE_FORCED | mask[way] : 0u);
+            for (call = 0; call < SIDES_CALLS; call++) {
+                if (way >= SIDES_FIXED && way < SIDES_FIXED + 2u)
+                    other.side_forced = (uint8_t)(DRONE_SIDE_FORCED | sides_below(SIDES_ALL + 1u));
+                else if (way >= SIDES_FIXED + 2u)                     /* the policy, on the costs a call on the FM-1 could have left */
+                    for (n = 0; n <= DRONE_VOICES; n++)
+                        other.stage_ticks[DRONE_STAGE_OP1 + n] = sides_below(4) ? sides_below(100000) : 0u;
+                played = sides_call(&other, &moved[call], other_out, frames[call], run >= SIDES_RUNS);
+                if (played)
+                    sides_count(&other, &moved[call], &seen);
+                else
+                    seen.stopped++;
+                same_out &= !memcmp(other_out, reference_out[call], 2u * frames[call] * sizeof other_out[0]);
+            }
+            same_state &= sides_same_state(&other, &reference_end, played ? frames[SIDES_CALLS - 1u] : 0u);
+        }
+    }
+    printf("  two sides: %u calls that played, the BOW taking a voice in %u, two howls in %u, METAL on side 1 in %u, a hit on side 1 in %u, stopped in %u, voices on both sides in %u\n",
+           seen.calls, seen.taken, seen.two_howls, seen.metal_second, seen.kick_second, seen.stopped, seen.split);
+    check("two sides: every frame out is the one of all on side 0, for every assignment and both orders of the sides", same_out);
+    check("two sides: and the engine's state at the end of each run (voices, string, kick, bank, effects, the sums, the kick's sound)", same_state);
+    check("two sides: the BOW and the voice it takes are always on one side, also with an assignment that puts them apart", seen.apart == 0u);
+    check("two sides: the runs went through the BOW that takes a voice, two howls, METAL and a hit on side 1, STOP, and voices on both sides",
+          seen.taken > 50u && seen.two_howls > 50u && seen.metal_second > 50u && seen.kick_second > 5u && seen.stopped > 50u && seen.split > 1000u);
+}
+/* the policy: each voice and the kick by its cost in the call before (its stage's ticks), the heaviest first onto the side with less; all at 0 (no clock: the
+ * host): OP1, OP3, OP5 on side 0, OP2, OP4 and the kick on side 1; and the BOW's rule over it */
+static void sides_policy_tests(void)
+{
+    static const uint32_t costs[DRONE_VOICES + 1u] = { 100, 90, 10, 10, 50, 40 };
+    static const uint8_t want_costs[DRONE_VOICES] = { 0, 1, 0, 1, 1 }, want_none[DRONE_VOICES] = { 0, 1, 0, 1, 0 };
+    drone_controls_t c = plain();
+    drone_t *d = &engine;
+    uint32_t n;
+    drone_init(d);
+    d->side_forced = 0;
+    for (n = 0; n <= DRONE_VOICES; n++)
+        d->stage_ticks[DRONE_STAGE_OP1 + n] = costs[n];
+    drone_play_start(d, &c, DRONE_BLOCK_FRAMES);
+    check("the policy: the heaviest first onto the lighter side (101, 51 on side 1 against 91, 41; then 11 and 11)",
+          !memcmp(d->call.side_of, want_costs, sizeof want_costs) && d->call.kick_side == 0u);
+    for (n = 0; n <= DRONE_VOICES; n++)
+        d->stage_ticks[DRONE_STAGE_OP1 + n] = 0;
+    drone_play_start(d, &c, DRONE_BLOCK_FRAMES);
+    check("the policy with no costs (no clock): the voices in turn, OP1 on side 0, OP2 on side 1, ..., the kick on side 1",
+          !memcmp(d->call.side_of, want_none, sizeof want_none) && d->call.kick_side == 1u);
+    c.voice[DRONE_STRING_VOICE].block[0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = DRONE_STRING, .param = { 40, 64 } };
+    c.voice[DRONE_STRING_VOICE].loop_source = 2;                /* OP2 */
+    d->side_forced = DRONE_SIDE_FORCED | 1u << 1;               /* OP2 on side 1, OP5 on side 0 */
+    drone_play_start(d, &c, DRONE_BLOCK_FRAMES);
+    check("a forced assignment that puts the BOW and the voice it takes apart: the voice goes to the BOW's side", d->call.side_of[1] == 0u && d->call.side_of[DRONE_STRING_VOICE] == 0u);
+    d->side_forced = 0;
+    d->stage_ticks[DRONE_STAGE_OP1 + 1u] = 1000u;
+    drone_play_start(d, &c, DRONE_BLOCK_FRAMES);
+    check("the policy: the BOW and the voice it takes are one, their costs together", d->call.side_of[1] == d->call.side_of[DRONE_STRING_VOICE]);
+    drone_init(d);
+}
+/* the sides' own runner (drone_t's sides_run, the FM-1's two cores): drone_play calls it in the place of side 0 then side 1, with the call's own values */
+static uint32_t sides_runner_calls, sides_runner_frames;
+static const drone_controls_t *sides_runner_controls;
+static void sides_runner(drone_t *d, const drone_controls_t *c, uint32_t frames)       /* side 1 first: the other order */
+{
+    sides_runner_calls++;
+    sides_runner_controls = c;
+    sides_runner_frames = frames;
+    drone_play_side(d, c, 1u, frames);
+    drone_play_side(d, c, 0u, frames);
+}
+static void sides_runner_tests(void)
+{
+    static drone_t with, without;
+    static int32_t with_out[2u * DRONE_BLOCK_FRAMES], without_out[2u * DRONE_BLOCK_FRAMES];
+    drone_controls_t c;
+    uint32_t call;
+    int same = 1;
+    sides_seed = 777u;
+    c = sides_controls();
+    c.stopped = 0;
+    memset(&with, 0, sizeof with), memset(&without, 0, sizeof without);
+    drone_init(&with), drone_init(&without);
+    with.sides_run = sides_runner;
+    sides_runner_calls = 0;
+    for (call = 0; call < 40u; call++) {
+        if (call == 20u || call == 30u)         /* STOP, then PLAY: the engine starts again (drone_init) and keeps its runner */
+            c.stopped = !c.stopped;
+        drone_render(&with, &c, with_out, DRONE_BLOCK_FRAMES);
+        drone_render(&without, &c, without_out, DRONE_BLOCK_FRAMES);
+        same &= !memcmp(with_out, without_out, sizeof with_out);
+    }
+    check("the sides' runner: every frame out is the one of the engine that runs side 0 then side 1 itself", same);
+    check("the sides' runner: called one time in each call that plays, also after STOP and PLAY, with the call's controls and frames",
+          sides_runner_calls > 25u && sides_runner_calls < 40u && with.sides_run == sides_runner && sides_runner_controls == &c && sides_runner_frames == DRONE_BLOCK_FRAMES);
+    check("the sides' runner: the two engines end in the same state", sides_same_state(&with, &without, DRONE_BLOCK_FRAMES));
 }
 
 int main(void)
@@ -7987,9 +8313,9 @@ int main(void)
         for (at = 0; at < SECOND; at += DRONE_BLOCK_FRAMES) {
             drone_render(&engine, &loud, out, DRONE_BLOCK_FRAMES);
             for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
-                summed[at + i] = engine.mix[2u * i];
+                summed[at + i] = engine.side[0].mix[2u * i];
                 mono[at + i] = out[2u * i];
-                top = abs(engine.mix[2u * i]) > top ? abs(engine.mix[2u * i]) : top;
+                top = abs(engine.side[0].mix[2u * i]) > top ? abs(engine.side[0].mix[2u * i]) : top;
             }
         }
         for (i = 0; i < SECOND; i++)
@@ -8004,7 +8330,7 @@ int main(void)
             drone_render(&engine, &loud, out, DRONE_BLOCK_FRAMES);
             for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
                 int32_t now = out[2u * i];
-                top = abs(engine.mix[2u * i]) > top ? abs(engine.mix[2u * i]) : top;
+                top = abs(engine.side[0].mix[2u * i]) > top ? abs(engine.side[0].mix[2u * i]) : top;
                 mono[at + i] = now;
                 flat = now == was && abs(now) > 30000 * 256 ? flat + 1 : 0;
                 longest = flat > longest ? flat : longest;
@@ -9341,6 +9667,7 @@ int main(void)
         static int32_t wave[DRONE_BLOCK_FRAMES], want[DRONE_BLOCK_FRAMES];
         static rungler_t rungler;
         static metal_t metal;
+        static metal_call_frame_t metal_call[METAL_MOST_FRAMES];
         static formula_t formula;
         int32_t lfo_now[DRONE_LFOS] = { 0 }, banked_q8[DRONE_SLOTS + 1u][DRONE_BLOCK_NPARAM], string_q8[DRONE_STRING_NCTL] = { 0 }, loop_q8[DRONE_LOOP_NCTL] = { 0 };
         uint32_t w, call, i, k, step = drone_step_q8(42 * 256), ok;
@@ -9371,18 +9698,18 @@ int main(void)
                     first.block[0] = one.block[1];
                     first.block[1].type = DRONE_BLOCK_NONE;
                     for (call = 0; call < 10u; call++)
-                        drone_chain(v, 0, &first, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                        drone_chain(v, 0, &first, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, &engine.side[0]);
                 }
                 rungler_rest(&rungler);
                 metal_rest(&metal);
                 formula_rest(&formula);
                 for (call = 0, ok = 1, peak = 0; call < 40u; call++) {
                     memset(wave, 0, sizeof wave);
-                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, &engine.side[0]);
                     if (w == 0u)
                         rungler_render(&rungler, step, value, want, DRONE_BLOCK_FRAMES);
                     else if (w == 1u)
-                        metal_render(&metal, step, value, want, DRONE_BLOCK_FRAMES);
+                        metal_render(&metal, metal_call, step, value, want, DRONE_BLOCK_FRAMES);
                     else
                         formula_render(&formula, drone_formula_clock(step), value, want, DRONE_BLOCK_FRAMES);
                     for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
@@ -9401,17 +9728,17 @@ int main(void)
                 memset(&one, 0, sizeof one);
                 one.block[0] = (drone_block_controls_t){ .type = DRONE_BLOCK_VCO, .kind = wave_of[w], .param = { 42, 64 } };
                 for (call = 0; call < 20u; call++)
-                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                    drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, &engine.side[0]);
                 drone_voice_rest(v, 0);
                 memset(wave, 0, sizeof wave);
-                drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, want);
+                drone_chain(v, 0, &one, lfo_now, wave, DRONE_BLOCK_FRAMES, 0, 0, 0, 0, banked_q8, string_q8, loop_q8, value, &engine.side[0]);
                 rungler_rest(&rungler);
                 metal_rest(&metal);
                 formula_rest(&formula);
                 if (w == 0u)
                     rungler_render(&rungler, step, value, want, DRONE_BLOCK_FRAMES);
                 else if (w == 1u)
-                    metal_render(&metal, step, value, want, DRONE_BLOCK_FRAMES);
+                    metal_render(&metal, metal_call, step, value, want, DRONE_BLOCK_FRAMES);
                 else
                     formula_render(&formula, drone_formula_clock(step), value, want, DRONE_BLOCK_FRAMES);
                 check("after the voice's rest, its source starts from rest again", !memcmp(wave, want, sizeof wave));
@@ -9482,6 +9809,9 @@ int main(void)
     env_vca_tests();
     pd_tests();
     pd_mod_tests();
+    sides_policy_tests();
+    sides_tests();
+    sides_runner_tests();
 #ifndef STAGE_NO_CLOCK
     stage_tests();
 #endif

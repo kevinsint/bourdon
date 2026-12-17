@@ -20,6 +20,7 @@ static void check(const char *what, int ok)
 /* one case from rest: the first 256 samples, a hash of all of them (FNV-1a over the four bytes of each), how many, and the levels at the end */
 static void run_case(metal_t *voice, const metal_case_t *one, int32_t *first, uint32_t *hash, uint32_t *total, int *in_range, uint8_t *level)
 {
+    static metal_call_frame_t call_frames[METAL_MOST_FRAMES];      /* the engine's room for a call */
     int32_t out[256];
     uint32_t stage, call, n, shift, h = 0x811c9dc5u;
     *total = 0u;
@@ -27,7 +28,7 @@ static void run_case(metal_t *voice, const metal_case_t *one, int32_t *first, ui
     for (stage = 0u; stage < one->stages; stage++) {
         const metal_stage_t *s = &one->stage[stage];
         for (call = 0u; call < s->calls; call++) {
-            metal_render(voice, s->step, s->value, out, s->frames);
+            metal_render(voice, call_frames, s->step, s->value, out, s->frames);
             for (n = 0u; n < s->frames; n++) {
                 if (*total < 256u) first[*total] = out[n];
                 if (out[n] > 32767 || out[n] < -32767) *in_range = 0;
