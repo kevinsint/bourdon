@@ -5216,73 +5216,9 @@ static void pd_back_tests(void)
     pd_calls(0, PD_CALLS_SECOND);
     check("PD RESO backward with its modulator's three depths at their top: within a full sample", peak_in(mono, 0, SECOND) <= 32768);
 }
-/* ---- PD RESO's flipped copy (Kevin, 2026-12-16: "create a new vco that is the same as the base vco 1 one, that i can mix from zero to 50% that will be the exact same, but
- * flipped"): the voice's `pd_flipped`, 0 none .. 127 a half: the same oscillator read the other way, in the place of that much of it ---- */
-/* how many of mono[from .. to) are further than `near` from the exact wave read as `back` with `mix` (0 .. 1) of it read the other way */
-static uint32_t pd_flipped_off(uint32_t from, uint32_t to, uint32_t frames, double r, int back, double mix, double near)
-{
-    uint32_t i, off = 0;
-    for (i = from; i < to; i++) {
-        uint32_t phase = pd_back_phase(i, frames);
-        off += fabs(mono[i] - ((1.0 - mix) * pd_reso_exact(phase, r, back) + mix * pd_reso_exact(phase, r, !back))) > near;
-    }
-    return off;
-}
-static void pd_flipped_tests(void)
-{
-    static int32_t alone[60u * DRONE_BLOCK_FRAMES];
-    const uint32_t part = 20u * DRONE_BLOCK_FRAMES, frames = 3u * part;
-    const double r = pow(2.0, 4.0 * 64.0 / 127.0), near = 100.0;
-    uint32_t w, same = 1;
-    int32_t steady;
-    pd_start(DRONE_PD_RESO, 33, 64);
-    pd_calls(0, 60);
-    memcpy(alone, mono, sizeof alone);
-    steady = pd_most_step(0, frames);
-    pd_start(DRONE_PD_RESO, 33, 64);
-    pd_voice.pd_flipped = 127;
-    pd_calls(0, 20);
-    check("PD RESO with its flipped copy at the top: half of each, the cycle the same from both ends", !pd_flipped_off(0, part, part, r, 0, 0.5, near)
-          && pd_reso_off(0, part, part, r, 0, near) > part / 2u);
-    pd_start(DRONE_PD_RESO, 33, 64);
-    pd_voice.pd_flipped = 64;
-    pd_calls(0, 20);
-    check("at 64: a quarter of the copy, three quarters of the wave", !pd_flipped_off(0, part, part, r, 0, 64.0 / 254.0, near));
-    pd_start(DRONE_PD_RESO, 33, 64);
-    pd_voice.pd_flipped = 64, pd_voice.pd_back = 1;
-    pd_calls(0, 20);
-    check("with the wave backward the copy is forward", !pd_flipped_off(0, part, part, r, 1, 64.0 / 254.0, near));
-    pd_start(DRONE_PD_RESO, 33, 64);            /* the mix moved while it sounds: none, all of it (past its top: its low seven bits), none */
-    pd_calls(0, 20);
-    pd_voice.pd_flipped = 255;
-    pd_calls(20, 20);
-    pd_voice.pd_flipped = 0;
-    pd_calls(40, 20);
-    check("the mix moved while it sounds: it glides over a call, then it is there; no move from a frame to the next larger than the wave's alone (5 % of room)",
-          !pd_flipped_off(part + DRONE_BLOCK_FRAMES, 2u * part, frames, r, 0, 0.5, near) && pd_flipped_off(part, part + DRONE_BLOCK_FRAMES, frames, r, 0, 0.5, near)
-          && pd_most_step(0, frames) <= steady + steady / 20);
-    check("and back at 0: the same frames as with none, to the bit, before it and from the call after",
-          !memcmp(alone, mono, part * sizeof mono[0]) && !memcmp(alone + 2u * part + DRONE_BLOCK_FRAMES, mono + 2u * part + DRONE_BLOCK_FRAMES, (part - DRONE_BLOCK_FRAMES) * sizeof mono[0])
-          && engine.voice[0].block[0].level.now >> 15 == 0);
-    for (w = 0; w < 2u; w++) {                  /* PD SAW and PD SQUARE have no copy */
-        pd_mod_start(pd_waves[w], 45, 64, 45, 40, 40, 40);
-        pd_calls(0, 20);
-        memcpy(alone, mono, part * sizeof mono[0]);
-        pd_mod_start(pd_waves[w], 45, 64, 45, 40, 40, 40);
-        pd_voice.pd_flipped = 127;
-        pd_calls(0, 20);
-        same &= !memcmp(alone, mono, part * sizeof mono[0]);
-    }
-    check("PD SAW and PD SQUARE with the mix up: the same frames, to the bit", same);
-    pd_mod_start(DRONE_PD_RESO, 45, 127, 33, 127, 127, 127);
-    pd_voice.pd_flipped = 127;
-    pd_calls(0, PD_CALLS_SECOND);
-    check("PD RESO and its copy with the modulator's three depths at their top: within a full sample", peak_in(mono, 0, SECOND) <= 32768);
-}
 static void pd_mod_tests(void)
 {
     pd_back_tests();
-    pd_flipped_tests();
     pd_mod_pitch_tests();
     pd_noise_tests();
     pd_mod_quiet_tests();

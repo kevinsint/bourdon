@@ -59,8 +59,6 @@ static void put_voice(uint32_t style)
         put("Fold", "fold", "U8", 0, drone_dis_send_spec.top, drone_dis_send_spec.start);
     if (style == STYLE_REED)                    /* its PD RESO wave read forward or backward: a switch */
         put("VCO 1 Direction", "pd_back", "U8", 0, 1, 0);
-    if (style == STYLE_REED)                    /* and how much of the same wave read the other way: 0 none .. 127 a half */
-        put("VCO 1 Flipped Mix", "pd_flipped", "U8", 0, 127, 0);
     for (n = 0; n < DRONE_SOURCE_NCTL && source_name[style][n]; n++) {
         char field[32];
         snprintf(field, sizeof field, "source[%u]", n);
