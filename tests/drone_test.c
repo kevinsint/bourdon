@@ -5381,8 +5381,93 @@ static void pd_hard_tests(void)
     pd_calls(0, PD_CALLS_SECOND);
     check("the hard sync with the modulator's three depths at their top (the wave's phase runs back too): within a full sample", peak_in(mono, 0, SECOND) <= 32768);
 }
+/* ---- every PD wave's frames, pinned (Kevin's D20, 2026-12-17: "Exact cuts, then one flash"): one hash of the frames and of the two blocks' states over 2000 runs of 16 calls.
+ * Each run has settings of its own, which hold, or move now and then, or move every call: the three waves, a modulator or none, its three depths, the sync's values, the noise,
+ * a bend, backward, a short call. The hash is the engine's at c351c4d, before its loops were made faster: a cut of the load that changes one sample fails here ---- */
+#define PD_PIN_HASH 0x0C8467FFu
+typedef struct {
+    uint32_t wave, pitch_q8, mod_pitch_q8, sync, noise_depth, back, has_mod, has_noise, has_bend;
+    int32_t amount_q8, bend_depth;
+    uint8_t depth[DRONE_SOURCE_NCTL];
+} pd_pin_t;
+static uint32_t pd_pin_seed;
+static uint32_t pd_pin_next(void)               /* xorshift: the same numbers on every computer */
+{
+    pd_pin_seed ^= pd_pin_seed << 13, pd_pin_seed ^= pd_pin_seed >> 17, pd_pin_seed ^= pd_pin_seed << 5;
+    return pd_pin_seed;
+}
+static uint32_t pd_pin_hash(uint32_t hash, const void *bytes, size_t n)
+{
+    const uint8_t *b = bytes;
+    while (n--)
+        hash = (hash ^ *b++) * 16777619u;
+    return hash;
+}
+static uint8_t pd_pin_depth(void)               /* often 0, now and then the top, else any */
+{
+    uint32_t r = pd_pin_next() % 8u;
+    return (uint8_t)(r < 3u ? 0u : r == 3u ? 127u : pd_pin_next() % 128u);
+}
+static void pd_pin_move(pd_pin_t *s, uint32_t what)      /* new values for the settings of `what`, a bit each */
+{
+    if (what & 1u) s->pitch_q8 = pd_pin_next() % (120u * 256u);
+    if (what & 2u) s->mod_pitch_q8 = pd_pin_next() % (127u * 256u);
+    if (what & 4u) s->amount_q8 = (int32_t)(pd_pin_next() % (140u * 256u)) - 6 * 256;       /* past both ends: the oscillator holds it */
+    if (what & 8u) s->depth[DRONE_MOD_PHASE] = pd_pin_depth();
+    if (what & 16u) s->depth[DRONE_MOD_FREQ] = pd_pin_depth();
+    if (what & 32u) s->depth[DRONE_MOD_PD] = pd_pin_depth();
+    if (what & 64u) s->sync = pd_pin_next() % 4u;
+    if (what & 128u) s->has_noise = pd_pin_next() % 3u == 0u, s->noise_depth = pd_pin_depth();
+    if (what & 256u) s->back = pd_pin_next() % 4u;
+    if (what & 512u) s->has_bend = pd_pin_next() % 4u == 0u, s->bend_depth = (int32_t)(pd_pin_next() % 256u) - 128;
+}
+static uint32_t pd_pin_run(uint32_t hash)       /* one run: 16 calls of a PD wave from rest, onto what `out` has */
+{
+    static int16_t noise[DRONE_BLOCK_FRAMES], bend[DRONE_BLOCK_FRAMES];
+    static int32_t out[DRONE_BLOCK_FRAMES];
+    drone_block_t wave, mod_block;
+    pd_pin_t s;
+    uint32_t call, i, moves = pd_pin_next() % 3u;       /* the settings hold, or one moves in a call of three, or one moves every call */
+    memset(&wave, 0, sizeof wave), memset(&mod_block, 0, sizeof mod_block), memset(&s, 0, sizeof s);
+    s.wave = DRONE_PD_SAW + pd_pin_next() % 3u, s.has_mod = pd_pin_next() % 5u != 0u;
+    pd_pin_move(&s, 0xFFFFu);
+    mod_block.type = DRONE_BLOCK_VCO, mod_block.kind = DRONE_MOD;
+    wave.phase = pd_pin_next(), mod_block.phase = pd_pin_next(), wave.phase_step = drone_step_q8((int32_t)s.pitch_q8);
+    for (call = 0; call < 16u; call++) {
+        uint32_t frames = pd_pin_next() % 4u ? DRONE_BLOCK_FRAMES : 1u + pd_pin_next() % DRONE_BLOCK_FRAMES;
+        drone_mod_t mod = { .depth = s.depth };
+        if (call && (moves == 2u || (moves == 1u && pd_pin_next() % 3u == 0u)))
+            pd_pin_move(&s, 1u << pd_pin_next() % 12u);
+        for (i = 0; i < DRONE_BLOCK_FRAMES; i++)
+            noise[i] = (int16_t)pd_pin_next(), bend[i] = (int16_t)pd_pin_next(), out[i] = (int32_t)(pd_pin_next() % 2001u) - 1000;
+        mod.sync = (uint8_t)s.sync, mod.back = (uint8_t)s.back;
+        if (s.has_mod)
+            mod.block = &mod_block, mod.step_to = drone_step_q8((int32_t)s.mod_pitch_q8);
+        if (s.has_noise)
+            mod.noise = noise, mod.noise_depth = (uint8_t)s.noise_depth;
+        drone_pd_oscillator(&wave, s.wave, drone_step_q8((int32_t)s.pitch_q8), s.amount_q8, call == 0u, mod, out, frames, s.has_bend ? bend : 0, s.bend_depth);
+        mod_block.moving = (uint8_t)(s.has_mod && pd_pin_next() % 16u != 0u);       /* now and then the modulator starts again, its depths at once */
+        hash = pd_pin_hash(hash, out, frames * sizeof out[0]);
+        hash = pd_pin_hash(hash, &wave.phase, sizeof wave.phase), hash = pd_pin_hash(hash, &wave.phase_step, sizeof wave.phase_step);
+        hash = pd_pin_hash(hash, wave.state, sizeof wave.state), hash = pd_pin_hash(hash, &wave.back, sizeof wave.back);
+        hash = pd_pin_hash(hash, &mod_block.phase, sizeof mod_block.phase), hash = pd_pin_hash(hash, &mod_block.phase_step, sizeof mod_block.phase_step);
+        hash = pd_pin_hash(hash, mod_block.state, sizeof mod_block.state);
+    }
+    return hash;
+}
+static void pd_pin_tests(void)
+{
+    uint32_t n, hash = 2166136261u;
+    pd_pin_seed = 1u;
+    for (n = 0; n < 2000u; n++)
+        hash = pd_pin_run(hash);
+    if (hash != PD_PIN_HASH)
+        printf("the PD waves' frames: the hash is 0x%08X, pinned 0x%08X\n", hash, PD_PIN_HASH);
+    check("the three PD waves, with and without a modulator, its depths, the sync, the noise, a bend and backward: every frame as pinned, to the bit", hash == PD_PIN_HASH);
+}
 static void pd_mod_tests(void)
 {
+    pd_pin_tests();
     pd_back_tests();
     pd_hard_tests();
     pd_sync_tests();

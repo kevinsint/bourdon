@@ -1347,7 +1347,13 @@ typedef struct {                        /* a PD wave's piece, a frame at a time 
     uint32_t sync_p, sync_q;
     uint32_t hard_ratio;                /* the hard sync: the modulator's step for one of the wave's, 65536 the same (drone_pd_hard) */
     uint8_t hard;                       /* the hard sync is on in this piece */
+    uint8_t gliding;                    /* one of the four glides moves in this piece; in a still one (no knob turns) the frames leave them, and the two squares, as they are */
+    int32_t to_phase, to_freq;          /* PHASE's and FREQ's depths squared, 32768 all: the frame's, or a still piece's */
 } drone_pd_piece_t;
+/* for the FM-1's speed, as metal.h's two (Kevin's D20, 2026-12-17: "Exact cuts, then one flash"; no frame changes, to the bit): the frame and each wave's loop are a part of
+ * drone_pd_frames, a function of its own. Inside drone_play the loops shared the registers with all that is there, read their values from memory each frame, and called the frame */
+#define DRONE_IN_LOOP METAL_IN_LOOP
+#define DRONE_APART METAL_APART
 enum { DRONE_SYNC_OFF, DRONE_SYNC_RATIO, DRONE_SYNC_HARD };    /* a voice's mod_sync */
 /* The sync of a PD wave's modulator to the wave (the voice's mod_sync). The voice puts the modulator on the simple ratio of the wave's frequency nearest to its own pitch,
  * p turns for q of the wave's, and nowhere between two (drone_vco_step; Kevin, 2026-12-16: "ok just snap it, now in between when sync", his D13: "Ratios only: 11 places,
@@ -1384,30 +1390,36 @@ static void drone_pd_hard(drone_pd_piece_t *p, uint32_t step, uint32_t mod_step)
     p->hard_ratio = mod_step / (step >> 16 ? step >> 16 : 1u);
 }
 /* the voice's noise onto the modulator's frequency in the frame `i`, by the law of the modulator's own FREQ (4 n F^2 of a step, through zero): its phase moved by that */
-static inline void drone_pd_noise(drone_pd_piece_t *p, uint32_t i)
+static DRONE_IN_LOOP void drone_pd_noise(drone_pd_piece_t *p, uint32_t i)
 {
     int32_t depth = p->noise_glide += p->noise_move;
     p->mod->phase += (uint32_t)(((int64_t)(int32_t)(p->mod->phase_step >> 1) * (p->noise[i] * ((depth * depth) >> 15))) >> 27);
 }
+static DRONE_IN_LOOP void drone_pd_squares(drone_pd_piece_t *p)       /* P^2 and F^2 where the two glides are, 32768 all */
+{
+    p->to_phase = (p->glide[DRONE_PD_TO_PHASE] * p->glide[DRONE_PD_TO_PHASE]) >> 15;
+    p->to_freq = (p->glide[DRONE_PD_TO_FREQ] * p->glide[DRONE_PD_TO_FREQ]) >> 15;
+}
 /* the frame `i`: the modulator one frame on (m, its sine), each glide one move on, and the PD wave's phase on by its step, which FREQ moves by 4 m F^2 of it (F the depth over
  * 127: under 0 the phase runs back). Gives the phase that the shape reads, PHASE's 2 m P^2 cycles from the wave's own (which it does not change), and the frame's amount in
  * `amount`, PD's m D steps from the gliding one, held to 0 .. the top. Each depth adds x m depth to its x, so that a modulator at 0 or a depth of 0 adds nothing, to the bit */
-static inline uint32_t drone_pd_frame(drone_block_t *v, drone_pd_piece_t *p, uint32_t i, uint32_t *amount)
+static DRONE_IN_LOOP uint32_t drone_pd_frame(drone_block_t *v, drone_pd_piece_t *p, uint32_t i, uint32_t *amount)
 {
-    int32_t m, to_phase, to_freq, moved;
-    uint32_t step, k, was, move;
+    int32_t m, moved;
+    uint32_t step, was, move;
     if (p->noise)
         drone_pd_noise(p, i);
     if (p->pull)                                /* the sync (drone_pd_sync) */
         p->mod->phase -= (uint32_t)(((int64_t)p->pull * drone_sine(p->sync_q * p->mod->phase - p->sync_p * v->phase)) >> 15);
     m = drone_sine(drone_phase_next(p->mod, p->mod_step_change, p->bend, p->bend_depth, i, 0));
-    for (k = 0; k < DRONE_PD_NGLIDE; k++)
-        p->glide[k] += p->move[k];
-    to_phase = (p->glide[DRONE_PD_TO_PHASE] * p->glide[DRONE_PD_TO_PHASE]) >> 15;     /* P^2, 32768 all */
-    to_freq = (p->glide[DRONE_PD_TO_FREQ] * p->glide[DRONE_PD_TO_FREQ]) >> 15;
+    if (p->gliding) {                           /* each by its name, not in a loop: a place that is not a constant keeps the loop's whole piece in memory */
+        p->glide[DRONE_PD_AMOUNT] += p->move[DRONE_PD_AMOUNT], p->glide[DRONE_PD_TO_PHASE] += p->move[DRONE_PD_TO_PHASE];
+        p->glide[DRONE_PD_TO_FREQ] += p->move[DRONE_PD_TO_FREQ], p->glide[DRONE_PD_TO_PD] += p->move[DRONE_PD_TO_PD];
+        drone_pd_squares(p);
+    }
     step = drone_step_next(v, p->step_change, p->bend, p->bend_depth, i);
     /* m F^2 is 2^30 at its top: 4 times the step is >> 28, of the step's half (in 31 bits) >> 27. Over 32 bits (4 times a step of more than a quarter cycle) it goes round */
-    was = v->phase, move = step + (uint32_t)(((int64_t)(int32_t)(step >> 1) * (m * to_freq)) >> 27);
+    was = v->phase, move = step + (uint32_t)(((int64_t)(int32_t)(step >> 1) * (m * p->to_freq)) >> 27);
     v->phase += move;
     if (p->hard && ((int32_t)move < 0 ? v->phase > was : v->phase < was)) {   /* the hard sync: the wave's phase went round, up or down; the modulator starts again from there */
         p->mod->phase = (uint32_t)(((int64_t)(int32_t)v->phase * p->hard_ratio) >> 16);
@@ -1415,10 +1427,10 @@ static inline uint32_t drone_pd_frame(drone_block_t *v, drone_pd_piece_t *p, uin
     }
     moved = p->glide[DRONE_PD_AMOUNT] + ((m * p->glide[DRONE_PD_TO_PD]) >> 15);
     *amount = (uint32_t)(moved < 0 ? 0 : moved > p->top ? p->top : moved);
-    return v->phase + (uint32_t)(m * to_phase) * 8u;    /* 2^30 * 8: 2 cycles; the wrap of 32 bits is the phase's */
+    return v->phase + (uint32_t)(m * p->to_phase) * 8u; /* 2^30 * 8: 2 cycles; the wrap of 32 bits is the phase's */
 }
 /* the three PD waves' frames, each from the phase and the amount that drone_pd_frame gives */
-static void drone_pd_saw(drone_block_t *v, drone_pd_piece_t *p, int32_t *restrict out, uint32_t frames)
+static DRONE_IN_LOOP void drone_pd_saw(drone_block_t *v, drone_pd_piece_t *p, int32_t *restrict out, uint32_t frames)
 {
     uint32_t i, amount;
     for (i = 0; i < frames; i++) {
@@ -1429,7 +1441,7 @@ static void drone_pd_saw(drone_block_t *v, drone_pd_piece_t *p, int32_t *restric
         out[i] += drone_sine(bent - DRONE_PD_HALF / 2u);       /* -cos */
     }
 }
-static void drone_pd_square(drone_block_t *v, drone_pd_piece_t *p, int32_t *restrict out, uint32_t frames)
+static DRONE_IN_LOOP void drone_pd_square(drone_block_t *v, drone_pd_piece_t *p, int32_t *restrict out, uint32_t frames)
 {
     uint32_t i, amount;
     for (i = 0; i < frames; i++) {
@@ -1440,7 +1452,7 @@ static void drone_pd_square(drone_block_t *v, drone_pd_piece_t *p, int32_t *rest
 /* PD RESO backward (p->back, the voice's switch): the phase is read from the cycle's end, so the sine fades in and stops where it started. Where the phase goes round the two
  * ways are at the same value (no sine: the mean alone), so the block goes over there and nowhere else (v->back: the way it plays): no jump, whenever the switch moves. A turn
  * of the phase between two calls is not seen: the next one is */
-static void drone_pd_reso(drone_block_t *v, drone_pd_piece_t *p, int32_t *restrict out, uint32_t frames)
+static DRONE_IN_LOOP void drone_pd_reso(drone_block_t *v, drone_pd_piece_t *p, int32_t *restrict out, uint32_t frames)
 {
     uint32_t i, amount, last = 0, flip = v->back ? 0xFFFFFFFFu : 0u;
     int waits = v->back != p->back;
@@ -1456,6 +1468,22 @@ static void drone_pd_reso(drone_block_t *v, drone_pd_piece_t *p, int32_t *restri
         int32_t fade = (int32_t)((0xFFFFFFFFu - phase) >> 16);             /* 1 - phase: 0 when the phase goes round, where the sine starts again */
         out[i] += ((drone_sine(formant) * fade) >> 16) - mean;  /* the fade and the sine from the same phase, the mean at the same ratio: under a full sample (0.974 at most) */
     }
+}
+/* a piece's frames of the PD wave `wave`, on its own copies of the piece and of the two blocks: nothing else writes to them, so the loop keeps them in its registers. The
+ * blocks then take what the frames moved: each phase and its step, and the way a PD RESO plays */
+static DRONE_APART void drone_pd_frames(drone_block_t *block, const drone_pd_piece_t *piece, uint32_t wave, int32_t *restrict out, uint32_t frames)
+{
+    drone_pd_piece_t p = *piece;
+    drone_block_t v = *block, mod = *piece->mod;
+    p.mod = &mod;
+    if (wave == DRONE_PD_RESO)
+        drone_pd_reso(&v, &p, out, frames);
+    else if (wave == DRONE_PD_SQUARE)
+        drone_pd_square(&v, &p, out, frames);
+    else
+        drone_pd_saw(&v, &p, out, frames);
+    block->phase = v.phase, block->phase_step = v.phase_step, block->back = v.back;
+    piece->mod->phase = mod.phase, piece->mod->phase_step = mod.phase_step;
 }
 /* the noise's depth over a piece of `frames`, 32768 at 127: from where the modulator's block has it (a VCO has no filter, and its four states are free), at once when that is `fresh` */
 static void drone_pd_noise_glide(drone_pd_piece_t *p, uint32_t depth, int fresh, uint32_t frames)
@@ -1499,17 +1527,14 @@ static void drone_pd_oscillator(drone_block_t *v, uint32_t wave, uint32_t step_t
             v->state[k] = to[k];
         p.glide[k] = v->state[k];
         p.move[k] = (to[k] - v->state[k]) / (int32_t)frames;
+        p.gliding |= p.move[k] != 0;
         v->state[k] = to[k];            /* where the glide goes, not the rounding of its moves: the next piece starts from there */
     }
+    drone_pd_squares(&p);
     drone_pd_noise_glide(&p, mod.noise_depth, mod_fresh, frames);
     p.step_change = drone_step_change(v, step_to, frames);
     p.mod_step_change = drone_step_change(p.mod, mod.step_to, frames);
-    if (wave == DRONE_PD_RESO)
-        drone_pd_reso(v, &p, out, frames);
-    else if (wave == DRONE_PD_SQUARE)
-        drone_pd_square(v, &p, out, frames);
-    else
-        drone_pd_saw(v, &p, out, frames);
+    drone_pd_frames(v, &p, wave, out, frames);
 }
 static inline int drone_wave_is_pd(uint32_t wave)       /* PD SAW, PD SQUARE or PD RESO */
 {
