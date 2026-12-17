@@ -1344,22 +1344,28 @@ typedef struct {                        /* a PD wave's piece, a frame at a time 
     int32_t pull;                       /* the sync: the most that the wave moves its modulator's phase in a frame (0: none), to sync_p turns of it for sync_q of the wave's */
     uint32_t sync_p, sync_q;
 } drone_pd_piece_t;
-/* The sync of a PD wave's modulator to the wave (the voice's mod_sync), as two analog oscillators that are loosely tied: in each frame the wave moves its modulator's phase by
- * -pull * sin(q * its phase - p * the wave's), p : q the simple ratio nearest to their two pitches. Within `pull` of that ratio (DRONE_SYNC_PULL of the modulator's frequency:
- * half a semitone each way) the modulator locks, p turns for q of the wave's, and the sound holds still; further it slips, slowly near the edge and faster away from it, and far
- * off it is nearly free (what moves it gets small as the gap grows). It adds to the phase's speed, never to the phase: no jump when the switch moves or the ratio changes.
+/* The sync of a PD wave's modulator to the wave (the voice's mod_sync). The voice puts the modulator on the simple ratio of the wave's frequency nearest to its own pitch,
+ * p turns for q of the wave's, and nowhere between two (drone_vco_step; Kevin, 2026-12-16: "ok just snap it, now in between when sync", his D13: "Ratios only: 11 places,
+ * always locked"). And in each frame the wave moves its modulator's phase by -pull * sin(q * its phase - p * the wave's), so that the two turn together from the same place
+ * each time, a few cycles after the switch or the ratio moved: the same sound for the same knobs. `pull` is DRONE_SYNC_PULL of the modulator's frequency: what moves the
+ * modulator off its ratio by less than that (its noise) does not unlock it. It adds to the phase's speed, never to the phase: no jump.
  * The ratios: every p : q of 1 .. 4 in the modulator's two octaves each way, each up to `to`, the middle (in octaves) to the next one, 65536 a ratio of 1 */
 static const struct { uint8_t p, q; uint32_t to; } drone_sync_ratio[] = {
     { 1, 4, 18919u }, { 1, 3, 26755u }, { 1, 2, 37837u }, { 2, 3, 46341u }, { 3, 4, 56756u }, { 1, 1, 75674u },
     { 4, 3, 92682u }, { 3, 2, 113512u }, { 2, 1, 160530u }, { 3, 1, 227023u }, { 4, 1, 0xFFFFFFFFu } };
 #define DRONE_SYNC_RATIOS (sizeof drone_sync_ratio / sizeof drone_sync_ratio[0])
-#define DRONE_SYNC_PULL 1921u           /* of 65536: 2.93 %, 50 cents */
-static void drone_pd_sync(drone_pd_piece_t *p, uint32_t step, uint32_t mod_step)      /* the piece's pull and ratio, from the two phase steps the piece goes to */
+#define DRONE_SYNC_PULL 7684u           /* of 65536: 11.7 %, two semitones: it locks in some 6 turns of the modulator */
+static uint32_t drone_sync_nearest(uint32_t step, uint32_t mod_step)    /* the place in drone_sync_ratio of the ratio nearest to mod_step : step */
 {
     uint32_t n;
     /* the modulator's step over the wave's is past `to`: by a product, the FM-1's tools have no division of 64 bits */
     for (n = 0; n + 1u < DRONE_SYNC_RATIOS && (uint64_t)mod_step << 16 > (uint64_t)drone_sync_ratio[n].to * step; n++)
         ;
+    return n;
+}
+static void drone_pd_sync(drone_pd_piece_t *p, uint32_t step, uint32_t mod_step)      /* the piece's pull and ratio, from the two phase steps the piece goes to */
+{
+    uint32_t n = drone_sync_nearest(step, mod_step);
     p->sync_p = drone_sync_ratio[n].p, p->sync_q = drone_sync_ratio[n].q;
     p->pull = (int32_t)(((uint64_t)mod_step * DRONE_SYNC_PULL) >> 16);
 }
@@ -1488,13 +1494,29 @@ static inline int drone_wave_is_pd(uint32_t wave)       /* PD SAW, PD SQUARE or 
 {
     return wave >= DRONE_PD_SAW && wave <= DRONE_PD_RESO;
 }
-/* the modulator of the VCO at place `s`: the VCO after it when that is a DRONE_MOD, at its own pitch (`values`, its FINE), with the voice's depths */
-static drone_mod_t drone_mod_of(drone_voice_t *v, const drone_block_controls_t *blocks, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t s, const uint8_t *depth)
+/* the pitch of the VCO at place `s`, 1/256 of a semitone: its PITCH as the cables move it (`values`) and its FINE */
+static inline int32_t drone_vco_pitch_q8(const drone_block_controls_t *blocks, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t s)
 {
-    drone_mod_t mod = { .depth = depth };
+    return values[s][DRONE_VCO_PITCH] + ((int32_t)(blocks[s].param[DRONE_VCO_FINE] & 127) - 64) * 2;
+}
+/* the phase step of the VCO at place `s`: its pitch's. A modulator after a VCO, with the voice's sync on (`sync`, mod_sync), is on the simple ratio of that VCO's step nearest
+ * to its own pitch, to the step, and nowhere else (drone_sync_ratio): 11 places in its four octaves */
+static uint32_t drone_vco_step(const drone_block_controls_t *blocks, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t s, uint32_t sync)
+{
+    uint32_t own = drone_step_q8(drone_vco_pitch_q8(blocks, values, s)), wave, n;
+    if (!(sync & 1u) || !s || blocks[s].kind != DRONE_MOD || blocks[s - 1u].type != DRONE_BLOCK_VCO)
+        return own;
+    wave = drone_step_q8(drone_vco_pitch_q8(blocks, values, s - 1u));
+    n = drone_sync_nearest(wave, own);
+    return wave / drone_sync_ratio[n].q * drone_sync_ratio[n].p + wave % drone_sync_ratio[n].q * drone_sync_ratio[n].p / drone_sync_ratio[n].q;
+}
+/* the modulator of the VCO at place `s`: the VCO after it when that is a DRONE_MOD, at its own pitch (drone_vco_step), with the voice's depths */
+static drone_mod_t drone_mod_of(drone_voice_t *v, const drone_block_controls_t *blocks, int32_t (*values)[DRONE_BLOCK_NPARAM], uint32_t s, const uint8_t *depth, uint32_t sync)
+{
+    drone_mod_t mod = { .depth = depth, .sync = (uint8_t)sync };
     if (s + 1u < DRONE_SLOTS && blocks[s + 1u].type == DRONE_BLOCK_VCO && blocks[s + 1u].kind == DRONE_MOD) {
         mod.block = &v->block[s + 1u];
-        mod.step_to = drone_step_q8(values[s + 1u][DRONE_VCO_PITCH] + ((int32_t)(blocks[s + 1u].param[DRONE_VCO_FINE] & 127) - 64) * 2);
+        mod.step_to = drone_vco_step(blocks, values, s + 1u, sync);
     }
     return mod;
 }
@@ -3855,7 +3877,6 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
     for (s = 0; s < DRONE_SLOTS; s++) {
         drone_mod_t mod;
         drone_block_t *b = &v->block[s];
-        const uint8_t *param = blocks[s].param;
         const int32_t *value_q8 = values[s];
         uint32_t type = blocks[s].type < DRONE_NBLOCK ? blocks[s].type : DRONE_BLOCK_NONE;
         uint32_t kind = blocks[s].kind <= drone_block_kind_spec[type].top ? blocks[s].kind : 0u;
@@ -3869,8 +3890,7 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
         b->kind = (uint8_t)kind;
         at_once = !b->moving;
         if (type == DRONE_BLOCK_VCO) {
-            int32_t pitch_q8 = value_q8[DRONE_VCO_PITCH] + ((int32_t)(param[DRONE_VCO_FINE] & 127) - 64) * 2;
-            uint32_t step = drone_step_q8(pitch_q8);
+            uint32_t step = drone_vco_step(blocks, values, s, controls->mod_sync);    /* a modulator's: as the PD wave before it plays it */
             if (at_once)
                 b->phase_step = step;
             if (kind == DRONE_STRING) {         /* a second one lets the sound through, and one on a voice with no string */
@@ -3885,8 +3905,8 @@ static void drone_chain_piece(drone_voice_t *v, drone_string_t *string, const dr
                 }
                 b->phase_step = step;
             } else {
-                mod = drone_mod_of(v, blocks, values, s, source);
-                mod.noise = noise, mod.noise_depth = controls->noise_to, mod.back = controls->pd_back, mod.sync = controls->mod_sync;
+                mod = drone_mod_of(v, blocks, values, s, source, controls->mod_sync);
+                mod.noise = noise, mod.noise_depth = controls->noise_to, mod.back = controls->pd_back;
                 drone_vco_wave(b, kind, step, value_q8[DRONE_VCO_PD], at_once || kind_changed, mod, wave, frames, bend, bend_depth);
             }
         } else if (type == DRONE_BLOCK_VCF) {
