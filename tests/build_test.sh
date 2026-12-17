@@ -15,7 +15,7 @@ grep -qa FELUCCA-LOADER-1 "$ROOT/build/loader/ota.bin" || fail "ota.bin has no l
 # every package is the same size: head + app slot + loader + SDK files
 [ "$(wc -c < "$ROOT/build/sint_fm1_bourdon.fwsc" | tr -d ' ')" = 616003 ] || fail "package size"
 # the identity the installer checks after the install, and the USB name
-grep -qa FM-1_2090041 "$ROOT/build/app/app.bin" || fail "app.bin has no identity"
+grep -qa FM-1_2090042 "$ROOT/build/app/app.bin" || fail "app.bin has no identity"
 grep -qa SINT_BOURDON "$ROOT/build/app/app.bin" || fail "app.bin has no name"
 # the first core's render runs from RAM (app/audio.c, app/app.ld): the engine's entries and its sides are in .ram_text. The second core's side is the flash's copy
 # (side_one in app/main.c): the two cores must not run the same code in RAM at the same time

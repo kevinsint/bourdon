@@ -1,5 +1,5 @@
 {
-  "what": "A drone instrument for the FM-1. Five voices, each with a style, a feedback loop and a VCA, twelve envelopes, and a kick drum with its own sequencer that can duck them. Twelve LFOs with steps and loops, three disruptors (noise, chop, ring), and a mixer, delay, reverb, DJ filter and compressor after the voices.",
+  "what": "A drone instrument: five voices in ten styles, a kick drum and its sequencer, twelve LFOs, delay, reverb, compressor. New in V0.42: the sound uses both cores of the FM-1, with about 40 % less load on a full patch, and REED is a phase distortion voice. Does it run well on yours? Tell me on GitHub.",
   "author": "Kevin Sint",
   "kinds": ["synth"],
   "image": "fmhub.png",
