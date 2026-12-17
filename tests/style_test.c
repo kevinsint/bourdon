@@ -123,7 +123,7 @@ static void reed_walk_tests(void)
     check("the depths 0 .. 127 in percent", walked[walked_at("VCO 2 to Phase")].high == 127 && walked[walked_at("VCO 2 to PD Amount")].show == SHOW_PERCENT && walked[walked_at("VCO 1 PD Amount")].high == 127);
     check("its Pitch is free, two bytes as one number in 1/128 semitone, 24 semitones each way (Kevin, 2026-12-15: \"vco free pitch too\")",
           walked[walked_at("VCO 2 Pitch")].show == SHOW_FREE_PITCH && walked[walked_at("VCO 2 Pitch")].low == 18 * 128 + 64 && walked[walked_at("VCO 2 Pitch")].high == 66 * 128 + 64);
-    check("and its TONE's route is named for what it moves", walked_at("RANGE TONE to PD Amount") < walked_count);
+    check("and it has no route: its knobs are its design's (Kevin, 2026-12-16: \"REED is pretty much crafted already\")", walked_at("RANGE TONE to PD Amount") == walked_count && style_design(STYLE_REED) != 0);
     floor_style = style_list[STYLE_FLOOR];
     walked_count = 0;
     design_walk(&floor_style, walk_into_list, 0);
@@ -157,10 +157,8 @@ static void reed_patch_tests(void)
     style_patch(&play, &low);
     play.knob[PLAY_TONE] = 127;
     style_patch(&play, &high);
-    check("REED's TONE at its ends: the PD amount 50 down and (63/64 of) 50 up, within 0 .. 127, and the bank's route onto it the knob's whole range",
-          low.block[0].param[DRONE_VCO_PD] == 14 && high.block[0].param[DRONE_VCO_PD] == 64 + 50 * 63 / 64 && high.block[0].param[DRONE_VCO_PD] <= 127
-          && low.bank_route[0].block == 0 && low.bank_route[0].param == DRONE_VCO_PD && low.bank_route[0].reach == 50 * 127 / PLAY_KNOB_MIDDLE
-          && low.bank_low[DRONE_BANKED_ROUTE] == 0 && low.bank_high[DRONE_BANKED_ROUTE] == 99 && high.bank_low[DRONE_BANKED_ROUTE] == -99);
+    check("REED's TONE at its ends moves nothing: REED is a designed style, its knobs are its design's, and the bank has no route onto it",
+          low.block[0].param[DRONE_VCO_PD] == 64 && high.block[0].param[DRONE_VCO_PD] == 64 && low.bank_route[0].reach == 0 && high.bank_route[0].reach == 0);
     play.knob[PLAY_TONE] = PLAY_KNOB_MIDDLE;
     play.knob[PLAY_GRIT] = 0;
     style_patch(&play, &low);
@@ -259,7 +257,7 @@ int main(void)
             ;
         check("a style has a filter, and TONE opens it; BOW has none, REED has none and TONE moves its PD amount up, and FLOOR's knobs are its design's (no route)",
               style == STYLE_BOW ? s == DRONE_SLOTS
-              : style == STYLE_REED ? s == DRONE_SLOTS && other.block[0].param[DRONE_VCO_PD] > patch.block[0].param[DRONE_VCO_PD]
+              : style == STYLE_REED ? s == DRONE_SLOTS && other.block[0].param[DRONE_VCO_PD] == patch.block[0].param[DRONE_VCO_PD]
               : style == STYLE_FLOOR ? s < DRONE_SLOTS && other.block[s].param[DRONE_VCF_CUTOFF] == patch.block[s].param[DRONE_VCF_CUTOFF]
               : s < DRONE_SLOTS && other.block[s].param[DRONE_VCF_CUTOFF] > patch.block[s].param[DRONE_VCF_CUTOFF]);
     }
@@ -1385,14 +1383,11 @@ int main(void)
                         for (l = 0; l < DRONE_BANK_LFOS; l++)
                             patch.bank_amount[DRONE_BANKED_BAND_SHIFT][l] = voice.bank_amount[PLAY_BANKED_POS][l];
                     }
-                    if (st == STYLE_REED) {     /* Kevin, 2026-12-15: a REED has no howl. Its raw howl put back, the rest of it is the same */
+                    if (st == STYLE_REED)       /* a designed style since 2026-12-16: its row is Kevin's design of that day (tools/designs/reed.json), every byte of its controls: his
+                                                 * design sets its direction and its sync, which are after the bytes of the other rows. It has no howl (2026-12-15) */
                         no_howl += patch.howl[DRONE_HOWL_MIX] == 0 && voice.howl[DRONE_HOWL_MIX] != 0;
-                        for (l = 0; l < DRONE_HOWL_NPARAM; l++)
-                            patch.howl[l] = voice.howl[l] > drone_howl_spec[l].top ? drone_howl_spec[l].top : voice.howl[l];
-                        patch.howl_fine = (uint8_t)(play_howl_pitch(&voice) % 128u);
-                        patch.block[0].kind = DRONE_PD_SAW;     /* the same day: its wave was this one */
-                    }
-                    same = voice_cases_hash(&patch, VOICE_CASES_BYTES) == voice_patch_golden[st][n] && !patch.noise_to && !patch.pd_back && !patch.mod_sync;
+                    same = st == STYLE_REED ? voice_cases_hash(&patch, sizeof patch) == voice_patch_golden[st][n]
+                         : voice_cases_hash(&patch, VOICE_CASES_BYTES) == voice_patch_golden[st][n] && !patch.noise_to && !patch.pd_back && !patch.mod_sync;
                 }
                 if (style_design(st))
                     designed++, same_designed += (uint32_t)same;
@@ -1404,8 +1399,8 @@ int main(void)
         printf("style_test: %u voices with a band-pass by hand; %u with none whose POSITION was off its middle, now not heard\n", band_pass, no_pass_moved);
         check("the voices at random have band-passes and voices with a POSITION that now does nothing: the proof sees both", band_pass > 0 && no_pass_moved > 0);
         check("and REEDs whose MIX was up, now with no howl", no_howl > 250u);
-        check("every voice of a style with no design (the BOW too) is heard as in ddaca67, byte for byte, a REED but for its wave, its howl and where its modulator's 3 cents are", undesigned == 9u * VOICE_CASES && same_undesigned == undesigned);
-        check("a designed voice (FLOOR) is heard as in ddaca67 with its raw howl at its start, and nothing else changed", designed == VOICE_CASES && same_designed == designed);
+        check("every voice of a style with no design (the BOW too) is heard as in ddaca67, byte for byte", undesigned == 8u * VOICE_CASES && same_undesigned == undesigned);
+        check("a designed voice is heard as its row has it: a FLOOR as in ddaca67 with its raw howl at its start, a REED as Kevin's design of 2026-12-16", designed == 2u * VOICE_CASES && same_designed == designed);
     }
 
     reed_walk_tests();

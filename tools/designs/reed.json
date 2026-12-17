@@ -1,0 +1,440 @@
+{
+ "app": "Macro Craft",
+ "v": 3,
+ "exportedAt": "2026-12-17T03:00:52.145Z",
+ "design": {
+  "v": 3,
+  "style": 1,
+  "rest": {},
+  "together": {},
+  "lfos": [],
+  "layers": [
+   {
+    "id": "y3",
+    "name": "Layer 1",
+    "buttons": [
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "FREQ",
+        "links": [
+         {
+          "param": "FREQ",
+          "left": 0,
+          "right": 13722,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "DIR",
+        "links": [
+         {
+          "param": "VCO 1 Direction",
+          "left": 0,
+          "right": 1,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "PD1",
+        "links": [
+         {
+          "param": "VCO 1 PD Amount",
+          "left": 0,
+          "right": 127,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "P2",
+        "links": [
+         {
+          "param": "VCO 2 Pitch",
+          "left": 2368,
+          "right": 8512,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "PH",
+        "links": [
+         {
+          "param": "VCO 2 to Phase",
+          "left": 0,
+          "right": 90,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "GRIT",
+        "links": [
+         {
+          "param": "VCO 2 to Freq",
+          "left": 0,
+          "right": 106,
+          "response": "late",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         },
+         {
+          "param": "VCO 2 to PD Amount",
+          "left": 40,
+          "right": 127,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "Sync",
+        "links": [
+         {
+          "param": "VCO 2 Sync",
+          "left": 0,
+          "right": 2,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "shelf": {}
+ },
+ "view": {
+  "v": 3,
+  "tries": {}
+ }
+}

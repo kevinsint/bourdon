@@ -240,7 +240,7 @@ static const style_t style_list[STYLE_NSTYLE] = {
                    STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_MOD, { 42, 68 } ) },
         .source = { [DRONE_MOD_PHASE] = 0, [DRONE_MOD_FREQ] = 0, [DRONE_MOD_PD] = 40 },
         .param = STYLE_FADE,
-    }, { { PLAY_TONE, 0, DRONE_VCO_PD, 50 } } },
+    }, { { 0 } } },                             /* no route since 2026-12-16: its knobs are its design's (style_design; Kevin: "REED is pretty much crafted already", tools/designs/reed.json) */
     [STYLE_GLASS] = { "GLASS", {                /* a triangle with a short cable round the Wasp: thin, it rings as metal */
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_TRIANGLE, { 42, 64 } ),
                    STYLE_BLOCK(DRONE_BLOCK_VCF, DRONE_WASP, { 100, 90 } ),

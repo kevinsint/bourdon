@@ -88,6 +88,51 @@ static const design_t design_0 = {
     .target = design_0_target, .targets = 26, .link = design_0_link, .links = 27,
 };
 
+/* style 1 */
+static const design_target_t design_1_target[] = {
+    { (uint16_t)offsetof(drone_voice_controls_t, pd_back), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 },    /* VCO 1 Direction */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[0].param[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 64 },    /* VCO 1 PD Amount */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[1].param[0]), DESIGN_OSC_FINE, DESIGN_ADD, -3076, 3068, 0, 0 },    /* VCO 2 Pitch */
+    { (uint16_t)offsetof(drone_voice_controls_t, source[0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* VCO 2 to Phase */
+    { (uint16_t)offsetof(drone_voice_controls_t, source[1]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* VCO 2 to Freq */
+    { (uint16_t)offsetof(drone_voice_controls_t, source[2]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 40 },    /* VCO 2 to PD Amount */
+    { (uint16_t)offsetof(drone_voice_controls_t, mod_sync), DESIGN_U8, DESIGN_ADD, 0, 2, 0, 0 },    /* VCO 2 Sync */
+};
+static const design_link_t design_1_link[] = {
+    { 1, 0, DESIGN_EVEN, 0, 1 },    /* VCO 1 Direction */
+    { 2, 1, DESIGN_EVEN, -64, 63 },    /* VCO 1 PD Amount */
+    { 4, 2, DESIGN_EVEN, -3076, 3068 },    /* VCO 2 Pitch */
+    { 5, 3, DESIGN_EVEN, 0, 90 },    /* VCO 2 to Phase */
+    { 6, 4, DESIGN_LATE, 0, 106 },    /* VCO 2 to Freq */
+    { 6, 5, DESIGN_EVEN, 0, 87 },    /* VCO 2 to PD Amount */
+    { 7, 6, DESIGN_EVEN, 0, 2 },    /* VCO 2 Sync */
+};
+static const design_t design_1 = {
+    .key_name = { "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "" },
+    .knob_name = {
+        "FREQ", "DIR", "PD1", "",
+        "P2", "PH", "GRIT", "SYNC",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+    },
+    .designed = 0x00000000000000f7ull, .switched = 0x0000000000000082ull,
+    .freq_slot = 0, .freq_left = 0, .freq_right = 13722,
+    .target = design_1_target, .targets = 7, .link = design_1_link, .links = 7,
+};
+
 static const design_t *const design_of_style[DESIGN_STYLES] = {
     [0] = &design_0,
+    [1] = &design_1,
 };
