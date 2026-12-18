@@ -95,15 +95,15 @@ static void held_ranges_and_kinds(void)
     check("U8 is held at its bottom", band_low_after(DESIGN_ADD, &small, 1, 30, 0) == 0);
 
     memset(&controls, 0, sizeof controls);
-    target = (design_target_t){ AT(bank_amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 };
+    target = (design_target_t){ AT(band_shift), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 };
     design = made(&target, 1, &small, 1);
-    controls.bank_amount[0][0] = -20;
+    controls.band_shift = -20;
     design_apply(&design, place, 0, &controls);
-    check("S8: a signed byte, held at -100", controls.bank_amount[0][0] == -100);
+    check("S8: a signed byte, held at -100", controls.band_shift == -100);
     design = made(&target, 1, &big, 1);
-    controls.bank_amount[0][0] = -20;
+    controls.band_shift = -20;
     design_apply(&design, place, 0, &controls);
-    check("S8: -20 + 100 = 80", controls.bank_amount[0][0] == 80);
+    check("S8: -20 + 100 = 80", controls.band_shift == 80);
 
     target = (design_target_t){ AT(param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_ADD, 0, DRONE_FADER_TOP, 0, 0 };
     design = made(&target, 1, &big, 1);
@@ -391,7 +391,8 @@ static void switch_state(void)
 
 /* ---- the knobs moved by their cables (app/knob.h; Kevin, 2026-12-17: "A knob is a global function to any parameters ... the lfo and the envelope") ---- */
 static knob_mod_t mod[DESIGN_SLOTS][KNOB_MODS];
-static int32_t lfo_now[DRONE_BANK_LFOS], env_now[DRONE_ENVS];
+static int32_t now[KNOB_FROM_END];               /* the sources' outputs by a cable's `from` (knob.h's knob_cabled_q8) */
+static int32_t *const lfo_now = now + KNOB_FROM_LFO, *const env_now = now + KNOB_FROM_ENV;
 static uint32_t seed = 1u;
 static uint32_t next(void)
 {
@@ -416,7 +417,7 @@ static void both(const design_t *design, uint32_t freq)
 {
     apply_at(design, freq);
     base(&moved_by);
-    design_apply_moved(design, place, mod, freq, lfo_now, env_now, &moved_by);
+    design_apply_moved(design, place, mod, freq, now, &moved_by);
 }
 static void fine_places(void)
 {
@@ -441,8 +442,7 @@ static void moved_places(void)
     const design_t *floor = design_of_style[0];
     uint32_t s, n, same = 1, top = 1, bottom = 1, env = 1, cabled = 0;
     memset(mod, 0, sizeof mod);
-    memset(lfo_now, 0, sizeof lfo_now);
-    memset(env_now, 0, sizeof env_now);
+    memset(now, 0, sizeof now);
     for (n = 0; n < 300u; n++) {
         for (s = 0; s < DESIGN_SLOTS; s++)
             place[s] = (uint8_t)(next() % 128u);
@@ -490,8 +490,7 @@ static void moved_switch(void)
     design_t design = made(&target, 1, &late, 1);
     design.switched = 1ull << 7;
     memset(mod, 0, sizeof mod);
-    memset(lfo_now, 0, sizeof lfo_now);
-    memset(env_now, 0, sizeof env_now);
+    memset(now, 0, sizeof now);
     memset(place, 0, sizeof place);
     place[7] = 100;
     both(&design, 0);
@@ -573,9 +572,9 @@ static int reached_same(const design_t *design, uint32_t freq)
     whole = before;
     design_apply(design, place, freq, &whole);
     cut = whole;
-    design_apply_reached(design, place, (const knob_mod_t (*)[KNOB_MODS])mod, freq, lfo_now, env_now, design_reached(design, (const knob_mod_t (*)[KNOB_MODS])mod), &before, &cut);
+    design_apply_reached(design, place, (const knob_mod_t (*)[KNOB_MODS])mod, freq, now, design_reached(design, (const knob_mod_t (*)[KNOB_MODS])mod), &before, &cut);
     full = before;
-    design_moved_places(design, place, (const knob_mod_t (*)[KNOB_MODS])mod, lfo_now, env_now, at);
+    design_moved_places(design, place, (const knob_mod_t (*)[KNOB_MODS])mod, now, at);
     design_apply_fine(design, at, freq, &full);
     return !memcmp(&cut, &full, sizeof full);
 }

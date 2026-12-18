@@ -66,9 +66,9 @@ static uint32_t store_kick_place_of(uint32_t knob)
 {
     return (uint32_t)store_kick_place[knob];
 }
-#define STORE_LAYOUT 27u                /* a change to store_values_t, or to what one of its values means: the next
-                                         * number, and a record of the old layout is left, or taken by store_values_take */
-/* a play voice as the record has it: play_voice_t but its howl, which is at the values' end (layout 22), so that the voices of layouts 11 to 21 are as they were, byte for byte */
+/* ---- layouts 13 to 27 (taken by store_values_take, then made a layout 28 set by store_values_from_27) ----
+ * a play voice as the record has it: play_voice_t but its howl, which is at the values' end (layout 22), so that the voices of layouts 11 to 21 are as they were, byte for byte; its LFO
+ * amounts in rows of twelve, as play_voice_t had them until layout 28 */
 typedef struct {
     uint8_t bow_source;
     int8_t style_push;
@@ -77,14 +77,15 @@ typedef struct {
     uint8_t dis[DRONE_DISRUPTORS];
     uint8_t dis_to[DRONE_DISRUPTORS];
     int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];
-} store_play_t;
-_Static_assert(sizeof(store_play_t) == offsetof(play_voice_t, howl) && offsetof(store_play_t, freq) == offsetof(play_voice_t, freq)
-               && offsetof(store_play_t, knob) == offsetof(play_voice_t, knob) && offsetof(store_play_t, dis) == offsetof(play_voice_t, dis)
-               && offsetof(store_play_t, dis_to) == offsetof(play_voice_t, dis_to) && offsetof(store_play_t, bank_amount) == offsetof(play_voice_t, bank_amount),
-               "a saved play voice is play_voice_t up to its howl, byte for byte");
+} store_play_v27_t;
+typedef struct {                        /* a style's memory as style_memory_t was until layout 28: the amounts in rows of twelve */
+    uint8_t knob[PLAY_NKNOB];
+    uint8_t gain;
+    int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];
+} store_memory_v27_t;
 #define STORE_LOOP_MACROS_GONE 4u       /* a FLOOR's four loop macros, layouts 24 and 25 */
 typedef struct {
-    store_play_t play[DRONE_VOICES];
+    store_play_v27_t play[DRONE_VOICES];
     mixer_channel_t mixer[DRONE_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];        /* these: as drone_controls_t has them */
     uint8_t delay[DRONE_DELAY_NPARAM];
@@ -113,7 +114,7 @@ typedef struct {
     int8_t kick_seq_amount[KICKSEQ_NKNOB][DRONE_BANK_LFOS];
     /* each style's memory of OP1 to OP4 (layout 21; OP5 is the BOW and has none), as the instrument keeps it (play_style_set): a style never left is all zeros (no values of its own). They are the values'
      * last bytes: the values of layouts 15 to 20 are all before them (STORE_VALUES_V20) */
-    style_memory_t style_memory[DRONE_STRING_VOICE][STYLE_NSTYLE];
+    store_memory_v27_t style_memory[DRONE_STRING_VOICE][STYLE_NSTYLE];
     /* each voice's howl (layout 22), each value kept as its difference from its start (the value XOR drone_howl_spec's start), so that a howl at its start is all zeros and packs into almost
      * nothing. They are the values' bytes before the last: the values of layout 21 are all before them (STORE_VALUES_V21) */
     uint8_t howl[DRONE_VOICES][DRONE_HOWL_NPARAM];
@@ -137,33 +138,86 @@ typedef struct {
     /* each voice's designed knobs' cables (layout 27): three a knob, as play_voice_t has them (none: { 0, 0 }, so a voice with no cable packs into almost nothing). They are the values' last
      * bytes: the values of layout 26 are all before them (STORE_VALUES_V26) */
     knob_mod_t design_mod[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
+} store_values_v27_t;
+#define STORE_LAYOUT 28u                /* a change to store_values_t, or to what one of its values means: the next
+                                         * number, and a record of the old layout is left, or taken by store_values_take */
+/* ---- layout 28 (Kevin's plan of 2026-12-17, step 2: every knob's twelve LFO amounts are its three cables, knob.h): store_values_t ----
+ * The same values as layout 27, in the same order, each row of twelve amounts (a voice's, a style memory's, the VCA's two, the kick's, its sequencer's, the bank's, the tempo's, the
+ * envelopes') as its knob's three cables, two bytes each: the source, then the amount. A play voice is play_voice_t up to its howl, byte for byte */
+typedef struct {
+    uint8_t bow_source;
+    int8_t style_push;
+    uint16_t freq;
+    uint8_t knob[PLAY_NKNOB];
+    uint8_t dis[DRONE_DISRUPTORS];
+    uint8_t dis_to[DRONE_DISRUPTORS];
+    knob_mod_t banked_mod[PLAY_NBANKED][KNOB_MODS];
+} store_play_t;
+_Static_assert(sizeof(store_play_t) == offsetof(play_voice_t, howl) && offsetof(store_play_t, freq) == offsetof(play_voice_t, freq)
+               && offsetof(store_play_t, knob) == offsetof(play_voice_t, knob) && offsetof(store_play_t, dis) == offsetof(play_voice_t, dis)
+               && offsetof(store_play_t, dis_to) == offsetof(play_voice_t, dis_to) && offsetof(store_play_t, banked_mod) == offsetof(play_voice_t, banked_mod),
+               "a saved play voice is play_voice_t up to its howl, byte for byte");
+typedef struct {
+    store_play_t play[DRONE_VOICES];
+    mixer_channel_t mixer[DRONE_VOICES];
+    uint8_t reverb[DRONE_REVERB_NPARAM];
+    uint8_t delay[DRONE_DELAY_NPARAM];
+    uint8_t comp[DRONE_COMP_NPARAM];
+    uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];
+    uint8_t bank[DRONE_BANK_LFOS][DRONE_BANK_NPARAM];
+    knob_mod_t bank_mod[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][KNOB_MODS];
+    knob_mod_t tempo_mod[KNOB_MODS];
+    uint16_t tempo;
+    uint8_t dj[DRONE_DJ_NKNOB];
+    uint8_t muted;
+    uint8_t root, scale, mode;
+    uint8_t kick[STORE_KICK_KNOBS];
+    uint8_t kick_hit_lfo;                      /* layouts 12 to 14's TRIG (store_seq_from_before reads it); 0 since layout 15 */
+    knob_mod_t kick_mod[STORE_KICK_KNOBS][KNOB_MODS];
+    mixer_channel_t kick_mixer;
+    uint8_t duck_amount[DRONE_VOICES];
+    uint8_t duck[DRONE_DUCK_NPARAM];
+    uint8_t kick_seq[KICKSEQ_NVALUE];
+    knob_mod_t kick_seq_mod[KICKSEQ_NKNOB][KNOB_MODS];
+    style_memory_t style_memory[DRONE_STRING_VOICE][STYLE_NSTYLE];
+    uint8_t howl[DRONE_VOICES][DRONE_HOWL_NPARAM];
+    uint8_t howl_fine[DRONE_VOICES];
+    uint16_t loop_macro_gone[DRONE_VOICES][STORE_LOOP_MACROS_GONE];    /* layouts 24 and 25's; 0 since */
+    uint8_t env[DRONE_ENVS][DRONE_ENV_NPARAM];
+    knob_mod_t env_mod[DRONE_ENVS][DRONE_ENV_NCABLED][KNOB_MODS];
+    uint8_t vca_less[DRONE_VOICES];
+    knob_mod_t vca_mod[DRONE_VOICES][KNOB_MODS];
+    uint8_t design_place[DRONE_VOICES][DESIGN_SLOTS];
+    knob_mod_t design_mod[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
 } store_values_t;
 /* layout 13's values: all of these before the duck, with the one byte of padding the struct had at its end (its size was even, for TEMPO): it is the duck's first byte now,
  * and store_values_take sets the duck after it */
-#define STORE_VALUES_V13 ((offsetof(store_values_t, duck_amount) + 1u) & ~1u)
+#define STORE_VALUES_V13 ((offsetof(store_values_v27_t, duck_amount) + 1u) & ~1u)
 /* layout 14's values: all of these before the sequencer, with its one byte of padding at the end in the same way */
-#define STORE_VALUES_V14 ((offsetof(store_values_t, kick_seq) + 1u) & ~1u)
+#define STORE_VALUES_V14 ((offsetof(store_values_v27_t, kick_seq) + 1u) & ~1u)
 /* layouts 15 to 20's values: all of these before the styles' memories, with the one byte of padding at the end in the same way (its first byte now: store_values_take empties the memories) */
-#define STORE_VALUES_V20 ((offsetof(store_values_t, style_memory) + 1u) & ~1u)
+#define STORE_VALUES_V20 ((offsetof(store_values_v27_t, style_memory) + 1u) & ~1u)
 /* layout 21's values: all of these before the howls, with the one byte of padding at the end in the same way (its first byte now: store_values_take puts the howls at their start) */
-#define STORE_VALUES_V21 ((offsetof(store_values_t, howl) + 1u) & ~1u)
+#define STORE_VALUES_V21 ((offsetof(store_values_v27_t, howl) + 1u) & ~1u)
 /* layout 22's values: all of these before the fines, with the one byte of padding at the end in the same way (the first fine's place now: store_values_take sets the fines to 0) */
-#define STORE_VALUES_V22 ((offsetof(store_values_t, howl_fine) + 1u) & ~1u)
+#define STORE_VALUES_V22 ((offsetof(store_values_v27_t, howl_fine) + 1u) & ~1u)
 /* layout 23's values: all of these before the loop macros, with the one byte of padding at the end in the same way (the first place's low byte now: store_values_take sets the places to 0) */
-#define STORE_VALUES_V23 ((offsetof(store_values_t, loop_macro_gone) + 1u) & ~1u)
+#define STORE_VALUES_V23 ((offsetof(store_values_v27_t, loop_macro_gone) + 1u) & ~1u)
 /* layout 24's values: all of these before the envelopes (the loop macros end on an even byte: no padding) */
-#define STORE_VALUES_V24 ((offsetof(store_values_t, env) + 1u) & ~1u)
+#define STORE_VALUES_V24 ((offsetof(store_values_v27_t, env) + 1u) & ~1u)
 /* layout 25's values: all of these before the designed knobs, with the one byte of padding at the end in the same way (the first place now: store_values_take sets the places to 0) */
-#define STORE_VALUES_V25 ((offsetof(store_values_t, design_place) + 1u) & ~1u)
+#define STORE_VALUES_V25 ((offsetof(store_values_v27_t, design_place) + 1u) & ~1u)
 /* layout 26's values: all of these before the cables, with the one byte of padding at the end in the same way (the first cable's source now: store_values_take empties the cables) */
-#define STORE_VALUES_V26 ((offsetof(store_values_t, design_mod) + 1u) & ~1u)
+#define STORE_VALUES_V26 ((offsetof(store_values_v27_t, design_mod) + 1u) & ~1u)
+/* layout 27's values: all of them */
+#define STORE_VALUES_V27 sizeof(store_values_v27_t)
 _Static_assert(sizeof(knob_mod_t) == 2u && offsetof(knob_mod_t, amount) == 1u, "a cable is two bytes in the record: its source, then its amount");
 _Static_assert(DRONE_VOICES <= MIXER_KICK && MIXER_KICK < 8, "the mutes are a byte: the voices', then the kick's");
 
 /* layout 12: three voices, OP1 to OP3, and their channels; all after them is as now (store_take_after_voices). Layouts 1 to 11 had three voices too */
 #define STORE_V12_VOICES 3u
 typedef struct {
-    store_play_t play[STORE_V12_VOICES];
+    store_play_v27_t play[STORE_V12_VOICES];
     mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
     uint8_t delay[DRONE_DELAY_NPARAM];
@@ -186,9 +240,9 @@ typedef struct {
     store_values_v12_t values;
 } store_record_v12_t;
 _Static_assert(offsetof(store_values_v12_t, reverb) == offsetof(store_values_v12_t, mixer) + STORE_V12_VOICES * sizeof(mixer_channel_t)
-               && sizeof(store_values_v12_t) - offsetof(store_values_v12_t, reverb) == STORE_VALUES_V13 - offsetof(store_values_t, reverb)
-               && offsetof(store_values_v12_t, tempo) - offsetof(store_values_v12_t, reverb) == offsetof(store_values_t, tempo) - offsetof(store_values_t, reverb)
-               && offsetof(store_values_v12_t, kick_mixer) - offsetof(store_values_v12_t, reverb) == offsetof(store_values_t, kick_mixer) - offsetof(store_values_t, reverb),
+               && sizeof(store_values_v12_t) - offsetof(store_values_v12_t, reverb) == STORE_VALUES_V13 - offsetof(store_values_v27_t, reverb)
+               && offsetof(store_values_v12_t, tempo) - offsetof(store_values_v12_t, reverb) == offsetof(store_values_v27_t, tempo) - offsetof(store_values_v27_t, reverb)
+               && offsetof(store_values_v12_t, kick_mixer) - offsetof(store_values_v12_t, reverb) == offsetof(store_values_v27_t, kick_mixer) - offsetof(store_values_v27_t, reverb),
                "after the voices' channels, layout 12's values are as now, byte for byte");
 #define STORE_VALUES_V11 offsetof(store_values_v12_t, kick)    /* layout 11's values: all of layout 12's before the kick */
 
@@ -290,7 +344,7 @@ typedef struct {
     uint8_t dis_to[DRONE_DISRUPTORS];
     int8_t bank_amount[PLAY_BANKED_LP + 1][DRONE_BANK_LFOS];
 } store_play_v4_t;
-typedef struct {                               /* layouts 2 to 4's values: store_values_t with those voices */
+typedef struct {                               /* layouts 2 to 4's values: store_values_v27_t with those voices */
     store_play_v4_t play[STORE_V12_VOICES];
     mixer_channel_t mixer[STORE_V12_VOICES];
     uint8_t reverb[DRONE_REVERB_NPARAM];
@@ -417,7 +471,7 @@ _Static_assert(sizeof(store_record_t) == STORE_SLOT_ROOM && sizeof(store_record_
 /* the most bytes `nonzero` bytes that are not 0 can pack into: each one alone between two runs of zeros (a run is 2 bytes), and the zeros left in the last run, 2 bytes
  * each 255. With no more than STORE_NONZERO_FIT bytes that are not 0, the values always fit; one more each alone does not */
 #define STORE_PACKED_WORST(nonzero) ((nonzero) + 2u * ((nonzero) + (sizeof(store_values_t) - 2u * (nonzero) + 254u) / 255u))
-#define STORE_NONZERO_FIT 1220u
+#define STORE_NONZERO_FIT 1245u
 _Static_assert(STORE_PACKED_WORST(STORE_NONZERO_FIT) <= STORE_PACKED_ROOM && STORE_PACKED_WORST(STORE_NONZERO_FIT + 1u) > STORE_PACKED_ROOM,
                "STORE_NONZERO_FIT bytes that are not 0 always fit, and no more");
 
@@ -469,7 +523,7 @@ static uint32_t store_crc(const void *record, uint32_t size)
 }
 static uint32_t store_size(uint32_t layout)     /* a record's bytes in a layout; 0: a layout not known */
 {
-    return layout == STORE_LAYOUT || layout == 26u || layout == 25u || layout == 24u || layout == 23u || layout == 22u || layout == 21u || layout == 20u || layout == 19u || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
+    return layout == STORE_LAYOUT || layout == 27u || layout == 26u || layout == 25u || layout == 24u || layout == 23u || layout == 22u || layout == 21u || layout == 20u || layout == 19u || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
 }
 /* `size` bytes of `values` packed into `packed` (of `room` bytes): a byte that is not 0 is itself; a run of 0 bytes is a 0 and its count, 1 .. 255, a run longer than
  * that is cut in pieces of 255. The packed bytes' count, or 0: they do not fit in the room */
@@ -539,11 +593,12 @@ static int store_seal(store_record_t *record, const store_values_t *values, uint
     return 1;
 }
 
-static int store_valid(const store_record_t *record)    /* of this layout or of layout 13 to 26 (its values whole when unpacked), or of layout 1 to 12 */
+static int store_valid(const store_record_t *record)    /* of this layout or of layout 13 to 27 (its values whole when unpacked), or of layout 1 to 12 */
 {
     uint32_t size = store_size(record->layout);
     return record->magic == STORE_MAGIC && size && record->check == store_crc(record, size)
            && (record->layout != STORE_LAYOUT || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
+           && (record->layout != 27u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V27))
            && (record->layout != 26u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V26))
            && (record->layout != 25u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V25))
            && (record->layout != 24u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V24))
@@ -564,14 +619,14 @@ static void store_bytes(void *to, const void *from, uint32_t count)
 }
 /* what follows the three voices in a record of layout 12 or before (`after`: their channels, then the rest, `size` bytes in all): the three channels, then the rest
  * where it is now, from the reverb on (it is as it was, byte for byte: store_values_v12_t) */
-static void store_take_after_voices(store_values_t *values, const uint8_t *after, uint32_t size)
+static void store_take_after_voices(store_values_v27_t *values, const uint8_t *after, uint32_t size)
 {
     store_bytes(values->mixer, after, sizeof(mixer_channel_t) * STORE_V12_VOICES);
     store_bytes(values->reverb, after + sizeof(mixer_channel_t) * STORE_V12_VOICES, size - sizeof(mixer_channel_t) * STORE_V12_VOICES);
 }
 /* what layouts 1 and 2 did not have, after their values are in: the DJ filter's knobs at their start, and each bank
  * LFO's RATIO, then one of twelve, at the same ratio's place in the list now; and all of them the mutes */
-static void store_values_from_before(store_values_t *values)
+static void store_values_from_before(store_values_v27_t *values)
 {
     uint32_t n;
     for (n = 0; n < DRONE_DJ_NKNOB; n++)
@@ -583,7 +638,7 @@ static void store_values_from_before(store_values_t *values)
 /* a voice of an older layout, from its fields (`knobs` and `amounts` of them: layout 1 had 6 and 8, layouts 2 to 4 have 9 and 11, layout 5 has 11 and 13, layout 6 has 12 and 14, layout 7 has 13 and 15,
  * layouts 8 and 9 have 15 and 17, layout 10 has 20 and 22): the knobs it did not have at their start (the band open, RING, BRIGHT, BOUNCE, STRUCTURE, SYMPA, TUNE, the loop and the
  * SOURCE knobs at their start), and no LFO on what it did not have */
-static void store_play_take(store_play_t *play, uint8_t old_kind, int8_t style_push, uint16_t freq, const uint8_t *knob, uint32_t knobs,
+static void store_play_take(store_play_v27_t *play, uint8_t old_kind, int8_t style_push, uint16_t freq, const uint8_t *knob, uint32_t knobs,
                             const uint8_t *dis, const uint8_t *dis_to, const int8_t (*amount)[DRONE_BANK_LFOS], uint32_t amounts)
 {
     uint32_t k, l;
@@ -609,12 +664,12 @@ static void store_play_start(store_play_t *saved, uint32_t v)
  * 1 to 4, RING and BRIGHT at their start with no LFO on them; of layouts 1 to 5, BOUNCE at its start with no LFO on it; of layouts 1 to 6, STRUCTURE at its start with no
  * LFO on it; of layouts 1 to 7, SYMPA and TUNE at their start with no LFO on them; of layouts 1 to 8, the global key at C major, mode 1; of layouts 1 to 9, the loop at its
  * start with no LFO on it; of layouts 1 to 10, the four SOURCE knobs at their start with no LFO on them */
-static void store_values_take_old(const store_record_t *record, store_values_t *values)
+static void store_values_take_old(const store_record_t *record, store_values_v27_t *values)
 {
     const uint8_t *from = record->values;
     uint32_t v, size;
     if (record->layout == 11u) {                /* all but the kick */
-        store_bytes(values->play, from, sizeof(store_play_t) * STORE_V12_VOICES);
+        store_bytes(values->play, from, sizeof(store_play_v27_t) * STORE_V12_VOICES);
         store_take_after_voices(values, from + offsetof(store_values_v12_t, mixer), STORE_VALUES_V11 - offsetof(store_values_v12_t, mixer));
         return;
     }
@@ -697,67 +752,75 @@ static void store_values_take_old(const store_record_t *record, store_values_t *
         store_values_from_before(values);
 }
 /* the kick of a record of layout 18: its places for LP and LPQ held 0 (the rumble's and the old resonance's, dropped), so LP is open (127) and LPQ 0, with no LFO on either */
+/* a knob with no cable */
+static void store_uncabled(knob_mod_t mod[KNOB_MODS])
+{
+    uint32_t n;
+    for (n = 0; n < KNOB_MODS; n++)
+        mod[n] = (knob_mod_t){ 0, 0 };
+}
 static void store_kick_from_18(store_values_t *values)
 {
-    uint32_t l;
     values->kick[store_kick_place_of(DRONE_KICK_LP)] = (uint8_t)drone_kick_spec[DRONE_KICK_LP].start;
     values->kick[store_kick_place_of(DRONE_KICK_LPQ)] = 0;
-    for (l = 0; l < DRONE_BANK_LFOS; l++)
-        values->kick_amount[store_kick_place_of(DRONE_KICK_LP)][l] = values->kick_amount[store_kick_place_of(DRONE_KICK_LPQ)][l] = 0;
+    store_uncabled(values->kick_mod[store_kick_place_of(DRONE_KICK_LP)]);
+    store_uncabled(values->kick_mod[store_kick_place_of(DRONE_KICK_LPQ)]);
 }
 /* the kick of a record of layout 12 to 17, whose place 4 is FILTER (0 .. 128, the middle 64: low-pass to the left, high-pass to the right), its place 3 the rumble: HP and LP are made from
- * FILTER. From the middle to the right HP is twice the turn, at most 127, and LP is open (127); to the left LP is 127 less twice the turn, at least 0, and HP is 0. FILTER's LFO amounts,
- * doubled (the knob had half the travel for each cut) and held within -100 .. 100, go to the cut that its value is on: HP's from the middle to the right, LP's from the middle to the left, so in
- * the middle both have them (each takes its own side of the LFO, as the one knob did); the other cut has none. The rumble's value and amounts are dropped. HPQ and LPQ stay as they are */
+ * FILTER. From the middle to the right HP is twice the turn, at most 127, and LP is open (127); to the left LP is 127 less twice the turn, at least 0, and HP is 0. FILTER's cables (its
+ * LFO amounts, three of them: store_values_from_27), their amounts doubled (the knob had half the travel for each cut) and held within -100 .. 100, go to the cut that its value is on: HP's from
+ * the middle to the right, LP's from the middle to the left, so in the middle both have them (each takes its own side of the LFO, as the one knob did); the other cut has none. The rumble's
+ * value and cables are dropped. HPQ and LPQ stay as they are */
 static void store_kick_from_filter(store_values_t *values)
 {
-    uint32_t hp = store_kick_place_of(DRONE_KICK_HP), lp = store_kick_place_of(DRONE_KICK_LP), f = values->kick[hp], l;
+    uint32_t hp = store_kick_place_of(DRONE_KICK_HP), lp = store_kick_place_of(DRONE_KICK_LP), f = values->kick[hp], n;
     uint32_t right = f > 64u ? f - 64u : 0u, left = f < 64u ? 64u - f : 0u;
     values->kick[hp] = (uint8_t)(right * 2u > 127u ? 127u : right * 2u);
     values->kick[lp] = (uint8_t)(left * 2u > 127u ? 0u : 127u - left * 2u);
-    for (l = 0; l < DRONE_BANK_LFOS; l++) {
-        int32_t doubled = 2 * values->kick_amount[hp][l];
-        doubled = doubled < -100 ? -100 : doubled > 100 ? 100 : doubled;
-        values->kick_amount[hp][l] = (int8_t)(f < 64u ? 0 : doubled);
-        values->kick_amount[lp][l] = (int8_t)(f > 64u ? 0 : doubled);
+    for (n = 0; n < KNOB_MODS; n++) {
+        int32_t doubled = 2 * values->kick_mod[hp][n].amount;
+        knob_mod_t cable = { values->kick_mod[hp][n].from, (int8_t)(doubled < -100 ? -100 : doubled > 100 ? 100 : doubled) };
+        values->kick_mod[hp][n] = f < 64u || !cable.amount ? (knob_mod_t){ 0, 0 } : cable;
+        values->kick_mod[lp][n] = f > 64u || !cable.amount ? (knob_mod_t){ 0, 0 } : cable;
     }
 }
 /* the kick of a record of before layout 12, which had none: at its start (each knob's, no LFO hits it, no LFO on it), its channel as a voice's at the start, not muted */
 static void store_kick_at_start(store_values_t *values)
 {
-    uint32_t k, l;
+    uint32_t k;
     for (k = 0; k < DRONE_KICK_NKNOB; k++) {
         values->kick[store_kick_place_of(k)] = drone_kick_spec[k].start;
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            values->kick_amount[store_kick_place_of(k)][l] = 0;
+        store_uncabled(values->kick_mod[store_kick_place_of(k)]);
     }
     values->kick_hit_lfo = 0;
     values->kick_mixer = mixer_channel_new();
     values->muted &= ~MIXER_KICK_MUTED;
 }
-/* the kick's knobs and amounts between the record and the instrument (`knob`: DRONE_KICK_NKNOB bytes, `amount`: that many rows of DRONE_BANK_LFOS, flat; the
- * instrument's are volatile): a save puts each on its place, a load takes each place's onto its knob */
-static void store_kick_save(store_values_t *values, const volatile uint8_t *knob, const volatile int8_t *amount)
+/* the kick's knobs and their cables between the record and the instrument (`knob`: DRONE_KICK_NKNOB bytes, `mod`: that many knobs' three cables; the instrument's are volatile):
+ * a save puts each on its place, a load takes each place's onto its knob */
+static void store_kick_save(store_values_t *values, const volatile uint8_t *knob, const volatile knob_mod_t (*mod)[KNOB_MODS])
 {
-    uint32_t k, l;
+    uint32_t k, n;
     for (k = 0; k < DRONE_KICK_NKNOB; k++) {
         values->kick[store_kick_place_of(k)] = knob[k];
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            values->kick_amount[store_kick_place_of(k)][l] = amount[k * DRONE_BANK_LFOS + l];
+        for (n = 0; n < KNOB_MODS; n++)
+            values->kick_mod[store_kick_place_of(k)][n] = (knob_mod_t){ mod[k][n].from, mod[k][n].amount };
     }
 }
-static void store_kick_load(const store_values_t *values, volatile uint8_t *knob, volatile int8_t *amount)
+static void store_kick_load(const store_values_t *values, volatile uint8_t *knob, volatile knob_mod_t (*mod)[KNOB_MODS])
 {
-    uint32_t k, l;
+    uint32_t k, n;
     for (k = 0; k < DRONE_KICK_NKNOB; k++) {
         knob[k] = values->kick[store_kick_place_of(k)];
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            amount[k * DRONE_BANK_LFOS + l] = values->kick_amount[store_kick_place_of(k)][l];
+        for (n = 0; n < KNOB_MODS; n++) {
+            mod[k][n].from = values->kick_mod[store_kick_place_of(k)][n].from;
+            mod[k][n].amount = values->kick_mod[store_kick_place_of(k)][n].amount;
+        }
     }
 }
 /* a voice between the record and the instrument: a save puts all of it but its howl as it is (store_play_t), and its howl, each value as its difference from its start (so a howl at its start
- * is zeros), and its fine PITCH, its VCA, its designed knobs and their cables as they are (the gone loop macros 0); a load takes them back, each howl value within its top (a flash that is not ours), the fine within 127, and 0 with PITCH at its top,
- * the VCA's level within its range (0 %: a level past it), each designed knob within 127, each cable whole (store_cable_taken) */
+ * is zeros), and its fine PITCH, its VCA and its cables, its designed knobs and their cables as they are (the gone loop macros 0); a load takes them back, each howl value within its top (a flash that is not ours), the fine within 127, and 0 with PITCH at its top,
+ * the VCA's level within its range (0 %: a level past it), each designed knob within 127 (its cables are whole: store_values_take, store_knobs_taken) */
 static void store_voice_save(store_values_t *values, uint32_t v, const play_voice_t *play)
 {
     uint32_t k;
@@ -768,33 +831,23 @@ static void store_voice_save(store_values_t *values, uint32_t v, const play_voic
     for (k = 0; k < STORE_LOOP_MACROS_GONE; k++)
         values->loop_macro_gone[v][k] = 0;
     values->vca_less[v] = play->vca_less;
-    store_bytes(values->vca_bank[v], play->vca_bank, sizeof values->vca_bank[v]);
-    store_bytes(values->vca_env[v], play->vca_env, sizeof values->vca_env[v]);
+    store_bytes(values->vca_mod[v], play->vca_mod, sizeof values->vca_mod[v]);
     store_bytes(values->design_place[v], play->design_place, sizeof values->design_place[v]);
     store_bytes(values->design_mod[v], play->design_mod, sizeof values->design_mod[v]);
 }
-/* a cable as a record has it, as the instrument takes it: from one of the 24 sources with an amount, held within -100 .. 100; any other is none, { 0, 0 } */
-static knob_mod_t store_cable_taken(knob_mod_t saved)
-{
-    return knob_mod_on(&saved) ? (knob_mod_t){ saved.from, (int8_t)(saved.amount > KNOB_AMOUNT_TOP ? KNOB_AMOUNT_TOP : saved.amount < -KNOB_AMOUNT_TOP ? -KNOB_AMOUNT_TOP : saved.amount) }
-                               : (knob_mod_t){ 0, 0 };
-}
 static void store_voice_load(const store_values_t *values, uint32_t v, play_voice_t *play)
 {
-    uint32_t k, n;
+    uint32_t k;
     store_bytes(play, &values->play[v], sizeof values->play[v]);
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         play->howl[k] = (uint8_t)param_turned(&drone_howl_spec[k], values->howl[v][k] ^ drone_howl_spec[k].start, 0);
     play->howl_fine = values->howl_fine[v];
     play_howl_pitch_set(play, play_howl_pitch(play));      /* its low seven bits, and none at PITCH's top */
     play->vca_less = (uint8_t)(values->vca_less[v] < DRONE_VCA_TOP ? values->vca_less[v] : DRONE_VCA_TOP);
-    store_bytes(play->vca_bank, values->vca_bank[v], sizeof play->vca_bank);
-    store_bytes(play->vca_env, values->vca_env[v], sizeof play->vca_env);
-    for (k = 0; k < DESIGN_SLOTS; k++) {
+    store_bytes(play->vca_mod, values->vca_mod[v], sizeof play->vca_mod);
+    for (k = 0; k < DESIGN_SLOTS; k++)
         play->design_place[k] = values->design_place[v][k] < 127u ? values->design_place[v][k] : 127u;
-        for (n = 0; n < KNOB_MODS; n++)
-            play->design_mod[k][n] = store_cable_taken(values->design_mod[v][k][n]);
-    }
+    store_bytes(play->design_mod, values->design_mod[v], sizeof play->design_mod);
 }
 /* the envelopes' values between the record and the instrument (`knob`, drone_controls_t's `env`): each as its difference from its start; a load takes each back within its top */
 static void store_envs_save(store_values_t *values, const volatile uint8_t (*knob)[DRONE_ENV_NPARAM])
@@ -825,12 +878,11 @@ static void store_duck_at_start(store_values_t *values)
  * held the TRIG is 0 after it, as layout 15 has it */
 static void store_seq_from_before(store_values_t *values)
 {
-    uint32_t n, l;
+    uint32_t n;
     for (n = 0; n < KICKSEQ_NVALUE; n++)
         values->kick_seq[n] = kickseq_spec[n].start;
     for (n = 0; n < KICKSEQ_NKNOB; n++)
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            values->kick_seq_amount[n][l] = 0;
+        store_uncabled(values->kick_seq_mod[n]);
     values->kick_seq[KICKSEQ_HITS] = values->kick_hit_lfo >= 1u && values->kick_hit_lfo <= DRONE_BANK_LFOS ? 4u : 0u;
     values->kick_hit_lfo = 0;
 }
@@ -842,24 +894,22 @@ static void store_seq_from_before(store_values_t *values)
  * them, LINK and OWN are at their start with no LFO on them: no knob holds them. */
 static void store_link_to_source(store_values_t *values)
 {
-    uint32_t v, l;
+    uint32_t v, n;
     for (v = 0; v < DRONE_VOICES; v++) {
         store_play_t *play = &values->play[v];
-        uint32_t open = play->knob[PLAY_LINK] > 0;
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            open |= play->bank_amount[PLAY_BANKED_LINK][l] != 0;
+        uint32_t open = play->knob[PLAY_LINK] > 0 || !knob_still(play->banked_mod[PLAY_BANKED_LINK]);
         if (play->knob[PLAY_STYLE] == STYLE_BOW && play->bow_source == STORE_V15_THROUGH && open) {
             play->bow_source = (uint8_t)(v ? v : DRONE_VOICES);
             play->knob[PLAY_FEEDBACK] = play->knob[PLAY_LINK];
-            for (l = 0; l < DRONE_BANK_LFOS; l++)
-                play->bank_amount[PLAY_BANKED_FEEDBACK][l] = play->bank_amount[PLAY_BANKED_LINK][l];
+            for (n = 0; n < KNOB_MODS; n++)
+                play->banked_mod[PLAY_BANKED_FEEDBACK][n] = play->banked_mod[PLAY_BANKED_LINK][n];
         } else {
             play->bow_source = DRONE_LOOP_SELF;
         }
         play->knob[PLAY_LINK] = (uint8_t)play_knob_spec[PLAY_LINK].start;
         play->knob[PLAY_OWN] = (uint8_t)play_knob_spec[PLAY_OWN].start;
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            play->bank_amount[PLAY_BANKED_LINK][l] = play->bank_amount[PLAY_BANKED_OWN][l] = 0;
+        store_uncabled(play->banked_mod[PLAY_BANKED_LINK]);
+        store_uncabled(play->banked_mod[PLAY_BANKED_OWN]);
     }
 }
 /* the swap of two voices, `a` and `b` (0 .. DRONE_VOICES - 1): everything a voice has by its number: its play values, its howl, its fine PITCH, its VCA, its designed knobs and their cables, its channel, its mute, its duck amount; and each voice's SOURCE
@@ -869,7 +919,7 @@ static void store_voices_swap(store_values_t *values, uint32_t a, uint32_t b)
     store_play_t play = values->play[a];
     mixer_channel_t channel = values->mixer[a];
     uint8_t duck_amount = values->duck_amount[a], howl[DRONE_HOWL_NPARAM], fine, vca_less = values->vca_less[a];
-    int8_t vca_amount[DRONE_BANK_LFOS];
+    knob_mod_t vca_mod[KNOB_MODS];
     uint8_t design_place[DESIGN_SLOTS];
     knob_mod_t design_mod[DESIGN_SLOTS][KNOB_MODS];
     uint32_t v, was_a = values->muted >> a & 1u, was_b = values->muted >> b & 1u;
@@ -889,13 +939,9 @@ static void store_voices_swap(store_values_t *values, uint32_t a, uint32_t b)
     store_bytes(values->design_mod[b], design_mod, sizeof design_mod);
     values->vca_less[a] = values->vca_less[b];
     values->vca_less[b] = vca_less;
-    store_bytes(vca_amount, values->vca_bank[a], sizeof vca_amount);
-    store_bytes(values->vca_bank[a], values->vca_bank[b], sizeof vca_amount);
-    store_bytes(values->vca_bank[b], vca_amount, sizeof vca_amount);
-    _Static_assert(DRONE_ENVS == DRONE_BANK_LFOS, "one place for the two rows of amounts");
-    store_bytes(vca_amount, values->vca_env[a], sizeof vca_amount);
-    store_bytes(values->vca_env[a], values->vca_env[b], sizeof vca_amount);
-    store_bytes(values->vca_env[b], vca_amount, sizeof vca_amount);
+    store_bytes(vca_mod, values->vca_mod[a], sizeof vca_mod);
+    store_bytes(values->vca_mod[a], values->vca_mod[b], sizeof vca_mod);
+    store_bytes(values->vca_mod[b], vca_mod, sizeof vca_mod);
     values->mixer[a] = values->mixer[b];
     values->mixer[b] = channel;
     values->duck_amount[a] = values->duck_amount[b];
@@ -912,7 +958,7 @@ static void store_voices_swap(store_values_t *values, uint32_t a, uint32_t b)
  * (d) OP5 has no LFO amount onto its STYLE and no push; OP1 to OP4 have the SOURCE SELF. A set that follows the rule is left as it is */
 static void store_styles_by_rule(store_values_t *values, int had_op5)
 {
-    uint32_t v, l, first = DRONE_STRING_VOICE;
+    uint32_t v, first = DRONE_STRING_VOICE;
     for (v = 0; v < DRONE_STRING_VOICE && first == DRONE_STRING_VOICE; v++)
         if (values->play[v].knob[PLAY_STYLE] == STYLE_BOW)
             first = v;
@@ -925,29 +971,28 @@ static void store_styles_by_rule(store_values_t *values, int had_op5)
     }
     values->play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
     values->play[DRONE_STRING_VOICE].style_push = 0;
-    for (l = 0; l < DRONE_BANK_LFOS; l++)
-        values->play[DRONE_STRING_VOICE].bank_amount[PLAY_BANKED_STYLE][l] = 0;
+    store_uncabled(values->play[DRONE_STRING_VOICE].banked_mod[PLAY_BANKED_STYLE]);
 }
 /* the FLOORs of a record of layout 19 or before, after the style rule (a voice that it made a FLOOR is one): the places of SPEED and GRIT (MOV and GRIT in layouts 20 to 25) meant other things, so both
  * are at their start with no LFO on them. All else of the voice stays, and a voice of another style is left as it is */
 static void store_floor_from_before(store_values_t *values)
 {
-    uint32_t v, l;
+    uint32_t v;
     for (v = 0; v < DRONE_VOICES; v++) {
         store_play_t *play = &values->play[v];
         if (play->knob[PLAY_STYLE] != STYLE_FLOOR)
             continue;
         play->knob[PLAY_SPEED] = (uint8_t)play_knob_spec[PLAY_SPEED].start;
         play->knob[PLAY_GRIT] = (uint8_t)play_knob_spec[PLAY_GRIT].start;
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            play->bank_amount[PLAY_BANKED_SPEED][l] = play->bank_amount[PLAY_BANKED_GRIT][l] = 0;
+        store_uncabled(play->banked_mod[PLAY_BANKED_SPEED]);
+        store_uncabled(play->banked_mod[PLAY_BANKED_GRIT]);
     }
 }
 /* the values of layouts 1 to 12 after store_values_take has their own: OP4 and OP5, which they did not have, as at a start (play_voice_start), their channels new, muted;
  * and SYMPA and TUNE at their start with no LFO on them (no knob holds them since layout 10; layout 8's TUNE was its CHORD) */
 static void store_voices_from_before(store_values_t *values)
 {
-    uint32_t v, l;
+    uint32_t v;
     for (v = STORE_V12_VOICES; v < DRONE_VOICES; v++) {
         store_play_start(&values->play[v], v);
         values->mixer[v] = mixer_channel_new();
@@ -956,8 +1001,8 @@ static void store_voices_from_before(store_values_t *values)
     for (v = 0; v < DRONE_VOICES; v++) {
         values->play[v].knob[PLAY_SYMPA] = (uint8_t)play_knob_spec[PLAY_SYMPA].start;
         values->play[v].knob[PLAY_TUNE] = (uint8_t)play_knob_spec[PLAY_TUNE].start;
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            values->play[v].bank_amount[PLAY_BANKED_SYMPA][l] = values->play[v].bank_amount[PLAY_BANKED_TUNE][l] = 0;
+        store_uncabled(values->play[v].banked_mod[PLAY_BANKED_SYMPA]);
+        store_uncabled(values->play[v].banked_mod[PLAY_BANKED_TUNE]);
     }
 }
 /* every style's memory of OP1 to OP4 all zeros: no style has values of its own yet, for a record of before layout 21, which had none (the voice's own values are the style's it has). All
@@ -1031,62 +1076,227 @@ static void store_howl_macros_at_start(store_values_t *values)
     for (n = offsetof(store_values_t, loop_macro_gone); n < sizeof *values; n++)
         byte[n] = 0;
 }
-/* the values of a valid record into `values` (not in the record): of this layout unpacked; of layout 26 its values before the cables unpacked; of layout 25 its values before the designed knobs unpacked; of layout 24 its values before the envelopes unpacked; of layout 23 its values before the loop macros unpacked; of layout 22 its values before the fines unpacked; of layout 21 its values before the howls unpacked; of layouts 20 to 16 (the same bytes) their values before the memories unpacked; of layout 15 the same, then store_link_to_source; of layout 14 unpacked as far as it goes; of layout 13 the same and the duck at
- * its start; of layout 12 its three voices and all the rest as they are; of an older one, store_values_take_old and the kick at its start, then store_voices_from_before.
- * Of every layout before 15, the sequencer then (store_seq_from_before); of every one before 16, store_link_to_source; of layouts 12 to 17, the kick's FILTER as HP and LP (store_kick_from_filter), of layout 18 LP open (store_kick_from_18); of every one, a voice's level held within the fader, then store_styles_by_rule (of a layout before 13 with no OP5 of its own: it is a start's); of every one before 20, store_floor_from_before; of every one before 21, store_memories_at_start; of every one before 22, store_howls_at_start; of every one before 23, store_howl_fines_at_start; of every one before 24, store_howl_macros_at_start; of every one before 25, store_envs_at_start; of every one before 26, store_designs_at_start and store_floor_memories_from_25; of every one before 27, store_cables_at_start last */
-static void store_values_take(const store_record_t *record, store_values_t *values)
+/* ---- a record of layout 27 or older into this layout's values (store_values_take) ---- */
+/* where the values are taken: a record of layout 27 or older is taken as its layout has it (`before`), then made a layout 28 set in the same place (store_values_from_27), so that the two need no
+ * more RAM than the older one alone */
+typedef union {
+    store_values_v27_t before;
+    store_values_t values;
+} store_room_t;
+/* the values of a valid record of layout 27 or older, as they are in it, into `before`: of layouts 13 to 27 their values unpacked, as far as each layout goes (layouts 15 to 20 to the memories);
+ * of layout 12 its three voices and all the rest as they are; of an older one, store_values_take_old */
+static void store_values_take_27(const store_record_t *record, store_values_v27_t *before)
+{
+    uint32_t layout = record->layout;
+    uint32_t size = layout == 27u ? STORE_VALUES_V27 : layout == 26u ? STORE_VALUES_V26 : layout == 25u ? STORE_VALUES_V25 : layout == 24u ? STORE_VALUES_V24 : layout == 23u ? STORE_VALUES_V23
+                  : layout == 22u ? STORE_VALUES_V22 : layout == 21u ? STORE_VALUES_V21 : layout >= 15u ? STORE_VALUES_V20 : layout == 14u ? STORE_VALUES_V14 : STORE_VALUES_V13;
+    if (layout >= 13u) {
+        store_unpack(record->values, sizeof record->values, before, size);
+    } else if (layout == 12u) {
+        store_bytes(before->play, record->values, sizeof(store_play_v27_t) * STORE_V12_VOICES);
+        store_take_after_voices(before, record->values + offsetof(store_values_v12_t, mixer), sizeof(store_values_v12_t) - offsetof(store_values_v12_t, mixer));
+    } else {
+        store_values_take_old(record, before);
+    }
+}
+/* bytes of the room from one place to another as low or lower: a byte at a time from the first, which the overlap of the two allows */
+static void store_move(store_room_t *room, uint32_t to, uint32_t from, uint32_t count)
+{
+    uint8_t *byte = (uint8_t *)room;
+    uint32_t n;
+    for (n = 0; n < count; n++)
+        byte[to + n] = byte[from + n];
+}
+/* `knobs` rows of twelve amounts (the record's at `from`) as each knob's three cables (at `to`, as low or lower: knob.h's knob_mods_of_amounts), a knob at a time: each row is read before
+ * its cables are written, and a knob's cables end before the next row starts */
+static void store_rows_to_cables(store_room_t *room, uint32_t to, uint32_t from, uint32_t knobs)
+{
+    uint8_t *byte = (uint8_t *)room;
+    int8_t row[DRONE_BANK_LFOS];
+    knob_mod_t mod[KNOB_MODS];
+    uint32_t k;
+    for (k = 0; k < knobs; k++) {
+        store_bytes(row, byte + from + k * sizeof row, sizeof row);
+        knob_mods_of_amounts(mod, row, 0);
+        store_bytes(byte + to + k * sizeof mod, mod, sizeof mod);
+    }
+}
+#define STORE_FROM_27(field) offsetof(store_values_t, field), offsetof(store_values_v27_t, field)
+#define STORE_MOVE_27(field) store_move(room, STORE_FROM_27(field), sizeof room->values.field)
+/* a voice's play values and a style's memory: all as they are but their rows, each the cables of its knob */
+static void store_plays_from_27(store_room_t *room)
+{
+    uint8_t *byte = (uint8_t *)room;
+    store_play_v27_t old;
+    uint32_t v, k;
+    for (v = 0; v < DRONE_VOICES; v++) {
+        store_bytes(&old, byte + offsetof(store_values_v27_t, play) + v * sizeof old, sizeof old);
+        store_bytes(&room->values.play[v], &old, offsetof(store_play_t, banked_mod));
+        for (k = 0; k < PLAY_NBANKED; k++)
+            knob_mods_of_amounts(room->values.play[v].banked_mod[k], old.bank_amount[k], 0);
+    }
+    _Static_assert(offsetof(store_play_t, banked_mod) == offsetof(store_play_v27_t, bank_amount), "a play voice is the same before its rows");
+}
+static void store_memories_from_27(store_room_t *room)
+{
+    uint8_t *byte = (uint8_t *)room;
+    store_memory_v27_t old;
+    style_memory_t now;
+    uint32_t m, k;
+    for (m = 0; m < DRONE_STRING_VOICE * STYLE_NSTYLE; m++) {
+        store_bytes(&old, byte + offsetof(store_values_v27_t, style_memory) + m * sizeof old, sizeof old);
+        store_bytes(now.knob, old.knob, sizeof now.knob);
+        now.gain = old.gain;
+        for (k = 0; k < PLAY_NBANKED; k++)
+            knob_mods_of_amounts(now.banked_mod[k], old.bank_amount[k], 0);
+        store_bytes(byte + offsetof(store_values_t, style_memory) + m * sizeof now, &now, sizeof now);
+    }
+}
+/* the VCAs: each voice's two rows, the LFOs' and the envelopes', as its three cables. All ten rows are read before the first voice's cables are written */
+static void store_vcas_from_27(store_room_t *room)
+{
+    int8_t lfo[DRONE_VOICES][DRONE_BANK_LFOS], env[DRONE_VOICES][DRONE_ENVS];
+    knob_mod_t mod[KNOB_MODS];
+    uint32_t v;
+    store_bytes(lfo, (uint8_t *)room + offsetof(store_values_v27_t, vca_bank), sizeof lfo);
+    store_bytes(env, (uint8_t *)room + offsetof(store_values_v27_t, vca_env), sizeof env);
+    for (v = 0; v < DRONE_VOICES; v++) {
+        knob_mods_of_amounts(mod, lfo[v], env[v]);
+        store_bytes((uint8_t *)room + offsetof(store_values_t, vca_mod) + v * sizeof mod, mod, sizeof mod);
+    }
+}
+/* a layout 27 set (`room`'s `before`, as store_values_take_27 left it) as a layout 28 set, in the same place: every value as it is, each row of amounts its knob's three cables (the three
+ * largest, store_rows_to_cables). Each value of layout 28 is as low in the room as layout 27's or lower (the asserts below), so a front to back walk never writes over a value it has not read */
+static void store_values_from_27(store_room_t *room)
+{
+    uint32_t n;
+    store_plays_from_27(room);
+    STORE_MOVE_27(mixer), STORE_MOVE_27(reverb), STORE_MOVE_27(delay), STORE_MOVE_27(comp), STORE_MOVE_27(dis), STORE_MOVE_27(bank);
+    store_rows_to_cables(room, offsetof(store_values_t, bank_mod), offsetof(store_values_v27_t, bank_amount), DRONE_BANK_LFOS * DRONE_BANK_NCABLED);
+    store_rows_to_cables(room, offsetof(store_values_t, tempo_mod), offsetof(store_values_v27_t, tempo_amount), 1u);
+    STORE_MOVE_27(tempo), STORE_MOVE_27(dj), STORE_MOVE_27(muted), STORE_MOVE_27(root), STORE_MOVE_27(scale), STORE_MOVE_27(mode), STORE_MOVE_27(kick), STORE_MOVE_27(kick_hit_lfo);
+    store_rows_to_cables(room, offsetof(store_values_t, kick_mod), offsetof(store_values_v27_t, kick_amount), STORE_KICK_KNOBS);
+    STORE_MOVE_27(kick_mixer), STORE_MOVE_27(duck_amount), STORE_MOVE_27(duck), STORE_MOVE_27(kick_seq);
+    store_rows_to_cables(room, offsetof(store_values_t, kick_seq_mod), offsetof(store_values_v27_t, kick_seq_amount), KICKSEQ_NKNOB);
+    store_memories_from_27(room);
+    STORE_MOVE_27(howl), STORE_MOVE_27(howl_fine), STORE_MOVE_27(loop_macro_gone), STORE_MOVE_27(env);
+    store_rows_to_cables(room, offsetof(store_values_t, env_mod), offsetof(store_values_v27_t, env_amount), DRONE_ENVS * DRONE_ENV_NCABLED);
+    STORE_MOVE_27(vca_less);
+    store_vcas_from_27(room);
+    STORE_MOVE_27(design_place), STORE_MOVE_27(design_mod);
+    for (n = offsetof(store_values_t, design_mod) + sizeof room->values.design_mod; n < sizeof room->values; n++)
+        ((uint8_t *)room)[n] = 0;               /* the struct's padding at its end: zeros, as a record packs them */
+}
+#define STORE_LOWER(field) (offsetof(store_values_t, field) <= offsetof(store_values_v27_t, field))
+_Static_assert(STORE_LOWER(play) && STORE_LOWER(mixer) && STORE_LOWER(reverb) && STORE_LOWER(delay) && STORE_LOWER(comp) && STORE_LOWER(dis) && STORE_LOWER(bank)
+               && offsetof(store_values_t, bank_mod) <= offsetof(store_values_v27_t, bank_amount) && offsetof(store_values_t, tempo_mod) <= offsetof(store_values_v27_t, tempo_amount)
+               && STORE_LOWER(tempo) && STORE_LOWER(dj) && STORE_LOWER(muted) && STORE_LOWER(root) && STORE_LOWER(scale) && STORE_LOWER(mode) && STORE_LOWER(kick)
+               && STORE_LOWER(kick_hit_lfo) && offsetof(store_values_t, kick_mod) <= offsetof(store_values_v27_t, kick_amount) && STORE_LOWER(kick_mixer) && STORE_LOWER(duck_amount)
+               && STORE_LOWER(duck) && STORE_LOWER(kick_seq) && offsetof(store_values_t, kick_seq_mod) <= offsetof(store_values_v27_t, kick_seq_amount) && STORE_LOWER(style_memory)
+               && STORE_LOWER(howl) && STORE_LOWER(howl_fine) && STORE_LOWER(loop_macro_gone) && STORE_LOWER(env) && offsetof(store_values_t, env_mod) <= offsetof(store_values_v27_t, env_amount)
+               && STORE_LOWER(vca_less) && offsetof(store_values_t, vca_mod) <= offsetof(store_values_v27_t, vca_bank) && STORE_LOWER(design_place) && STORE_LOWER(design_mod)
+               && sizeof(style_memory_t) <= sizeof(store_memory_v27_t) && sizeof(store_play_t) <= sizeof(store_play_v27_t),
+               "each value of layout 28 is as low as layout 27's or lower, and as long or shorter: store_values_from_27 walks the room front to back");
+#define STORE_SAME_27(field) (sizeof(((store_values_t *)0)->field) == sizeof(((store_values_v27_t *)0)->field))
+_Static_assert(STORE_SAME_27(mixer) && STORE_SAME_27(bank) && STORE_SAME_27(tempo) && STORE_SAME_27(kick) && STORE_SAME_27(kick_mixer) && STORE_SAME_27(duck) && STORE_SAME_27(kick_seq)
+               && STORE_SAME_27(howl) && STORE_SAME_27(loop_macro_gone) && STORE_SAME_27(env) && STORE_SAME_27(design_place) && STORE_SAME_27(design_mod),
+               "the values that are not rows are the same in the two layouts");
+
+/* a knob's cables as a record has them, as the instrument takes them: each from one of the 24 sources with an amount, held within -100 .. 100, and not a source an earlier cable of the
+ * knob has; any other is none, { 0, 0 } (a flash that is not ours: the panel and the engine never find two cables of one source on a knob) */
+static void store_knobs_taken(knob_mod_t (*mod)[KNOB_MODS], uint32_t knobs)
+{
+    uint32_t k, n;
+    for (k = 0; k < knobs; k++)
+        for (n = 0; n < KNOB_MODS; n++) {
+            knob_mod_t *cable = &mod[k][n];
+            int32_t amount = cable->amount > KNOB_AMOUNT_TOP ? KNOB_AMOUNT_TOP : cable->amount < -KNOB_AMOUNT_TOP ? -KNOB_AMOUNT_TOP : cable->amount;
+            int twice = (n > 0 && mod[k][0].from == cable->from) || (n > 1 && mod[k][1].from == cable->from);
+            *cable = knob_mod_on(cable) && !twice ? (knob_mod_t){ cable->from, (int8_t)amount } : (knob_mod_t){ 0, 0 };
+        }
+}
+/* every cable of the values whole (store_knobs_taken) */
+static void store_cables_taken(store_values_t *values)
 {
     uint32_t v;
-    if (record->layout >= 16u) {                /* this layout (STORE_LAYOUT); layout 26: its values before the cables; layout 25: its values before the designed knobs; layout 24: its values before the envelopes; layout 23: its values before the loop macros; layout 22: its values before the fines; layout 21: its values before the howls; layout 20, 19, 18, 17 or 16: their values before the memories */
-        store_unpack(record->values, sizeof record->values, values, record->layout == STORE_LAYOUT ? sizeof *values : record->layout == 26u ? STORE_VALUES_V26 : record->layout == 25u ? STORE_VALUES_V25 : record->layout == 24u ? STORE_VALUES_V24 : record->layout == 23u ? STORE_VALUES_V23 : record->layout == 22u ? STORE_VALUES_V22 : record->layout == 21u ? STORE_VALUES_V21 : STORE_VALUES_V20);
-    } else if (record->layout == 15u) {         /* has the sequencer: it is not a layout before 15 */
-        store_unpack(record->values, sizeof record->values, values, STORE_VALUES_V20);
-        store_link_to_source(values);
-    } else {
-        if (record->layout == 14u) {
-            store_unpack(record->values, sizeof record->values, values, STORE_VALUES_V14);
-        } else if (record->layout == 13u) {
-            store_unpack(record->values, sizeof record->values, values, STORE_VALUES_V13);
-            store_duck_at_start(values);
-        } else {
-            store_duck_at_start(values);
-            if (record->layout == 12u) {
-                store_bytes(values->play, record->values, sizeof(play_voice_t) * STORE_V12_VOICES);
-                store_take_after_voices(values, record->values + offsetof(store_values_v12_t, mixer), sizeof(store_values_v12_t) - offsetof(store_values_v12_t, mixer));
-            } else {
-                store_values_take_old(record, values);
-                store_kick_at_start(values);
-            }
-            store_voices_from_before(values);
-        }
-        store_seq_from_before(values);
-        store_link_to_source(values);
+    for (v = 0; v < DRONE_VOICES; v++) {
+        store_knobs_taken(values->play[v].banked_mod, PLAY_NBANKED);
+        store_knobs_taken(&values->vca_mod[v], 1u);
+        store_knobs_taken(values->design_mod[v], DESIGN_SLOTS);
     }
-    if (record->layout == 18u)                  /* a kick with no low-pass */
-        store_kick_from_18(values);
-    else if (record->layout >= 12u && record->layout < 18u)     /* a kick with a FILTER: the older ones have the kick at its start */
-        store_kick_from_filter(values);
-    for (v = 0; v < DRONE_VOICES; v++)          /* a voice's level is within the fader, whatever the record says */
-        values->mixer[v].value[MIXER_LEVEL] = (uint8_t)mixer_fader_held(values->mixer[v].value[MIXER_LEVEL]);
-    store_styles_by_rule(values, record->layout >= 13u);
-    if (record->layout < 20u)                   /* a FLOOR with a SPEED and the old GRIT */
+    for (v = 0; v < DRONE_STRING_VOICE * STYLE_NSTYLE; v++)
+        store_knobs_taken(values->style_memory[v / STYLE_NSTYLE][v % STYLE_NSTYLE].banked_mod, PLAY_NBANKED);
+    store_knobs_taken(values->bank_mod[0], DRONE_BANK_LFOS * DRONE_BANK_NCABLED);
+    store_knobs_taken(&values->tempo_mod, 1u);
+    store_knobs_taken(values->kick_mod, STORE_KICK_KNOBS);
+    store_knobs_taken(values->kick_seq_mod, KICKSEQ_NKNOB);
+    store_knobs_taken(values->env_mod[0], DRONE_ENVS * DRONE_ENV_NCABLED);
+}
+/* what a record of before layout 16 did not have, after store_values_from_27 (each a layout 15 set, every older step done before it): of layouts 1 to 13 the duck at its start, of layouts 1 to 11
+ * the kick at its start, of layouts 1 to 12 store_voices_from_before, of layouts 1 to 14 the sequencer (store_seq_from_before), and of all of them store_link_to_source */
+static void store_values_from_15(uint32_t layout, store_values_t *values)
+{
+    if (layout <= 13u)
+        store_duck_at_start(values);
+    if (layout <= 11u)
+        store_kick_at_start(values);
+    if (layout <= 12u)
+        store_voices_from_before(values);
+    if (layout <= 14u)
+        store_seq_from_before(values);
+    store_link_to_source(values);
+}
+/* what a record of before layout 27 did not have, after the style rule: of every one before 20, store_floor_from_before; before 21, store_memories_at_start; before 22,
+ * store_howls_at_start; before 23, store_howl_fines_at_start; before 24, store_howl_macros_at_start; before 25, store_envs_at_start; before 26, store_designs_at_start and
+ * store_floor_memories_from_25; before 27, store_cables_at_start */
+static void store_values_after_19(uint32_t layout, store_values_t *values)
+{
+    if (layout < 20u)                           /* a FLOOR with a SPEED and the old GRIT */
         store_floor_from_before(values);
-    if (record->layout < 21u)                   /* no memories: the padding byte of layouts 15 to 20 is the first one's, and an older layout left all of them */
+    if (layout < 21u)                           /* no memories: the padding byte of layouts 15 to 20 is the first one's, and an older layout left all of them */
         store_memories_at_start(values);
-    if (record->layout < 22u)                   /* no howls: the padding byte of layout 21 is the first one's */
+    if (layout < 22u)                           /* no howls: the padding byte of layout 21 is the first one's */
         store_howls_at_start(values);
-    if (record->layout < 23u)                   /* no fine PITCH: the padding byte of layout 22 is the first one's */
+    if (layout < 23u)                           /* no fine PITCH: the padding byte of layout 22 is the first one's */
         store_howl_fines_at_start(values);
-    if (record->layout < 24u)                   /* no loop macros: the padding byte of layout 23 is the first one's */
+    if (layout < 24u)                           /* no loop macros: the padding byte of layout 23 is the first one's */
         store_howl_macros_at_start(values);
-    if (record->layout < 25u)                   /* no envelopes, no VCA */
+    if (layout < 25u)                           /* no envelopes, no VCA */
         store_envs_at_start(values);
-    if (record->layout < 26u) {                 /* no designed knobs, and FLOOR's SPEED and GRIT kept from a start of 0 */
+    if (layout < 26u) {                         /* no designed knobs, and FLOOR's SPEED and GRIT kept from a start of 0 */
         store_designs_at_start(values);
         store_floor_memories_from_25(values);
     }
-    if (record->layout < 27u)                   /* no cables on the designed knobs */
+    if (layout < 27u)                           /* no cables on the designed knobs */
         store_cables_at_start(values);
+}
+/* the values of a valid record into `room` (not in the record): of this layout unpacked; of layout 27 or older as it has them (store_values_take_27), then made a layout 28 set
+ * (store_values_from_27). Then of every one before 16, store_values_from_15; of layouts 12 to 17, the kick's FILTER as HP and LP (store_kick_from_filter), of layout 18 LP open (store_kick_from_18); of
+ * every one, a voice's level held within the fader, then store_styles_by_rule (of a layout before 13 with no OP5 of its own: it is a start's); of every one before 20, store_floor_from_before; of every
+ * one before 21, store_memories_at_start; of every one before 22, store_howls_at_start; of every one before 23, store_howl_fines_at_start; of every one before 24, store_howl_macros_at_start; of every
+ * one before 25, store_envs_at_start; of every one before 26, store_designs_at_start and store_floor_memories_from_25; of every one before 27, store_cables_at_start; of every one, each cable whole
+ * (store_cables_taken). The values are `room`'s `values` after it */
+static void store_values_take(const store_record_t *record, store_room_t *room)
+{
+    store_values_t *values = &room->values;
+    uint32_t v, layout = record->layout;
+    if (layout == STORE_LAYOUT) {
+        store_unpack(record->values, sizeof record->values, values, sizeof *values);
+    } else {
+        store_values_take_27(record, &room->before);
+        store_values_from_27(room);
+    }
+    if (layout < 16u)
+        store_values_from_15(layout, values);
+    if (layout == 18u)                          /* a kick with no low-pass */
+        store_kick_from_18(values);
+    else if (layout >= 12u && layout < 18u)     /* a kick with a FILTER: the older ones have the kick at its start */
+        store_kick_from_filter(values);
+    for (v = 0; v < DRONE_VOICES; v++)          /* a voice's level is within the fader, whatever the record says */
+        values->mixer[v].value[MIXER_LEVEL] = (uint8_t)mixer_fader_held(values->mixer[v].value[MIXER_LEVEL]);
+    store_styles_by_rule(values, layout >= 13u);
+    store_values_after_19(layout, values);
+    store_cables_taken(values);
 }
 
 /* what a start takes of the values, after store_values_take: the DJ filter's FILTER in its middle (the filter off; the

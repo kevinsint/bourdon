@@ -720,13 +720,13 @@ int main(void)
         for (k = 0; k < PLAY_NKNOB; k++)
             voice.knob[k] = 5;
         for (k = 0; k < PLAY_NBANKED; k++)
-            for (l = 0; l < DRONE_BANK_LFOS; l++)
-                voice.bank_amount[k][l] = 9;
+            for (l = 0; l < KNOB_MODS; l++)
+                voice.banked_mod[k][l] = (knob_mod_t){ (uint8_t)(KNOB_FROM_LFO + l), 9 };
         voice.style_push = 3;
         panel_edit_do(&voice, gain, memory, PANEL_EDIT_RESET_LFO, &seed);
         for (k = 0; k < PLAY_NBANKED; k++)
-            for (l = 0; l < DRONE_BANK_LFOS; l++)
-                amounts += voice.bank_amount[k][l] != 0;
+            for (l = 0; l < KNOB_MODS; l++)
+                amounts += voice.banked_mod[k][l].amount != 0;
         check("RESET LFO is done", !amounts && !voice.style_push && voice.knob[PLAY_TONE] == 5);
         panel_edit_do(&voice, gain, memory, PANEL_EDIT_SET_VOICE, &seed);
         check("SET VOICE is done", voice.knob[PLAY_TONE] == play_knob_spec[PLAY_TONE].start && voice.knob[PLAY_STYLE] == 5);
@@ -734,23 +734,23 @@ int main(void)
         check("RANDOM LFO is done: the knobs stay", voice.knob[PLAY_TONE] == play_knob_spec[PLAY_TONE].start && voice.knob[PLAY_STYLE] == 5);
         check("RESET LFO, SET VOICE and RANDOM LFO leave every style's memory as it was", !memcmp(memory, none, sizeof memory));
         voice.knob[PLAY_TONE] = 77;
-        voice.bank_amount[PLAY_BANKED_GAIN][3] = -40;
+        check("a cable on GAIN", knob_mod_set(voice.banked_mod[PLAY_BANKED_GAIN], KNOB_FROM_LFO + 3u, -40));
         was = voice;
         seed = 2;                               /* a seed that draws another style than PULSE */
         panel_edit_do(&voice, gain, memory, PANEL_EDIT_RANDOM_VOICE, &seed);
         check("RANDOM VOICE is done: the seed moved, and the voice is not a BOW", seed != 2u && voice.freq == 6000 && voice.knob[PLAY_STYLE] != STYLE_BOW);
         check("and the values of the style it had, PULSE, are kept in its memory first: its TONE 77, its GAIN, the amount onto its GAIN",
               memory[STYLE_PULSE].knob[PLAY_TONE] == (77 ^ play_knob_spec[PLAY_TONE].start) && memory[STYLE_PULSE].gain == (120 ^ mixer_spec[MIXER_LEVEL].start)
-              && memory[STYLE_PULSE].bank_amount[PLAY_BANKED_GAIN][3] == -40 && was.knob[PLAY_STYLE] == STYLE_PULSE);
+              && knob_mod_amount(memory[STYLE_PULSE].banked_mod[PLAY_BANKED_GAIN], KNOB_FROM_LFO + 3u) == -40 && was.knob[PLAY_STYLE] == STYLE_PULSE);
         drawn = voice.knob[PLAY_STYLE];
         gain = 30;                              /* the new style played with a GAIN of its own */
         play_style_set(&voice, &gain, memory, STYLE_PULSE);
         check("a turn back to the style it had (the draw gave another): its values come back", drawn != STYLE_PULSE
-              && voice.knob[PLAY_TONE] == 77 && voice.bank_amount[PLAY_BANKED_GAIN][3] == -40 && gain == 120);
+              && voice.knob[PLAY_TONE] == 77 && knob_mod_amount(voice.banked_mod[PLAY_BANKED_GAIN], KNOB_FROM_LFO + 3u) == -40 && gain == 120);
         voice.knob[PLAY_STYLE] = STYLE_BOW;
-        voice.bank_amount[PLAY_BANKED_STYLE][2] = 50;
+        check("a cable on STYLE", knob_mod_set(voice.banked_mod[PLAY_BANKED_STYLE], KNOB_FROM_LFO + 2u, 50));
         panel_edit_do(&voice, gain, 0, PANEL_EDIT_RANDOM_VOICE, &seed);
-        check("RANDOM VOICE on a BOW: still a BOW, no amount onto its STYLE", voice.knob[PLAY_STYLE] == STYLE_BOW && !voice.bank_amount[PLAY_BANKED_STYLE][2]);
+        check("RANDOM VOICE on a BOW: still a BOW, no amount onto its STYLE", voice.knob[PLAY_STYLE] == STYLE_BOW && !knob_mod_amount(voice.banked_mod[PLAY_BANKED_STYLE], KNOB_FROM_LFO + 2u));
         panel_edit_do(&voice, gain, memory, 99, &seed);
         check("an action that does not exist does nothing", voice.freq == 6000);
     }
@@ -997,20 +997,20 @@ int main(void)
         memset(&c, 0, sizeof c);
         c.env[3][DRONE_ENV_TRIGS] = 1;
         c.env[3][DRONE_ENV_ATTACK] = 120;
-        panel_env_apply(&c, 3, 7, panel_env_holds(PANEL_ENV_STEPS, PANEL_ENC_VALUES + 2u, 0, 0), -5, 0);
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_STEPS, PANEL_ENC_VALUES + 2u, 0, 0), -5, 0);
         ok = c.env[3][DRONE_ENV_TRIGS] == 1u;
-        panel_env_apply(&c, 3, 7, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES, 0, 0), 20, 0);
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES, 0, 0), 20, 0);
         ok &= c.env[3][DRONE_ENV_ATTACK] == 127u;
-        panel_env_apply(&c, 3, 7, panel_env_holds(PANEL_ENV_MORE, PANEL_ENC_VALUES + 1u, 0, 0), -3, 0);
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_MORE, PANEL_ENC_VALUES + 1u, 0, 0), -3, 0);
         ok &= c.env[3][DRONE_ENV_PHASE] == 125u;            /* the PHASE goes round */
-        panel_env_apply(&c, 3, 7, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES + 2u, 0, 0), 1, 1);
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES + 2u, 0, 0), 1, 1);
         ok &= c.env[3][DRONE_ENV_SUSTAIN] == 50u;           /* OCT- held: to the next of its places (its middle) */
-        panel_env_apply(&c, 3, 7, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_KIND, 0, 1), 2, 0);
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_KIND, 0, 1), 2, 0);
         ok &= c.env[3][DRONE_ENV_RATIO] == 2u && c.env[3][DRONE_ENV_RATE] == 0u;
-        panel_env_apply(&c, 3, 7, panel_env_holds(PANEL_ENV_LOOP, PANEL_ENC_VALUES + 3u, 1, 0), 40, 0);
-        ok &= c.env_amount[3][DRONE_ENV_LSHIFT - DRONE_ENV_ATTACK][7] == 40 && !c.env_amount[3][DRONE_ENV_LSHIFT - DRONE_ENV_ATTACK][6];
-        panel_env_apply(&c, 3, 7, panel_env_holds(PANEL_ENV_LOOP, PANEL_ENC_VALUES + 3u, 1, 0), 1, 1);
-        ok &= c.env_amount[3][DRONE_ENV_LSHIFT - DRONE_ENV_ATTACK][7] == 50;
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_LOOP, PANEL_ENC_VALUES + 3u, 1, 0), 40, 0);
+        ok &= panel_cable_amount(c.env_mod[3][DRONE_ENV_LSHIFT - DRONE_ENV_ATTACK], KNOB_FROM_LFO + 7u) == 40 && !panel_cable_amount(c.env_mod[3][DRONE_ENV_LSHIFT - DRONE_ENV_ATTACK], KNOB_FROM_LFO + 6u);
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_LOOP, PANEL_ENC_VALUES + 3u, 1, 0), 1, 1);
+        ok &= panel_cable_amount(c.env_mod[3][DRONE_ENV_LSHIFT - DRONE_ENV_ATTACK], KNOB_FROM_LFO + 7u) == 50;
         check("a turn on the ENV page: the shown envelope's value in its range (TRIGS 1 or more, the PHASE round, OCT- to its places, the RATIO on ALGORITHM); held, the source LFO's amount", ok);
         check("SELECT: ENV 1 to 12, it stops at the ends", panel_bank_select(0, -3) == 0u && panel_bank_select(10, 5) == DRONE_ENVS - 1u && DRONE_ENVS == DRONE_BANK_LFOS);
     }
@@ -1059,6 +1059,7 @@ int main(void)
         static const uint8_t white[DRONE_BANK_LFOS] = { 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26 };
         uint32_t keys = 0, l;
         play_voice_t voices[DRONE_VOICES] = { { 0 } };
+        static drone_controls_t used_c;             /* the kick's, its sequencer's and the envelopes' cables, for panel_bank_used and panel_env_used */
         for (l = 0; l < DRONE_BANK_LFOS; l++)   /* the twelve white keys right of the layers' four: they choose nothing */
             keys |= 1u << white[l];
         check("the white keys from the fifth choose no layer: nothing on the bank's page", panel_layer_of_keys(keys, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0);
@@ -1215,18 +1216,18 @@ int main(void)
             c.tempo = 60;
             for (e = 0; e < DRONE_BANK_NPARAM; e++)
                 c.bank[4][e] = drone_bank_spec[e].start;
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_STEPS, PANEL_ENC_VALUES + 2, 0, 0), 2, 0);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_KIND, 0, 0), 2, 0);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_MOVE, 0, 0), -5, 0);
+            panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(PANEL_BANK_STEPS, PANEL_ENC_VALUES + 2, 0, 0), 2, 0);
+            panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_KIND, 0, 0), 2, 0);
+            panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_MOVE, 0, 0), -5, 0);
             check("the key up: the knobs move the shown LFO's own values, ALGORITHM its SHAPE; PRESETS moves nothing (the tempo is on the SEL page)", c.bank[4][DRONE_BANK_TRIGS] == 6
                   && c.bank[4][DRONE_BANK_SHAPE] == DRONE_BANK_EXP && c.bank[4][DRONE_BANK_RANGE] == 1 && c.tempo == 60);
-            panel_sel_apply(&c, 9, PANEL_SEL_TEMPO, 0, -5, 0);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_MORE, PANEL_ENC_VALUES + 1, 0, 0), 12, 0);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_MORE, PANEL_ENC_KIND, 0, 0), -1, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 9u, PANEL_SEL_TEMPO, 0, -5, 0);
+            panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(PANEL_BANK_MORE, PANEL_ENC_VALUES + 1, 0, 0), 12, 0);
+            panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(PANEL_BANK_MORE, PANEL_ENC_KIND, 0, 0), -1, 0);
             check("the MORE layer: KNOB2 is the SLEW, ALGORITHM the RANGE", c.bank[4][DRONE_BANK_SLEW] == 12 && c.bank[4][DRONE_BANK_RANGE] == 0
                   && c.bank[4][DRONE_BANK_SHAPE] == DRONE_BANK_EXP);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_VALUES + 2, 0, 0), -1, 1);
-            panel_sel_apply(&c, 9, PANEL_SEL_TEMPO, 0, 1, 1);
+            panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_VALUES + 2, 0, 0), -1, 1);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 9u, PANEL_SEL_TEMPO, 0, 1, 1);
             check("with the snap key: the LEVEL from 100 to 50, the tempo from 55 to 60", c.bank[4][DRONE_BANK_LEVEL] == 50 && c.tempo == 60);
             c.bank[4][DRONE_BANK_LEVEL] = 100;
             c.bank[4][DRONE_BANK_SLEW] = 0;
@@ -1235,19 +1236,53 @@ int main(void)
             before = c;
             for (set = 0; set < PANEL_BANK_NSET; set++)
                 for (e = PANEL_ENC_KIND; e <= PANEL_ENC_MOVE; e++)
-                    panel_bank_apply(&c, 4, 9, panel_bank_holds(set, e, 1, 1), 15, 0);
+                    panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(set, e, 1, 1), 15, 0);
             for (e = 0; e < DRONE_BANK_NCABLED; e++)
-                ok &= c.bank_amount[4][e][9] == 15 && c.bank_amount[4][e][8] == 0 && c.bank_amount[9][e][4] == 0;
+                ok &= panel_cable_amount(c.bank_mod[4][e], KNOB_FROM_LFO + 9u) == 15 && panel_cable_amount(c.bank_mod[4][e], KNOB_FROM_LFO + 8u) == 0
+                      && panel_cable_amount(c.bank_mod[9][e], KNOB_FROM_LFO + 4u) == 0;
             check("the key held: the first three layers' knobs are LFO 9's amounts onto LFO 4's twelve values", ok);
-            check("and PRESETS holds no amount onto the tempo any more: no knob of the bank's page moves it", c.tempo_amount[9] == 0 && c.tempo_amount[4] == 0);
+            check("and PRESETS holds no amount onto the tempo any more: no knob of the bank's page moves it", knob_still(c.tempo_mod));
             check("the key held, no knob moves the shown LFO's own values or the tempo",
                   !memcmp(c.bank, before.bank, sizeof c.bank) && c.tempo == before.tempo);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_LOOP, PANEL_ENC_VALUES + 3, 1, 0), -2, 0);
-            panel_sel_apply(&c, 9, PANEL_SEL_TEMPO, 1, 100, 0);
-            check("an amount stops at -100 and 100", c.bank_amount[4][DRONE_BANK_TO_LSHIFT][9] == 13 && c.tempo_amount[9] == 100);
-            panel_bank_apply(&c, 4, 9, panel_bank_holds(PANEL_BANK_LOOP, PANEL_ENC_VALUES + 3, 1, 0), 1, 1);
-            panel_sel_apply(&c, 9, PANEL_SEL_TEMPO, 1, -1, 1);
-            check("with the snap key: an amount to the next of -100, -50, 0, 50, 100", c.bank_amount[4][DRONE_BANK_TO_LSHIFT][9] == 50 && c.tempo_amount[9] == 50);
+            panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(PANEL_BANK_LOOP, PANEL_ENC_VALUES + 3, 1, 0), -2, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 9u, PANEL_SEL_TEMPO, 1, 100, 0);
+            check("an amount stops at -100 and 100", panel_cable_amount(c.bank_mod[4][DRONE_BANK_TO_LSHIFT], KNOB_FROM_LFO + 9u) == 13 && panel_cable_amount(c.tempo_mod, KNOB_FROM_LFO + 9u) == 100);
+            panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(PANEL_BANK_LOOP, PANEL_ENC_VALUES + 3, 1, 0), 1, 1);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 9u, PANEL_SEL_TEMPO, 1, -1, 1);
+            check("with the snap key: an amount to the next of -100, -50, 0, 50, 100", panel_cable_amount(c.bank_mod[4][DRONE_BANK_TO_LSHIFT], KNOB_FROM_LFO + 9u) == 50
+                  && panel_cable_amount(c.tempo_mod, KNOB_FROM_LFO + 9u) == 50);
+            {   /* step 2 (Kevin, 2026-12-17: "limit the assignment modulator to a knob to 3, like 2 lfo + 1 env, 2env 1lfo, 3 env"): a knob of the bank's page, of the ENV page and the tempo
+                 * take three cables, LFOs and envelopes mixed; a fourth source is refused, nothing changes; an amount of 0 frees a cable for it */
+                static drone_controls_t cabled;
+                panel_bank_holds_t rate = panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_VALUES, 1, 0), attack = panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES, 1, 0);
+                volatile knob_mod_t *lfo_rate = cabled.bank_mod[2][rate.which], *env_attack = cabled.env_mod[6][attack.which];
+                memset(&cabled, 0, sizeof cabled);
+                panel_bank_apply(&cabled, 2, KNOB_FROM_LFO + 1u, rate, 30, 0);
+                panel_bank_apply(&cabled, 2, KNOB_FROM_ENV + 4u, rate, 20, 0);
+                panel_bank_apply(&cabled, 2, KNOB_FROM_ENV + 5u, rate, -10, 0);
+                panel_bank_apply(&cabled, 2, KNOB_FROM_LFO + 6u, rate, 50, 0);
+                check("the bank's page: 1 LFO and 2 envelopes on a knob, a fourth source refused", rate.kind == PANEL_HOLDS_AMOUNT && panel_cable_amount(lfo_rate, KNOB_FROM_LFO + 1u) == 30
+                      && panel_cable_amount(lfo_rate, KNOB_FROM_ENV + 4u) == 20 && panel_cable_amount(lfo_rate, KNOB_FROM_ENV + 5u) == -10 && !panel_cable_amount(lfo_rate, KNOB_FROM_LFO + 6u));
+                panel_bank_apply(&cabled, 2, KNOB_FROM_ENV + 4u, rate, -20, 0);
+                panel_bank_apply(&cabled, 2, KNOB_FROM_LFO + 6u, rate, 50, 0);
+                check("an amount turned to 0 frees its cable: the fourth source takes it", !panel_cable_amount(lfo_rate, KNOB_FROM_ENV + 4u) && panel_cable_amount(lfo_rate, KNOB_FROM_LFO + 6u) == 50);
+                panel_env_apply(&cabled, 6, KNOB_FROM_ENV + 6u, attack, 40, 0);
+                panel_env_apply(&cabled, 6, KNOB_FROM_ENV + 0u, attack, 40, 0);
+                panel_env_apply(&cabled, 6, KNOB_FROM_ENV + 1u, attack, 40, 0);
+                panel_env_apply(&cabled, 6, KNOB_FROM_LFO + 0u, attack, 40, 0);
+                check("the ENV page: 3 envelopes (its own too) on ATTACK, an LFO refused", panel_cable_amount(env_attack, KNOB_FROM_ENV + 6u) == 40
+                      && panel_cable_amount(env_attack, KNOB_FROM_ENV + 1u) == 40 && !panel_cable_amount(env_attack, KNOB_FROM_LFO));
+                panel_sel_apply(&cabled, KNOB_FROM_ENV + 3u, PANEL_SEL_TEMPO, 1, 100, 0);
+                panel_sel_apply(&cabled, KNOB_FROM_LFO + 3u, PANEL_SEL_TEMPO, 1, -30, 0);
+                panel_sel_apply(&cabled, KNOB_FROM_ENV + 8u, PANEL_SEL_TEMPO, 1, 1, 1);
+                panel_sel_apply(&cabled, KNOB_FROM_ENV + 9u, PANEL_SEL_TEMPO, 1, 5, 0);
+                check("the SEL page: an envelope onto the tempo, an LFO with it, a snap to 50, a fourth refused", panel_cable_amount(cabled.tempo_mod, KNOB_FROM_ENV + 3u) == 100
+                      && panel_cable_amount(cabled.tempo_mod, KNOB_FROM_LFO + 3u) == -30 && panel_cable_amount(cabled.tempo_mod, KNOB_FROM_ENV + 8u) == 50
+                      && !panel_cable_amount(cabled.tempo_mod, KNOB_FROM_ENV + 9u));
+                check("a cable is set with its source before its amount and freed with its amount first: never a half one in use (panel_cable_set)",
+                      panel_cable_set(cabled.tempo_mod, KNOB_FROM_ENV + 3u, 0) && cabled.tempo_mod[0].from == 0 && cabled.tempo_mod[0].amount == 0
+                      && panel_cable_set(cabled.tempo_mod, KNOB_FROM_LFO + 11u, 7) && cabled.tempo_mod[0].from == KNOB_FROM_LFO + 11u && cabled.tempo_mod[0].amount == 7);
+            }
         }
         check("PRESETS: the tempo after its knob's steps, 10 .. 300 BPM", panel_tempo_turned(60, 1, 0) == 61 && panel_tempo_turned(60, -3, 0) == 57
               && panel_tempo_turned(12, -5, 0) == DRONE_TEMPO_LOW && panel_tempo_turned(298, 9, 0) == DRONE_TEMPO_HIGH
@@ -1309,44 +1344,45 @@ int main(void)
                   && panel_sel_knob(PANEL_ENC_VALUES + 3, 1) < 0 && panel_sel_knob(PANEL_ENC_KIND, 1) < 0 && panel_sel_knob(PANEL_ENC_MOVE, 1) < 0);
             c.tempo = 60;
             c.key = (drone_key_t){ 0, DRONE_SCALE_MAJOR, 1 };
-            panel_sel_apply(&c, 3, PANEL_SEL_TEMPO, 0, -7, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 3u, PANEL_SEL_TEMPO, 0, -7, 0);
             check("TEMPO: its steps, 1 BPM each, 10 to 300, as it was on the bank's page", c.tempo == 53);
-            panel_sel_apply(&c, 3, PANEL_SEL_TEMPO, 0, 1, 1);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 3u, PANEL_SEL_TEMPO, 0, 1, 1);
             check("with the snap key: to the next ten", c.tempo == 60);
-            panel_sel_apply(&c, 3, PANEL_SEL_TEMPO, 0, 100000, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 3u, PANEL_SEL_TEMPO, 0, 100000, 0);
             check("it stops at 300", c.tempo == DRONE_TEMPO_HIGH);
-            panel_sel_apply(&c, 3, PANEL_SEL_TEMPO, 1, 30, 0);
-            panel_sel_apply(&c, 8, PANEL_SEL_TEMPO, 1, -20, 0);
-            check("the LFO key held: the amount of the chosen LFO onto the tempo, the tempo itself stays", c.tempo_amount[3] == 30 && c.tempo_amount[8] == -20 && c.tempo == DRONE_TEMPO_HIGH);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 3u, PANEL_SEL_TEMPO, 1, 30, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 8u, PANEL_SEL_TEMPO, 1, -20, 0);
+            check("the LFO key held: the amount of the chosen LFO onto the tempo, the tempo itself stays", panel_cable_amount(c.tempo_mod, KNOB_FROM_LFO + 3u) == 30
+                  && panel_cable_amount(c.tempo_mod, KNOB_FROM_LFO + 8u) == -20 && c.tempo == DRONE_TEMPO_HIGH);
             for (e = 0; e < 14u; e++)
-                panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, 1, 0);
+                panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_ROOT, 0, 1, 0);
             check("ROOT: a click a note, C to B, and it stops at B (11)", c.key.root == 11);
-            panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, -4, 0);
-            panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, 1, 1);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_ROOT, 0, -4, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_ROOT, 0, 1, 1);
             check("ROOT: down 4 from B is G sharp; the snap key does not change a list: one a click", c.key.root == 8);
-            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 1, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_SCALE, 0, 1, 0);
             check("SCALE: OFF, MAJOR, HARMONIC MINOR, MELODIC MINOR, one a click", c.key.scale == DRONE_SCALE_HARMONIC);
-            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 5, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_SCALE, 0, 5, 0);
             check("and it stops at the last", c.key.scale == DRONE_SCALE_MELODIC && DRONE_NSCALE == 3);
-            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, -9, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_SCALE, 0, -9, 0);
             check("and at the first, OFF", c.key.scale == DRONE_SCALE_OFF);
-            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 1, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_SCALE, 0, 1, 0);
             check("a click up from OFF: MAJOR; the ROOT and the MODE were not touched", c.key.scale == DRONE_SCALE_MAJOR && c.key.root == 8 && c.key.mode == 1);
             check("the places of the list: OFF the first, so that the numbers of the scales (and the saves) are as they were",
                   panel_scale_place(DRONE_SCALE_OFF) == 0 && panel_scale_place(DRONE_SCALE_MAJOR) == 1 && panel_scale_place(DRONE_SCALE_MELODIC) == 3 && DRONE_SCALE_MAJOR == 0);
-            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 2, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_MODE, 0, 2, 0);
             check("MODE: 1 to 7, one a click, from 1", c.key.mode == 3);
-            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 20, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_MODE, 0, 20, 0);
             check("it stops at 7", c.key.mode == 7);
-            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, -20, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_MODE, 0, -20, 0);
             check("and at 1", c.key.mode == 1);
             c.key.mode = 0;
-            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 1, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_MODE, 0, 1, 0);
             check("a mode that is 0 (a zeroed key) is taken as 1", c.key.mode == 2);
             c.key = (drone_key_t){ 99, 99, 99 };
-            panel_sel_apply(&c, 0, PANEL_SEL_ROOT, 0, 0, 0);
-            panel_sel_apply(&c, 0, PANEL_SEL_SCALE, 0, 0, 0);
-            panel_sel_apply(&c, 0, PANEL_SEL_MODE, 0, 0, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_ROOT, 0, 0, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_SCALE, 0, 0, 0);
+            panel_sel_apply(&c, KNOB_FROM_LFO + 0u, PANEL_SEL_MODE, 0, 0, 0);
             check("values out of their range (a flash that was not written by this firmware) come back into it", c.key.root == 11 && c.key.scale == DRONE_SCALE_OFF && c.key.mode == 7);
         }
         check("the LFO key held on the play page: KNOB1 to KNOB3 are the amounts onto TONE, SPEED, GRIT, KNOB4 holds nothing; ALGORITHM onto the STYLE, as it holds the STYLE; PRESETS onto the FREQ",
@@ -1391,17 +1427,24 @@ int main(void)
                   && panel_amount_turned(0, panel_knob_steps(PANEL_AMOUNT_STEP, -1, 1330, &at_ms), 0) == -10
                   && panel_amount_turned(90, panel_knob_steps(PANEL_AMOUNT_STEP, 1, 1335, &at_ms), 0) == 100);
         }
-        check("no voice has an amount: no LFO is in use", panel_bank_used(voices) == 0);
-        voices[1].bank_amount[PLAY_BANKED_GRIT][4] = -5;
-        voices[2].bank_amount[PLAY_BANKED_FREQ][11] = 30;
-        voices[2].bank_amount[PLAY_BANKED_TONE][4] = 1;
-        check("an LFO is in use when any voice has an amount of it, on anything", panel_bank_used(voices) == (1u << 4 | 1u << 11));
+        check("no voice has an amount: no LFO is in use", panel_bank_used(voices, &used_c) == 0);
+        voices[1].banked_mod[PLAY_BANKED_GRIT][0] = (knob_mod_t){ KNOB_FROM_LFO + 4u, -5 };
+        voices[2].banked_mod[PLAY_BANKED_FREQ][1] = (knob_mod_t){ KNOB_FROM_LFO + 11u, 30 };
+        voices[2].banked_mod[PLAY_BANKED_TONE][2] = (knob_mod_t){ KNOB_FROM_LFO + 4u, 1 };
+        check("an LFO is in use when any voice has an amount of it, on anything", panel_bank_used(voices, &used_c) == (1u << 4 | 1u << 11));
         voices[0].knob[PLAY_STYLE] = STYLE_FLOOR, voices[3].knob[PLAY_STYLE] = STYLE_GLASS;
         voices[0].design_mod[2][1] = (knob_mod_t){ KNOB_FROM_LFO + 7u, 20 }, voices[0].design_mod[3][0] = (knob_mod_t){ KNOB_FROM_ENV + 2u, -20 };
         voices[0].design_mod[0][0] = (knob_mod_t){ KNOB_FROM_LFO + 8u, 20 };     /* FLOOR's FREQ knob: no cable there */
         voices[3].design_mod[2][0] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 20 }, voices[3].design_mod[2][1] = (knob_mod_t){ KNOB_FROM_ENV + 5u, 20 };      /* GLASS has no design: not heard */
-        check("and a designed knob's cable of an LFO, on a voice whose style has that knob", panel_bank_used(voices) == (1u << 4 | 1u << 11 | 1u << 7));
-        check("an envelope is in use when a voice has an amount of it onto its VCA or a cable of it on a designed knob", panel_env_used(voices) == 1u << 2);
+        check("and a designed knob's cable of an LFO, on a voice whose style has that knob", panel_bank_used(voices, &used_c) == (1u << 4 | 1u << 11 | 1u << 7));
+        check("an envelope is in use when a voice has an amount of it onto its VCA or a cable of it on a designed knob", panel_env_used(voices, &used_c) == 1u << 2);
+        voices[4].banked_mod[PLAY_BANKED_GAIN][0] = (knob_mod_t){ KNOB_FROM_ENV + 9u, 40 };
+        used_c.kick.knob_mod[DRONE_KICK_DRIVE][2] = (knob_mod_t){ KNOB_FROM_ENV + 0u, -40 };
+        used_c.kick.seq_mod[KICKSEQ_HITS][0] = (knob_mod_t){ KNOB_FROM_LFO + 1u, 40 };
+        used_c.env_mod[5][3][1] = (knob_mod_t){ KNOB_FROM_ENV + 11u, 40 };
+        used_c.kick.seq_mod[KICKSEQ_GATE][1] = (knob_mod_t){ 200, 40 };       /* no source: in use of none */
+        check("step 2: a cable of an envelope on any knob of a voice, the kick's, its sequencer's or an envelope's; an LFO's there too",
+              panel_env_used(voices, &used_c) == (1u << 2 | 1u << 9 | 1u << 0 | 1u << 11) && panel_bank_used(voices, &used_c) == (1u << 4 | 1u << 11 | 1u << 7 | 1u << 1));
     }
 
     check("the mixer has six channels", PANEL_CHANNELS == 6u);

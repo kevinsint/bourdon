@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
 /* The one knob function (app/knob.h, Kevin 2026-12-17: "A knob is a global function to any parameters, that function accept the knob value and other feature like the lfo and the envelope"):
- * a knob's place moved by its three cables, by the law of every knob that takes an LFO (drone.h's drone_bank_cabled_q8), and the cables' own rules: three at most (his D2), a fourth refused,
+ * a knob's place moved by its three cables, by the law of every knob that takes an LFO (knob_cabled_q8: 5b26461's drone_bank_cabled_q8, the sum of a row), and the cables' own rules: three at most (his D2), a fourth refused,
  * an amount of 0 frees one */
 #include <stdio.h>
 #include <string.h>
@@ -17,17 +17,17 @@ static void check(const char *what, int ok)
 }
 
 #define TOP_Q8 (127 * 256)
-static int32_t lfo_now[DRONE_BANK_LFOS], env_now[DRONE_ENVS];
+static int32_t now[KNOB_FROM_END];               /* the sources' outputs by a cable's `from` (knob_cabled_q8): 0 none, the twelve LFOs, the twelve envelopes */
+static int32_t *const lfo_now = now + KNOB_FROM_LFO, *const env_now = now + KNOB_FROM_ENV;
 static knob_mod_t mods[KNOB_MODS];
 static void none(void)
 {
     memset(mods, 0, sizeof mods);
-    memset(lfo_now, 0, sizeof lfo_now);
-    memset(env_now, 0, sizeof env_now);
+    memset(now, 0, sizeof now);
 }
 static int32_t moved(int32_t place)                /* the knob at a whole place, 0 .. 127, moved by `mods` */
 {
-    return knob_moved_q8(place * 256, 127, mods, lfo_now, env_now);
+    return knob_moved_q8(place * 256, 127, mods, now);
 }
 
 static void law(void)
@@ -40,7 +40,7 @@ static void law(void)
     mods[0] = (knob_mod_t){ KNOB_FROM_LFO + 3u, 100 };
     lfo_now[3] = 32767;
     check("an LFO at its top, amount 100, from the middle: the knob's top", moved(64) == TOP_Q8);
-    check("and from 0: 1/256 of a step under it, as every knob's LFO (drone_bank_cabled_q8)", moved(0) == TOP_Q8 - 1);
+    check("and from 0: 1/256 of a step under it, as every knob's LFO (knob_cabled_q8)", moved(0) == TOP_Q8 - 1);
     lfo_now[3] = -32767;
     check("at its bottom: the knob's bottom, held there (the shift rounds down: from the top too)", moved(64) == 0 && moved(127) == 0);
     mods[0].amount = -100;
@@ -52,7 +52,7 @@ static void law(void)
             lfo_now[3] = out;
             same &= moved(64) == (want < 0 ? 0 : want > TOP_Q8 ? TOP_Q8 : want);
         }
-    check("every amount and output: drone_bank_cabled_q8's sum, reach 127, held within the knob's ends", same);
+    check("every amount and output: knob_cabled_q8's sum, reach 127, held within the knob's ends", same);
     none();
     mods[1] = (knob_mod_t){ KNOB_FROM_ENV + 11u, 100 };
     env_now[11] = 32768;
@@ -99,11 +99,114 @@ static void cables(void)
     check("the limit: three (his D2), and the text the value line says at a fourth, in one place", KNOB_MODS == 3u && !strcmp(KNOB_FULL_TEXT, "3 MAX"));
 }
 
+/* drone.h's sum of a row of twelve amounts before step 2 (5b26461's drone_bank_cabled_q8), the reference the cables are held to */
+static int32_t row_cabled_q8(const int32_t *out, const int8_t *amount, uint32_t count, int32_t reach)
+{
+    int32_t moved = 0;
+    uint32_t l;
+    for (l = 0; l < count; l++)
+        if (amount[l])
+            moved += ((out[l] * drone_limited(amount[l], DRONE_AMOUNT_TOP) / DRONE_AMOUNT_TOP) * reach) >> 7;
+    return moved;
+}
+static uint32_t seed = 12345u;
+static uint32_t below(uint32_t n)
+{
+    seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5;
+    return seed % n;
+}
+
+/* step 2 (Kevin's plan, 2026-12-17): every knob's twelve LFO amounts are its three cables, the same sum to the bit with three sources or fewer */
+static void sum(void)
+{
+    uint32_t run, k, same = 1, raw = 1, still = 1;
+    for (run = 0; run < 200000u; run++) {
+        int8_t row[DRONE_BANK_LFOS + DRONE_ENVS];
+        int32_t reach = (int32_t)below(255) + 1;
+        memset(row, 0, sizeof row);
+        none();
+        for (k = 0; k < KNOB_FROM_END; k++)
+            now[k] = k == 0 ? 0 : k < KNOB_FROM_ENV ? (int32_t)below(65535) - 32767 : (int32_t)below(32769);
+        for (k = below(4); k; k--) {            /* up to three sources, an amount past 100 now and then, the same source twice now and then */
+            uint32_t from = KNOB_FROM_LFO + below(DRONE_BANK_LFOS + DRONE_ENVS);
+            int32_t amount = (int32_t)below(255) - 127;
+            row[from - KNOB_FROM_LFO] = (int8_t)amount;
+            check("a source of three or fewer takes a cable", knob_mod_set(mods, from, amount));
+        }
+        same &= knob_cabled_q8(mods, now, reach) == row_cabled_q8(now + KNOB_FROM_LFO, row, DRONE_BANK_LFOS + DRONE_ENVS, reach);
+        still &= !knob_still(mods) || knob_cabled_q8(mods, now, reach) == 0;
+        raw &= knob_moved_q8(64 * 256, 127, mods, now) == drone_moved_q8(&(param_spec_t){ 127, 4, 0 }, 64, knob_cabled_q8(mods, now, 127));
+    }
+    check("three cables or fewer: the sum of the row of their amounts, to the bit (200000 at random, amounts past 100 too)", same);
+    check("no amount: the knob is still, and its sum 0", still);
+    check("knob_moved_q8 is the place and knob_cabled_q8's sum, held within the knob's ends, as drone_moved_q8 holds a value", raw);
+    none();
+    mods[0] = (knob_mod_t){ KNOB_FROM_END + 3u, 100 }, mods[1] = (knob_mod_t){ 255, -100 };
+    now[0] = 0;
+    check("a cable from no source (past the 24) adds nothing, and reads within the sources", knob_cabled_q8(mods, now, 127) == 0);
+    mods[0] = mods[1] = (knob_mod_t){ 0, 0 };
+    check("all amounts 0: still", knob_still(mods));
+    mods[2] = (knob_mod_t){ 0, 7 };
+    check("an amount on a cable with no source: not still, it adds nothing", !knob_still(mods) && knob_cabled_q8(mods, now, 127) == 0);
+}
+
+/* a row of a record before layout 28 into three cables (store.h's load): the three largest amounts (held within -100 .. 100 first), ties to the lower source, in the order of the sources */
+static void of_rows(void)
+{
+    int8_t lfo[DRONE_BANK_LFOS], env[DRONE_ENVS];
+    uint32_t run, k, same = 1;
+    memset(lfo, 0, sizeof lfo), memset(env, 0, sizeof env);
+    knob_mods_of_amounts(mods, lfo, env);
+    check("no amount: no cable", knob_uncabled(mods) && !mods[0].from && !mods[1].from && !mods[2].from);
+    lfo[1] = 10, lfo[4] = -90, lfo[6] = 30, lfo[8] = 90, lfo[11] = -5;
+    knob_mods_of_amounts(mods, lfo, 0);
+    check("five sources: the three largest stay, in the order of the sources", mods[0].from == KNOB_FROM_LFO + 4u && mods[0].amount == -90 && mods[1].from == KNOB_FROM_LFO + 6u
+          && mods[1].amount == 30 && mods[2].from == KNOB_FROM_LFO + 8u && mods[2].amount == 90);
+    memset(lfo, 0, sizeof lfo);
+    lfo[2] = 40, lfo[3] = -40, lfo[7] = 40, lfo[9] = 40;
+    knob_mods_of_amounts(mods, lfo, 0);
+    check("a tie: the lower LFO stays", mods[0].from == KNOB_FROM_LFO + 2u && mods[1].from == KNOB_FROM_LFO + 3u && mods[2].from == KNOB_FROM_LFO + 7u);
+    memset(lfo, 0, sizeof lfo);
+    lfo[0] = 100, lfo[1] = 127, lfo[2] = -128, lfo[3] = 99;
+    knob_mods_of_amounts(mods, lfo, 0);
+    check("an amount past 100 is 100 before it is ranked: the three at 100 stay, held to 100", mods[0].from == KNOB_FROM_LFO && mods[0].amount == 100
+          && mods[1].from == KNOB_FROM_LFO + 1u && mods[1].amount == 100 && mods[2].from == KNOB_FROM_LFO + 2u && mods[2].amount == -100);
+    memset(lfo, 0, sizeof lfo);
+    lfo[11] = 50, env[0] = 50, env[5] = -60, env[6] = 20;
+    knob_mods_of_amounts(mods, lfo, env);
+    check("the VCA's two rows: the LFOs' and the envelopes' ranked together, an LFO before an envelope at a tie", mods[0].from == KNOB_FROM_LFO + 11u && mods[0].amount == 50
+          && mods[1].from == KNOB_FROM_ENV && mods[1].amount == 50 && mods[2].from == KNOB_FROM_ENV + 5u && mods[2].amount == -60);
+    for (run = 0; run < 20000u; run++) {        /* three sources or fewer: the cables are the row, each source with its amount */
+        int32_t want = 0, got = 0;
+        memset(lfo, 0, sizeof lfo), memset(env, 0, sizeof env);
+        for (k = below(4); k; k--) {
+            uint32_t at = below(DRONE_BANK_LFOS + DRONE_ENVS);
+            int8_t amount = (int8_t)((int32_t)below(201) - 100);
+            if (at < DRONE_BANK_LFOS)
+                lfo[at] = amount;
+            else
+                env[at - DRONE_BANK_LFOS] = amount;
+        }
+        knob_mods_of_amounts(mods, lfo, env);
+        for (k = 0; k < DRONE_BANK_LFOS + DRONE_ENVS; k++) {
+            int8_t amount = k < DRONE_BANK_LFOS ? lfo[k] : env[k - DRONE_BANK_LFOS];
+            want += amount != 0;
+            same &= knob_mod_amount(mods, KNOB_FROM_LFO + k) == amount;
+        }
+        for (k = 0; k < KNOB_MODS; k++)
+            got += knob_mod_on(&mods[k]);
+        same &= got == want;
+    }
+    check("three sources or fewer: a cable for each, its amount the row's (20000 at random)", same);
+}
+
 int main(void)
 {
     check("the sources: the bank's twelve LFOs, then the twelve envelopes", KNOB_FROM_LFO == 1u && KNOB_FROM_ENV == 1u + DRONE_BANK_LFOS && KNOB_FROM_END == KNOB_FROM_ENV + DRONE_ENVS);
     law();
     cables();
+    sum();
+    of_rows();
     puts(failed ? "knob_test: FAILED" : "knob_test: ok");
     return failed;
 }

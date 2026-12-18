@@ -27,7 +27,8 @@
  * VCA on white key 10 (Kevin's D5, 2026-12-07: "Keep key 7 (VCA) on every voice until Macro Craft has a VCA"; the VCA is on white key 10 since the three fixed keys of 2026-12-08). Its sound is what Macro Craft plays: the values the page does not show are at their
  * start (style_heard: its knobs, its band, its howl, the LFO amounts onto them), the voice's own stay as they are for another style, and the design moves the controls after the mixer
  * (play_voice_patch: design_apply with the voice's `design_place`). Its knobs take the bank's LFOs and the envelopes, three cables a knob (knob.h, `design_mod`; Kevin, 2026-12-17): for a
- * voice with a cable in use the engine moves the knobs and applies again the values they reach each call (play_voice_controls, drone.h's drone_knobs_run).
+ * voice with a cable in use the engine moves the knobs and applies again the values they reach each call (play_voice_controls, drone.h's drone_knobs_run). Every other knob takes them the same
+ * way, three cables a knob (`banked_mod`, `vca_mod`: step 2 of his plan, the same day).
  * A style that has no design is played as before (Kevin, 2026-12-07: "don't change other not yet crafted").
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
  * REED (made again on 2026-12-13, two oscillators since 2026-12-14) is a phase distortion oscillator (drone.h: PD RESO, Kevin 2026-12-15: "this voice is only reso") and a second VCO that is not heard and moves it at audio
@@ -36,8 +37,8 @@
  * with its sample rate, up to 10 kHz, onto the frequency of the second oscillator (`noise_to`, `noise_own`), off until a design moves it, and a switch that reads the PD RESO wave
  * backward (`pd_back`, Kevin 2026-12-16), forward until a design moves it, and a switch that syncs the second oscillator to the first by a soft pull (`mod_sync`, the same
  * day; drone.h's drone_pd_sync; the second is then on the nearest of 11 simple ratios of the first's frequency, always locked; or a hard sync, the second at its own pitch and started again with each cycle of the first), off until a design moves it.
- * The bank's LFOs (drone.h) move a voice through cables of its own, onto each value that a knob of the play page
- * holds: its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way),
+ * The bank's LFOs and the envelopes (drone.h) move a voice through cables of its own, three on each value that a knob of the play page
+ * holds (knob.h: any mix of the two): its FREQ (an octave each way), TONE, GRIT and SPEED (as if the knob went its whole range each way),
  * GAIN (its level, the mixer's), and the band's HP, POSITION and LP (their whole range each way), and a BOW's BOUNCE, RING, BRIGHT, STRUCTURE and its loop's five,
  * and the four SOURCE knobs of RUNGLER, METAL and FORMULA. They move its STYLE too (the whole list each way),
  * but not in the engine: a style is a whole patch, so the main loop gives the engine the patch of the style the
@@ -96,13 +97,12 @@ typedef struct {
     uint8_t knob[PLAY_NKNOB];           /* PLAY_STYLE: the style it is set on, STYLE_... */
     uint8_t dis[DRONE_DISRUPTORS];      /* how much of each disruptor it takes */
     uint8_t dis_to[DRONE_DISRUPTORS];   /* DRONE_TO_...: where it takes it */
-    int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];      /* the bank's cables onto it, -100 .. 100; 0: none */
+    knob_mod_t banked_mod[PLAY_NBANKED][KNOB_MODS];     /* the cables onto each (knob.h: a bank LFO or an envelope, three at most); none: { 0, 0 } */
     uint8_t howl[DRONE_HOWL_NPARAM];    /* its HOWL (drone.h: DRONE_HOWL_...), whatever the style; no LFO moves them. Last: the saved record has them apart (store.h) */
     uint8_t howl_fine;                  /* its howl's PITCH above the whole semitones of `howl`, 1/128 semitone (0 .. 127; 0 at PITCH's top): the saved record has it apart too, after the howls */
     uint8_t vca_less;                   /* its VCA's level (drone.h: after its HOWL), 0 .. DRONE_VCA_TOP %, as DRONE_VCA_TOP less it: 0 is 100 %, as at a start (play_vca), whatever
                                          * the style. The saved record has it apart too */
-    int8_t vca_bank[DRONE_BANK_LFOS];   /* the bank LFOs' amounts onto it, -100 .. 100: the voice's, not a style's (no PLAY_BANKED_ place) */
-    int8_t vca_env[DRONE_ENVS];         /* the envelopes' amounts onto it, -100 .. 100 */
+    knob_mod_t vca_mod[KNOB_MODS];      /* the cables onto it, a bank LFO or an envelope, three at most: the voice's, not a style's (no PLAY_BANKED_ place) */
     uint8_t design_place[DESIGN_SLOTS]; /* where each designed knob is (design.h: a slot, key * 4 + knob), 0 .. 127, 0 at a start; heard on a designed style alone, whatever the style.
                                          * The saved record has them apart too, at the values' end */
     knob_mod_t design_mod[DESIGN_SLOTS][KNOB_MODS];     /* each designed knob's three cables (knob.h: an LFO of the bank or an envelope, by an amount), none at a start; the voice's, as its
@@ -144,16 +144,16 @@ static void play_voice_start(play_voice_t *play, uint32_t v)
         play->howl[k] = drone_howl_spec[k].start;
 }
 
-/* what a style of a voice keeps while the voice has another: its knobs, its GAIN and the LFO amounts onto them. Each is kept as its difference from the style's start (a knob XOR
- * its start (play_knob_spec; until layout 26 a FLOOR's SPEED and GRIT started at 0: store_floor_memories_from_25), the GAIN XOR the level's start, an amount as it is: its start is 0), so that a style never left is all zeros, and the save packs it into almost nothing (store.h).
+/* what a style of a voice keeps while the voice has another: its knobs, its GAIN and the cables onto them. Each is kept as its difference from the style's start (a knob XOR
+ * its start (play_knob_spec; until layout 26 a FLOOR's SPEED and GRIT started at 0: store_floor_memories_from_25), the GAIN XOR the level's start, a cable as it is: none is { 0, 0 }), so that a style never left is all zeros, and the save packs it into almost nothing (store.h).
  * The STYLE knob's place says that the style was left once and has its values here (STYLE_MEMORY_KEPT); 0: it has none, and a turn to it keeps the values in hand */
 #define STYLE_MEMORY_KEPT 1u
 typedef struct {
     uint8_t knob[PLAY_NKNOB];           /* PLAY_STYLE's place: STYLE_MEMORY_KEPT, or 0 */
     uint8_t gain;
-    int8_t bank_amount[PLAY_NBANKED][DRONE_BANK_LFOS];     /* PLAY_BANKED_FREQ's and PLAY_BANKED_STYLE's rows: 0, they are the voice's */
+    knob_mod_t banked_mod[PLAY_NBANKED][KNOB_MODS];     /* PLAY_BANKED_FREQ's and PLAY_BANKED_STYLE's cables: none, they are the voice's */
 } style_memory_t;
-static int style_memory_row(uint32_t banked)    /* an amount that the style keeps: not the pitch's (it is the voice's FREQ), not the STYLE's */
+static int style_memory_row(uint32_t banked)    /* cables that the style keeps: not the pitch's (it is the voice's FREQ), not the STYLE's */
 {
     return banked != PLAY_BANKED_FREQ && banked != PLAY_BANKED_STYLE;
 }
@@ -161,7 +161,7 @@ static int style_memory_row(uint32_t banked)    /* an amount that the style keep
  * values the player set are that style's */
 static void style_memory_keep(const play_voice_t *play, uint32_t gain, style_memory_t *memory)
 {
-    uint32_t style = play->knob[PLAY_STYLE], k, l;
+    uint32_t style = play->knob[PLAY_STYLE], k, n;
     style_memory_t *kept;
     if (!memory || style >= STYLE_NSTYLE)
         return;
@@ -170,8 +170,8 @@ static void style_memory_keep(const play_voice_t *play, uint32_t gain, style_mem
         kept->knob[k] = (uint8_t)(k == PLAY_STYLE ? STYLE_MEMORY_KEPT : play->knob[k] ^ play_knob_spec[k].start);
     kept->gain = (uint8_t)(gain ^ mixer_spec[MIXER_LEVEL].start);
     for (k = 0; k < PLAY_NBANKED; k++)
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            kept->bank_amount[k][l] = style_memory_row(k) ? play->bank_amount[k][l] : 0;
+        for (n = 0; n < KNOB_MODS; n++)
+            kept->banked_mod[k][n] = style_memory_row(k) ? play->banked_mod[k][n] : (knob_mod_t){ 0, 0 };
 }
 /* the STYLE knob set on `style`, as the play page's ALGORITHM and the serial port's S set it: the values of the style it leaves go into its memory, and the ones of `style` come back
  * (a style never left: the values in hand stay, so that its first turn sounds as a turn did before, with no jump of the level: Kevin, D42), the GAIN within the fader. The memory of the style it comes to is then emptied: its values are the voice's now, and the save
@@ -179,7 +179,7 @@ static void style_memory_keep(const play_voice_t *play, uint32_t gain, style_mem
 static void play_style_set(play_voice_t *play, uint8_t *gain, style_memory_t *memory, uint32_t style)
 {
     style_memory_t *back;
-    uint32_t k, l;
+    uint32_t k, n;
     if (!memory || style == play->knob[PLAY_STYLE] || style >= STYLE_NSTYLE) {
         play->knob[PLAY_STYLE] = (uint8_t)style;
         return;
@@ -194,9 +194,8 @@ static void play_style_set(play_voice_t *play, uint8_t *gain, style_memory_t *me
             play->knob[k] = (uint8_t)(back->knob[k] ^ play_knob_spec[k].start);
     *gain = (uint8_t)mixer_fader_held(back->gain ^ mixer_spec[MIXER_LEVEL].start);
     for (k = 0; k < PLAY_NBANKED; k++)
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            if (style_memory_row(k))
-                play->bank_amount[k][l] = back->bank_amount[k][l];
+        for (n = 0; n < KNOB_MODS && style_memory_row(k); n++)
+            play->banked_mod[k][n] = back->banked_mod[k][n];
     *back = (style_memory_t){ .gain = 0 };
 }
 
@@ -366,15 +365,11 @@ static uint32_t style_knob_zones(uint32_t style, uint32_t knob)
 {
     return style == STYLE_FORMULA && knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4 ? FORMULA_ZONES : 0u;
 }
-/* what the bank's LFOs add to a voice's STYLE through their amounts, to the nearest stop: at 100, an LFO at its top
- * is the whole list of nine up (eight stops), as a knob that an LFO moves goes its whole range. `out`: each LFO's output, -32767 .. 32767 */
-static int32_t style_pushed(const play_voice_t *play, const int16_t out[DRONE_BANK_LFOS])
+/* what the cables onto a voice's STYLE add, to the nearest stop: at 100, an LFO at its top is the whole list of nine up (eight stops), as a knob that an LFO moves goes its whole range;
+ * an envelope at its top the same, one way. `now`: the sources' outputs by a cable's `from` (knob.h's knob_cabled_q8), as the main loop has them from the engine's pictures */
+static int32_t style_pushed(const play_voice_t *play, const int32_t *now)
 {
-    int32_t bank_now[DRONE_BANK_LFOS];
-    uint32_t l;
-    for (l = 0; l < DRONE_BANK_LFOS; l++)
-        bank_now[l] = out[l];
-    return (drone_bank_cabled_q8(bank_now, play->bank_amount[PLAY_BANKED_STYLE], STYLE_NSTOPS - 1) + 128) >> 8;
+    return (knob_cabled_q8(play->banked_mod[PLAY_BANKED_STYLE], now, STYLE_NSTOPS - 1) + 128) >> 8;
 }
 
 /* the bank moves a knob's value no further than the knob's own ends. The room the knob has left down and up from
@@ -385,6 +380,14 @@ static void style_knob_room(drone_voice_controls_t *patch, uint32_t banked, int3
     int32_t bottom = -reach, top = (127 - PLAY_KNOB_MIDDLE) * reach / PLAY_KNOB_MIDDLE;
     patch->bank_low[banked] = (int16_t)((bottom < top ? bottom : top) - at);
     patch->bank_high[banked] = (int16_t)((bottom < top ? top : bottom) - at);
+}
+
+/* a knob's cables onto a value of the engine's controls: `from` its three as they are, or none (0) */
+static void style_cables(knob_mod_t to[KNOB_MODS], const knob_mod_t *from)
+{
+    uint32_t n;
+    for (n = 0; n < KNOB_MODS; n++)
+        to[n] = from ? from[n] : (knob_mod_t){ 0, 0 };
 }
 
 /* the knob and the bank's amount that each of a string's values (DRONE_STRING_...) is: PRESS is TONE, POINT is GRIT, and SPEED is
@@ -399,7 +402,7 @@ static const uint8_t style_loop_banked[DRONE_LOOP_NCTL] = { PLAY_BANKED_FEEDBACK
 
 /* what a voice of a designed style is heard with (Kevin, 2026-12-07: "if not done in craft, it's not showing in the fm1 app"): Macro Craft plays its design on the style's own patch, so what the
  * play page does not show is at its start: its knobs (its STYLE as it is), its howl at its start (MIX 0: its loop is its design's alone, as Macro Craft plays it: Kevin's D16, 2026-12-08), and no
- * LFO amount onto them. Its FREQ, the amounts onto its FREQ and its STYLE (PRESETS and ALGORITHM still hold them), its disruptors, and the three fixed keys of every voice (Kevin, 2026-12-08: "100%
+ * cable onto them. Its FREQ, the amounts onto its FREQ and its STYLE (PRESETS and ALGORITHM still hold them), its disruptors, and the three fixed keys of every voice (Kevin, 2026-12-08: "100%
  * the same across all voices"), its GAIN's amounts (the GAIN is the mixer's), its band (HP, POSITION, LP) with the amounts onto it and its VCA, are the voice's: the design's GAIN, LOW and HIGH
  * move from the player's own. The voice itself is not changed: another style finds its values */
 static int style_heard_kept(uint32_t knob)     /* a knob of the band: the voice's own on a designed style */
@@ -408,14 +411,14 @@ static int style_heard_kept(uint32_t knob)     /* a knob of the band: the voice'
 }
 static void style_heard(const play_voice_t *play, play_voice_t *heard)
 {
-    uint32_t k, l;
+    uint32_t k, n;
     *heard = *play;
     for (k = 0; k < PLAY_NKNOB; k++)
         if (!style_heard_kept(k))
             heard->knob[k] = (uint8_t)play_knob_spec[k].start;
     for (k = 0; k < PLAY_NBANKED; k++)
-        for (l = 0; l < DRONE_BANK_LFOS && k != PLAY_BANKED_FREQ && k != PLAY_BANKED_STYLE && k != PLAY_BANKED_GAIN && !(k >= PLAY_BANKED_HP && k <= PLAY_BANKED_LP); l++)
-            heard->bank_amount[k][l] = 0;
+        for (n = 0; n < KNOB_MODS && k != PLAY_BANKED_FREQ && k != PLAY_BANKED_STYLE && k != PLAY_BANKED_GAIN && !(k >= PLAY_BANKED_HP && k <= PLAY_BANKED_LP); n++)
+            heard->banked_mod[k][n] = (knob_mod_t){ 0, 0 };
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         heard->howl[k] = drone_howl_spec[k].start;
     heard->howl_fine = 0;
@@ -438,14 +441,12 @@ static void style_patch_with(const play_voice_t *voice, const design_t *design, 
      * in the sound (FLOOR's FREQ onto LOW) does not wake a POSITION the screen shows off */
     int band_pass = drone_band_pass(play->knob[PLAY_HP] & 127u, play->knob[PLAY_LP] & 127u);
     *patch = style->patch;
-    for (l = 0; l < DRONE_BANK_LFOS; l++) {
-        patch->bank_amount[DRONE_BANKED_PITCH][l] = play->bank_amount[PLAY_BANKED_FREQ][l];
-        patch->bank_amount[DRONE_BANKED_LFO_SPEED][l] = play->bank_amount[PLAY_BANKED_SPEED][l];
-        patch->bank_amount[DRONE_BANKED_LEVEL][l] = play->bank_amount[PLAY_BANKED_GAIN][l];
-        patch->bank_amount[DRONE_BANKED_BAND_LOW][l] = play->bank_amount[PLAY_BANKED_HP][l];
-        patch->bank_amount[DRONE_BANKED_BAND_SHIFT][l] = band_pass ? play->bank_amount[PLAY_BANKED_POS][l] : 0;
-        patch->bank_amount[DRONE_BANKED_BAND_HIGH][l] = play->bank_amount[PLAY_BANKED_LP][l];
-    }
+    style_cables(patch->banked_mod[DRONE_BANKED_PITCH], play->banked_mod[PLAY_BANKED_FREQ]);
+    style_cables(patch->banked_mod[DRONE_BANKED_LFO_SPEED], play->banked_mod[PLAY_BANKED_SPEED]);
+    style_cables(patch->banked_mod[DRONE_BANKED_LEVEL], play->banked_mod[PLAY_BANKED_GAIN]);
+    style_cables(patch->banked_mod[DRONE_BANKED_BAND_LOW], play->banked_mod[PLAY_BANKED_HP]);
+    style_cables(patch->banked_mod[DRONE_BANKED_BAND_SHIFT], band_pass ? play->banked_mod[PLAY_BANKED_POS] : 0);
+    style_cables(patch->banked_mod[DRONE_BANKED_BAND_HIGH], play->banked_mod[PLAY_BANKED_LP]);
     for (s = 0; s < DRONE_SLOTS; s++)
         if (patch->block[s].type == DRONE_BLOCK_VCO) {
             int32_t freq = style_kept((play->freq > PLAY_FREQ_TOP ? (int32_t)PLAY_FREQ_TOP : (int32_t)play->freq)
@@ -460,34 +461,30 @@ static void style_patch_with(const play_voice_t *voice, const design_t *design, 
                        : &patch->block[route->block % DRONE_SLOTS].param[route->param % DRONE_BLOCK_NPARAM];
         uint32_t knob = route->knob % PLAY_NKNOB;
         /* the bank: as the knob going its whole range (127 steps) each way, and no further than the knob's ends */
-        const int8_t *banked = knob == PLAY_TONE ? play->bank_amount[PLAY_BANKED_TONE] : knob == PLAY_GRIT ? play->bank_amount[PLAY_BANKED_GRIT] : 0;
+        const knob_mod_t *banked = knob == PLAY_TONE ? play->banked_mod[PLAY_BANKED_TONE] : knob == PLAY_GRIT ? play->banked_mod[PLAY_BANKED_GRIT] : 0;
         *value = (uint8_t)style_kept(*value + moved, 127);
         patch->bank_route[r] = (drone_bank_route_t){ .block = route->block, .param = route->param,
                                                      .reach = (int16_t)(banked ? route->reach * 127 / PLAY_KNOB_MIDDLE : 0) };
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            patch->bank_amount[DRONE_BANKED_ROUTE + r][l] = banked ? banked[l] : 0;
+        style_cables(patch->banked_mod[DRONE_BANKED_ROUTE + r], banked);
         style_knob_room(patch, DRONE_BANKED_ROUTE + r, route->reach, play->knob[knob]);
     }
     for (r = 0; r < DRONE_STRING_NCTL; r++) {
         if (r == DRONE_STRING_SYMPA)            /* the style's: 0, no amount */
             continue;
         patch->string[r] = play->knob[style_string_knob[r]] & 127u;
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            patch->bank_amount[DRONE_BANKED_STRING + r][l] = play->bank_amount[style_string_banked[r]][l];
+        style_cables(patch->banked_mod[DRONE_BANKED_STRING + r], play->banked_mod[style_string_banked[r]]);
         style_knob_room(patch, DRONE_BANKED_STRING + r, PLAY_KNOB_MIDDLE, play->knob[style_string_knob[r]]);
     }
     if (style_now(play) == STYLE_BOW && play->bow_source <= DRONE_VOICES)
         patch->loop_source = play->bow_source;
     for (r = 0; r < DRONE_LOOP_NCTL && style_now(play) == STYLE_BOW; r++) {     /* another style's: all 0, no amount */
         patch->loop[r] = play->knob[style_loop_knob[r]] & 127u;
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            patch->bank_amount[DRONE_BANKED_LOOP + r][l] = play->bank_amount[style_loop_banked[r]][l];
+        style_cables(patch->banked_mod[DRONE_BANKED_LOOP + r], play->banked_mod[style_loop_banked[r]]);
         style_knob_room(patch, DRONE_BANKED_LOOP + r, PLAY_KNOB_MIDDLE, play->knob[style_loop_knob[r]]);
     }
     for (r = 0; r < DRONE_SOURCE_NCTL && style_source(style_now(play)); r++) {     /* another style's: all 0, no amount */
         patch->source[r] = play->knob[PLAY_SOURCE1 + r] & 127u;
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            patch->bank_amount[DRONE_BANKED_SOURCE + r][l] = play->bank_amount[PLAY_BANKED_SOURCE1 + r][l];
+        style_cables(patch->banked_mod[DRONE_BANKED_SOURCE + r], play->banked_mod[PLAY_BANKED_SOURCE1 + r]);
         style_knob_room(patch, DRONE_BANKED_SOURCE + r, PLAY_KNOB_MIDDLE, play->knob[PLAY_SOURCE1 + r]);
     }
     style_knob_room(patch, DRONE_BANKED_LFO_SPEED, PLAY_SPEED_REACH, play->knob[PLAY_SPEED]);
@@ -505,10 +502,7 @@ static void style_patch_with(const play_voice_t *voice, const design_t *design, 
         patch->howl[s] = !style_has_howl(style_now(play)) ? drone_howl_spec[s].start : play->howl[s] > drone_howl_spec[s].top ? drone_howl_spec[s].top : play->howl[s];
     patch->howl_fine = style_has_howl(style_now(play)) ? (uint8_t)(play_howl_pitch(play) % 128u) : 0;     /* with the pitch at its top, 0 */
     patch->vca_less = (uint8_t)(DRONE_VCA_TOP - play_vca(play));      /* the voice's, on any style */
-    for (s = 0; s < DRONE_BANK_LFOS; s++)
-        patch->vca_bank[s] = play->vca_bank[s];
-    for (s = 0; s < DRONE_ENVS; s++)
-        patch->vca_env[s] = play->vca_env[s];
+    style_cables(patch->vca_mod, play->vca_mod);
     for (s = 0; s < DRONE_DIS_NPARAM && design; s++)    /* a designed style: the values its design may move start where Macro Craft's page has them (no knob of the voice holds them) */
         patch->noise_own[s] = (uint8_t)(s == DRONE_NOISE_RATE ? style_noise_rate_top(style_now(play)) : drone_dis_spec[DRONE_DIS_NOISE][s].start);
     for (s = 0; s < DRONE_HOWL_LFO_NPARAM && design; s++)       /* AMOUNT 0: none */
@@ -561,20 +555,22 @@ static void play_voice_controls(const play_voice_t *play, const mixer_channel_t 
     play_voice_unmoved(play, channel, duck, muted, unmoved);
     *knobs = (drone_knobs_t){ design, play->design_place, play->design_mod, unmoved, design_reached(design, play->design_mod), play->freq };
 }
-/* the sources of the cables the voice is heard with (play_voice_cabled's): bit KNOB_FROM_LFO + l the bank's LFO l, KNOB_FROM_ENV + e envelope e */
+/* the sources of the cables of a voice (knob.h's knob_sources): bit KNOB_FROM_LFO + l the bank's LFO l, KNOB_FROM_ENV + e envelope e. Its knobs' and its VCA's, and its designed knobs' that
+ * it is heard with (play_voice_cabled's) */
 static uint32_t play_voice_sources(const play_voice_t *play)
 {
     const design_t *design = style_design(style_now(play));
-    uint32_t s, n, sources = 0;
+    uint32_t s, sources = knob_sources(play->vca_mod);
+    for (s = 0; s < PLAY_NBANKED; s++)
+        sources |= knob_sources(play->banked_mod[s]);
     for (s = 0; design && s < DESIGN_SLOTS; s++)
-        for (n = 0; n < KNOB_MODS && (design->designed >> s & 1u) && s != design->freq_slot; n++)
-            if (knob_mod_on(&play->design_mod[s][n]))
-                sources |= 1u << play->design_mod[s][n].from;
+        if ((design->designed >> s & 1u) && s != design->freq_slot)
+            sources |= knob_sources(play->design_mod[s]);
     return sources;
 }
 
 /* EDIT, RANDOM VOICE: a voice at random. Its TONE, STYLE (one of the nine that are not BOW), GRIT and SPEED each get any value of the knob, and the
- * bank's amounts onto each of the four are made again: none, one or two LFOs, each with any amount (play_random_lfo). OP5, the BOW, keeps its STYLE, with no amount onto it.
+ * bank's cables onto each of the four are made again: none, one or two LFOs, each with any amount (play_random_lfo); an envelope's cable on one of them stays. OP5, the BOW, keeps its STYLE, with no amount onto it.
  * What makes the voice's pitch and loudness stays: its frequency, its SOURCE, its band, its
  * disruptors, its howl, and the amounts onto its FREQ, GAIN and band. The bank's LFOs are not a voice's: they stay too.
  * `seed`: the random numbers', kept between calls */
@@ -587,16 +583,22 @@ static uint32_t play_random(uint32_t *seed, uint32_t below)     /* 0 .. below - 
 /* the four values random makes: a knob, and what the bank moves of it */
 static const uint8_t play_random_value[][2] = { { PLAY_TONE, PLAY_BANKED_TONE }, { PLAY_STYLE, PLAY_BANKED_STYLE }, { PLAY_GRIT, PLAY_BANKED_GRIT },
                                                 { PLAY_SPEED, PLAY_BANKED_SPEED } };
-static void play_random_amount(play_voice_t *play, uint32_t *seed, uint32_t r)    /* the bank's amounts onto the random value r */
+/* the bank's cables onto the random value r, made again: its envelopes' stay. Each new one's amount is drawn before its LFO, as when they were a row of twelve amounts (the same voices from
+ * the same seed); one that finds the knob full (two envelopes and a first LFO there) is refused, its numbers drawn */
+static void play_random_amount(play_voice_t *play, uint32_t *seed, uint32_t r)
 {
-    int8_t *amount = play->bank_amount[play_random_value[r][1]];
+    knob_mod_t *mod = play->banked_mod[play_random_value[r][1]];
     uint32_t l;
-    for (l = 0; l < DRONE_BANK_LFOS; l++)
-        amount[l] = 0;
+    for (l = 0; l < KNOB_MODS; l++)
+        if (mod[l].from < KNOB_FROM_ENV)
+            mod[l] = (knob_mod_t){ 0, 0 };
     if (play_random_value[r][0] == PLAY_STYLE && play->knob[PLAY_STYLE] == STYLE_BOW)      /* a BOW (OP5) keeps its STYLE: no amount onto it */
         return;
-    for (l = play_random(seed, PLAY_RANDOM_LFOS + 1u); l; l--)
-        amount[play_random(seed, DRONE_BANK_LFOS)] = (int8_t)((int32_t)play_random(seed, 201u) - 100);
+    for (l = play_random(seed, PLAY_RANDOM_LFOS + 1u); l; l--) {
+        int32_t amount = (int32_t)play_random(seed, 201u) - 100;
+        if (!knob_mod_set(mod, KNOB_FROM_LFO + play_random(seed, DRONE_BANK_LFOS), amount))
+            continue;                           /* the knob is full: this one is refused, as the panel refuses it */
+    }
 }
 /* a BOW (OP5) keeps BOW and draws the other three: PRESS, SPEED and POINT (TONE, SPEED, GRIT); any other voice draws its STYLE among the nine that are not BOW */
 static void play_randomize(play_voice_t *play, uint32_t *seed)
@@ -619,20 +621,24 @@ static void play_random_lfo(play_voice_t *play, uint32_t *seed)
     for (r = 0; r < sizeof play_random_value / sizeof play_random_value[0]; r++)
         play_random_amount(play, seed, r);
 }
-/* EDIT, RESET LFO: every amount of the bank onto the voice goes to 0 (the FREQ's, GAIN's, band's and VCA's too, and its designed knobs' cables from an LFO), and
- * the push the bank gave its STYLE. The envelopes' amounts onto the VCA and the designed knobs stay: they are not the bank's */
+/* a knob's cables from the bank's LFOs gone (and one from no source); its envelopes' stay */
+static void play_lfos_off(knob_mod_t mod[KNOB_MODS])
+{
+    uint32_t n;
+    for (n = 0; n < KNOB_MODS; n++)
+        if (mod[n].from < KNOB_FROM_ENV)
+            mod[n] = (knob_mod_t){ 0, 0 };
+}
+/* EDIT, RESET LFO: every cable from the bank's LFOs onto the voice goes (the FREQ's, GAIN's, band's and VCA's too, and its designed knobs'), and
+ * the push the bank gave its STYLE. The envelopes' cables stay: they are not the bank's */
 static void play_reset_lfo(play_voice_t *play)
 {
-    uint32_t k, l;
+    uint32_t k;
     for (k = 0; k < PLAY_NBANKED; k++)
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            play->bank_amount[k][l] = 0;
-    for (l = 0; l < DRONE_BANK_LFOS; l++)
-        play->vca_bank[l] = 0;
+        play_lfos_off(play->banked_mod[k]);
+    play_lfos_off(play->vca_mod);
     for (k = 0; k < DESIGN_SLOTS; k++)
-        for (l = 0; l < KNOB_MODS; l++)
-            if (play->design_mod[k][l].from < KNOB_FROM_ENV)
-                play->design_mod[k][l] = (knob_mod_t){ 0, 0 };
+        play_lfos_off(play->design_mod[k]);
     play->style_push = 0;
 }
 /* EDIT, SET VOICE: the knobs at their power-on values, the designed knobs too (at 0, with no cable), the STYLE as it is. Its frequency, its SOURCE, its

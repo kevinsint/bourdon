@@ -1,22 +1,24 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
 /* Voices at random, each the same every time (a seeded count), and the hash of the controls that play_voice_patch makes of each: the proof that a change of the panel or the screen changes
- * no voice's sound (Kevin, 2026-12-08: "Never transform a voice when we are making an ux ui change"). tests/voice_patch_golden.h holds the hashes of ddaca67's play_voice_patch, made with
- * this file; style_test.c compares the tree's. Every value of the voice is drawn, past its range too: the knobs, the frequency, the SOURCE, the disruptors, the LFO amounts, the howl and
- * its fine pitch, the VCA and its amounts, the designed knobs; and its channel of the mixer, its DUCK and its mute. Its STYLE is the one asked, with no push. */
+ * no voice's sound (Kevin, 2026-12-08: "Never transform a voice when we are making an ux ui change"). tests/voice_patch_golden.h holds the hashes of 5b26461's play_voice_patch (itself
+ * ddaca67's on these voices, as style_test.c proved until then), made with this file; style_test.c compares the tree's. Every value of the voice is drawn, past its range too: the knobs, the
+ * frequency, the SOURCE, the disruptors, the LFO amounts (each knob's three largest, as a record of before step 2 keeps them: knob.h's knob_mods_of_amounts), the howl and its fine pitch, the
+ * VCA and its amounts, the designed knobs; and its channel of the mixer, its DUCK and its mute. Its STYLE is the one asked, with no push. */
 #pragma once
 #include <stdint.h>
 #include <string.h>
 #include "style.h"
+#include "voice_controls_v27.h"
 
 #define VOICE_CASES 300u                /* for each style */
-#define VOICE_CASES_BYTES offsetof(drone_voice_controls_t, noise_to)   /* the controls as the hashes were made, before noise_to (2026-12-15) and pd_back and mod_sync (2026-12-16), which no style sets */
 static uint32_t voice_cases_seed;
 static uint32_t voice_cases_next(void)
 {
     voice_cases_seed = voice_cases_seed * 1664525u + 1013904223u;
     return voice_cases_seed >> 8;
 }
+static uint32_t voice_cases_cut;         /* the rows of more than three amounts that voice_case cut to three, all its calls together */
 static int8_t voice_cases_amount(void)  /* an LFO's amount: most of them none */
 {
     uint32_t r = voice_cases_next();
@@ -38,17 +40,26 @@ static void voice_case(uint32_t style, uint32_t n, play_voice_t *play, mixer_cha
         play->dis[k] = (uint8_t)(voice_cases_next() % 2u ? voice_cases_next() % 128u : 0u);
         play->dis_to[k] = (uint8_t)(voice_cases_next() % (DRONE_NTO + 1u));
     }
-    for (k = 0; k < PLAY_NBANKED; k++)
+    for (k = 0; k < PLAY_NBANKED; k++) {       /* a row of twelve amounts, most of them none: its three largest are the knob's cables */
+        int8_t row[DRONE_BANK_LFOS];
+        uint32_t on = 0;
         for (l = 0; l < DRONE_BANK_LFOS; l++)
-            play->bank_amount[k][l] = voice_cases_amount();
+            on += (row[l] = voice_cases_amount()) != 0;
+        voice_cases_cut += on > KNOB_MODS;
+        knob_mods_of_amounts(play->banked_mod[k], row, 0);
+    }
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         play->howl[k] = (uint8_t)(voice_cases_next() % 140u);
     play->howl_fine = (uint8_t)(voice_cases_next() % 140u);
     play->vca_less = (uint8_t)(voice_cases_next() % 110u);
-    for (l = 0; l < DRONE_BANK_LFOS; l++)
-        play->vca_bank[l] = voice_cases_amount();
-    for (l = 0; l < DRONE_ENVS; l++)
-        play->vca_env[l] = voice_cases_amount();
+    {   /* the VCA's two rows, the LFOs' and the envelopes': its three largest */
+        int8_t lfo[DRONE_BANK_LFOS], env[DRONE_ENVS];
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            lfo[l] = voice_cases_amount();
+        for (l = 0; l < DRONE_ENVS; l++)
+            env[l] = voice_cases_amount();
+        knob_mods_of_amounts(play->vca_mod, lfo, env);
+    }
     for (k = 0; k < DESIGN_SLOTS; k++)
         play->design_place[k] = (uint8_t)(voice_cases_next() % 140u);
     *channel = mixer_channel_new();
@@ -66,10 +77,12 @@ static uint64_t voice_cases_hash(const void *bytes, uint32_t size)     /* FNV-1a
         h = (h ^ *b++) * 0x100000001B3ull;
     return h;
 }
-static uint64_t voice_case_heard(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted)    /* the hash of the controls the engine gets */
+static uint64_t voice_case_heard(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted)    /* the hash of the controls the engine gets, in 5b26461's form */
 {
     drone_voice_controls_t patch;
+    voice_controls_v27_t was;
     memset(&patch, 0, sizeof patch);
     play_voice_patch(play, channel, duck, muted, &patch);
-    return voice_cases_hash(&patch, VOICE_CASES_BYTES);
+    voice_controls_to_v27(&patch, &was);
+    return voice_cases_hash(&was, sizeof was);
 }

@@ -32,6 +32,12 @@ static void check(const char *what, int ok)
         failed = 1;
     }
 }
+/* a knob's cable of `from` (knob.h: KNOB_FROM_LFO + l, KNOB_FROM_ENV + e) at `amount`, where a row of twelve amounts had amount l before step 2 (Kevin, 2026-12-17): 0 frees it. A fourth
+ * source on a full knob fails the test: a test here never sets one */
+static void cable(knob_mod_t mod[KNOB_MODS], uint32_t from, int32_t amount)
+{
+    check("a test's cable has room on its knob", knob_mod_set(mod, from, amount));
+}
 
 #define RATE (24000000.0 / 544.0)               /* the FM-1's real sample rate */
 #define SECOND 44118u
@@ -790,7 +796,7 @@ static void seq_start(drone_kick_controls_t *kick, uint32_t hits)
     for (n = 0; n < KICKSEQ_NVALUE; n++)
         kick->seq[n] = kickseq_spec[n].start;
     kick->seq[KICKSEQ_HITS] = (uint8_t)hits;
-    memset(kick->seq_amount, 0, sizeof kick->seq_amount);
+    memset(kick->seq_mod, 0, sizeof kick->seq_mod);
 }
 static int32_t kick_heard;                      /* the most of the kick in the mix, left or right, and in the two sends, in the last kick_calls */
 static int32_t kick_sent, kick_sent_reverb;
@@ -900,7 +906,7 @@ static void kick_tests(void)
     uint32_t i, k, n;
     {   /* the three MOD LEVELs and the four others: their knobs moved by the bank's LFOs through their amounts, the whole range each way */
         drone_kick_controls_t kick;
-        int32_t now[DRONE_BANK_LFOS] = { 0 }, value_q8[DRONE_KICK_NKNOB];
+        int32_t now[KNOB_FROM_END] = { 0 }, value_q8[DRONE_KICK_NKNOB];
         memset(&kick, 0, sizeof kick);
         for (k = 0; k < DRONE_KICK_NKNOB; k++)
             kick.knob[k] = drone_kick_spec[k].start;
@@ -908,16 +914,16 @@ static void kick_tests(void)
         for (k = 0, n = 1; k < DRONE_KICK_NKNOB; k++)
             n &= value_q8[k] == drone_kick_spec[k].start * 256;
         check("no amount: each value is its knob, in 1/256 of a step", n);
-        kick.bank_amount[DRONE_KICK_BODY][4] = 100;
-        kick.bank_amount[DRONE_KICK_CLICK][4] = -50;
-        kick.bank_amount[DRONE_KICK_DRIVE][7] = 100;
-        now[4] = 32767;
-        now[7] = -32767;
+        cable(kick.knob_mod[DRONE_KICK_BODY], KNOB_FROM_LFO + 4, 100);
+        cable(kick.knob_mod[DRONE_KICK_CLICK], KNOB_FROM_LFO + 4, -50);
+        cable(kick.knob_mod[DRONE_KICK_DRIVE], KNOB_FROM_LFO + 7, 100);
+        now[KNOB_FROM_LFO + 4] = 32767;
+        now[KNOB_FROM_LFO + 7] = -32767;
         drone_kick_values(&kick, now, value_q8);
         check("an amount of 100 at the LFO's top: the knob's top; -50: half the whole range down; the bottom stops at 0",
               value_q8[DRONE_KICK_BODY] == 127 * 256 && value_q8[DRONE_KICK_CLICK] > 0 && value_q8[DRONE_KICK_CLICK] < 2 * 256
               && value_q8[DRONE_KICK_DRIVE] == 0 && value_q8[DRONE_KICK_TEXTURE] == 64 * 256);
-        now[4] = 16384;
+        now[KNOB_FROM_LFO + 4] = 16384;
         drone_kick_values(&kick, now, value_q8);
         check("at half the LFO's height: half the way", abs(value_q8[DRONE_KICK_BODY] - (64 * 256 + 127 * 128)) < 256
               && abs(value_q8[DRONE_KICK_CLICK] - (64 * 256 - 127 * 64)) < 256);
@@ -988,7 +994,7 @@ static void kick_tests(void)
     {   /* the end of the kick: HP 0 and DRIVE 0 leave the engine's sound as it is, to the bit (under the knee of its top); HP or DRIVE change it */
         static kick_t twin;
         int32_t value_q8[DRONE_KICK_NKNOB], wave[DRONE_BLOCK_FRAMES], peak_was = 0, peak_now = 0;
-        int32_t no_bank[DRONE_BANK_LFOS] = { 0 };
+        int32_t no_bank[KNOB_FROM_END] = { 0 };
         int same_all = 1;
         c = kicked();
         c.kick.knob[DRONE_KICK_LPQ] = 127;
@@ -1175,7 +1181,7 @@ static void kick_tests(void)
             c.kick.knob[DRONE_KICK_DRIVE] = 127;
             c.kick.knob[DRONE_KICK_LP] = n ? (uint8_t)(127u - (n - 1u) / 4u * 8u) : 127;
             c.kick.knob[DRONE_KICK_LPQ] = (uint8_t)(q > 127u ? 127u : q);
-            c.kick.bank_amount[DRONE_KICK_LP][3] = n ? 8 : 0;
+            cable(c.kick.knob_mod[DRONE_KICK_LP], KNOB_FROM_LFO + 3, n ? 8 : 0);
             seq_start(&c.kick, 15);
             drone_init(&engine);
             for (i = 0; i < 4u * 172u; i++) {
@@ -1570,14 +1576,14 @@ static void mute_rest_tests(void)
     drone_init(&engine);
     calls_of(&engine, &c, CALLS(1));
     check("the BOW's FEEDBACK at 0, no bank amount on it: the muted voice rests", voice_rests(0));
-    c.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK][BANK_UP] = 100;
+    cable(c.voice[DRONE_STRING_VOICE].banked_mod[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK], KNOB_FROM_LFO + BANK_UP, 100);
     render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
     n = engine.voice[0].moving;
     calls_of(&engine, &c, CALLS(0.5));
     check("a bank LFO opens that FEEDBACK: in that call it runs again, heard by the BOW only", n && engine.voice[0].moving && sent_peak(&engine, 0) > 1000
           && engine.voice[0].out.heard_q16 == 0);
     c.voice[DRONE_STRING_VOICE].loop[DRONE_LOOP_FEEDBACK] = 64;     /* the knob open, the same LFO takes all of it away: FEEDBACK is at 0 in each call */
-    c.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK][BANK_UP] = -100;
+    cable(c.voice[DRONE_STRING_VOICE].banked_mod[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK], KNOB_FROM_LFO + BANK_UP, -100);
     calls_of(&engine, &c, CALLS(1));
     check("a bank LFO holds that FEEDBACK at 0: the muted voice runs on, so the LFO does not start its sound again each time it opens",
           engine.voice[0].moving && sent_peak(&engine, 0) > 1000 && engine.voice[0].out.heard_q16 == 0);
@@ -1983,7 +1989,7 @@ static void duck_tests(void)
     c.bank[2][DRONE_BANK_RANGE] = 0;
     c.bank[2][DRONE_BANK_RATE] = 100;
     seq_start(&c.kick, 4);
-    c.kick.seq_amount[KICKSEQ_HITS][2] = 50;    /* LFO 3 moves the number of hits */
+    cable(c.kick.seq_mod[KICKSEQ_HITS], KNOB_FROM_LFO + 2, 50);    /* LFO 3 moves the number of hits */
     c.kick.muted = 0;                           /* the kick sounds, and its hits are the engine's too */
     off = c;
     off.duck[DRONE_DUCK_DEPTH] = 0;
@@ -2289,7 +2295,7 @@ static void gain_tests(void)
         c = gained(127, place[n]);
         c.voice[0].lfo[0][DRONE_LFO_WAVE] = DRONE_LFO_SQUARE;       /* up for 31 s */
         c.voice[0].out_amount[DRONE_OUT_LEVEL][0] = 100;
-        c.voice[0].bank_amount[DRONE_BANKED_LEVEL][0] = 100;
+        cable(c.voice[0].banked_mod[DRONE_BANKED_LEVEL], KNOB_FROM_LFO + 0, 100);
         c.bank[0][DRONE_BANK_OFFSET] = 2 * DRONE_BANK_OFFSET_ZERO;  /* a full output all the time */
         drone_init(&engine);
         drone_init(&twin);
@@ -2387,7 +2393,7 @@ static void band_high_tests(void)
                         c.bank[0][call] = drone_bank_spec[call].start;
                     c.bank[0][DRONE_BANK_RATE] = 80;
                     c.voice[0].band_high_less = 20;
-                    c.voice[0].bank_amount[DRONE_BANKED_BAND_HIGH][0] = 60;
+                    cable(c.voice[0].banked_mod[DRONE_BANKED_BAND_HIGH], KNOB_FROM_LFO + 0, 60);
                 }
                 drone_init(&engine);
                 for (call = 0; call < 600u; call++) {
@@ -2454,7 +2460,7 @@ static void kickseq_tests(void)
     uint32_t n, k, l;
     {   /* the twelve knobs with the bank's LFOs through their amounts, the whole range each way, within each knob's ends; the three choices as they are */
         drone_kick_controls_t kick;
-        int32_t now[DRONE_BANK_LFOS] = { 0 };
+        int32_t now[KNOB_FROM_END] = { 0 };
         uint8_t value[KICKSEQ_NVALUE];
         int ok = 1;
         memset(&kick, 0, sizeof kick);
@@ -2463,17 +2469,17 @@ static void kickseq_tests(void)
         for (k = 0; k < KICKSEQ_NVALUE; k++)
             ok &= value[k] == kick.seq[k];
         check("the sequencer with no amount: each value its knob's", ok);
-        kick.seq_amount[KICKSEQ_HITS][1] = 100;
-        kick.seq_amount[KICKSEQ_GATE][1] = -50;
-        kick.seq_amount[KICKSEQ_STEPS][5] = -100;
+        cable(kick.seq_mod[KICKSEQ_HITS], KNOB_FROM_LFO + 1, 100);
+        cable(kick.seq_mod[KICKSEQ_GATE], KNOB_FROM_LFO + 1, -50);
+        cable(kick.seq_mod[KICKSEQ_STEPS], KNOB_FROM_LFO + 5, -100);
         kick.seq[KICKSEQ_GATE] = 64;
-        now[1] = 32767;
-        now[5] = 32767;
+        now[KNOB_FROM_LFO + 1] = 32767;
+        now[KNOB_FROM_LFO + 5] = 32767;
         drone_kickseq_values(&kick, now, value);
         check("an amount of 100 at the LFO's top: HITS at its top, 16; -50: GATE 64 half its range (63.5) down, to 1", value[KICKSEQ_HITS] == 16 && value[KICKSEQ_GATE] == 1
               && value[KICKSEQ_BREAK] == 0 && value[KICKSEQ_PROB] == 127);
         check("STEPS taken all the way down by an LFO stays 1: the loop has a step", value[KICKSEQ_STEPS] == 1);
-        now[1] = 16384;
+        now[KNOB_FROM_LFO + 1] = 16384;
         drone_kickseq_values(&kick, now, value);
         check("at half the LFO's height: half the way, to the nearest whole value", value[KICKSEQ_HITS] == 4 + 8 && value[KICKSEQ_GATE] == 64 - 32);
         kick.seq[KICKSEQ_HITS] = 200;
@@ -2536,7 +2542,7 @@ static void kickseq_tests(void)
         c.bank[0][DRONE_BANK_OFFSET] = drone_bank_spec[DRONE_BANK_OFFSET].top;
         seq_calls(&c, 4u * SECOND / DRONE_BLOCK_FRAMES - 2u);         /* one loop: 8 eighths at 60 BPM */
         k = seq_onsets;
-        c.kick.seq_amount[KICKSEQ_HITS][0] = 100;
+        cable(c.kick.seq_mod[KICKSEQ_HITS], KNOB_FROM_LFO + 0, 100);
         seq_calls(&c, 4u * SECOND / DRONE_BLOCK_FRAMES - 2u);
         check("HITS 1 in a loop of 8 eighths: 1 hit in it; an LFO's amount onto HITS at its top: a hit on each of the 8", k == 1u && seq_onsets == 8u);
     }
@@ -2547,7 +2553,7 @@ static void kickseq_tests(void)
                 c.bank[l][k] = drone_bank_spec[k].start;
         c.bank[0][DRONE_BANK_LEVEL] = 0;
         c.bank[0][DRONE_BANK_OFFSET] = drone_bank_spec[DRONE_BANK_OFFSET].top;
-        c.kick.seq_amount[KICKSEQ_HITS][0] = 50;
+        cable(c.kick.seq_mod[KICKSEQ_HITS], KNOB_FROM_LFO + 0, 50);
         drone_init(&engine);
         for (n = 0; n < 2u * SECOND / DRONE_BLOCK_FRAMES; n++)        /* 2 s: 8 sixteenths */
             render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
@@ -2599,7 +2605,7 @@ static drone_controls_t stop_start(void)        /* five voices of five styles, t
     c.bank[2][DRONE_BANK_RATE] = 100;
     seq_start(&c.kick, 4);
     c.kick.seq[KICKSEQ_GATE] = 24;
-    c.kick.seq_amount[KICKSEQ_HITS][2] = 50;
+    cable(c.kick.seq_mod[KICKSEQ_HITS], KNOB_FROM_LFO + 2, 50);
     c.kick.muted = 0;
     c.dis[DRONE_DIS_NOISE][DRONE_NOISE_RATE] = 127;
     c.voice[0].dis[DRONE_DIS_NOISE] = 64;
@@ -3020,7 +3026,7 @@ static void source_gain_tests(void)
 
     t = c;                                      /* an LFO on the GAIN: from 64, a full output all the time, to 0 dB */
     t.voice[0].param[DRONE_LEVEL] = 64;
-    t.voice[0].bank_amount[DRONE_BANKED_LEVEL][0] = 100;
+    cable(t.voice[0].banked_mod[DRONE_BANKED_LEVEL], KNOB_FROM_LFO + 0, 100);
     t.bank[0][DRONE_BANK_OFFSET] = 2 * DRONE_BANK_OFFSET_ZERO;
     check("an LFO on the SOURCE's GAIN moves what the BOW takes", fabs(20.0 * log10(taken_rms(&t) / unity[0])) < 0.2);
 
@@ -3144,13 +3150,13 @@ static void string_voice_tests(void)
  * by its knob or by a cable, the next call has it as worked out anew; drone_init clears it */
 static void bank_kept_call(drone_controls_t *c, const char *what, uint32_t lfo)
 {
-    int32_t was[DRONE_BANK_LFOS], rate_q8;
+    int32_t was[KNOB_FROM_END] = { 0 }, rate_q8;
     uint8_t value[DRONE_BANK_NPARAM];
     uint32_t n, cells, cell, pattern = 0, pattern_of = engine.bank.lfo[lfo].pattern_of, rate_of = engine.bank.lfo[lfo].rate_of;
     char name[160];
     for (n = 0; n < DRONE_BANK_LFOS; n++)
-        was[n] = engine.bank.lfo[n].out;
-    rate_q8 = drone_bank_values(value, c->bank[lfo], c->bank_amount[lfo], was);
+        was[KNOB_FROM_LFO + n] = engine.bank.lfo[n].out;
+    rate_q8 = drone_bank_values(value, c->bank[lfo], c->bank_mod[lfo], was);
     drone_bank_ask(&engine.bank.view);
     render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
     cells = drone_bank_cells(value);
@@ -3188,7 +3194,7 @@ static void bank_kept_tests(void)
         bank_calls(&c, 3);
     }
     for (k = 0; k < sizeof kept_from / sizeof kept_from[0]; k++) {
-        c.bank_amount[lfo][kept_from[k].cable][BANK_UP] = 25;     /* a cable onto it: 2 steps or more up */
+        cable(c.bank_mod[lfo][kept_from[k].cable], KNOB_FROM_LFO + BANK_UP, 25);     /* a cable onto it: 2 steps or more up */
         snprintf(name, sizeof name, "a cable onto %s", kept_from[k].name);
         bank_kept_call(&c, name, lfo);
         bank_calls(&c, 3);
@@ -4376,7 +4382,7 @@ static void vca_tests(void)
             env_start(c.env[n]);
         twin_c = c;
         for (n = 0; n < DRONE_VOICES; n++)
-            twin_c.voice[n].vca_env[n] = 100;
+            cable(twin_c.voice[n].vca_mod, KNOB_FROM_ENV + n, 100);
         drone_init(&engine);
         drone_init(&twin);
         same &= howl_twins_same(&c, &twin_c, 300);
@@ -4405,7 +4411,7 @@ static void vca_tests(void)
     c.env[0][DRONE_ENV_GATE] = 30;
     c.tempo = 120;
     c.voice[0].vca_less = DRONE_VCA_TOP;
-    c.voice[0].vca_env[0] = 100;
+    cable(c.voice[0].vca_mod, KNOB_FROM_ENV + 0, 100);
     drone_init(&engine);
     drone_init(&twin);
     for (n = 0; n < 400u; n++) {
@@ -4431,13 +4437,13 @@ static void vca_tests(void)
     bank_start(c.bank[0]);
     c.bank[0][DRONE_BANK_RATE] = 100;           /* a sine, down and up, 0.2 s */
     c.voice[0].vca_less = 50;
-    c.voice[0].vca_bank[0] = 100;
-    c.voice[0].vca_bank[1] = 0;
+    cable(c.voice[0].vca_mod, KNOB_FROM_LFO + 0, 100);
+    cable(c.voice[0].vca_mod, KNOB_FROM_LFO + 1, 0);
     drone_init(&engine);
     for (n = 0, ok = 1; n < 600u; n++) {
         const int32_t *gain;
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
-        gain = drone_vca(&twin, &twin.side[0], &twin.voice[0], &c.voice[0], (const int32_t[DRONE_BANK_LFOS]){ engine.bank.lfo[0].out }, DRONE_BLOCK_FRAMES);
+        gain = drone_vca(&twin, &twin.side[0], &twin.voice[0], &c.voice[0], (const int32_t[KNOB_FROM_END]){ [KNOB_FROM_LFO] = engine.bank.lfo[0].out }, DRONE_BLOCK_FRAMES);
         high |= !gain;                          /* all of it, the whole call */
         for (i = 0; gain && i < DRONE_BLOCK_FRAMES; i++) {
             ok &= gain[i] >= 0 && gain[i] <= 32768;
@@ -4447,10 +4453,10 @@ static void vca_tests(void)
     }
     check("the VCA at 50 % with a bank LFO at +100: it goes from 0 to 100 % and never past either end", ok && low && high);
     c.voice[0].vca_less = 0;
-    c.voice[0].vca_bank[0] = 100;
+    cable(c.voice[0].vca_mod, KNOB_FROM_LFO + 0, 100);
     drone_init(&twin);
     for (n = 0, ok = 1; n < 600u; n++) {
-        int32_t now[DRONE_BANK_LFOS] = { (int32_t)(n * 997u % 65535u) - 32767 };
+        int32_t now[KNOB_FROM_END] = { [KNOB_FROM_LFO] = (int32_t)(n * 997u % 65535u) - 32767 };
         const int32_t *gain = drone_vca(&twin, &twin.side[0], &twin.voice[0], &c.voice[0], now, DRONE_BLOCK_FRAMES);
         twin.voice[0].moving = 1;
         for (i = 0; gain && i < DRONE_BLOCK_FRAMES; i++)
@@ -4474,9 +4480,9 @@ static void vca_tests(void)
         if (k % 3u == 0)
             now.voice[0].vca_less = DRONE_VCA_TOP;
         else if (k % 3u == 1)
-            now.voice[0].vca_bank[1] = -100;
+            cable(now.voice[0].vca_mod, KNOB_FROM_LFO + 1, -100);
         else
-            now.voice[0].vca_env[2] = -100;
+            cable(now.voice[0].vca_mod, KNOB_FROM_ENV + 2, -100);
         if (k >= 3u) {
             swap = was;
             was = now;
@@ -4602,6 +4608,94 @@ static void env_stop_tests(void)
     check("PLAY: the envelopes from their first step, the first a trig, as a new engine's", same && engine.bank.env[4].trigs >= 1u);
     drone_init(&engine);
     drone_init(&twin);
+}
+/* an envelope's cable on each kind of knob (step 2, Kevin 2026-12-17: "2 lfo + 1 env, 2env 1lfo, 3 env"): it moves the knob one way, 0 .. its output, by the law of every knob (knob.h);
+ * the bank's and the envelopes' own knobs take the envelope's level of the call before (drone_bank_run, drone_env_run), all that comes after the envelopes in a call takes this call's */
+static int32_t env_cabled(int32_t level, int32_t amount, int32_t reach)        /* the law, by hand: an envelope's level 0 .. 32768 times the amount, over `reach` steps */
+{
+    return ((level * amount / 100) * reach) >> 7;
+}
+static void env_cable_law_tests(void)
+{
+    int32_t now[KNOB_FROM_END] = { 0 }, value_q8[DRONE_KICK_NKNOB];
+    drone_voice_controls_t voice;
+    drone_kick_controls_t kick;
+    knob_mod_t mod[DRONE_ENV_NCABLED][KNOB_MODS];
+    uint8_t knob[DRONE_ENV_NPARAM], value[DRONE_ENV_NPARAM > DRONE_BANK_NPARAM ? DRONE_ENV_NPARAM : DRONE_BANK_NPARAM], lfo_knob[DRONE_BANK_NPARAM];
+    drone_controls_t c = banked(), lfo_top;
+    uint32_t k;
+    now[KNOB_FROM_ENV + 2u] = 32768, now[KNOB_FROM_ENV + 5u] = 16384;
+    memset(&voice, 0, sizeof voice);
+    cable(voice.banked_mod[DRONE_BANKED_LEVEL], KNOB_FROM_ENV + 2u, 100);
+    cable(voice.banked_mod[DRONE_BANKED_PITCH], KNOB_FROM_ENV + 5u, -50);
+    check("a voice's knob: an envelope at its top, amount 100, the whole reach up; half way at -50, a quarter down",
+          drone_banked_q8(&voice, now, DRONE_BANKED_LEVEL, 127) == 127 * 256 && drone_banked_q8(&voice, now, DRONE_BANKED_PITCH, 12) == env_cabled(16384, -50, 12)
+          && env_cabled(16384, -50, 12) == -768);
+    cable(voice.banked_mod[DRONE_BANKED_PITCH], KNOB_FROM_LFO + 1u, 50);
+    now[KNOB_FROM_LFO + 1u] = -32767;
+    check("an LFO and an envelope on one knob add", drone_banked_q8(&voice, now, DRONE_BANKED_PITCH, 12) == env_cabled(16384, -50, 12) + (((-32767 * 50 / 100) * 12) >> 7));
+    memset(&kick, 0, sizeof kick);
+    kick.knob[DRONE_KICK_DRIVE] = 10;
+    cable(kick.knob_mod[DRONE_KICK_DRIVE], KNOB_FROM_ENV + 5u, 100);
+    drone_kick_values(&kick, now, value_q8);
+    check("the kick's knob: 10 and half the envelope's top, half its travel", value_q8[DRONE_KICK_DRIVE] == 10 * 256 + env_cabled(16384, 100, 127));
+    kick.seq[KICKSEQ_HITS] = 2;
+    cable(kick.seq_mod[KICKSEQ_HITS], KNOB_FROM_ENV + 2u, 100);
+    drone_kickseq_values(&kick, now, value);
+    check("the sequencer's knob: HITS 2 and the envelope at its top: HITS at its top", value[KICKSEQ_HITS] == kickseq_spec[KICKSEQ_HITS].top);
+    for (k = 0; k < DRONE_BANK_NPARAM; k++)
+        lfo_knob[k] = drone_bank_spec[k].start;
+    memset(mod, 0, sizeof mod);
+    lfo_knob[DRONE_BANK_LEVEL] = 0;
+    cable(mod[DRONE_BANK_TO_LEVEL], KNOB_FROM_ENV + 5u, 100);
+    drone_bank_values(value, lfo_knob, (const knob_mod_t (*)[KNOB_MODS])mod, now);
+    check("a bank LFO's knob: LEVEL 0 and half the envelope's top, half its range", value[DRONE_BANK_LEVEL] == drone_bank_whole(env_cabled(16384, 100, 100)));
+    for (k = 0; k < DRONE_ENV_NPARAM; k++)
+        knob[k] = drone_env_spec[k].start;
+    memset(mod, 0, sizeof mod);
+    knob[DRONE_ENV_SUSTAIN] = 20;
+    cable(mod[DRONE_ENV_SUSTAIN - DRONE_ENV_ATTACK], KNOB_FROM_ENV + 2u, -10);
+    drone_env_values(value, knob, (const knob_mod_t (*)[KNOB_MODS])mod, now);
+    check("an envelope's knob: SUSTAIN 20 and an envelope at its top at -10: 10 less", value[DRONE_ENV_SUSTAIN] == 10);
+    cable(c.tempo_mod, KNOB_FROM_ENV + 2u, 100);
+    lfo_top = banked();
+    cable(lfo_top.tempo_mod, KNOB_FROM_LFO + 1u, 100);
+    now[KNOB_FROM_LFO + 1u] = 32767;
+    check("the tempo: an envelope at its top, amount 100, is twice the tempo, as an LFO at its top",
+          drone_clock_step(&c, now, DRONE_BLOCK_FRAMES) == drone_clock_step(&lfo_top, now, DRONE_BLOCK_FRAMES)
+          && drone_clock_step(&c, now, DRONE_BLOCK_FRAMES) > drone_clock_step(&(drone_controls_t){ .tempo = DRONE_TEMPO_START }, now, DRONE_BLOCK_FRAMES) * 19u / 10u);
+}
+static void env_cable_order_tests(void)
+{
+    drone_controls_t c = banked();
+    uint32_t e, p, n, bank_ok = 1, env_ok = 1, seq_ok = 1, now_ok = 1, moved = 0;
+    for (e = 0; e < DRONE_ENVS; e++)
+        for (p = 0; p < DRONE_ENV_NPARAM; p++)
+            c.env[e][p] = drone_env_spec[p].start;
+    c.kick.seq[KICKSEQ_HITS] = 0;
+    cable(c.bank_mod[0][DRONE_BANK_TO_LEVEL], KNOB_FROM_ENV, 100);                     /* ENV 1 onto LFO 1's LEVEL */
+    cable(c.env_mod[0][DRONE_ENV_SUSTAIN - DRONE_ENV_ATTACK], KNOB_FROM_ENV, 30);      /* onto its own SUSTAIN */
+    cable(c.kick.seq_mod[KICKSEQ_HITS], KNOB_FROM_ENV, 100);                           /* onto the kick's HITS */
+    drone_init(&engine);
+    for (n = 0; n < 600u; n++) {
+        int32_t was = engine.bank.env[0].level >> 9, level;
+        drone_bank_ask(&engine.bank.view);
+        drone_env_ask(&engine.bank.env_view);
+        drone_kickseq_ask(&engine.kick.seq_view);
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        level = engine.bank.env[0].level >> 9;
+        moved += was != level;
+        bank_ok &= engine.bank.view.value[0][DRONE_BANK_LEVEL]
+                   == drone_bank_whole(drone_moved_q8(&drone_bank_spec[DRONE_BANK_LEVEL], c.bank[0][DRONE_BANK_LEVEL], env_cabled(was, 100, 100)));
+        env_ok &= engine.bank.env_view.value[0][DRONE_ENV_SUSTAIN]
+                  == drone_bank_whole(drone_moved_q8(&drone_env_spec[DRONE_ENV_SUSTAIN], c.env[0][DRONE_ENV_SUSTAIN], env_cabled(was, 30, 100)));
+        seq_ok &= engine.kick.seq_view.value[KICKSEQ_HITS] == drone_bank_whole(env_cabled(level, 100, kickseq_spec[KICKSEQ_HITS].top));
+        now_ok &= engine.call.knob_now[KNOB_FROM_ENV] == level && engine.call.knob_now[KNOB_FROM_LFO] == engine.bank.lfo[0].out && engine.call.knob_now[0] == 0;
+    }
+    check("the envelope moves from call to call: the test sees its levels", moved > 300u);
+    check("an envelope onto a bank LFO's knob: its level at the end of the call before", bank_ok);
+    check("an envelope onto its own knob: its level of the call before, never one this call has moved (no loop in a call)", env_ok);
+    check("an envelope onto the kick's sequencer: its level at the end of this call, as the voices and the kick take it", seq_ok && now_ok);
 }
 static void env_vca_tests(void)
 {
@@ -4810,7 +4904,7 @@ static void pd_click_tests(void)
 static void pd_wiring_tests(void)
 {
     static int32_t knob_alone[8u * DRONE_BLOCK_FRAMES];
-    int32_t bank_now[DRONE_BANK_LFOS] = { 0 };
+    int32_t knob_now[KNOB_FROM_END] = { 0 };
     uint32_t s;
     int sounds;
     check("a PD wave comes after the sources: the sources' numbers stay", DRONE_PD_SAW == DRONE_FORMULA + 1 && DRONE_PD_SQUARE == DRONE_PD_SAW + 1
@@ -4832,15 +4926,15 @@ static void pd_wiring_tests(void)
     check("and the LFO up: the sound moves", memcmp(knob_alone, mono, sizeof knob_alone) != 0);
     pd_start(DRONE_PD_SAW, 45, 64);
     pd_voice.bank_route[0] = (drone_bank_route_t){ .block = 0, .param = DRONE_VCO_PD, .reach = 127 };
-    pd_voice.bank_amount[DRONE_BANKED_ROUTE][0] = 100;
-    drone_bank_voice(&pd_voice, bank_now, pd_banked_q8);
+    cable(pd_voice.banked_mod[DRONE_BANKED_ROUTE], KNOB_FROM_LFO + 0, 100);
+    drone_bank_voice(&pd_voice, knob_now, pd_banked_q8);
     pd_calls(0, 8);
     check("a bank route onto the PD amount, the bank LFO at 0: the amount is the knob's", !memcmp(knob_alone, mono, sizeof knob_alone) && !pd_banked_q8[0][DRONE_VCO_PD]);
-    bank_now[0] = 16384;
+    knob_now[KNOB_FROM_LFO] = 16384;
     pd_start(DRONE_PD_SAW, 45, 64);
     pd_voice.bank_route[0] = (drone_bank_route_t){ .block = 0, .param = DRONE_VCO_PD, .reach = 127 };
-    pd_voice.bank_amount[DRONE_BANKED_ROUTE][0] = 100;
-    drone_bank_voice(&pd_voice, bank_now, pd_banked_q8);
+    cable(pd_voice.banked_mod[DRONE_BANKED_ROUTE], KNOB_FROM_LFO + 0, 100);
+    drone_bank_voice(&pd_voice, knob_now, pd_banked_q8);
     pd_calls(0, 8);
     check("and the bank LFO up: the route moves the amount, and the sound", pd_banked_q8[0][DRONE_VCO_PD] > 60 * 256 && memcmp(knob_alone, mono, sizeof knob_alone) != 0);
     pd_start(DRONE_PD_RESO, 45, 64);
@@ -5074,7 +5168,7 @@ static void pd_mod_level_tests(void)
 static void pd_mod_table_tests(void)
 {
     static drone_voice_controls_t one;
-    int32_t bank_now[DRONE_BANK_LFOS] = { 0 };
+    int32_t knob_now[KNOB_FROM_END] = { 0 };
     uint8_t depth[DRONE_SOURCE_NCTL] = { 9, 9, 9, 9 };
     uint32_t a;
     double worst = 0;
@@ -5093,13 +5187,13 @@ static void pd_mod_table_tests(void)
     check("the PD shape's tables, a straight line between two entries: within 0.35 % of the exact value at every 1/256 of a step", worst < 0.0035);
     check("and PD SAW's two parts each reach the half cycle at the knee, at every amount: no jump there", meets);
     one.block[0] = block_of(DRONE_BLOCK_VCO, DRONE_PD_SAW, 45, 64, 64);
-    drone_voice_sources(&one, bank_now, depth);
+    drone_voice_sources(&one, knob_now, depth);
     check("a voice with neither a source nor a modulator: its source values are 0", !depth[0] && !depth[1] && !depth[2] && !depth[3]);
     one.block[1] = block_of(DRONE_BLOCK_VCO, DRONE_MOD, 45, 64, 64);
     one.source[DRONE_MOD_PHASE] = 10;
-    one.bank_amount[DRONE_BANKED_SOURCE + DRONE_MOD_PD][0] = 50;
-    bank_now[0] = 32767;
-    drone_voice_sources(&one, bank_now, depth);
+    cable(one.banked_mod[DRONE_BANKED_SOURCE + DRONE_MOD_PD], KNOB_FROM_LFO + 0, 50);
+    knob_now[KNOB_FROM_LFO] = 32767;
+    drone_voice_sources(&one, knob_now, depth);
     check("with a modulator they are worked out, and the bank moves them as a source's: PD 0 + 63.5 (a cable falls 1/256 short), PHASE 10",
           depth[DRONE_MOD_PD] >= 63 && depth[DRONE_MOD_PD] <= 64 && depth[DRONE_MOD_PHASE] == 10);
 }
@@ -5522,6 +5616,17 @@ static uint32_t sides_next(void)                /* xorshift: the same numbers on
 static uint32_t sides_below(uint32_t n) { return sides_next() % n; }
 static uint8_t sides_often_0(void) { return (uint8_t)(sides_below(3) ? 0u : sides_below(128)); }
 static int8_t sides_amount(void) { return (int8_t)(sides_below(4) ? 0 : (int32_t)sides_below(201) - 100); }
+/* a random cable: its amount, then its knob's place `count` numbers below `place` (one or two of them), then its source below `sources` from `first`: the numbers in the order in which the
+ * rows' assignment drew them before step 2 (the amount first), so that the settings after them are the same (cables_tests). On a knob that is full (rare) it is refused, as the panel refuses it */
+static void sides_cable(knob_mod_t *mod, uint32_t count, const uint32_t *place, uint32_t first, uint32_t sources)
+{
+    int32_t amount = sides_amount();
+    uint32_t at = 0, k;
+    for (k = 0; k < count; k++)
+        at = at * place[k] + sides_below(place[k]);
+    if (!knob_mod_set(&mod[at * KNOB_MODS], first + sides_below(sources), amount))
+        return;                                 /* refused: the knob keeps its three */
+}
 static void sides_blocks(drone_voice_controls_t *v, uint32_t n)       /* a chain: a VCO first (the BOW's STRING now and then on OP5), then any blocks */
 {
     static const uint8_t first[] = { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE, DRONE_RUNGLER, DRONE_METAL, DRONE_FORMULA, DRONE_PD_SAW, DRONE_PD_SQUARE, DRONE_PD_RESO };
@@ -5558,14 +5663,16 @@ static void sides_voice(drone_voice_controls_t *v, uint32_t n)
         v->dis[k] = sides_often_0(), v->dis_to[k] = (uint8_t)sides_below(DRONE_NTO);
     v->fold = sides_often_0(), v->band_low = sides_often_0(), v->band_high_less = sides_often_0(), v->band_shift = (int8_t)((int32_t)sides_below(128) - 64);
     for (k = 0; k < 4u; k++)                    /* a few of the bank's cables, and a route */
-        v->bank_amount[sides_below(DRONE_NBANKED)][sides_below(DRONE_BANK_LFOS)] = sides_amount();
+        sides_cable(&v->banked_mod[0][0], 1u, (const uint32_t[]){ DRONE_NBANKED }, KNOB_FROM_LFO, DRONE_BANK_LFOS);
     v->bank_route[0] = (drone_bank_route_t){ (uint8_t)sides_below(DRONE_SLOTS + 1u), (uint8_t)sides_below(DRONE_BLOCK_NPARAM), (int16_t)sides_below(60) };
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         v->howl[k] = (uint8_t)sides_below(128);
     v->howl[DRONE_HOWL_MIX] = (uint8_t)(sides_below(2) ? sides_below(128) : 0u);     /* half of the voices want a howl: more than the two there are */
     v->howl_lfo[0] = sides_often_0(), v->howl_lfo[1] = (uint8_t)sides_below(128), v->howl_fine = (uint8_t)sides_below(128);
     v->howl_comp[0] = sides_often_0(), v->howl_invert = (uint8_t)sides_below(2), v->howl_low_last = (uint8_t)sides_below(2);
-    v->vca_less = sides_often_0(), v->vca_bank[sides_below(DRONE_BANK_LFOS)] = sides_amount(), v->vca_env[sides_below(DRONE_ENVS)] = sides_amount();
+    v->vca_less = sides_often_0();
+    sides_cable(v->vca_mod, 0u, 0, KNOB_FROM_LFO, DRONE_BANK_LFOS);
+    sides_cable(v->vca_mod, 0u, 0, KNOB_FROM_ENV, DRONE_ENVS);
     v->noise = sides_often_0(), v->noise_to = sides_often_0(), v->pd_back = (uint8_t)sides_below(2), v->mod_sync = (uint8_t)sides_below(4);
     for (k = 0; k < DRONE_DIS_NPARAM; k++)
         v->noise_own[k] = (uint8_t)sides_below(128);
@@ -5611,7 +5718,7 @@ static drone_controls_t sides_controls(void)    /* a whole random setting */
     for (n = 0; n < DRONE_VOICES; n++)
         sides_voice(&c.voice[n], n);
     for (k = 0; k < DRONE_KICK_NKNOB; k++)
-        c.kick.knob[k] = (uint8_t)sides_below(128), c.kick.bank_amount[k][sides_below(DRONE_BANK_LFOS)] = sides_amount();
+        c.kick.knob[k] = (uint8_t)sides_below(128), sides_cable(c.kick.knob_mod[k], 0u, 0, KNOB_FROM_LFO, DRONE_BANK_LFOS);
     for (k = 0; k < KICKSEQ_NVALUE; k++)
         c.kick.seq[k] = (uint8_t)sides_below(128);
     c.kick.level = (uint8_t)(64u + sides_below(64)), c.kick.send = sides_often_0(), c.kick.send_reverb = sides_often_0();
@@ -5635,7 +5742,7 @@ static drone_controls_t sides_controls(void)    /* a whole random setting */
     for (l = 0; l < DRONE_ENVS; l++)
         for (k = 0; k < DRONE_ENV_NPARAM; k++)
             c.env[l][k] = (uint8_t)sides_below(128);
-    c.bank_amount[sides_below(DRONE_BANK_LFOS)][sides_below(DRONE_BANK_NCABLED)][sides_below(DRONE_BANK_LFOS)] = sides_amount();
+    sides_cable(&c.bank_mod[0][0][0], 2u, (const uint32_t[]){ DRONE_BANK_LFOS, DRONE_BANK_NCABLED }, KNOB_FROM_LFO, DRONE_BANK_LFOS);
     c.tempo = (uint16_t)(DRONE_TEMPO_LOW + sides_below(DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW + 1u));
     c.master = DRONE_MASTER_MAX;
     sides_knobs(&c);
@@ -5711,6 +5818,120 @@ static void sides_count(const drone_t *d, const drone_controls_t *c, sides_seen_
     seen->split += on_second && on_second < DRONE_VOICES;
     seen->kick_second += d->call.kick_hit_at != KICK_NO_HIT && d->call.kick_side == 1u;
 }
+/* ---- one knob function, step 2 (Kevin, 2026-12-17: "A knob is a global function to any parameters, that function accept the knob value and other feature like the lfo and the envelope"):
+ * every knob's row of twelve LFO amounts became its three cables (knob.h). The proof that no sound changed: random settings with up to three sources on every knob of every kind (a voice's
+ * twenty-eight banked values with their limits, its VCA with LFOs and envelopes, the kick's eight, its sequencer's twelve, the bank's cables onto its own LFOs, the tempo, the envelopes'
+ * sixteen), on sides_controls' settings, 400 runs of 16 calls with sides_move: every frame out, every bank output and every envelope's level hash to what 5b26461's engine gave from the same
+ * amounts in its rows (CABLES_PINNED: the same code at 5b26461, its cables_set writing the rows) ---- */
+enum { CABLES_VOICE, CABLES_VCA, CABLES_KICK, CABLES_SEQ, CABLES_BANK, CABLES_TEMPO, CABLES_ENV };
+#define CABLES_PINNED 0x28B016CAu
+#define CABLES_RUNS 400u
+#define CABLES_CALLS 16u
+static uint32_t cables_seed;
+static uint32_t cables_below(uint32_t n)
+{
+    cables_seed ^= cables_seed << 13, cables_seed ^= cables_seed >> 17, cables_seed ^= cables_seed << 5;
+    return cables_seed % n;
+}
+static void cables_clear(drone_controls_t *c)  /* sides_controls' cables gone: the knobs that take the bank's and the envelopes' (not the designed ones, sides_knobs') */
+{
+    uint32_t n;
+    for (n = 0; n < DRONE_VOICES; n++) {
+        memset(c->voice[n].banked_mod, 0, sizeof c->voice[n].banked_mod);
+        memset(c->voice[n].vca_mod, 0, sizeof c->voice[n].vca_mod);
+    }
+    memset(c->kick.knob_mod, 0, sizeof c->kick.knob_mod);
+    memset(c->kick.seq_mod, 0, sizeof c->kick.seq_mod);
+    memset(c->bank_mod, 0, sizeof c->bank_mod);
+    memset(c->tempo_mod, 0, sizeof c->tempo_mod);
+    memset(c->env_mod, 0, sizeof c->env_mod);
+}
+/* a source's amount on a knob of a kind (`a`, `b` its place), as 5b26461 put it in the knob's row: `from` the LFO, or on a VCA past the twelve LFOs the envelope */
+static void cables_set(drone_controls_t *c, uint32_t kind, uint32_t a, uint32_t b, uint32_t from, int32_t amount)
+{
+    uint32_t source = KNOB_FROM_LFO + from;     /* the VCA's twelve envelopes come after the twelve LFOs, as KNOB_FROM_ENV does */
+    switch (kind) {
+    case CABLES_VOICE: cable(c->voice[a].banked_mod[b], source, amount); break;
+    case CABLES_VCA: cable(c->voice[a].vca_mod, source, amount); break;
+    case CABLES_KICK: cable(c->kick.knob_mod[a], source, amount); break;
+    case CABLES_SEQ: cable(c->kick.seq_mod[a], source, amount); break;
+    case CABLES_BANK: cable(c->bank_mod[a][b], source, amount); break;
+    case CABLES_TEMPO: cable(c->tempo_mod, source, amount); break;
+    default: cable(c->env_mod[a][b], source, amount); break;
+    }
+}
+static void cables_knob(drone_controls_t *c, uint32_t kind, uint32_t a, uint32_t b, uint32_t sources)
+{
+    uint32_t k, n = cables_below(6);
+    for (k = 0; k < n && k < 3u; k++)
+        cables_set(c, kind, a, b, cables_below(sources), (int32_t)cables_below(201) - 100);
+}
+static void cables_setting(drone_controls_t *c)
+{
+    uint32_t n, k, e;
+    *c = sides_controls();
+    cables_clear(c);
+    for (n = 0; n < DRONE_VOICES; n++) {
+        for (k = 0; k < DRONE_NBANKED; k++) {
+            cables_knob(c, CABLES_VOICE, n, k, DRONE_BANK_LFOS);
+            if (!cables_below(3))
+                c->voice[n].bank_low[k] = (int16_t)-(int32_t)cables_below(200), c->voice[n].bank_high[k] = (int16_t)cables_below(200);
+        }
+        cables_knob(c, CABLES_VCA, n, 0, DRONE_BANK_LFOS + DRONE_ENVS);
+    }
+    for (k = 0; k < DRONE_KICK_NKNOB; k++)
+        cables_knob(c, CABLES_KICK, k, 0, DRONE_BANK_LFOS);
+    for (k = 0; k < KICKSEQ_NKNOB; k++)
+        cables_knob(c, CABLES_SEQ, k, 0, DRONE_BANK_LFOS);
+    for (e = 0; e < DRONE_BANK_LFOS; e++)
+        for (k = 0; k < DRONE_BANK_NCABLED; k++)
+            cables_knob(c, CABLES_BANK, e, k, DRONE_BANK_LFOS);
+    cables_knob(c, CABLES_TEMPO, 0, 0, DRONE_BANK_LFOS);
+    for (e = 0; e < DRONE_ENVS; e++)
+        for (k = 0; k < DRONE_ENV_NCABLED; k++)
+            cables_knob(c, CABLES_ENV, e, k, DRONE_BANK_LFOS);
+}
+static uint32_t cables_hash(uint32_t hash, const void *bytes, size_t n)        /* FNV-1a, a byte at a time */
+{
+    const uint8_t *b = bytes;
+    while (n--)
+        hash = (hash ^ *b++) * 16777619u;
+    return hash;
+}
+static uint32_t cables_runs(void)
+{
+    static drone_t engine;
+    static drone_controls_t c;
+    static int32_t out[2u * DRONE_BLOCK_FRAMES];
+    uint32_t run, call, l, hash = 2166136261u;
+    cables_seed = 99991u;
+    sides_seed = 31337u;
+    for (run = 0; run < CABLES_RUNS; run++) {
+        cables_setting(&c);
+        drone_init(&engine);
+        for (call = 0; call < CABLES_CALLS; call++) {
+            uint32_t frames = cables_below(4) ? DRONE_BLOCK_FRAMES : 1u + cables_below(DRONE_BLOCK_FRAMES);
+            if (call)
+                sides_move(&c);
+            drone_render(&engine, &c, out, frames);
+            hash = cables_hash(hash, out, 2u * frames * sizeof out[0]);
+            for (l = 0; l < DRONE_BANK_LFOS; l++)
+                hash = cables_hash(hash, &engine.bank.lfo[l].out, sizeof engine.bank.lfo[l].out);
+            for (l = 0; l < DRONE_ENVS; l++)
+                hash = cables_hash(hash, &engine.bank.env[l].level, sizeof engine.bank.env[l].level);
+        }
+    }
+    return hash;
+}
+static void cables_tests(void)
+{
+    uint32_t hash = cables_runs();
+    if (hash != CABLES_PINNED)
+        printf("  cables proof: 0x%08X\n", hash);
+    check("three cables in the place of each row of twelve amounts: every frame, bank output and envelope level as 5b26461's engine gave them (400 runs of 16 calls)",
+          hash == CABLES_PINNED);
+}
+
 static void sides_tests(void)
 {
     static drone_t reference, other, reference_end;
@@ -5844,8 +6065,7 @@ static void knob_moved_tests(void)
     static drone_t moving, given;
     static drone_controls_t c, by_hand;
     static int32_t moving_out[2u * DRONE_BLOCK_FRAMES], given_out[2u * DRONE_BLOCK_FRAMES];
-    int32_t env_now[DRONE_ENVS];
-    uint32_t call, n, e, knobbed = 0;
+    uint32_t call, n, knobbed = 0;
     int same = 1;
     sides_seed = 4242u;
     c = sides_controls();
@@ -5864,12 +6084,10 @@ static void knob_moved_tests(void)
     for (call = 0; call < 40u; call++) {
         drone_render(&moving, &c, moving_out, DRONE_BLOCK_FRAMES);
         by_hand = c;
-        for (e = 0; e < DRONE_ENVS; e++)
-            env_now[e] = moving.bank.env[e].level >> 9;
         for (n = 0; n < DRONE_VOICES; n++) {
             knobbed += moving.call.voice[n] == &moving.knobbed[n];
             by_hand.voice[n] = sides_unmoved[n];
-            design_apply_moved(c.knobs[n].design, c.knobs[n].place, c.knobs[n].mod, c.knobs[n].freq, moving.call.bank_now, env_now, &by_hand.voice[n]);
+            design_apply_moved(c.knobs[n].design, c.knobs[n].place, c.knobs[n].mod, c.knobs[n].freq, moving.call.knob_now, &by_hand.voice[n]);
             by_hand.knobs[n] = (drone_knobs_t){ 0, 0, 0, 0, 0, 0 };
         }
         drone_render(&given, &by_hand, given_out, DRONE_BLOCK_FRAMES);
@@ -7525,7 +7743,7 @@ int main(void)
         bank.bank[9][DRONE_BANK_RATIO] = ratio_of(3, 1);
         bank.bank[9][DRONE_BANK_LOOP] = 7;
         bank.tempo = 290;
-        bank.tempo_amount[BANK_UP] = 37;        /* the tempo moved on the way: the lock holds */
+        cable(bank.tempo_mod, KNOB_FROM_LFO + BANK_UP, 37);        /* the tempo moved on the way: the lock holds */
         bank.bank[BANK_UP][DRONE_BANK_RATE] = 90;
         drone_init(&engine);
         for (n = 0, ok = 1, near = 1; n < 6000u; n++) {
@@ -7584,7 +7802,7 @@ int main(void)
                 bank.bank[l][DRONE_BANK_RATIO] = ratio_of(cycles_in[l][0], cycles_in[l][1]);
             }
             bank.tempo = 290;
-            bank.tempo_amount[BANK_UP] = 37;
+            cable(bank.tempo_mod, KNOB_FROM_LFO + BANK_UP, 37);
             bank.bank[BANK_UP][DRONE_BANK_RATE] = 90;
             drone_init(&engine);
             for (n = 0, ok = 1, near = 1; n < 12000u; n++) {
@@ -7847,13 +8065,13 @@ int main(void)
         bank = banked();
         bank_steady(&bank);
         bank.bank[0][DRONE_BANK_RATE] = 40;
-        bank.bank_amount[0][DRONE_BANK_TO_RATE][BANK_UP] = 100;     /* 24 steps up: as RATE 64 */
+        cable(bank.bank_mod[0][DRONE_BANK_TO_RATE], KNOB_FROM_LFO + BANK_UP, 100);     /* 24 steps up: as RATE 64 */
         bank.bank[1][DRONE_BANK_RATE] = 64;
         bank.bank[2][DRONE_BANK_RATE] = 40;
-        bank.bank_amount[2][DRONE_BANK_TO_RATE][BANK_UP] = -100;    /* upside down: as RATE 16 */
+        cable(bank.bank_mod[2][DRONE_BANK_TO_RATE], KNOB_FROM_LFO + BANK_UP, -100);    /* upside down: as RATE 16 */
         bank.bank[3][DRONE_BANK_RATE] = 16;
         bank.bank[4][DRONE_BANK_SYNC] = 1;
-        bank.bank_amount[4][DRONE_BANK_TO_RATE][BANK_UP] = 100;     /* no effect on a synced LFO */
+        cable(bank.bank_mod[4][DRONE_BANK_TO_RATE], KNOB_FROM_LFO + BANK_UP, 100);     /* no effect on a synced LFO */
         drone_init(&engine);
         bank_calls(&bank, 2);
         {
@@ -7878,8 +8096,8 @@ int main(void)
                 bank = banked();
                 bank_steady(&bank);
                 bank.bank[0][param] = (uint8_t)from;
-                bank.bank_amount[0][k][BANK_UP] = amount[n];
-                bank.bank_amount[0][k][BANK_DOWN] = (int8_t)(n == 3u ? -50 : 0);    /* from an LFO all down, upside down: up */
+                cable(bank.bank_mod[0][k], KNOB_FROM_LFO + BANK_UP, amount[n]);
+                cable(bank.bank_mod[0][k], KNOB_FROM_LFO + BANK_DOWN, (int8_t)(n == 3u ? -50 : 0));    /* from an LFO all down, upside down: up */
                 drone_init(&engine);
                 bank_calls(&bank, 2);
                 drone_bank_ask(&engine.bank.view);
@@ -7899,7 +8117,7 @@ int main(void)
         bank.bank[0][DRONE_BANK_WIDTH] = 50;    /* up in the first half of a step that plays; it ends down, and the others hold that */
         bank.bank[0][DRONE_BANK_RATE] = 127;
         bank.bank[0][DRONE_BANK_TRIGS] = 1;
-        bank.bank_amount[0][DRONE_BANK_TO_STEPS][BANK_UP] = 25;     /* 4 steps, 1 trig: x... */
+        cable(bank.bank_mod[0][DRONE_BANK_TO_STEPS], KNOB_FROM_LFO + BANK_UP, 25);     /* 4 steps, 1 trig: x... */
         drone_init(&engine);
         for (n = 0, ok = 1, up = 0; n < 1000u; n++) {
             bank_calls(&bank, 1);
@@ -7911,16 +8129,16 @@ int main(void)
         /* and onto the tempo: an amount of 100 at full output is twice the tempo, or half */
         bank = banked();
         bank_steady(&bank);
-        bank.tempo_amount[BANK_UP] = 100;
+        cable(bank.tempo_mod, KNOB_FROM_LFO + BANK_UP, 100);
         drone_init(&engine);
         bank_calls(&bank, 2);
         check("onto the tempo: 100 is twice", fabs(beats_in(&bank, (uint32_t)(10.0 * CALLS_A_SECOND)) - 20.0) < 0.2);
-        bank.tempo_amount[BANK_UP] = -100;
+        cable(bank.tempo_mod, KNOB_FROM_LFO + BANK_UP, -100);
         drone_init(&engine);
         bank_calls(&bank, 2);
         check("-100 is half", fabs(beats_in(&bank, (uint32_t)(10.0 * CALLS_A_SECOND)) - 5.0) < 0.05);
-        bank.tempo_amount[BANK_UP] = 50;
-        bank.tempo_amount[BANK_DOWN] = -50;
+        cable(bank.tempo_mod, KNOB_FROM_LFO + BANK_UP, 50);
+        cable(bank.tempo_mod, KNOB_FROM_LFO + BANK_DOWN, -50);
         drone_init(&engine);
         bank_calls(&bank, 2);
         check("two cables add up", fabs(beats_in(&bank, (uint32_t)(10.0 * CALLS_A_SECOND)) - 20.0) < 0.2);
@@ -7933,8 +8151,8 @@ int main(void)
                 for (k = 0; k < DRONE_BANK_NPARAM; k++)
                     bank.bank[l][k] = (uint8_t)((r ^ (r >> 9)) >> ((l + k) % 24u));
             for (l = 0; l < DRONE_BANK_LFOS * DRONE_BANK_NCABLED; l++)
-                bank.bank_amount[l / DRONE_BANK_NCABLED][l % DRONE_BANK_NCABLED][(r >> 3) % DRONE_BANK_LFOS] = (int8_t)(r >> (l % 24u));
-            bank.tempo_amount[r % DRONE_BANK_LFOS] = (int8_t)(r >> 16);
+                bank.bank_mod[l / DRONE_BANK_NCABLED][l % DRONE_BANK_NCABLED][l % KNOB_MODS] = (knob_mod_t){ (uint8_t)((r >> 3) % (KNOB_FROM_END + 4u)), (int8_t)(r >> (l % 24u)) };
+            bank.tempo_mod[r % KNOB_MODS] = (knob_mod_t){ (uint8_t)(r >> 5), (int8_t)(r >> 16) };     /* any source, past the 24 too, and any amount */
             bank.tempo = (uint16_t)(r >> 8);
             if (n % 40u == 0)
                 drone_init(&engine);
@@ -7956,24 +8174,24 @@ int main(void)
               sizeof(drone_controls_t) < 9000u);
         {   /* the cables onto the MORE layer's values: PHASE, SLEW, PAD and RAND, each kept in its knob's range */
             uint8_t knob[DRONE_BANK_NPARAM], value[DRONE_BANK_NPARAM];
-            int8_t amount[DRONE_BANK_NCABLED][DRONE_BANK_LFOS];
-            int32_t was[DRONE_BANK_LFOS] = { 0 };
-            memset(amount, 0, sizeof amount);
+            knob_mod_t mod[DRONE_BANK_NCABLED][KNOB_MODS];
+            int32_t was[KNOB_FROM_END] = { 0 };
+            memset(mod, 0, sizeof mod);
             for (k = 0; k < DRONE_BANK_NPARAM; k++)
                 knob[k] = drone_bank_spec[k].start;
             knob[DRONE_BANK_PHASE] = 20;
             knob[DRONE_BANK_SLEW] = 10;
             knob[DRONE_BANK_PAD] = 2;
             knob[DRONE_BANK_RAND] = 1;
-            was[3] = 32767;
-            drone_bank_values(value, knob, (const int8_t (*)[DRONE_BANK_LFOS])amount, was);
+            was[KNOB_FROM_LFO + 3] = 32767;
+            drone_bank_values(value, knob, (const knob_mod_t (*)[KNOB_MODS])mod, was);
             check("no cable onto them: as their knobs", value[DRONE_BANK_PHASE] == 20 && value[DRONE_BANK_SLEW] == 10 && value[DRONE_BANK_PAD] == 2
                   && value[DRONE_BANK_RAND] == 1);
-            amount[DRONE_BANK_TO_PHASE][3] = 50;
-            amount[DRONE_BANK_TO_SLEW][3] = 100;
-            amount[DRONE_BANK_TO_PAD][3] = 50;
-            amount[DRONE_BANK_TO_RAND][3] = -100;
-            drone_bank_values(value, knob, (const int8_t (*)[DRONE_BANK_LFOS])amount, was);
+            cable(mod[DRONE_BANK_TO_PHASE], KNOB_FROM_LFO + 3, 50);
+            cable(mod[DRONE_BANK_TO_SLEW], KNOB_FROM_LFO + 3, 100);
+            cable(mod[DRONE_BANK_TO_PAD], KNOB_FROM_LFO + 3, 50);
+            cable(mod[DRONE_BANK_TO_RAND], KNOB_FROM_LFO + 3, -100);
+            drone_bank_values(value, knob, (const knob_mod_t (*)[KNOB_MODS])mod, was);
             check("an LFO at its top onto each: the PHASE half its range on, the SLEW to its top and no further, the PAD 4 cells more, the RAND down to none",
                   abs(value[DRONE_BANK_PHASE] - 83) <= 1 && value[DRONE_BANK_SLEW] == 127 && value[DRONE_BANK_PAD] == 6 && value[DRONE_BANK_RAND] == 0
                   && DRONE_BANK_NCABLED == 16);
@@ -7988,8 +8206,8 @@ int main(void)
         for (n = 0, range_ok = 1; n < 8u; n++) {
             static const uint8_t place[4] = { 7, 255, DRONE_SLOTS, FILTER };
             static const int16_t reach[4] = { 32767, -32768, -32767, 300 };
-            for (k = 0; k < DRONE_NBANKED * DRONE_BANK_LFOS; k++)
-                bank.voice[0].bank_amount[k / DRONE_BANK_LFOS][k % DRONE_BANK_LFOS] = (int8_t)(n & 1u ? -128 : 127);
+            for (k = 0; k < DRONE_NBANKED * KNOB_MODS; k++)     /* three cables on each, from three LFOs, at an amount out of its range */
+                bank.voice[0].banked_mod[k / KNOB_MODS][k % KNOB_MODS] = (knob_mod_t){ (uint8_t)(KNOB_FROM_LFO + k % KNOB_MODS), (int8_t)(n & 1u ? -128 : 127) };
             for (k = 0; k < DRONE_BANK_ROUTES; k++)
                 bank.voice[0].bank_route[k] = (drone_bank_route_t){ .block = place[(n + k) % 4u], .param = (uint8_t)(k ? 255 : 1),
                                                                     .reach = reach[(n + k) % 4u] };
@@ -8006,26 +8224,26 @@ int main(void)
                 bank.bank[l][k] = drone_bank_spec[k].start;
         bank.tempo = DRONE_TEMPO_START;
         bank_steady(&bank);
-        bank.voice[0].bank_amount[DRONE_BANKED_PITCH][BANK_UP] = 100;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_PITCH], KNOB_FROM_LFO + BANK_UP, 100);
         drone_init(&engine);
         render(&bank, SECOND / 2);
         check("onto FREQ: an amount of 100 is an octave up", cycles(SECOND / 2) > 172 && cycles(SECOND / 2) < 178);
-        bank.voice[0].bank_amount[DRONE_BANKED_PITCH][BANK_UP] = -100;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_PITCH], KNOB_FROM_LFO + BANK_UP, -100);
         drone_init(&engine);
         render(&bank, SECOND / 2);
         check("-100: an octave down", cycles(SECOND / 2) > 42 && cycles(SECOND / 2) < 46);
-        bank.voice[0].bank_amount[DRONE_BANKED_PITCH][BANK_UP] = 0;
-        bank.voice[0].bank_amount[DRONE_BANKED_PITCH][BANK_DOWN] = -50;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_PITCH], KNOB_FROM_LFO + BANK_UP, 0);
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_PITCH], KNOB_FROM_LFO + BANK_DOWN, -50);
         bank.voice[0].block[3] = bank.voice[0].block[AMP];
         bank.voice[0].block[AMP] = bank.voice[0].block[OSC];      /* two oscillators: they move together */
-        bank.voice[0].bank_amount[DRONE_BANKED_PITCH][4] = 50;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_PITCH], KNOB_FROM_LFO + 4, 50);
         bank.bank[4][DRONE_BANK_LEVEL] = 0;      /* always up */
         bank.bank[4][DRONE_BANK_OFFSET] = 200;
         drone_init(&engine);
         render(&bank, SECOND / 2);
         check("a down LFO upside down and an up one, 50 each: they add up to an octave, every oscillator",
               cycles(SECOND / 2) > 172 && cycles(SECOND / 2) < 178 && part_at(SECOND / 2, 2.0 * f3) > 20.0 * part_at(SECOND / 2, f3));
-        bank.voice[0].bank_amount[DRONE_BANKED_PITCH][4] = 30;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_PITCH], KNOB_FROM_LFO + 4, 30);
         drone_init(&engine);
         render(&bank, SECOND);
         check("between: smoothly, not by semitones (80: 9.6 semitones up)", fabs(cycles(SECOND) - f3 * pow(2.0, 9.6 / 12.0)) < 2.0);
@@ -8038,9 +8256,9 @@ int main(void)
         bank_steady(&bank);
         CUTOFF(bank, 0) = 40;
         bank.voice[0].bank_route[0] = (drone_bank_route_t){ .block = FILTER, .param = DRONE_VCF_CUTOFF, .reach = 30 };
-        bank.voice[0].bank_amount[DRONE_BANKED_ROUTE][BANK_UP] = 100;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_ROUTE], KNOB_FROM_LFO + BANK_UP, 100);
         bank.voice[0].bank_route[1] = (drone_bank_route_t){ .block = FILTER, .param = DRONE_VCF_RESONANCE, .reach = 200 };
-        bank.voice[0].bank_amount[DRONE_BANKED_ROUTE + 1][BANK_DOWN] = 100;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_ROUTE + 1], KNOB_FROM_LFO + BANK_DOWN, 100);
         bank.voice[0].block[FILTER].amount[DRONE_VCF_CUTOFF][0] = 100;  /* with the block's own cable, from a still LFO */
         bank.voice[0].lfo[0][DRONE_LFO_DEPTH] = 0;
         RESONANCE(bank, 0) = 100;
@@ -8050,7 +8268,7 @@ int main(void)
         x = engine.voice[0].block[FILTER].resonance.now >> 15;
         CUTOFF(bank, 0) = 70;
         RESONANCE(bank, 0) = 0;
-        memset(bank.voice[0].bank_amount, 0, sizeof bank.voice[0].bank_amount);
+        memset(bank.voice[0].banked_mod, 0, sizeof bank.voice[0].banked_mod);
         drone_init(&engine);
         bank_calls(&bank, 4);
         check("a route: 100 moves its value `reach` steps, as the knob would; kept in the value's range",
@@ -8061,15 +8279,15 @@ int main(void)
             CUTOFF(bank, 0) = 40;
             bank.voice[0].bank_low[DRONE_BANKED_ROUTE] = -5;
             bank.voice[0].bank_high[DRONE_BANKED_ROUTE] = 10;
-            bank.voice[0].bank_amount[DRONE_BANKED_ROUTE][BANK_UP] = 100;       /* 30 steps up asked */
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_ROUTE], KNOB_FROM_LFO + BANK_UP, 100);       /* 30 steps up asked */
             drone_init(&engine);
             bank_calls(&bank, 4);
             up = engine.voice[0].block[FILTER].cutoff.now >> 15;
-            bank.voice[0].bank_amount[DRONE_BANKED_ROUTE][BANK_UP] = -100;      /* 30 steps down asked */
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_ROUTE], KNOB_FROM_LFO + BANK_UP, -100);      /* 30 steps down asked */
             drone_init(&engine);
             bank_calls(&bank, 4);
             down = engine.voice[0].block[FILTER].cutoff.now >> 15;
-            memset(bank.voice[0].bank_amount, 0, sizeof bank.voice[0].bank_amount);
+            memset(bank.voice[0].banked_mod, 0, sizeof bank.voice[0].banked_mod);
             bank.voice[0].bank_low[DRONE_BANKED_ROUTE] = bank.voice[0].bank_high[DRONE_BANKED_ROUTE] = 0;
             CUTOFF(bank, 0) = 50;
             drone_init(&engine);
@@ -8085,7 +8303,7 @@ int main(void)
         bank.voice[0].fb[DRONE_FB_FROM] = FILTER;   /* a route to the feedback's level: the cable opens with it */
         bank.voice[0].fb[DRONE_FB_TO] = FILTER;
         bank.voice[0].bank_route[2] = (drone_bank_route_t){ .block = DRONE_SLOTS, .reach = 64 };
-        bank.voice[0].bank_amount[DRONE_BANKED_ROUTE + 2][BANK_UP] = 50;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_ROUTE + 2], KNOB_FROM_LFO + BANK_UP, 50);
         drone_init(&engine);
         bank_calls(&bank, 4);
         check("a route to the feedback cable's level: a level of 0 opens", (engine.voice[0].fb_level.now >> 15) >= 32 * 256 - 260
@@ -8103,16 +8321,16 @@ int main(void)
         drone_init(&engine);
         render(&bank, SECOND / 4);
         check("a voice with its level at 0: silent", peak(SECOND / 4) == 0);
-        bank.voice[1].bank_amount[DRONE_BANKED_LEVEL][BANK_UP] = 100;
+        cable(bank.voice[1].banked_mod[DRONE_BANKED_LEVEL], KNOB_FROM_LFO + BANK_UP, 100);
         drone_init(&engine);
         render(&bank, SECOND / 4);
         least = peak(SECOND / 4);
-        bank.voice[1].bank_amount[DRONE_BANKED_LEVEL][BANK_UP] = 0;
+        cable(bank.voice[1].banked_mod[DRONE_BANKED_LEVEL], KNOB_FROM_LFO + BANK_UP, 0);
         bank.voice[1].param[DRONE_LEVEL] = 127;
         drone_init(&engine);
         render(&bank, SECOND / 4);
         check("onto its level: 100 opens it all the way", least > 1000000 && least == peak(SECOND / 4));
-        bank.voice[1].bank_amount[DRONE_BANKED_LEVEL][BANK_UP] = -100;
+        cable(bank.voice[1].banked_mod[DRONE_BANKED_LEVEL], KNOB_FROM_LFO + BANK_UP, -100);
         drone_init(&engine);
         render(&bank, SECOND / 4);
         check("-100 closes it, kept in its range", peak(SECOND / 4) == 0);
@@ -8126,15 +8344,15 @@ int main(void)
         bank.voice[0].lfo[0][DRONE_LFO_DEPTH] = 0;
         bank.voice[0].lfo[0][DRONE_LFO_SPEED] = 127;
         bank.voice[0].lfo[1][DRONE_LFO_SPEED] = 127;
-        bank.voice[0].bank_amount[DRONE_BANKED_LFO_DEPTH][BANK_UP] = 100;
-        bank.voice[0].bank_amount[DRONE_BANKED_LFO_DEPTH][BANK_DOWN] = 100;    /* 127 up, 127 down: nothing */
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_DEPTH], KNOB_FROM_LFO + BANK_UP, 100);
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_DEPTH], KNOB_FROM_LFO + BANK_DOWN, 100);    /* 127 up, 127 down: nothing */
         drone_init(&engine);
         for (n = 0, most = 0; n < 200u; n++) {
             bank_calls(&bank, 1);
             most = abs(engine.voice[0].lfo_was[0]) > most ? abs(engine.voice[0].lfo_was[0]) : most;
         }
         check("onto MOVE: two cables, up and down, add up to nothing", most == 0);
-        bank.voice[0].bank_amount[DRONE_BANKED_LFO_DEPTH][BANK_DOWN] = 0;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_DEPTH], KNOB_FROM_LFO + BANK_DOWN, 0);
         drone_init(&engine);
         for (n = 0, most = 0, least = 0; n < 200u; n++) {
             bank_calls(&bank, 1);
@@ -8142,7 +8360,7 @@ int main(void)
             least = abs(engine.voice[0].lfo_was[1]) > least ? abs(engine.voice[0].lfo_was[1]) : least;
         }
         check("100: an LFO at depth 0 goes all the way, one at the top stays there", most > 32000 && least > 32000);
-        bank.voice[0].bank_amount[DRONE_BANKED_LFO_DEPTH][BANK_UP] = -100;
+        cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_DEPTH], KNOB_FROM_LFO + BANK_UP, -100);
         drone_init(&engine);
         for (n = 0, most = 0; n < 200u; n++) {
             bank_calls(&bank, 1);
@@ -8151,7 +8369,7 @@ int main(void)
         check("-100: an LFO at the top is still", most == 0);
         {   /* SPEED: the speed of the voice's own LFOs, 48 steps each way: four times the SPEED knob's reach at an end */
             uint32_t alone, fast, slow, half, both;
-            bank.voice[0].bank_amount[DRONE_BANKED_LFO_DEPTH][BANK_UP] = 0;
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_DEPTH], KNOB_FROM_LFO + BANK_UP, 0);
             bank.voice[0].lfo[0][DRONE_LFO_SPEED] = 60;
 #define SPEED_STEP(to) do { \
                 uint32_t before; \
@@ -8162,28 +8380,28 @@ int main(void)
                 (to) = engine.voice[0].lfo_phase[0] - before; \
             } while (0)
             SPEED_STEP(alone);
-            bank.voice[0].bank_amount[DRONE_BANKED_LFO_SPEED][BANK_UP] = 100;
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_SPEED], KNOB_FROM_LFO + BANK_UP, 100);
             SPEED_STEP(fast);
-            bank.voice[0].bank_amount[DRONE_BANKED_LFO_SPEED][BANK_UP] = 50;
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_SPEED], KNOB_FROM_LFO + BANK_UP, 50);
             SPEED_STEP(half);
-            bank.voice[0].bank_amount[DRONE_BANKED_LFO_SPEED][BANK_UP] = -100;
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_SPEED], KNOB_FROM_LFO + BANK_UP, -100);
             SPEED_STEP(slow);
-            bank.voice[0].bank_amount[DRONE_BANKED_LFO_SPEED][BANK_UP] = 100;
-            bank.voice[0].bank_amount[DRONE_BANKED_LFO_SPEED][BANK_DOWN] = 100;
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_SPEED], KNOB_FROM_LFO + BANK_UP, 100);
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_SPEED], KNOB_FROM_LFO + BANK_DOWN, 100);
             SPEED_STEP(both);
             check("onto SPEED, 100 and the bank's LFO at its top: the voice's own LFO goes 16 times faster; 50: 4 times, as the knob at its end",
                   alone > 0 && fabs((double)fast / alone - 16.0) < 0.5 && fabs((double)half / alone - 4.0) < 0.15);
             check("-100: 16 times slower", fabs((double)alone / slow - 16.0) < 0.5);
             check("two cables, up and down, add up to nothing: the LFO's own speed, to a thousandth", fabs((double)both / alone - 1.0) < 0.001);
-            bank.voice[0].bank_amount[DRONE_BANKED_LFO_SPEED][BANK_DOWN] = 0;
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_SPEED], KNOB_FROM_LFO + BANK_DOWN, 0);
             bank.voice[0].bank_low[DRONE_BANKED_LFO_SPEED] = -24;       /* the voice's limits: what its SPEED knob has left */
             bank.voice[0].bank_high[DRONE_BANKED_LFO_SPEED] = 24;
             SPEED_STEP(fast);
-            bank.voice[0].bank_amount[DRONE_BANKED_LFO_SPEED][BANK_UP] = -100;
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_SPEED], KNOB_FROM_LFO + BANK_UP, -100);
             SPEED_STEP(slow);
             check("with the voice's limits, 24 steps each way: 100 is 4 times faster, -100 is 4 times slower, no further",
                   fabs((double)fast / alone - 4.0) < 0.15 && fabs((double)alone / slow - 4.0) < 0.15);
-            bank.voice[0].bank_amount[DRONE_BANKED_LFO_SPEED][BANK_UP] = 0;
+            cable(bank.voice[0].banked_mod[DRONE_BANKED_LFO_SPEED], KNOB_FROM_LFO + BANK_UP, 0);
             bank.voice[0].bank_low[DRONE_BANKED_LFO_SPEED] = bank.voice[0].bank_high[DRONE_BANKED_LFO_SPEED] = 0;
 #undef SPEED_STEP
         }
@@ -8195,8 +8413,8 @@ int main(void)
                 c.bank[l][k] = drone_bank_spec[k].start;
         bank_steady(&c);
         c.tempo = 200;
-        c.tempo_amount[0] = 40;
-        c.bank_amount[0][DRONE_BANK_TO_RATE][BANK_UP] = 100;
+        cable(c.tempo_mod, KNOB_FROM_LFO + 0, 40);
+        cable(c.bank_mod[0][DRONE_BANK_TO_RATE], KNOB_FROM_LFO + BANK_UP, 100);
         c.voice[0].block[0] = block_of(DRONE_BLOCK_VCO, DRONE_SAW, 45, 64, 0);
         c.voice[0].block[0].amount[DRONE_VCO_PITCH][0] = 30;
         c.voice[0].block[1] = block_of(DRONE_BLOCK_VCF, DRONE_LADDER, 80, 70, 0);
@@ -8341,26 +8559,26 @@ int main(void)
         band.voice[0].on = 1;
         bank_steady(&band);
         band.tempo = DRONE_TEMPO_START;
-        band.voice[0].bank_amount[DRONE_BANKED_BAND_HIGH][BANK_UP] = -50;      /* half the knob's way down: 64 steps, 610 Hz */
+        cable(band.voice[0].banked_mod[DRONE_BANKED_BAND_HIGH], KNOB_FROM_LFO + BANK_UP, -50);      /* half the knob's way down: 64 steps, 610 Hz */
         drone_init(&engine);
         render(&band, SECOND);
         check("onto LP: an LFO cuts the highs", part_at(SECOND, 17 * saw_f) < high_part / 30 && part_at(SECOND, saw_f) > low_part * 0.7);
-        band.voice[0].bank_amount[DRONE_BANKED_BAND_HIGH][BANK_UP] = 0;
+        cable(band.voice[0].banked_mod[DRONE_BANKED_BAND_HIGH], KNOB_FROM_LFO + BANK_UP, 0);
         drone_init(&engine);
         render(&band, SECOND);
         memcpy(side, mono, sizeof kept);
-        band.voice[0].bank_amount[DRONE_BANKED_BAND_SHIFT][BANK_UP] = 50;      /* POSITION up 64 steps, on a band that is open */
+        cable(band.voice[0].banked_mod[DRONE_BANKED_BAND_SHIFT], KNOB_FROM_LFO + BANK_UP, 50);      /* POSITION up 64 steps, on a band that is open */
         drone_init(&engine);
         render(&band, SECOND);
         kept_peak = peak(SECOND);
         check("onto POSITION of an open band: an LFO turns no cut on (Kevin, 2026-12-10)", !memcmp(side, mono, sizeof kept) && kept_peak > 0);
         band.voice[0].band_low = 50;            /* a band-pass, 305 Hz .. 870 Hz */
         band.voice[0].band_high_less = 127 - 70;
-        band.voice[0].bank_amount[DRONE_BANKED_BAND_SHIFT][BANK_UP] = 0;
+        cable(band.voice[0].banked_mod[DRONE_BANKED_BAND_SHIFT], KNOB_FROM_LFO + BANK_UP, 0);
         drone_init(&engine);
         render(&band, SECOND);
         mid_part = part_at(SECOND, 4 * saw_f);
-        band.voice[0].bank_amount[DRONE_BANKED_BAND_SHIFT][BANK_UP] = 50;      /* up as far as LP at 126: 56 steps */
+        cable(band.voice[0].banked_mod[DRONE_BANKED_BAND_SHIFT], KNOB_FROM_LFO + BANK_UP, 50);      /* up as far as LP at 126: 56 steps */
         drone_init(&engine);
         render(&band, SECOND);
         check("onto POSITION of a band-pass: an LFO moves it up, the 4th harmonic out", part_at(SECOND, 4 * saw_f) < mid_part / 4);
@@ -8881,7 +9099,7 @@ int main(void)
         static const char *const name[DRONE_STRING_NCTL] = { "PRESS", "SPEED", "POINT", "BOUNCE", "RING", "BRIGHT", "STRUCTURE", "TUNE", "SYMPA" };
         static const uint32_t tuned[] = { 36, 54, 72 };
         drone_controls_t bow, bank;
-        int32_t value_q8[DRONE_STRING_NCTL], bank_now[DRONE_BANK_LFOS] = { 0 };
+        int32_t value_q8[DRONE_STRING_NCTL], knob_now[KNOB_FROM_END] = { 0 };
         uint32_t k, n, end, ctl, ok;
         double rms[3], err, want;
         check("the controls' start: PRESS, SPEED and POINT in the middle, RING 78 (about 4 s), BRIGHT 79 (about 3.6 kHz)",
@@ -9048,18 +9266,18 @@ int main(void)
             for (end = 0; end < 2u; end++) {
                 memset(&bow, 0, sizeof bow);
                 bow.voice[DRONE_STRING_VOICE].string[k] = (uint8_t)knob;
-                bow.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + k][3] = 100;
-                bank_now[3] = end ? 32767 : -32767;
-                drone_string_values(&bow.voice[DRONE_STRING_VOICE], bank_now, value_q8);
+                cable(bow.voice[DRONE_STRING_VOICE].banked_mod[DRONE_BANKED_STRING + k], KNOB_FROM_LFO + 3, 100);
+                knob_now[KNOB_FROM_LFO + 3] = end ? 32767 : -32767;
+                drone_string_values(&bow.voice[DRONE_STRING_VOICE], knob_now, value_q8);
                 check("a bank LFO's amount of 100 at its top goes to the top of the knob; at its bottom, to the bottom (no room set: the engine stops there)",
                       value_q8[k] == (end ? top * 256 : 0));
                 bow.voice[DRONE_STRING_VOICE].bank_low[DRONE_BANKED_STRING + k] = (int16_t)-knob;     /* the room a knob has: down to 0, up to its top */
                 bow.voice[DRONE_STRING_VOICE].bank_high[DRONE_BANKED_STRING + k] = (int16_t)(top - knob);
-                drone_string_values(&bow.voice[DRONE_STRING_VOICE], bank_now, value_q8);
+                drone_string_values(&bow.voice[DRONE_STRING_VOICE], knob_now, value_q8);
                 check("with the knob's room: the same, to the step", value_q8[k] == (end ? top * 256 : 0));
                 bow.voice[DRONE_STRING_VOICE].bank_low[DRONE_BANKED_STRING + k] = (int16_t)-down;     /* a smaller room: it stops there */
                 bow.voice[DRONE_STRING_VOICE].bank_high[DRONE_BANKED_STRING + k] = (int16_t)up;
-                drone_string_values(&bow.voice[DRONE_STRING_VOICE], bank_now, value_q8);
+                drone_string_values(&bow.voice[DRONE_STRING_VOICE], knob_now, value_q8);
                 check("and a room less than the knob's: the value stops at the room's end", value_q8[k] == (end ? (knob + up) * 256 : (knob - down) * 256));
             }
         }
@@ -9075,16 +9293,16 @@ int main(void)
             for (end = 0; end < 2u; end++) {
                 memset(&bow, 0, sizeof bow);
                 bow.voice[DRONE_STRING_VOICE].loop[k] = (uint8_t)knob;
-                bow.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_LOOP + k][3] = 100;
-                bank_now[3] = end ? 32767 : -32767;
-                drone_loop_values(&bow.voice[DRONE_STRING_VOICE], bank_now, loop_q8);
+                cable(bow.voice[DRONE_STRING_VOICE].banked_mod[DRONE_BANKED_LOOP + k], KNOB_FROM_LFO + 3, 100);
+                knob_now[KNOB_FROM_LFO + 3] = end ? 32767 : -32767;
+                drone_loop_values(&bow.voice[DRONE_STRING_VOICE], knob_now, loop_q8);
                 for (j = 0; j < DRONE_LOOP_NCTL; j++)
                     others_ok &= j == k || loop_q8[j] == 0;
                 check("the loop: a bank LFO's amount of 100 at its top goes to the top of the knob, at its bottom to the bottom; the four others stay",
                       loop_q8[k] == (end ? top * 256 : 0) && others_ok);
                 bow.voice[DRONE_STRING_VOICE].bank_low[DRONE_BANKED_LOOP + k] = (int16_t)-down;
                 bow.voice[DRONE_STRING_VOICE].bank_high[DRONE_BANKED_LOOP + k] = (int16_t)up;
-                drone_loop_values(&bow.voice[DRONE_STRING_VOICE], bank_now, loop_q8);
+                drone_loop_values(&bow.voice[DRONE_STRING_VOICE], knob_now, loop_q8);
                 check("the loop: a room less than the knob's: the value stops at the room's end", loop_q8[k] == (end ? (knob + up) * 256 : (knob - down) * 256));
             }
         }
@@ -9101,8 +9319,8 @@ int main(void)
                 bank.voice[DRONE_STRING_VOICE] = bowed(42).voice[DRONE_STRING_VOICE];
                 bank.bank[0][DRONE_BANK_RATE] = 90;     /* a fast sine */
                 bank.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_SINE;
-                bank.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + moved[k][0]][0] = 100;
-                bank.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + moved[k][1]][0] = 100;
+                cable(bank.voice[DRONE_STRING_VOICE].banked_mod[DRONE_BANKED_STRING + moved[k][0]], KNOB_FROM_LFO, 100);
+                cable(bank.voice[DRONE_STRING_VOICE].banked_mod[DRONE_BANKED_STRING + moved[k][1]], KNOB_FROM_LFO, 100);
                 drone_init(&engine);
                 range_ok = 1;
                 render_string(&bank, 0, 4 * SECOND);
@@ -9264,7 +9482,7 @@ int main(void)
             lfo.voice[DRONE_STRING_VOICE] = bowed(42).voice[DRONE_STRING_VOICE];
             lfo.bank[0][DRONE_BANK_RATE] = 90;
             lfo.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_GATE;
-            lfo.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + DRONE_STRING_STRUCTURE][0] = 100;
+            cable(lfo.voice[DRONE_STRING_VOICE].banked_mod[DRONE_BANKED_STRING + DRONE_STRING_STRUCTURE], KNOB_FROM_LFO + 0, 100);
             drone_init(&engine);
             range_ok = 1;
             render_string(&lfo, 0, 4 * SECOND);
@@ -9518,7 +9736,7 @@ int main(void)
             lfo.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_GATE;
             lfo.voice[DRONE_STRING_VOICE].string[DRONE_STRING_PRESS] = k ? 60 : 24;  /* slow: in the air, and the LFO takes it from 0 up to 127; fast: a small step, 28 (an eighth of the top height) to 92 */
             lfo.voice[DRONE_STRING_VOICE].string[DRONE_STRING_BOUNCE] = k ? 127 : 0;
-            lfo.voice[DRONE_STRING_VOICE].bank_amount[DRONE_BANKED_STRING + DRONE_STRING_PRESS][0] = k ? 25 : 100;
+            cable(lfo.voice[DRONE_STRING_VOICE].banked_mod[DRONE_BANKED_STRING + DRONE_STRING_PRESS], KNOB_FROM_LFO + 0, k ? 25 : 100);
             drone_init(&engine);
             range_ok = 1;
             landings = string_landings(&lfo, 0, 6 * SECOND / 2, &steps);
@@ -9836,28 +10054,28 @@ int main(void)
             }
         }
         {   /* the four values with the bank's LFOs: as the loop's, over the knob's whole range and no further than the room */
-            int32_t bank_now[DRONE_BANK_LFOS] = { 0 }, source_q8[DRONE_SOURCE_NCTL];
+            int32_t knob_now[KNOB_FROM_END] = { 0 }, source_q8[DRONE_SOURCE_NCTL];
             uint32_t end, j;
             for (k = 0; k < DRONE_SOURCE_NCTL; k++)
                 for (end = 0; end < 2u; end++) {
                     int32_t others_ok = 1;
                     memset(&one, 0, sizeof one);
                     one.source[k] = 40;
-                    one.bank_amount[DRONE_BANKED_SOURCE + k][3] = 100;
-                    bank_now[3] = end ? 32767 : -32767;
-                    drone_source_values(&one, bank_now, source_q8);
+                    cable(one.banked_mod[DRONE_BANKED_SOURCE + k], KNOB_FROM_LFO + 3, 100);
+                    knob_now[KNOB_FROM_LFO + 3] = end ? 32767 : -32767;
+                    drone_source_values(&one, knob_now, source_q8);
                     for (j = 0; j < DRONE_SOURCE_NCTL; j++)
                         others_ok &= j == k || source_q8[j] == 0;
                     check("a SOURCE value: a bank LFO's amount of 100 at its top goes to the top of the knob, at its bottom to the bottom; the three others stay",
                           (end ? source_q8[k] > 126 * 256 && source_q8[k] <= 127 * 256 : source_q8[k] == 0) && others_ok);
                     one.bank_low[DRONE_BANKED_SOURCE + k] = -10;
                     one.bank_high[DRONE_BANKED_SOURCE + k] = 20;
-                    drone_source_values(&one, bank_now, source_q8);
+                    drone_source_values(&one, knob_now, source_q8);
                     check("a SOURCE value: a room less than the knob's: the value stops at the room's end", source_q8[k] == (end ? 60 * 256 : 30 * 256));
-                    one.bank_amount[DRONE_BANKED_SOURCE + k][3] = 50;
+                    cable(one.banked_mod[DRONE_BANKED_SOURCE + k], KNOB_FROM_LFO + 3, 50);
                     one.bank_low[DRONE_BANKED_SOURCE + k] = one.bank_high[DRONE_BANKED_SOURCE + k] = 0;
-                    bank_now[3] = 32767;
-                    drone_source_values(&one, bank_now, source_q8);
+                    knob_now[KNOB_FROM_LFO + 3] = 32767;
+                    drone_source_values(&one, knob_now, source_q8);
                     check("and an amount of 50 at the LFO's top: half the knob's range up, 40 + 63.5", source_q8[k] > 103 * 256 && source_q8[k] < 104 * 256);
                 }
         }
@@ -9882,6 +10100,9 @@ int main(void)
     pd_mod_tests();
     sides_policy_tests();
     sides_tests();
+    cables_tests();
+    env_cable_law_tests();
+    env_cable_order_tests();
     sides_runner_tests();
     knob_moved_tests();
 #ifndef STAGE_NO_CLOCK

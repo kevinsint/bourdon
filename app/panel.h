@@ -106,7 +106,8 @@ static void panel_lfo_key(panel_t *panel, int pressed, int released, int used)
         panel->page = PANEL_BANK;
     }
 }
-/* the same for the ENV key (`used`: a knob turned while it is down, on the play page an envelope's amount): let go with neither, it opens the ENV page, or goes back from it */
+/* the same for the ENV key (`used`: a knob turned while it is down, an envelope's cable on every page where the LFO key's are an LFO's): let go with neither, it opens the ENV page, or goes
+ * back from it */
 static void panel_env_key(panel_t *panel, int pressed, int released, int used)
 {
     if (pressed)
@@ -413,6 +414,45 @@ static int32_t panel_amount_turned(int32_t amount, int32_t steps, int snap)
     steps = steps > 2 * DRONE_AMOUNT_TOP ? 2 * DRONE_AMOUNT_TOP : steps < -2 * DRONE_AMOUNT_TOP ? -2 * DRONE_AMOUNT_TOP : steps;
     amount = snap ? param_snapped_every(amount, steps, DRONE_AMOUNT_TOP / 2) : amount + steps;
     return amount > DRONE_AMOUNT_TOP ? DRONE_AMOUNT_TOP : amount < -DRONE_AMOUNT_TOP ? -DRONE_AMOUNT_TOP : amount;
+}
+
+/* ---- a knob's three cables (knob.h) as the panel turns them ----
+ * the amount of `from` on the cables of a knob in the controls (the audio interrupt reads them while the main loop writes them) */
+static int32_t panel_cable_amount(const volatile knob_mod_t mod[KNOB_MODS], uint32_t from)
+{
+    knob_mod_t now[KNOB_MODS];
+    uint32_t n;
+    for (n = 0; n < KNOB_MODS; n++)
+        now[n] = (knob_mod_t){ mod[n].from, mod[n].amount };
+    return knob_mod_amount(now, from);
+}
+/* the amount of `from` on them set to `amount` (knob.h's knob_mod_set, on a copy: a fourth source on a full knob is refused, 0 frees its cable). Each cable that changes is written so that the
+ * interrupt never reads it half written as one in use: a cable that takes a source gets it before its amount, one that is freed loses its amount first (knob_mod_set never gives a cable in
+ * use another source). 1: done; 0: refused, nothing changed */
+static int panel_cable_set(volatile knob_mod_t mod[KNOB_MODS], uint32_t from, int32_t amount)
+{
+    knob_mod_t now[KNOB_MODS];
+    uint32_t n;
+    for (n = 0; n < KNOB_MODS; n++)
+        now[n] = (knob_mod_t){ mod[n].from, mod[n].amount };
+    if (!knob_mod_set(now, from, amount))
+        return 0;
+    for (n = 0; n < KNOB_MODS; n++) {
+        if (now[n].amount) {
+            mod[n].from = now[n].from;
+            mod[n].amount = now[n].amount;
+        } else {
+            mod[n].amount = 0;
+            mod[n].from = now[n].from;
+        }
+    }
+    return 1;
+}
+/* the amount of `from` on them after a knob's steps (panel_amount_turned) */
+static void panel_cable_turned(volatile knob_mod_t mod[KNOB_MODS], uint32_t from, int32_t steps, int snap)
+{
+    if (!panel_cable_set(mod, from, panel_amount_turned(panel_cable_amount(mod, from), steps, snap)))
+        return;                                 /* refused: a fourth source on a full knob. The value line says so (view.h, KNOB_FULL_TEXT) */
 }
 
 /* a value's parameter with shift held: the smallest steps */
@@ -755,8 +795,8 @@ static int32_t panel_play_howl(int32_t held)   /* the howl's value (DRONE_HOWL_.
 {
     return held >= PANEL_PLAY_HOWL && held < PANEL_PLAY_HOWL + (int32_t)DRONE_HOWL_NPARAM ? held - PANEL_PLAY_HOWL : -1;
 }
-/* the VCA's level (the voice's `vca_less`): KNOB4 of white key 10 on every voice. It takes the bank's LFOs and the envelopes, but by amounts of its own (the voice's
- * `vca_bank` and `vca_env`), not a PLAY_BANKED_ place: panel_banked gives -1 for it */
+/* the VCA's level (the voice's `vca_less`): KNOB4 of white key 10 on every voice. It takes the bank's LFOs and the envelopes, by cables of its own (the voice's
+ * `vca_mod`), not a PLAY_BANKED_ place: panel_banked gives -1 for it */
 #define PANEL_PLAY_VCA (PANEL_PLAY_HOWL + DRONE_HOWL_NPARAM)
 #define PANEL_PLAY_VCA_KNOB 3u          /* KNOB4 */
 /* a designed knob (design.h): PANEL_PLAY_DESIGN + its slot, the voice's `design_place`; no amount */
@@ -977,11 +1017,11 @@ static void panel_bank_choose(uint32_t *shown, uint32_t *source, int held, int32
     *chosen = panel_bank_select(*chosen, clicks);
 }
 
-/* what an encoder holds on the bank's page: one of the shown LFO's values (`which`: DRONE_BANK_...) or an
- * amount of the source LFO onto one of its values (`which`: DRONE_BANK_TO_...); the SEL page's tempo and its amount are the other two kinds */
+/* what an encoder holds on the bank's page: one of the shown LFO's values (`which`: DRONE_BANK_...) or the
+ * cable of the source (an LFO, the LFO key held; an envelope, the ENV key held) onto one of its values (`which`: DRONE_BANK_TO_...); the SEL page's tempo and its cable are the other two kinds */
 enum { PANEL_HOLDS_NOTHING, PANEL_HOLDS_VALUE, PANEL_HOLDS_TEMPO, PANEL_HOLDS_AMOUNT, PANEL_HOLDS_TEMPO_AMOUNT };      /* TEMPO and TEMPO_AMOUNT are the SEL page's */
 typedef struct { uint8_t kind, which; } panel_bank_holds_t;
-/* `set`: the layer in hand; `held`: the LFO key is down; `sync`: the shown LFO is synced. SELECT and PRESETS hold none of these */
+/* `set`: the layer in hand; `held`: the LFO key or the ENV key is down; `sync`: the shown LFO is synced. SELECT and PRESETS hold none of these */
 static panel_bank_holds_t panel_bank_holds(uint32_t set, uint32_t encoder, int held, int sync)
 {
     panel_bank_holds_t holds = { PANEL_HOLDS_NOTHING, 0 };
@@ -1034,20 +1074,20 @@ static uint32_t panel_tempo_turned(uint32_t tempo, int32_t steps, int snap)
     return to < (int32_t)DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : to > (int32_t)DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : (uint32_t)to;
 }
 
-/* an encoder's clicks on the bank's page, onto what it holds (`holds`, panel_bank_holds): LFO `lfo`'s value, or an amount of LFO `source` onto
- * LFO `lfo`'s value (the SEL page's TEMPO, and its amount, come through here too: panel_sel_apply). The audio interrupt reads them while
- * this writes them: a value read half written is one value, a byte. `steps`: the knob's steps (panel_knob_steps),
+/* an encoder's clicks on the bank's page, onto what it holds (`holds`, panel_bank_holds): LFO `lfo`'s value, or the cable of `from` (knob.h: KNOB_FROM_LFO + an LFO, KNOB_FROM_ENV + an
+ * envelope) onto LFO `lfo`'s value (the SEL page's TEMPO, and its cable, come through here too: panel_sel_apply). The audio interrupt reads them while
+ * this writes them: a value read half written is one value, a byte (a cable: panel_cable_set). `steps`: the knob's steps (panel_knob_steps),
  * or with `snap` its clicks */
-static void panel_bank_apply(volatile drone_controls_t *c, uint32_t lfo, uint32_t source, panel_bank_holds_t holds, int32_t steps, int snap)
+static void panel_bank_apply(volatile drone_controls_t *c, uint32_t lfo, uint32_t from, panel_bank_holds_t holds, int32_t steps, int snap)
 {
-    volatile int8_t *amount = holds.kind == PANEL_HOLDS_AMOUNT ? &c->bank_amount[lfo % DRONE_BANK_LFOS][holds.which % DRONE_BANK_NCABLED][source % DRONE_BANK_LFOS]
-                            : &c->tempo_amount[source % DRONE_BANK_LFOS];
     if (holds.kind == PANEL_HOLDS_VALUE)
         panel_bank_turn(c->bank[lfo % DRONE_BANK_LFOS], holds.which, steps, snap);
     else if (holds.kind == PANEL_HOLDS_TEMPO)
         c->tempo = (uint16_t)panel_tempo_turned(c->tempo, steps, snap);
-    else if (holds.kind != PANEL_HOLDS_NOTHING)
-        *amount = (int8_t)panel_amount_turned(*amount, steps, snap);
+    else if (holds.kind == PANEL_HOLDS_AMOUNT)
+        panel_cable_turned(c->bank_mod[lfo % DRONE_BANK_LFOS][holds.which % DRONE_BANK_NCABLED], from, steps, snap);
+    else if (holds.kind == PANEL_HOLDS_TEMPO_AMOUNT)
+        panel_cable_turned(c->tempo_mod, from, steps, snap);
 }
 
 /* ---- the ENV page (Kevin's D27, D28, 2026-12-07) ----
@@ -1057,7 +1097,8 @@ static void panel_bank_apply(volatile drone_controls_t *c, uint32_t lfo, uint32_
  *   LOOP   KNOB1 LOOP, KNOB2 NAP, KNOB3 WAKE, KNOB4 L SHIFT
  *   MORE   KNOB1 GATE, KNOB2 PHASE, KNOB3 PAD, KNOB4 RAND
  * ALGORITHM is its trig clock in every layer: its RATE free, its RATIO synced (the bank LFOs' 26); OCT+ turns its SYNC on or off, OCT- snaps a knob; PRESETS holds nothing. The LFO key held
- * (or assign mode): SELECT chooses a source LFO, and the four right encoders are its amounts onto the values they hold (Kevin's rule: every knob takes an LFO); ALGORITHM's clicks and OCT+ are dropped */
+ * (or assign mode): SELECT chooses a source LFO, and the four right encoders are its cables onto the values they hold (Kevin's rule: every knob takes an LFO); the ENV key held: the same with a source
+ * envelope (an envelope onto its own knobs takes its level of the call before: drone.h's drone_env_run); ALGORITHM's clicks and OCT+ are dropped */
 enum { PANEL_ENV_ADSR, PANEL_ENV_STEPS, PANEL_ENV_LOOP, PANEL_ENV_MORE, PANEL_ENV_NSET };
 _Static_assert(PANEL_ENV_NSET <= PANEL_LAYER_KEYS && DRONE_ENV_NCABLED == 4u * PANEL_ENV_NSET, "a key for each layer, and a cable onto each of its knobs");
 /* each set's four values, KNOB1 to KNOB4: set s, knob n is DRONE_ENV_ATTACK + 4 s + n, and its cable 4 s + n */
@@ -1065,8 +1106,8 @@ static uint32_t panel_env_cable(uint32_t set, uint32_t n)       /* the cable ont
 {
     return set < PANEL_ENV_NSET && n < 4u ? 4u * set + n : DRONE_ENV_NCABLED;
 }
-/* what an encoder holds on the ENV page (as panel_bank_holds): a value of the shown envelope (`which`: DRONE_ENV_...), or the source LFO's amount onto one (`which`: the cable). `held`: the
- * LFO key is down; `sync`: the shown envelope is synced */
+/* what an encoder holds on the ENV page (as panel_bank_holds): a value of the shown envelope (`which`: DRONE_ENV_...), or the source's cable onto one (`which`: its knob). `held`: the
+ * LFO key or the ENV key is down; `sync`: the shown envelope is synced */
 static panel_bank_holds_t panel_env_holds(uint32_t set, uint32_t encoder, int held, int sync)
 {
     panel_bank_holds_t holds = { PANEL_HOLDS_NOTHING, 0 };
@@ -1095,21 +1136,21 @@ static uint32_t panel_env_turned(uint32_t param, uint32_t value, int32_t steps, 
     turned = (uint32_t)(snap ? param_snapped(spec, (int32_t)value, steps) : param_turned(&by_one, (int32_t)value, steps));
     return !turned && (param == DRONE_ENV_TRIGS || param == DRONE_ENV_WAKE) ? 1u : turned;
 }
-/* an encoder's clicks on the ENV page onto what it holds (panel_env_holds): envelope `env`'s value, or LFO `source`'s amount onto it. `steps`: the knob's steps, or with `snap` its clicks */
-static void panel_env_apply(volatile drone_controls_t *c, uint32_t env, uint32_t source, panel_bank_holds_t holds, int32_t steps, int snap)
+/* an encoder's clicks on the ENV page onto what it holds (panel_env_holds): envelope `env`'s value, or the cable of `from` (knob.h) onto it. `steps`: the knob's steps, or with `snap` its clicks */
+static void panel_env_apply(volatile drone_controls_t *c, uint32_t env, uint32_t from, panel_bank_holds_t holds, int32_t steps, int snap)
 {
     env %= DRONE_ENVS;
     if (holds.kind == PANEL_HOLDS_VALUE && holds.which < DRONE_ENV_NPARAM)
         c->env[env][holds.which] = (uint8_t)panel_env_turned(holds.which, c->env[env][holds.which], steps, snap);
     else if (holds.kind == PANEL_HOLDS_AMOUNT && holds.which < DRONE_ENV_NCABLED)
-        c->env_amount[env][holds.which][source % DRONE_BANK_LFOS] = (int8_t)panel_amount_turned(c->env_amount[env][holds.which][source % DRONE_BANK_LFOS], steps, snap);
+        panel_cable_turned(c->env_mod[env][holds.which], from, steps, snap);
 }
 
 /* ---- the SEL page ----
  * KNOB1 is the clock's TEMPO (what PRESETS held on the bank's page until now: 10 .. 300 BPM, 1 BPM a click, with the snap key to the next ten), KNOB2 the global key's ROOT (C to B),
  * KNOB3 its SCALE (OFF: no key, all the note names are white and the ROOT and the MODE do nothing; MAJOR, HARMONIC MINOR, MELODIC MINOR) and KNOB4 its MODE (1 to 7: the step of the scale that the way up from the ROOT starts at; ROOT C, MAJOR, MODE 2 is C dorian). The lists go a click at a time and stop at their ends,
- * with the snap key or not. The LFO key held (`held`): SELECT chooses the source LFO and KNOB1 is its amount onto the tempo; the key takes no LFO. SELECT, ALGORITHM and PRESETS
- * hold nothing there. The page also shows the version and the processor's load (view.h) */
+ * with the snap key or not. The LFO key held (`held`): SELECT chooses the source LFO and KNOB1 is its cable onto the tempo; the ENV key held: the same with a source envelope; the key takes
+ * none. SELECT, ALGORITHM and PRESETS hold nothing there. The page also shows the version and the processor's load (view.h) */
 enum { PANEL_SEL_TEMPO, PANEL_SEL_ROOT, PANEL_SEL_SCALE, PANEL_SEL_MODE, PANEL_SEL_NKNOB };
 static const param_spec_t panel_sel_spec[PANEL_SEL_NKNOB] = {       /* the lists' (the MODE counts from 0 here: its value less 1) */
     [PANEL_SEL_ROOT] = { 11, 1, 0 }, [PANEL_SEL_SCALE] = { DRONE_NSCALE, 1, 1 }, [PANEL_SEL_MODE] = { 6, 1, 0 },
@@ -1124,12 +1165,12 @@ static int32_t panel_sel_knob(uint32_t encoder, int held)       /* PANEL_SEL_...
     uint32_t n = encoder - PANEL_ENC_VALUES;
     return encoder < PANEL_ENC_VALUES || n >= PANEL_SEL_NKNOB || (held && n != PANEL_SEL_TEMPO) ? -1 : (int32_t)n;
 }
-/* the clicks of the encoder that holds `knob` (panel_sel_knob), onto the controls: the tempo (`steps`: the knob's steps, or with `snap` its clicks; held: the amount of LFO
- * `source` onto it), or the key's value by clicks. A value that is out of its range comes back into it */
-static void panel_sel_apply(volatile drone_controls_t *c, uint32_t source, uint32_t knob, int held, int32_t steps, int snap)
+/* the clicks of the encoder that holds `knob` (panel_sel_knob), onto the controls: the tempo (`steps`: the knob's steps, or with `snap` its clicks; held: the cable of `from`, knob.h,
+ * onto it), or the key's value by clicks. A value that is out of its range comes back into it */
+static void panel_sel_apply(volatile drone_controls_t *c, uint32_t from, uint32_t knob, int held, int32_t steps, int snap)
 {
     if (knob == PANEL_SEL_TEMPO)
-        panel_bank_apply(c, 0, source, (panel_bank_holds_t){ (uint8_t)(held ? PANEL_HOLDS_TEMPO_AMOUNT : PANEL_HOLDS_TEMPO), 0 }, steps, snap);
+        panel_bank_apply(c, 0, from, (panel_bank_holds_t){ (uint8_t)(held ? PANEL_HOLDS_TEMPO_AMOUNT : PANEL_HOLDS_TEMPO), 0 }, steps, snap);
     else if (knob == PANEL_SEL_ROOT)
         c->key.root = (uint8_t)param_turned(&panel_sel_spec[PANEL_SEL_ROOT], c->key.root, steps);
     else if (knob == PANEL_SEL_SCALE) {
@@ -1161,8 +1202,8 @@ static int32_t panel_banked(uint32_t encoder, int layer, int kind)
                  : banked[layer][n];
     return onto >= PLAY_BANKED_RING && onto <= PLAY_BANKED_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : onto;
 }
-/* a designed knob's cables (knob.h), the LFO key held: PANEL_BANKED_DESIGN + its slot, past every PLAY_BANKED_ place and the VCA's (main.c takes PLAY_NBANKED for it). Not a row of
- * the voice's bank_amount: the LFO's amount is one of the knob's three cables (play_voice_t's design_mod) */
+/* a designed knob's cables (knob.h), the LFO key or the ENV key held: PANEL_BANKED_DESIGN + its slot, past every PLAY_BANKED_ place and the VCA's. Its cables are play_voice_t's
+ * design_mod, not its banked_mod (main.c's voice_cables) */
 #define PANEL_BANKED_DESIGN (PLAY_NBANKED + 1)
 static int32_t panel_banked_design(int32_t banked)     /* the slot a designed knob's code is of, or -1 */
 {
@@ -1179,30 +1220,38 @@ static int32_t panel_voice_banked(uint32_t encoder, int layer, int kind, const d
         return panel_banked(encoder, layer, kind);
     return knob == PANEL_PLAY_FREQ ? PLAY_BANKED_FREQ : panel_play_design(knob) >= 0 ? PANEL_BANKED_DESIGN + panel_play_design(knob) : -1;
 }
-/* bit l: a voice has an amount of the bank's LFO l, onto anything (its VCA too, and a cable on a designed knob it is heard with) */
-static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])
+/* the sources a cable takes (knob.h's knob_sources): the voices' (play_voice_sources: their knobs, their VCAs, their designed knobs that they are heard with), the kick's, its sequencer's and
+ * the envelopes' knobs'. `c`: the controls (the kick, its sequencer, the envelopes) */
+static uint32_t panel_knob_sources(const volatile knob_mod_t mod[KNOB_MODS])     /* knob_sources of a knob in the controls */
 {
-    uint32_t v, b, l, used = 0;
-    for (v = 0; v < DRONE_VOICES; v++) {
-        used |= play_voice_sources(&voice[v]) >> KNOB_FROM_LFO & ((1u << DRONE_BANK_LFOS) - 1u);
-        for (b = 0; b < PLAY_NBANKED; b++)
-            for (l = 0; l < DRONE_BANK_LFOS; l++)
-                used |= (uint32_t)(voice[v].bank_amount[b][l] != 0) << l;
-        for (l = 0; l < DRONE_BANK_LFOS; l++)
-            used |= (uint32_t)(voice[v].vca_bank[l] != 0) << l;
-    }
+    knob_mod_t now[KNOB_MODS];
+    uint32_t n;
+    for (n = 0; n < KNOB_MODS; n++)
+        now[n] = (knob_mod_t){ mod[n].from, mod[n].amount };
+    return knob_sources(now);
+}
+static uint32_t panel_sources_used(const play_voice_t voice[DRONE_VOICES], const volatile drone_controls_t *c)
+{
+    uint32_t v, k, used = 0;
+    for (v = 0; v < DRONE_VOICES; v++)
+        used |= play_voice_sources(&voice[v]);
+    for (k = 0; k < DRONE_KICK_NKNOB; k++)
+        used |= panel_knob_sources(c->kick.knob_mod[k]);
+    for (k = 0; k < KICKSEQ_NKNOB; k++)
+        used |= panel_knob_sources(c->kick.seq_mod[k]);
+    for (k = 0; k < DRONE_ENVS * DRONE_ENV_NCABLED; k++)
+        used |= panel_knob_sources(c->env_mod[k / DRONE_ENV_NCABLED][k % DRONE_ENV_NCABLED]);
     return used;
 }
-/* bit e: a voice has an amount of envelope e onto its VCA, or a cable of it on a designed knob it is heard with */
-static uint32_t panel_env_used(const play_voice_t voice[DRONE_VOICES])
+/* bit l: a cable of the bank's LFO l onto anything of a voice, the kick, its sequencer or an envelope (panel_sources_used) */
+static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES], const volatile drone_controls_t *c)
 {
-    uint32_t v, e, used = 0;
-    for (v = 0; v < DRONE_VOICES; v++) {
-        used |= play_voice_sources(&voice[v]) >> KNOB_FROM_ENV & ((1u << DRONE_ENVS) - 1u);
-        for (e = 0; e < DRONE_ENVS; e++)
-            used |= (uint32_t)(voice[v].vca_env[e] != 0) << e;
-    }
-    return used;
+    return panel_sources_used(voice, c) >> KNOB_FROM_LFO & ((1u << DRONE_BANK_LFOS) - 1u);
+}
+/* bit e: the same of envelope e */
+static uint32_t panel_env_used(const play_voice_t voice[DRONE_VOICES], const volatile drone_controls_t *c)
+{
+    return panel_sources_used(voice, c) >> KNOB_FROM_ENV & ((1u << DRONE_ENVS) - 1u);
 }
 
 /* ---- the kick's page (OP6) ----

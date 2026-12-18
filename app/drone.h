@@ -125,7 +125,7 @@
 #endif
 #include "kick.h"
 #include "kickseq.h"
-#include "knob.h"                       /* a knob's three cables (knob_mod_t): a designed voice's knobs take them (drone_knobs_t) */
+#include "knob.h"                       /* a knob's three cables (knob_mod_t): every knob that takes the bank's LFOs and the envelopes has them */
 
 #define DRONE_VOICES 5u
 #define DRONE_STRING_VOICE (DRONE_VOICES - 1u)      /* OP5: the only voice that has a string (the BOW). A STRING block in another voice's chain plays nothing */
@@ -539,12 +539,12 @@ static const uint8_t drone_bank_ratio_of_12[12] = { 0, 2, 4, 7, 8, 9, 13, 17, 18
  * Each segment is a straight line. A time is 1 ms * 10000^(knob / 127): 1 ms .. 10 s, exponential across the knob (drone_env_frames). Its output is 0 .. 1
  * (DRONE_ENV_FULL). It goes on a piece of DRONE_ENV_PIECE frames at a time while a voice that sounds takes it (its level at each piece's end: drone_t's
  * `env_at`), and a whole call at a time when none does (the screen still follows it: the same levels, as each piece ends where the whole call does).
- * Its sixteen knobs, on the ENV page's four layers in their order, each take the bank's LFOs (`env_amount`): cable k is onto value DRONE_ENV_ATTACK + k */
+ * Its sixteen knobs, on the ENV page's four layers in their order, each take the bank's LFOs and the envelopes, three cables a knob (`env_mod`, knob.h): knob k is value DRONE_ENV_ATTACK + k */
 #define DRONE_ENVS 12u
 enum { DRONE_ENV_RATE, DRONE_ENV_RATIO, DRONE_ENV_SYNC, DRONE_ENV_ATTACK, DRONE_ENV_DECAY, DRONE_ENV_SUSTAIN, DRONE_ENV_RELEASE,
        DRONE_ENV_PROB, DRONE_ENV_STEPS, DRONE_ENV_TRIGS, DRONE_ENV_SHIFT, DRONE_ENV_LOOP, DRONE_ENV_NAP, DRONE_ENV_WAKE, DRONE_ENV_LSHIFT,
        DRONE_ENV_GATE, DRONE_ENV_PHASE, DRONE_ENV_PAD, DRONE_ENV_RAND, DRONE_ENV_NPARAM };
-#define DRONE_ENV_NCABLED 16u           /* the bank's cables onto an envelope: k onto value DRONE_ENV_ATTACK + k */
+#define DRONE_ENV_NCABLED 16u           /* an envelope's knobs that take cables: k is value DRONE_ENV_ATTACK + k */
 _Static_assert(DRONE_ENV_ATTACK + DRONE_ENV_NCABLED == DRONE_ENV_NPARAM, "a cable onto each of the sixteen knobs of the four layers, in their order");
 enum { DRONE_ENV_IDLE, DRONE_ENV_ATTACK_STAGE, DRONE_ENV_DECAY_STAGE, DRONE_ENV_SUSTAIN_STAGE, DRONE_ENV_RELEASE_STAGE };
 #define DRONE_ENV_FULL (1 << 24)        /* the level at the top: a step of it a frame, times a call's frames, stays under 2^31 */
@@ -596,8 +596,8 @@ static const uint32_t drone_env_frames[128] = {
     62262, 66945, 71980, 77395, 83216, 89475, 96205, 103441, 111222, 119588, 128583, 138254, 148653, 159835, 171857, 184783, 198682, 213627, 229695, 246972,
     265548, 285522, 306998, 330089, 354918, 381613, 410317, 441180,
 };
-/* a voice's VCA (D26: after its HOWL, before its mute, duck, pan and sends): its gain is its level (`vca_less`: 100 less it, so that 0 is 100 %, all of it) and each bank LFO's
- * output by its amount (`vca_bank`), and each envelope's by its own (`vca_env`), each -100 .. 100, held within 0 .. 100 % (Kevin's rule: "-100% 0 +100% * applied amount% + knob",
+/* a voice's VCA (D26: after its HOWL, before its mute, duck, pan and sends): its gain is its level (`vca_less`: 100 less it, so that 0 is 100 %, all of it) and the output of each of its
+ * cables (`vca_mod`, knob.h: a bank LFO or an envelope, three at most) by its amount, -100 .. 100, held within 0 .. 100 % (Kevin's rule: "-100% 0 +100% * applied amount% + knob",
  * never past the knob's ends). A straight gain, from point to point of the call (drone_vca) */
 #define DRONE_VCA_TOP 100u
 static const param_spec_t drone_vca_spec = { DRONE_VCA_TOP, 5, DRONE_VCA_TOP };     /* the level: 0 .. 100 %, all of it at a start */
@@ -641,9 +641,10 @@ typedef struct {
     uint8_t dis[DRONE_DISRUPTORS];      /* how much of each disruptor it takes; 0: none */
     uint8_t dis_to[DRONE_DISRUPTORS];   /* DRONE_TO_...: where it takes it */
     uint8_t fold;                       /* its wave folder, after its filters (drone_fold): 0 off .. 127 */
-    int8_t bank_amount[DRONE_NBANKED][DRONE_BANK_LFOS];     /* the bank's cables onto it, -100 .. 100: [what][from] */
+    knob_mod_t banked_mod[DRONE_NBANKED][KNOB_MODS];    /* the cables onto each thing the bank moves (knob.h: a bank LFO or an envelope, three at most): [what] */
+#define DRONE_BANKED_CABLES DRONE_BANKED_CABLES /* so that the test page's engine (local/voice_test/engine.c), which also builds on an app/ of before, sees that a voice has cables here, not rows */
     uint8_t howl_low_last;              /* the order of its howl's low-pass and wave folder (Kevin, 2026-12-09: "swap the low pass and the fold in the loop"): 0 as it was, the low-pass then the folder; 1 the folder, then the low-pass. Here, in the byte the compiler left
-                                         * before bank_route: the struct's size and every other offset stay as they were, and so do the hashes of tests/voice_patch_golden.h */
+                                         * before bank_route */
     drone_bank_route_t bank_route[DRONE_BANK_ROUTES];       /* where the DRONE_BANKED_ROUTE cables go */
     int16_t bank_low[DRONE_NBANKED], bank_high[DRONE_NBANKED];     /* the furthest the bank moves each, down and up, in its
                                                              * steps: the room a knob has left. The two equal: no limit */
@@ -657,8 +658,7 @@ typedef struct {
     uint8_t howl_comp[DRONE_COMP_NPARAM];       /* its howl's compressor, the master's four values (drone_comp_spec): RATIO 0 and GAIN 0, none (drone_out_howled) */
     uint8_t howl_invert;                /* its howl's polarity (Kevin's D1, 2026-12-07): 0 as it was; 1 its line fed back upside down, an octave under its PITCH with its odd harmonics alone */
     uint8_t vca_less;                   /* its VCA's level, DRONE_VCA_TOP less it: 0 is 100 %, as with no VCA (drone_vca) */
-    int8_t vca_bank[DRONE_BANK_LFOS];   /* the bank LFOs' amounts onto it, -100 .. 100 */
-    int8_t vca_env[DRONE_ENVS];         /* the envelopes' amounts onto it, -100 .. 100 */
+    knob_mod_t vca_mod[KNOB_MODS];      /* the cables onto it: a bank LFO or an envelope, three at most */
     uint8_t noise_to;                   /* its own noise onto the frequency of its PD wave's modulator, 0 (none) .. 127, by the law of DRONE_MOD_FREQ (Kevin, 2026-12-15: "apply only to
                                          * vco 2 freq"). After the last: the bytes before it are as they were (tests/voice_patch_golden.h) */
     uint8_t pd_back;                    /* its PD RESO wave backward (Kevin, 2026-12-16: "create a switch to revert the resonance waive form, like it is backward"): 0 as it was; 1 (its low bit)
@@ -708,9 +708,9 @@ _Static_assert(DRONE_KICK_QUIET_FRAMES >= KICK_QUIET_FRAMES, "and the engine's o
 #define DRONE_KICK_KNEE 24576u          /* and where it starts to bend the sound */
 typedef struct {
     uint8_t knob[DRONE_KICK_NKNOB];
-    int8_t bank_amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];      /* the bank's cables onto each, -100 .. 100: [what][from] */
+    knob_mod_t knob_mod[DRONE_KICK_NKNOB][KNOB_MODS];   /* the cables onto each (knob.h: a bank LFO or an envelope, three at most) */
     uint8_t seq[KICKSEQ_NVALUE];        /* its sequencer's fifteen values (KICKSEQ_HITS .. KICKSEQ_DICE) */
-    int8_t seq_amount[KICKSEQ_NKNOB][DRONE_BANK_LFOS];          /* the bank's cables onto its twelve knobs, -100 .. 100: [what][from] */
+    knob_mod_t seq_mod[KICKSEQ_NKNOB][KNOB_MODS];       /* the cables onto its twelve knobs */
     uint8_t hits;                       /* the hits by hand, counted on: a new count is a hit at the call's first frame. A count, not a flag: the
                                          * interrupt takes a copy of the controls each call, so a flag set and cleared between two would be missed */
     /* its channel of the mixer, as a voice's (drone_voice_controls_t's, with the level always a fader's place) */
@@ -731,10 +731,10 @@ typedef struct {
     uint8_t dj_res[DRONE_DJ_CUTS];      /* each cut's resonance, 0 .. 127 */
     uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];
     uint8_t bank[DRONE_BANK_LFOS][DRONE_BANK_NPARAM];
-    int8_t bank_amount[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][DRONE_BANK_LFOS];   /* the bank's cables onto its own LFOs: [to][what][from] */
-    int8_t tempo_amount[DRONE_BANK_LFOS];       /* and onto the tempo: 100 at full output is twice the tempo, -100 half */
+    knob_mod_t bank_mod[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][KNOB_MODS];        /* the cables onto the bank's own LFOs' knobs (knob.h): [to][what] */
+    knob_mod_t tempo_mod[KNOB_MODS];    /* and onto the tempo: 100 at full output is twice the tempo, -100 half */
     uint8_t env[DRONE_ENVS][DRONE_ENV_NPARAM];  /* the envelopes' values (drone_env_spec) */
-    int8_t env_amount[DRONE_ENVS][DRONE_ENV_NCABLED][DRONE_BANK_LFOS];     /* the bank's cables onto them: [to][what][from] */
+    knob_mod_t env_mod[DRONE_ENVS][DRONE_ENV_NCABLED][KNOB_MODS];   /* the cables onto their knobs: [to][what] */
     uint16_t tempo;                    /* BPM: DRONE_TEMPO_LOW .. DRONE_TEMPO_HIGH */
     drone_key_t key;                    /* the global scale: the FREQ's note names are white in it (view.h); the engine does not take it */
     uint16_t master;                    /* 0..DRONE_MASTER_MAX */
@@ -1024,7 +1024,8 @@ typedef struct {                        /* what one side writes in a call, and n
 typedef struct {                        /* what drone_play_start gives the sides of a call: they only read it */
     const drone_controls_t *controls;   /* the call's, and its frames: a core that runs a side finds them here, through drone_t alone (drone_play_side takes them as arguments) */
     uint32_t frames;
-    int32_t bank_now[DRONE_BANK_LFOS];  /* the bank's outputs in this call */
+    int32_t knob_now[KNOB_FROM_END];    /* the sources' outputs in this call by a cable's `from` (knob.h's knob_cabled_q8): 0, the bank's outputs, then the envelopes' levels, each at the
+                                         * call's end (drone_play_start) */
     uint8_t runs[DRONE_VOICES];         /* it is rendered in this call: heard, or heard through the BOW that takes it */
     uint8_t side_of[DRONE_VOICES];      /* the side that renders it (drone_sides_give) */
     uint8_t kick_side;                  /* the side that renders the kick: its sound is in that side's source_wave after the call */
@@ -2705,16 +2706,10 @@ static uint32_t drone_loop_voice(const drone_voice_controls_t *controls, uint32_
     return n == DRONE_STRING_VOICE && source && source <= DRONE_VOICES && source != n + 1u && drone_string_slot(controls->block) < DRONE_SLOTS
            ? source - 1u : DRONE_VOICES;
 }
-/* its FEEDBACK can let some in: it is above 0, or a bank LFO moves it, which can open it in any call: the voice it takes is kept running, also while it is at 0 */
+/* its FEEDBACK can let some in: it is above 0, or a cable moves it, which can open it in any call: the voice it takes is kept running, also while it is at 0 */
 static int drone_loop_opens(const drone_voice_controls_t *controls)
 {
-    uint32_t l;
-    if (controls->loop[DRONE_LOOP_FEEDBACK] & 127u)
-        return 1;
-    for (l = 0; l < DRONE_BANK_LFOS; l++)
-        if (controls->bank_amount[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK][l])
-            return 1;
-    return 0;
+    return (controls->loop[DRONE_LOOP_FEEDBACK] & 127u) || !knob_still(controls->banked_mod[DRONE_BANKED_LOOP + DRONE_LOOP_FEEDBACK]);
 }
 /* after the last render, with the controls `c` it had: a bit for each voice on that rested (muted, and the BOW, heard, does not take it). One that ran has its fade above 0 */
 static uint32_t drone_voices_resting(const drone_t *d, const drone_controls_t *c)
@@ -2767,29 +2762,12 @@ static int32_t drone_cabled_q8(const int32_t *lfo_now, const int8_t *amount, int
 }
 
 /* ---- the bank ---- */
-/* the same for the bank's cables: the bank's outputs, each -32767 .. 32767, `reach` up to DRONE_BANK_ROUTE_REACH */
-static int32_t drone_bank_cabled_q8(const int32_t *bank_now, const int8_t *amount, int32_t reach)
-{
-    int32_t moved = 0;
-    uint32_t l;
-    for (l = 0; l < DRONE_BANK_LFOS; l++)
-        if (amount[l])
-            moved += ((bank_now[l] * drone_limited(amount[l], DRONE_AMOUNT_TOP) / DRONE_AMOUNT_TOP) * reach) >> 7;
-    return moved;
-}
-
-/* no cable from the bank onto it: all its amounts 0, so drone_bank_cabled_q8 gives 0. One test of the twelve, not a loop with a branch each */
-_Static_assert(DRONE_BANK_LFOS == 12u, "drone_bank_uncabled reads twelve amounts");
-static inline int drone_bank_uncabled(const int8_t *amount)
-{
-    return !(amount[0] | amount[1] | amount[2] | amount[3] | amount[4] | amount[5] | amount[6] | amount[7] | amount[8] | amount[9] | amount[10] | amount[11]);
-}
-
-/* what the bank adds to one thing of a voice (DRONE_BANKED_...), in 1/256 of a step: all its cables onto it, kept
+_Static_assert(DRONE_AMOUNT_TOP == KNOB_AMOUNT_TOP, "a cable's amount is an amount of the engine's");
+/* what the cables add to one thing of a voice (DRONE_BANKED_...), in 1/256 of a step (knob.h's knob_cabled_q8; `knob_now`: the sources' outputs), kept
  * between the voice's limits for it when it has them, so that the bank goes no further than the knob could */
-static int32_t drone_banked_q8(const drone_voice_controls_t *controls, const int32_t *bank_now, uint32_t what, int32_t reach)
+static int32_t drone_banked_q8(const drone_voice_controls_t *controls, const int32_t *knob_now, uint32_t what, int32_t reach)
 {
-    int32_t moved = drone_bank_cabled_q8(bank_now, controls->bank_amount[what], reach);
+    int32_t moved = knob_cabled_q8(controls->banked_mod[what], knob_now, reach);
     int32_t low = controls->bank_low[what] * 256, high = controls->bank_high[what] * 256;
     return low == high ? moved : moved < low ? low : moved > high ? high : moved;
 }
@@ -2894,14 +2872,14 @@ static void drone_band_places(int32_t low, int32_t high, int32_t shift, int32_t 
     cut[1] = high < 0 ? 0 : high > DRONE_BAND_TOP ? DRONE_BAND_TOP : high;
     cut[0] = low < 0 ? 0 : low > cut[1] ? cut[1] : low;
 }
-static void drone_band(drone_voice_t *v, const drone_voice_controls_t *c, const int32_t *bank_now, int32_t *wave, uint32_t frames)
+static void drone_band(drone_voice_t *v, const drone_voice_controls_t *c, const int32_t *knob_now, int32_t *wave, uint32_t frames)
 {
     int32_t shift = drone_moved_q8(&drone_band_spec, (uint32_t)(64 + drone_limited(c->band_shift, 64)),
-                                   drone_banked_q8(c, bank_now, DRONE_BANKED_BAND_SHIFT, drone_banked_reach[DRONE_BANKED_BAND_SHIFT])) - 64 * 256;
+                                   drone_banked_q8(c, knob_now, DRONE_BANKED_BAND_SHIFT, drone_banked_reach[DRONE_BANKED_BAND_SHIFT])) - 64 * 256;
     int32_t high = drone_moved_q8(&drone_band_spec, 127u - (c->band_high_less & 127u),
-                                  drone_banked_q8(c, bank_now, DRONE_BANKED_BAND_HIGH, drone_banked_reach[DRONE_BANKED_BAND_HIGH]));
+                                  drone_banked_q8(c, knob_now, DRONE_BANKED_BAND_HIGH, drone_banked_reach[DRONE_BANKED_BAND_HIGH]));
     int32_t low = drone_moved_q8(&drone_band_spec, c->band_low & 127u,
-                                 drone_banked_q8(c, bank_now, DRONE_BANKED_BAND_LOW, drone_banked_reach[DRONE_BANKED_BAND_LOW]));
+                                 drone_banked_q8(c, knob_now, DRONE_BANKED_BAND_LOW, drone_banked_reach[DRONE_BANKED_BAND_LOW]));
     int32_t now[2], *was = v->band_was, k, in_start[2], in_end[2], in_was[2];
     uint32_t at, n;
     int high_starts;
@@ -3483,22 +3461,22 @@ static uint32_t drone_bank_locked(uint32_t beats, uint32_t clock_phase, uint32_t
     return round * times;
 }
 
-/* the clock: the tempo, with what the bank's cables do to it (an exponent: 256 is as it is), as a phase a call. A beat
+/* the clock: the tempo, with what its cables do to it (an exponent: 256 is as it is; `bank_was`: the sources' outputs as drone_bank_run has them), as a phase a call. A beat
  * a frame at 1 BPM is 2^32 * 544 / (60 * 24000000) = 1622.52 of the phase */
 static uint32_t drone_clock_step(const drone_controls_t *c, const int32_t *bank_was, uint32_t frames)
 {
     uint32_t tempo = c->tempo < DRONE_TEMPO_LOW ? DRONE_TEMPO_LOW : c->tempo > DRONE_TEMPO_HIGH ? DRONE_TEMPO_HIGH : c->tempo;
     uint32_t beat_step = tempo * 1622u + ((tempo * 133u) >> 8);
     int32_t moved;
-    if (drone_bank_uncabled(c->tempo_amount))   /* the exponent at 256 to the bit: the tempo as it is */
+    if (knob_still(c->tempo_mod))               /* the exponent at 256 to the bit: the tempo as it is */
         return beat_step * frames;
-    moved = drone_limited(drone_bank_cabled_q8(bank_was, c->tempo_amount, 128), 32767);
+    moved = drone_limited(knob_cabled_q8(c->tempo_mod, bank_was, 128), 32767);
     return ((beat_step * (uint32_t)drone_exp_q12((8 << 12) + (moved >> 3))) >> 8) * frames;      /* 128 .. 511 */
 }
 
-/* a bank LFO's values for this call: its knobs, each kept in its range, with what the bank's cables add, to the
+/* a bank LFO's values for this call: its knobs, each kept in its range, with what their cables add (`was`: the sources' outputs as drone_bank_run has them), to the
  * nearest whole value. Returns its RATE with the cables in 1/256 of a step, for its speed */
-static int32_t drone_bank_values(uint8_t *value, const uint8_t *knob, const int8_t (*amount)[DRONE_BANK_LFOS], const int32_t *was)
+static int32_t drone_bank_values(uint8_t *value, const uint8_t *knob, const knob_mod_t (*mod)[KNOB_MODS], const int32_t *was)
 {
     int32_t rate_q8;
     uint32_t p, k;
@@ -3509,9 +3487,9 @@ static int32_t drone_bank_values(uint8_t *value, const uint8_t *knob, const int8
     for (k = 0; k < DRONE_BANK_NCABLED; k++) {
         uint32_t param = drone_bank_cabled_param[k];
         int32_t moved_q8;
-        if (drone_bank_uncabled(amount[k]))     /* no cable onto it: the value as it is (in its range, so the bound and the rounding keep it) */
+        if (knob_still(mod[k]))                 /* no cable onto it: the value as it is (in its range, so the bound and the rounding keep it) */
             continue;
-        moved_q8 = drone_moved_q8(&drone_bank_spec[param], value[param], drone_bank_cabled_q8(was, amount[k], drone_bank_cable_reach[k]));
+        moved_q8 = drone_moved_q8(&drone_bank_spec[param], value[param], knob_cabled_q8(mod[k], was, drone_bank_cable_reach[k]));
         rate_q8 = param == DRONE_BANK_RATE ? moved_q8 : rate_q8;
         value[param] = (uint8_t)drone_bank_whole(moved_q8);
     }
@@ -3567,13 +3545,13 @@ static uint32_t drone_bank_place(drone_bank_lfo_t *lfo, uint32_t n, const drone_
 }
 
 /* One bank LFO for this call: where it is (drone_bank_place), its height on its way to its shape's, and its
- * output. `was`: the bank's outputs of the call before, for the cables onto it */
+ * output. `was`: the sources' outputs of the call before, for the cables onto it (drone_bank_run) */
 static void drone_bank_lfo(drone_bank_t *bank, uint32_t n, const drone_controls_t *c, const int32_t *was, uint32_t clock_step,
                            uint32_t frames)
 {
     drone_bank_lfo_t *lfo = &bank->lfo[n];
     uint8_t value[DRONE_BANK_NPARAM];
-    int32_t rate_q8 = drone_bank_values(value, c->bank[n], c->bank_amount[n], was);
+    int32_t rate_q8 = drone_bank_values(value, c->bank[n], c->bank_mod[n], was);
     uint32_t step, loop, phase, move = drone_bank_place(lfo, n, bank, value, rate_q8, clock_step, frames, &step, &loop, &phase), p;
     int32_t most;
     if (step != lfo->step || loop != lfo->loop)     /* a new step: what a random shape holds from the one before (drone_bank_held_after) */
@@ -3605,13 +3583,18 @@ static void drone_bank_lfo(drone_bank_t *bank, uint32_t n, const drone_controls_
     }
 }
 
-/* the clock and the bank, one time a render call: before the voices, which take its outputs in the same call. Returns the clock's move in the call, for the envelopes (drone_env_run) */
+/* the clock and the bank, one time a render call: before the voices, which take its outputs in the same call. Returns the clock's move in the call, for the envelopes (drone_env_run).
+ * The cables onto the tempo and onto the bank's own knobs take the sources' outputs of the call before (`was`, by a cable's `from`): the bank's, and the envelopes' levels, which this call
+ * moves after the bank. So no cable makes a loop inside a call: an LFO onto its own RATE, or an envelope onto the LFO that its own RATE follows, takes the call before's */
 static uint32_t drone_bank_run(drone_bank_t *bank, const drone_controls_t *c, uint32_t frames)
 {
-    int32_t was[DRONE_BANK_LFOS];
+    int32_t was[KNOB_FROM_END];
     uint32_t clock_before = bank->clock_phase, clock_step, n;
+    was[0] = 0;
     for (n = 0; n < DRONE_BANK_LFOS; n++)
-        was[n] = bank->lfo[n].out;
+        was[KNOB_FROM_LFO + n] = bank->lfo[n].out;
+    for (n = 0; n < DRONE_ENVS; n++)
+        was[KNOB_FROM_ENV + n] = bank->env[n].level >> 9;
     clock_step = drone_clock_step(c, was, frames);
     bank->clock_phase += clock_step;
     if (bank->clock_phase < clock_before)       /* a beat: never more than one a call (600 BPM is 0.06 of a beat) */
@@ -3632,9 +3615,9 @@ static void drone_bank_ask(drone_bank_view_t *view)
 }
 
 /* ---- the envelopes (see DRONE_ENVS) ---- */
-/* an envelope's values for this call: its knobs, each kept in its range, with what the bank's cables add (`bank_now`: this call's outputs), to the nearest
+/* an envelope's values for this call: its knobs, each kept in its range, with what their cables add (`knob_now`: the sources' outputs as drone_env_run has them), to the nearest
  * whole value. TRIGS and WAKE are 1 or more, as a bank LFO's */
-static void drone_env_values(uint8_t *value, const uint8_t *knob, const int8_t (*amount)[DRONE_BANK_LFOS], const int32_t *bank_now)
+static void drone_env_values(uint8_t *value, const uint8_t *knob, const knob_mod_t (*mod)[KNOB_MODS], const int32_t *knob_now)
 {
     uint32_t p, k;
     for (p = 0; p < DRONE_ENV_NPARAM; p++)
@@ -3642,9 +3625,9 @@ static void drone_env_values(uint8_t *value, const uint8_t *knob, const int8_t (
     value[DRONE_ENV_PHASE] = (uint8_t)(knob[DRONE_ENV_PHASE] & 127u);      /* it goes round */
     for (k = 0; k < DRONE_ENV_NCABLED; k++) {
         uint32_t param = DRONE_ENV_ATTACK + k;
-        if (drone_bank_uncabled(amount[k]))     /* no cable onto it: the value as it is */
+        if (knob_still(mod[k]))                 /* no cable onto it: the value as it is */
             continue;
-        value[param] = (uint8_t)drone_bank_whole(drone_moved_q8(&drone_env_spec[param], value[param], drone_bank_cabled_q8(bank_now, amount[k], drone_env_cable_reach[k])));
+        value[param] = (uint8_t)drone_bank_whole(drone_moved_q8(&drone_env_spec[param], value[param], knob_cabled_q8(mod[k], knob_now, drone_env_cable_reach[k])));
     }
     value[DRONE_ENV_TRIGS] = value[DRONE_ENV_TRIGS] ? value[DRONE_ENV_TRIGS] : 1u;
     value[DRONE_ENV_WAKE] = value[DRONE_ENV_WAKE] ? value[DRONE_ENV_WAKE] : 1u;
@@ -3732,10 +3715,11 @@ static uint32_t drone_env_gate(const uint8_t *value, uint32_t per_frame)
     uint32_t step = 0xFFFFFFFFu / (per_frame ? per_frame : 1u), gate = value[DRONE_ENV_GATE];
     return gate >= 100u ? step : step / 100u * gate + step % 100u * gate / 100u;
 }
-/* The envelopes for this call, after the bank (its clock has moved by `clock_step`; `bank_now` its outputs, for the cables). A step of an envelope's sequencer that is new
+/* The envelopes for this call, after the bank (its clock has moved by `clock_step`; `knob_now` the sources' outputs for the cables: this call's of the bank, and the envelopes' levels of the
+ * call before, as they are before this call moves them: an envelope onto its own knob, or onto another's, takes that level, never one that this loop has moved). A step of an envelope's sequencer that is new
  * and plays is a trig, at the frame its step started. Bit e of `used`: a voice that sounds takes envelope e: it goes on a piece at a time, and drone_t's `env_at` has its
  * level at each piece's end; one that no voice takes goes on the whole call at once (its level at the call's end is the same). Divides: only at a trig and at a stage's start */
-static void drone_env_run(drone_t *d, const drone_controls_t *c, const int32_t *bank_now, uint32_t used, uint32_t clock_step, uint32_t frames)
+static void drone_env_run(drone_t *d, const drone_controls_t *c, const int32_t *knob_now, uint32_t used, uint32_t clock_step, uint32_t frames)
 {
     drone_bank_t *bank = &d->bank;
     uint32_t e, p;
@@ -3743,7 +3727,7 @@ static void drone_env_run(drone_t *d, const drone_controls_t *c, const int32_t *
         drone_env_t *env = &bank->env[e];
         uint8_t value[DRONE_ENV_NPARAM], seq[DRONE_BANK_NPARAM];
         uint32_t step, loop, phase, move, trig_at = DRONE_ENV_NO_TRIG, gate = 0;
-        drone_env_values(value, c->env[e], c->env_amount[e], bank_now);
+        drone_env_values(value, c->env[e], c->env_mod[e], knob_now);
         drone_env_seq(seq, value);
         move = drone_bank_place(&env->seq, e, bank, seq, (int32_t)value[DRONE_ENV_RATE] * 256, clock_step, frames, &step, &loop, &phase);
         if ((!env->ran || step != env->seq.step || loop != env->seq.loop) && drone_bank_plays_kept(&env->seq, e, seq, step, loop)) {
@@ -3778,16 +3762,23 @@ static void drone_env_run(drone_t *d, const drone_controls_t *c, const int32_t *
     }
     bank->env_view.wanted = 0;
 }
+/* the envelopes a VCA's cables take (`mod`, its three), a bit each: a cable from an envelope with an amount */
+static uint32_t drone_vca_envs(const knob_mod_t mod[KNOB_MODS])
+{
+    uint32_t n, envs = 0;
+    for (n = 0; n < KNOB_MODS; n++)
+        if (mod[n].from >= KNOB_FROM_ENV && mod[n].from < KNOB_FROM_END && mod[n].amount)
+            envs |= 1u << (mod[n].from - KNOB_FROM_ENV);
+    return envs;
+}
 /* the envelopes a voice that sounds takes in this call, a bit each: with an amount now, or one that glides out (drone_vca) */
 static uint32_t drone_envs_used(const drone_t *d, const drone_controls_t *c)
 {
-    uint32_t n, e, used = 0;
+    uint32_t n, used = 0;
     for (n = 0; n < DRONE_VOICES; n++) {
         if (!c->voice[n].on && !d->voice[n].level_q16)
             continue;
-        used |= d->voice[n].vca_envs;
-        for (e = 0; e < DRONE_ENVS && !drone_bank_uncabled(c->voice[n].vca_env); e++)
-            used |= (uint32_t)(c->voice[n].vca_env[e] != 0) << e;
+        used |= d->voice[n].vca_envs | drone_vca_envs(c->voice[n].vca_mod);
     }
     return used;
 }
@@ -3803,33 +3794,33 @@ static inline int32_t drone_vca_amount(int32_t amount)  /* an amount, -100 .. 10
     return drone_limited(amount, DRONE_AMOUNT_TOP) * 5243 / 16;
 }
 /* A voice's VCA in this call: 0 when it is all of it (100 %) at every point of the call, so the voice's samples are as with no VCA, to the bit; else its gain at each frame in
- * its side's vca_gain, 32768 all. Its level with the bank LFOs (`bank_now`) and each envelope's amount glide over the call from where they were (a knob or an amount that jumps
- * makes no click); the envelopes are each at their level at the call's start and at each piece's end (drone_env_run). The sum is held within 0 .. 100 % at each of those
+ * its side's vca_gain, 32768 all. Its level with its cables from the bank's LFOs (`knob_now`, this call's outputs) and each envelope's amount glide over the call from where they were (a knob
+ * or an amount that jumps makes no click); the envelopes are each at their level at the call's start and at each piece's end (drone_env_run). The sum is held within 0 .. 100 % at each of those
  * points, and the gain goes from point to point in a straight line. The divides: one a call, and one a piece for a piece shorter than DRONE_ENV_PIECE */
-static const int32_t *drone_vca(const drone_t *d, drone_side_t *side, drone_voice_t *v, const drone_voice_controls_t *c, const int32_t *bank_now, uint32_t frames)
+static const int32_t *drone_vca(const drone_t *d, drone_side_t *side, drone_voice_t *v, const drone_voice_controls_t *c, const int32_t *knob_now, uint32_t frames)
 {
     int32_t base, from, point[DRONE_ENV_POINTS], amount_from[DRONE_ENVS], amount_to[DRONE_ENVS], part;
     uint8_t taken[DRONE_ENVS];
-    uint32_t e, l, p, k, pieces = (frames + DRONE_ENV_PIECE - 1u) / DRONE_ENV_PIECE, envs = 0, wanted = 0, gliding = v->moving ? v->vca_envs : 0u;
-    int lfos = !drone_bank_uncabled(c->vca_bank), unity = 1;
-    for (e = 0; e < DRONE_ENVS && !drone_bank_uncabled(c->vca_env); e++)
-        wanted |= (uint32_t)(c->vca_env[e] != 0) << e;
+    uint32_t e, l, p, k, pieces = (frames + DRONE_ENV_PIECE - 1u) / DRONE_ENV_PIECE, envs = 0, wanted = drone_vca_envs(c->vca_mod), gliding = v->moving ? v->vca_envs : 0u;
+    int lfos = 0, unity = 1;
+    for (l = 0; l < KNOB_MODS; l++)
+        lfos |= c->vca_mod[l].from >= KNOB_FROM_LFO && c->vca_mod[l].from < KNOB_FROM_ENV && c->vca_mod[l].amount;
     v->vca_envs = (uint16_t)wanted;
     if (!c->vca_less && !lfos && !wanted && !gliding && (!v->moving || v->vca_base == 32768)) {     /* none, and all of it at the last call's end: as with no VCA. Else it glides back to all first */
         v->vca_base = 32768;
         return 0;
     }
     base = ((int32_t)(DRONE_VCA_TOP - (c->vca_less < DRONE_VCA_TOP ? c->vca_less : DRONE_VCA_TOP)) * 5243) >> 4;      /* 100 % is 32768 */
-    for (l = 0; lfos && l < DRONE_BANK_LFOS; l++)
-        if (c->vca_bank[l])
-            base += (bank_now[l] * drone_vca_amount(c->vca_bank[l])) >> 15;
+    for (l = 0; lfos && l < KNOB_MODS; l++)
+        if (c->vca_mod[l].from >= KNOB_FROM_LFO && c->vca_mod[l].from < KNOB_FROM_ENV && c->vca_mod[l].amount)
+            base += (knob_now[c->vca_mod[l].from] * drone_vca_amount(c->vca_mod[l].amount)) >> 15;
     base = drone_limited(base, 65536);          /* twice all at most each way: (base - from) * 256 stays under 2^31 */
     from = v->moving ? v->vca_base : base;
     v->vca_base = base;
     for (e = 0; e < DRONE_ENVS; e++)            /* each envelope it takes now or took in the last call, its amount on its way */
         if ((wanted | gliding) >> e & 1u) {
             taken[envs] = (uint8_t)e;
-            amount_to[envs] = drone_vca_amount(c->vca_env[e]);
+            amount_to[envs] = drone_vca_amount(knob_mod_amount(c->vca_mod, KNOB_FROM_ENV + e));
             amount_from[envs] = gliding >> e & 1u ? v->vca_env_was[e] : v->moving ? 0 : amount_to[envs];        /* new: from 0, or as it is from rest */
             v->vca_env_was[e] = amount_to[envs++];
         }
@@ -3854,10 +3845,10 @@ static const int32_t *drone_vca(const drone_t *d, drone_side_t *side, drone_voic
 
 /* what the bank adds to each value of a voice's blocks, in 1/256 of the value's step: its pitch onto every
  * oscillator, its routes onto their values; [DRONE_SLOTS][0] onto the feedback cable's level */
-static void drone_bank_voice(const drone_voice_controls_t *controls, const int32_t *bank_now,
+static void drone_bank_voice(const drone_voice_controls_t *controls, const int32_t *knob_now,
                              int32_t banked_q8[DRONE_SLOTS + 1u][DRONE_BLOCK_NPARAM])
 {
-    int32_t pitch_q8 = drone_banked_q8(controls, bank_now, DRONE_BANKED_PITCH, drone_banked_reach[DRONE_BANKED_PITCH]);
+    int32_t pitch_q8 = drone_banked_q8(controls, knob_now, DRONE_BANKED_PITCH, drone_banked_reach[DRONE_BANKED_PITCH]);
     uint32_t s, p, r;
     for (s = 0; s <= DRONE_SLOTS; s++)
         for (p = 0; p < DRONE_BLOCK_NPARAM; p++)
@@ -3866,36 +3857,36 @@ static void drone_bank_voice(const drone_voice_controls_t *controls, const int32
         const drone_bank_route_t *route = &controls->bank_route[r];
         if (route->reach && route->block <= DRONE_SLOTS && route->param < DRONE_BLOCK_NPARAM)
             banked_q8[route->block][route->block == DRONE_SLOTS ? 0u : route->param] +=
-                drone_banked_q8(controls, bank_now, DRONE_BANKED_ROUTE + r, drone_limited(route->reach, DRONE_BANK_ROUTE_REACH));
+                drone_banked_q8(controls, knob_now, DRONE_BANKED_ROUTE + r, drone_limited(route->reach, DRONE_BANK_ROUTE_REACH));
     }
 }
 
 /* the string's seven values (DRONE_STRING_...) in 1/256 of a step: where the voice's knobs put them, with what the bank adds,
  * which is kept between the voice's limits for each */
-static void drone_string_values(const drone_voice_controls_t *controls, const int32_t *bank_now, int32_t *value_q8)
+static void drone_string_values(const drone_voice_controls_t *controls, const int32_t *knob_now, int32_t *value_q8)
 {
     uint32_t k;
     for (k = 0; k < DRONE_STRING_NCTL; k++)
         value_q8[k] = drone_moved_q8(&drone_string_spec[k], controls->string[k],
-                                     drone_banked_q8(controls, bank_now, DRONE_BANKED_STRING + k, drone_banked_reach[DRONE_BANKED_STRING + k]));
+                                     drone_banked_q8(controls, knob_now, DRONE_BANKED_STRING + k, drone_banked_reach[DRONE_BANKED_STRING + k]));
 }
 
 /* the string's own loop's five values (DRONE_LOOP_...) in 1/256 of a step: where the voice's controls put them, and what the bank adds (DRONE_BANKED_LOOP), within each knob's ends */
-static void drone_loop_values(const drone_voice_controls_t *controls, const int32_t *bank_now, int32_t *loop_q8)
+static void drone_loop_values(const drone_voice_controls_t *controls, const int32_t *knob_now, int32_t *loop_q8)
 {
     uint32_t k;
     for (k = 0; k < DRONE_LOOP_NCTL; k++)
         loop_q8[k] = drone_moved_q8(&drone_loop_spec[k], controls->loop[k],
-                                    drone_banked_q8(controls, bank_now, DRONE_BANKED_LOOP + k, drone_banked_reach[DRONE_BANKED_LOOP + k]));
+                                    drone_banked_q8(controls, knob_now, DRONE_BANKED_LOOP + k, drone_banked_reach[DRONE_BANKED_LOOP + k]));
 }
 
 /* the source's four values (RUNGLER's, METAL's or FORMULA's) in 1/256 of a step: where the voice's controls put them, and what the bank adds (DRONE_BANKED_SOURCE), within each knob's ends */
-static void drone_source_values(const drone_voice_controls_t *controls, const int32_t *bank_now, int32_t *source_q8)
+static void drone_source_values(const drone_voice_controls_t *controls, const int32_t *knob_now, int32_t *source_q8)
 {
     uint32_t k;
     for (k = 0; k < DRONE_SOURCE_NCTL; k++)
         source_q8[k] = drone_moved_q8(&drone_source_spec[k], controls->source[k],
-                                      drone_banked_q8(controls, bank_now, DRONE_BANKED_SOURCE + k, drone_banked_reach[DRONE_BANKED_SOURCE + k]));
+                                      drone_banked_q8(controls, knob_now, DRONE_BANKED_SOURCE + k, drone_banked_reach[DRONE_BANKED_SOURCE + k]));
 }
 
 /* FORMULA's clock: 64 steps of its counter t a cycle of the VCO's pitch (a note of 125 Hz: 8000 a second), held at the most formula.h takes, a step each frame */
@@ -3917,7 +3908,7 @@ static void drone_source_render(drone_voice_t *v, uint32_t wave, uint32_t step, 
 
 /* the voice's four source values, 0 .. 127 (drone_source_values, to the nearest step: the engines take whole steps), for a source or for a modulator's three depths
  * (DRONE_MOD_PHASE ..); with neither in the chain, 0: they are worked out only when something takes them */
-static void drone_voice_sources(const drone_voice_controls_t *controls, const int32_t *bank_now, uint8_t *source)
+static void drone_voice_sources(const drone_voice_controls_t *controls, const int32_t *knob_now, uint8_t *source)
 {
     int32_t source_q8[DRONE_SOURCE_NCTL];
     uint32_t k;
@@ -3928,7 +3919,7 @@ static void drone_voice_sources(const drone_voice_controls_t *controls, const in
             source[k] = 0;
         return;
     }
-    drone_source_values(controls, bank_now, source_q8);
+    drone_source_values(controls, knob_now, source_q8);
     for (k = 0; k < DRONE_SOURCE_NCTL; k++)
         source[k] = (uint8_t)drone_bank_whole(source_q8[k]);
 }
@@ -3939,8 +3930,7 @@ static int drone_fb_on(const drone_voice_controls_t *c)     /* the feedback cabl
     for (l = 0; l < DRONE_LFOS; l++)
         on |= (uint32_t)(c->fb_amount[l] != 0);
     for (r = 0; r < DRONE_BANK_ROUTES; r++)
-        for (l = 0; l < DRONE_BANK_LFOS && c->bank_route[r].block == DRONE_SLOTS && c->bank_route[r].reach; l++)
-            on |= (uint32_t)(c->bank_amount[DRONE_BANKED_ROUTE + r][l] != 0);
+        on |= (uint32_t)(c->bank_route[r].block == DRONE_SLOTS && c->bank_route[r].reach && !knob_still(c->banked_mod[DRONE_BANKED_ROUTE + r]));
     return on != 0;
 }
 
@@ -4485,28 +4475,28 @@ static void drone_taken_by_gain(drone_voice_t *v, int32_t level_q8, int level_lo
 }
 
 /* ---- the kick (OP6), once a call after the voices: hit, its engine, its high-pass and its low-pass, its DRIVE and its top, then into the mix as a voice ---- */
-/* its sequencer's fifteen values now: each of the twelve knobs with what the bank adds through its amounts, the whole range each way, within the knob's ends, to the nearest
+/* its sequencer's fifteen values now: each of the twelve knobs with what its cables add (`knob_now`, this call's), the whole range each way, within the knob's ends, to the nearest
  * whole value (STEPS 1 or more: a loop has a step); DIVISION, EVERY and the DICE as they are, in their range */
-static void drone_kickseq_values(const drone_kick_controls_t *c, const int32_t *bank_now, uint8_t *value)
+static void drone_kickseq_values(const drone_kick_controls_t *c, const int32_t *knob_now, uint8_t *value)
 {
     uint32_t k;
     for (k = 0; k < KICKSEQ_NVALUE; k++)
         value[k] = (uint8_t)kickseq_value(c->seq, k);
     for (k = 0; k < KICKSEQ_NKNOB; k++)
-        value[k] = (uint8_t)drone_bank_whole(drone_moved_q8(&kickseq_spec[k], value[k], drone_bank_cabled_q8(bank_now, c->seq_amount[k], kickseq_spec[k].top)));
+        value[k] = (uint8_t)drone_bank_whole(drone_moved_q8(&kickseq_spec[k], value[k], knob_cabled_q8(c->seq_mod[k], knob_now, kickseq_spec[k].top)));
     value[KICKSEQ_STEPS] = value[KICKSEQ_STEPS] ? value[KICKSEQ_STEPS] : 1u;
 }
 static void drone_kickseq_ask(drone_kickseq_view_t *view)       /* the main loop asks for the sequencer's step and values: the next call gives them */
 {
     view->wanted = 1;
 }
-/* its eight values now, in 1/256 of a step: each knob with what the bank adds through its amounts, the whole range each way, within the knob's ends */
-static void drone_kick_values(const drone_kick_controls_t *c, const int32_t *bank_now, int32_t *value_q8)
+/* its eight values now, in 1/256 of a step: each knob with what its cables add (`knob_now`, this call's), the whole range each way, within the knob's ends */
+static void drone_kick_values(const drone_kick_controls_t *c, const int32_t *knob_now, int32_t *value_q8)
 {
     uint32_t k;
     for (k = 0; k < DRONE_KICK_NKNOB; k++)
         value_q8[k] = drone_moved_q8(&drone_kick_spec[k], c->knob[k] > drone_kick_spec[k].top ? drone_kick_spec[k].top : c->knob[k],
-                                     drone_bank_cabled_q8(bank_now, c->bank_amount[k], drone_kick_spec[k].top));
+                                     knob_cabled_q8(c->knob_mod[k], knob_now, drone_kick_spec[k].top));
 }
 /* the high-pass, then the low-pass, the DJ filter's (drone_dj) on one side: at HP 0 and LP 127 there is no cut, and the sound goes through as it is. Both come in softly
  * (DRONE_DJ_WET): an LFO takes them through their ends */
@@ -4611,13 +4601,13 @@ static void drone_kick_top(uint32_t *top_gain, int32_t *wave, uint32_t frames)
 /* the frame of the kick's hit in this call, or KICK_NO_HIT, and its GATE (`hold`, frames): by hand (a new count) at the first frame, with the GATE as it is now
  * (kickseq_gate_frames), or by its sequencer on the bank's clock (drone_bank_run has run), which runs every call. It runs before the voices, as the duck starts at
  * the hit; drone_kick_run gets the frame. Muted or not, a hit is found. The main loop's view of the sequencer is given here when asked */
-static int32_t drone_kick_hit(drone_t *d, const drone_kick_controls_t *c, const int32_t *bank_now, uint32_t frames, uint32_t *hold)
+static int32_t drone_kick_hit(drone_t *d, const drone_kick_controls_t *c, const int32_t *knob_now, uint32_t frames, uint32_t *hold)
 {
     drone_kick_t *k = &d->kick;
     uint8_t value[KICKSEQ_NVALUE];
     int32_t hit_at;
     uint32_t n;
-    drone_kickseq_values(c, bank_now, value);
+    drone_kickseq_values(c, knob_now, value);
     hit_at = kickseq_run(&k->seq, value, d->bank.beats, d->bank.clock_phase, frames, hold);
     if (!k->moving)                             /* the count the controls start with is no hit */
         k->hits_seen = c->hits;
@@ -4648,7 +4638,7 @@ static uint32_t drone_kick_quiet(uint32_t quiet, const int32_t *wave, uint32_t f
  * It rests, and costs little (kick_idle, the filter's and the channel's glides), when nothing needs it: muted, once its mute's fade is at 0 (a
  * muted kick from rest starts there); its hits are then dropped, not kept for later, and do not draw. Or silent: no hit in the call, no voice
  * left, and its engine at 0 for DRONE_KICK_QUIET_FRAMES; a hit wakes it at its frame, within 2 of the same hit with no rest (kick_hush) */
-static void drone_kick_run(drone_t *d, drone_side_t *side, const drone_kick_controls_t *c, const int32_t *bank_now, int32_t hit_at, uint32_t hold, uint32_t frames,
+static void drone_kick_run(drone_t *d, drone_side_t *side, const drone_kick_controls_t *c, const int32_t *knob_now, int32_t hit_at, uint32_t hold, uint32_t frames,
                            uint32_t *stage_last)
 {
     drone_kick_t *k = &d->kick;
@@ -4657,7 +4647,7 @@ static void drone_kick_run(drone_t *d, drone_side_t *side, const drone_kick_cont
     uint8_t dj_res[DRONE_DJ_CUTS];
     uint32_t i, fade_step = drone_fade_step(drone_param_spec[DRONE_FADE].start);
     int muted = c->muted && (!k->moving || !k->out.heard_q16), from_rest = !k->moving || k->resting == 2;
-    drone_kick_values(c, bank_now, value_q8);
+    drone_kick_values(c, knob_now, value_q8);
     dj_cut[DRONE_DJ_HIGH] = (uint16_t)value_q8[DRONE_KICK_HP];      /* 127 * 256 is DRONE_BAND_TOP */
     dj_res[DRONE_DJ_HIGH] = (uint8_t)drone_bank_whole(value_q8[DRONE_KICK_HPQ]);
     dj_cut[DRONE_DJ_LOW] = (uint16_t)(DRONE_BAND_TOP - value_q8[DRONE_KICK_LP]);    /* how far it is below its open end */
@@ -4838,23 +4828,19 @@ static void drone_sides_give(drone_t *d)
 /* each voice's controls in this call (d->call.voice): the controls' own, or, for a voice whose designed knobs have cables (c->knobs), its own copy of them with the targets its cabled knobs reach
  * applied again at the knobs' places that the cables move (design.h's design_apply_reached), the bank's outputs and the envelopes as this call has them. Before all that reads a voice's
  * controls (which voices run, the howls, the disruptors, the sides): a design moves its howl's MIX too */
-static void design_apply_reached(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *lfo_now, const int32_t *env_now,
-                                 uint32_t reached, const drone_voice_controls_t *unmoved, drone_voice_controls_t *controls);
+static void design_apply_reached(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *now, uint32_t reached,
+                                 const drone_voice_controls_t *unmoved, drone_voice_controls_t *controls);
 static void drone_knobs_run(drone_t *d, const drone_controls_t *c)
 {
     drone_call_t *call = &d->call;
-    int32_t env_now[DRONE_ENVS];
-    uint32_t n, e, read = 0;
+    uint32_t n;
     for (n = 0; n < DRONE_VOICES; n++) {
         const drone_knobs_t *knobs = &c->knobs[n];
         call->voice[n] = &c->voice[n];
         if (!knobs->design || !knobs->place || !knobs->mod || !knobs->unmoved)
             continue;
-        for (e = 0; e < DRONE_ENVS && !read; e++)       /* the first such voice: each envelope's level after drone_env_run, used or not, at the same time as the bank's outputs */
-            env_now[e] = d->bank.env[e].level >> 9;
-        read = 1;
         d->knobbed[n] = c->voice[n];
-        design_apply_reached(knobs->design, knobs->place, knobs->mod, knobs->freq, call->bank_now, env_now, knobs->reached, knobs->unmoved, &d->knobbed[n]);
+        design_apply_reached(knobs->design, knobs->place, knobs->mod, knobs->freq, call->knob_now, knobs->reached, knobs->unmoved, &d->knobbed[n]);
         call->voice[n] = &d->knobbed[n];
     }
 }
@@ -4871,13 +4857,18 @@ static void drone_play_start(drone_t *d, const drone_controls_t *c, uint32_t fra
             d->side[n].mix[2u * i] = d->side[n].mix[2u * i + 1u] = d->side[n].send[i] = d->side[n].send_reverb[i] = 0;
     DRONE_PART_LAP(d, DRONE_PART_BANK_CLEAR, stage_last);
     clock_step = drone_bank_run(&d->bank, c, frames);       /* always: the screen follows it */
+    call->knob_now[0] = 0;                      /* a cable from no source */
     for (l = 0; l < DRONE_BANK_LFOS; l++)
-        call->bank_now[l] = d->bank.lfo[l].out;
+        call->knob_now[KNOB_FROM_LFO + l] = d->bank.lfo[l].out;
+    for (l = 0; l < DRONE_ENVS; l++)            /* the envelopes' levels of the call before, for the cables onto the envelopes (drone_env_run) */
+        call->knob_now[KNOB_FROM_ENV + l] = d->bank.env[l].level >> 9;
     DRONE_PART_LAP(d, DRONE_PART_BANK_LFOS, stage_last);
-    drone_env_run(d, c, call->bank_now, drone_envs_used(d, c), clock_step, frames);     /* always, as the bank: the screen follows them */
+    drone_env_run(d, c, call->knob_now, drone_envs_used(d, c), clock_step, frames);     /* always, as the bank: the screen follows them */
+    for (l = 0; l < DRONE_ENVS; l++)            /* and this call's, at its end, for all that takes them after: the kick and its sequencer, the voices, their designed knobs */
+        call->knob_now[KNOB_FROM_ENV + l] = d->bank.env[l].level >> 9;
     DRONE_PART_LAP(d, DRONE_PART_BANK_ENVS, stage_last);
     call->kick_hold_frames = 0;
-    call->kick_hit_at = drone_kick_hit(d, &c->kick, call->bank_now, frames, &call->kick_hold_frames);     /* before the voices, as the duck starts at it; the kick runs after them */
+    call->kick_hit_at = drone_kick_hit(d, &c->kick, call->knob_now, frames, &call->kick_hold_frames);     /* before the voices, as the duck starts at it; the kick runs after them */
     DRONE_PART_LAP(d, DRONE_PART_BANK_SEQ, stage_last);
     drone_duck_run(d, c, call->kick_hit_at != KICK_NO_HIT, frames);
     DRONE_PART_LAP(d, DRONE_PART_BANK_DUCK, stage_last);
@@ -4936,10 +4927,10 @@ static int32_t drone_voice_dis_in(const drone_t *d, drone_side_t *side, const dr
     return cutoff_q8;
 }
 /* a voice's three LFOs now (`lfo_now`), each with its speed and depth and what the LFOs' cables add (they carry the block before) and the bank; then they move one time a block */
-static void drone_voice_lfos(drone_voice_t *v, const drone_voice_controls_t *controls, const int32_t *bank_now, int32_t *lfo_now, uint32_t frames)
+static void drone_voice_lfos(drone_voice_t *v, const drone_voice_controls_t *controls, const int32_t *knob_now, int32_t *lfo_now, uint32_t frames)
 {
-    int32_t lfo_depth_q8 = drone_banked_q8(controls, bank_now, DRONE_BANKED_LFO_DEPTH, drone_banked_reach[DRONE_BANKED_LFO_DEPTH]);
-    int32_t lfo_speed_q8 = drone_banked_q8(controls, bank_now, DRONE_BANKED_LFO_SPEED, drone_banked_reach[DRONE_BANKED_LFO_SPEED]);
+    int32_t lfo_depth_q8 = drone_banked_q8(controls, knob_now, DRONE_BANKED_LFO_DEPTH, drone_banked_reach[DRONE_BANKED_LFO_DEPTH]);
+    int32_t lfo_speed_q8 = drone_banked_q8(controls, knob_now, DRONE_BANKED_LFO_SPEED, drone_banked_reach[DRONE_BANKED_LFO_SPEED]);
     uint32_t l;
     for (l = 0; l < DRONE_LFOS; l++) {
         const uint8_t *lfo = controls->lfo[l];
@@ -4986,13 +4977,13 @@ static void drone_voice_end(drone_t *d, drone_side_t *side, const drone_controls
         level_spec.top = (uint8_t)drone_fader_room(controls->param[DRONE_LEVEL]);
     level_q8 = drone_moved_q8(&level_spec, controls->param[DRONE_LEVEL],
                               drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_LEVEL], DRONE_OUT_REACH)
-                              + drone_banked_q8(controls, call->bank_now, DRONE_BANKED_LEVEL, drone_banked_reach[DRONE_BANKED_LEVEL]));
+                              + drone_banked_q8(controls, call->knob_now, DRONE_BANKED_LEVEL, drone_banked_reach[DRONE_BANKED_LEVEL]));
     drone_voice_out(side, v, drone_voice_string(d, n), call->voice_howl[n], controls, wave, level_q8,
                     drone_moved_q8(&drone_send_spec, controls->send,
                                    drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
                     drone_moved_q8(&drone_send_spec, controls->send_reverb,     /* an LFO's cable to the send moves the two */
                                    drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
-                    drone_duck_places_q8(d, c, controls->duck), drone_vca(d, side, v, controls, call->bank_now, frames), frames);
+                    drone_duck_places_q8(d, c, controls->duck), drone_vca(d, side, v, controls, call->knob_now, frames), frames);
     if (n == call->taken_voice)
         drone_taken_by_gain(v, level_q8, controls->level_log, frames);
     v->taken = n == call->taken_voice && v->moving;     /* not one that has just faded out: it rests */
@@ -5005,7 +4996,7 @@ static void drone_play_voice(drone_t *d, drone_side_t *side, const drone_control
     drone_voice_t *v = &d->voice[n];
     drone_string_t *string = drone_voice_string(d, n);
     const drone_voice_controls_t *controls = call->voice[n];   /* its knobs moved (drone_knobs_run) */
-    const int32_t *bank_now = call->bank_now;
+    const int32_t *knob_now = call->knob_now;
     int32_t lfo_now[DRONE_LFOS], *wave = side->one_voice, banked_q8[DRONE_SLOTS + 1u][DRONE_BLOCK_NPARAM], string_q8[DRONE_STRING_NCTL], loop_q8[DRONE_LOOP_NCTL];
     int32_t cutoff_q8, bend_depth = 0;          /* what the disruptors add to its filters' cutoffs, and how far they bend its pitch */
     uint8_t source[DRONE_SOURCE_NCTL];
@@ -5019,23 +5010,23 @@ static void drone_play_voice(drone_t *d, drone_side_t *side, const drone_control
         }
         return;
     }
-    drone_bank_voice(controls, bank_now, banked_q8);
+    drone_bank_voice(controls, knob_now, banked_q8);
     if (string && drone_string_slot(controls->block) < DRONE_SLOTS) {     /* only the string takes them, and another voice's sound */
-        drone_string_values(controls, bank_now, string_q8);
-        drone_loop_values(controls, bank_now, loop_q8);
+        drone_string_values(controls, knob_now, string_q8);
+        drone_loop_values(controls, knob_now, loop_q8);
         drone_loop_select(&string->loop, from < DRONE_VOICES ? from + 1u : DRONE_LOOP_SELF);
         taken = from < DRONE_VOICES ? d->voice[from].sent : 0;
     }
-    drone_voice_sources(controls, bank_now, source);
+    drone_voice_sources(controls, knob_now, source);
     for (i = 0; i < frames; i++)
         wave[i] = 0;
     drone_own_noise(v, controls, side->noise_out, wave, frames);
     cutoff_q8 = drone_voice_dis_in(d, side, controls, wave, frames, &bend, &bend_depth);
-    drone_voice_lfos(v, controls, bank_now, lfo_now, frames);
+    drone_voice_lfos(v, controls, knob_now, lfo_now, frames);
     drone_chain(v, string, controls, lfo_now, wave, frames,
                 cutoff_q8, bend, bend_depth, taken, banked_q8, string_q8, loop_q8, source, side);
     drone_voice_dis_out(d, controls, wave, frames);
-    drone_band(v, controls, bank_now, wave, frames);       /* last: the band */
+    drone_band(v, controls, knob_now, wave, frames);       /* last: the band */
     drone_voice_end(d, side, c, n, lfo_now, wave, frames);
 }
 /* one side of a call (0 or 1, `which`): each voice that drone_sides_give gave it, in their order, then the kick if it has it, into its own room and sums
@@ -5054,7 +5045,7 @@ static void drone_play_side(drone_t *d, const drone_controls_t *c, uint32_t whic
             DRONE_STAGE_LAP(d, DRONE_STAGE_OP1 + n, stage_last);
         }
     if (call->kick_side == which) {             /* after its voices, into the same sums */
-        drone_kick_run(d, side, &c->kick, call->bank_now, call->kick_hit_at, call->kick_hold_frames, frames, &stage_last);
+        drone_kick_run(d, side, &c->kick, call->knob_now, call->kick_hit_at, call->kick_hold_frames, frames, &stage_last);
         DRONE_STAGE_OF_PARTS(d, DRONE_STAGE_KICK, DRONE_PART_KICK_VALUES, DRONE_PART_KICK_OUT);
     }
     DRONE_SIDE_TICKS(d, which, side_from, stage_last);
@@ -5114,10 +5105,10 @@ static void drone_stop_bank_picture(drone_bank_t *bank, const drone_controls_t *
         bank->lfo[n] = (drone_bank_lfo_t){ 0 };
     bank->clock_phase = bank->beats = 0;
 }
-/* the same for the envelopes: one frame from their start, with no LFO on them (the bank is at its start), and back to it */
+/* the same for the envelopes: one frame from their start, with no cable moving them (the bank and the envelopes are at their start), and back to it */
 static void drone_stop_env_picture(drone_t *d, const drone_controls_t *c)
 {
-    static const int32_t none[DRONE_BANK_LFOS];
+    static const int32_t none[KNOB_FROM_END];
     uint32_t n;
     drone_env_run(d, c, none, 0, drone_clock_step(c, none, 1), 1);
     for (n = 0; n < DRONE_ENVS; n++)

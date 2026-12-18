@@ -243,29 +243,28 @@ static uint16_t design_stop_fine(const design_t *design, uint32_t slot, int32_t 
     int32_t steps = (int32_t)design_steps(design, slot), stop = (at * steps * 2 + DESIGN_PLACE_TOP) / (2 * DESIGN_PLACE_TOP);
     return (uint16_t)((stop * 254 + steps) / (2 * steps) * 256);
 }
-/* each knob's place moved by its cables (`mod`: three a slot; `lfo_now` the bank's outputs, `env_now` the envelopes', as knob_moved_q8 takes them): a knob with no cable stays at its place, as
+/* each knob's place moved by its cables (`mod`: three a slot; `now` the sources' outputs, as knob_moved_q8 takes them): a knob with no cable stays at its place, as
  * design_apply has it; a switch with one goes over its stops, the nearest to where its cables have it (the FREQ knob's place is the voice's FREQ: its cables are not read) */
-static void design_moved_places(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], const int32_t *lfo_now, const int32_t *env_now, uint16_t at[DESIGN_SLOTS])
+static void design_moved_places(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], const int32_t *now, uint16_t at[DESIGN_SLOTS])
 {
     uint32_t s;
     design_places_fine(place, at);
     for (s = 0; s < DESIGN_SLOTS; s++) {
         if (knob_uncabled(mod[s]) || s == design->freq_slot)
             continue;
-        at[s] = (uint16_t)knob_moved_q8(at[s], 127, mod[s], lfo_now, env_now);
+        at[s] = (uint16_t)knob_moved_q8(at[s], 127, mod[s], now);
         if (design_is_switch(design, s))
             at[s] = design_stop_fine(design, s, at[s]);
     }
 }
-/* the controls of a voice whose designed knobs its cables move: `controls` as before its design (style_patch and mixer_apply), its places, its cables and its FREQ, the bank's outputs and the
- * envelopes' of this call. With no cable: design_apply's controls, to the bit. All of the design, each time: the reference that design_apply_reached, the engine's, is held to */
-static void design_apply_moved(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *lfo_now, const int32_t *env_now,
-                               drone_voice_controls_t *controls)
+/* the controls of a voice whose designed knobs its cables move: `controls` as before its design (style_patch and mixer_apply), its places, its cables and its FREQ, and the sources' outputs
+ * of this call (`now`: knob_cabled_q8's). With no cable: design_apply's controls, to the bit. All of the design, each time: the reference that design_apply_reached, the engine's, is held to */
+static void design_apply_moved(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *now, drone_voice_controls_t *controls)
 {
     uint16_t at[DESIGN_SLOTS];
     if (!design)
         return;
-    design_moved_places(design, place, mod, lfo_now, env_now, at);
+    design_moved_places(design, place, mod, now, at);
     design_apply_fine(design, at, freq, controls);
 }
 
@@ -313,8 +312,8 @@ static uint32_t design_reached(const design_t *design, const knob_mod_t (*mod)[K
 /* the engine's step for a voice whose knobs have cables: `controls` are its whole controls (play_voice_patch's, its knobs at their places); each reached target's bytes go back to what they
  * were before the design (`unmoved`), and the reached targets are applied again, in their order, the knobs where their cables have them. The other targets reach no cabled knob and share
  * no byte with a reached one: their values are the same at the moved places. So the controls are design_apply_moved's, to the bit (tests/design_test.c, tests/style_test.c) */
-static void design_apply_reached(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *lfo_now, const int32_t *env_now,
-                                 uint32_t reached, const drone_voice_controls_t *unmoved, drone_voice_controls_t *controls)
+static void design_apply_reached(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *now, uint32_t reached,
+                                 const drone_voice_controls_t *unmoved, drone_voice_controls_t *controls)
 {
     uint16_t at[DESIGN_SLOTS];
     uint32_t n, b, count, byte[2];
@@ -322,7 +321,7 @@ static void design_apply_reached(const design_t *design, const uint8_t *place, c
     if (!design)
         return;
     freq_at = design->freq_slot != DESIGN_NO_SLOT ? design_freq_place(design, freq) : 0;
-    design_moved_places(design, place, mod, lfo_now, env_now, at);
+    design_moved_places(design, place, mod, now, at);
     for (n = 0; n < design->targets; n++)
         for (b = 0, count = design_is_reached(reached, n) ? design_target_bytes(&design->target[n], byte) : 0u; b < count; b++)
             ((uint8_t *)controls)[byte[b]] = ((const uint8_t *)unmoved)[byte[b]];

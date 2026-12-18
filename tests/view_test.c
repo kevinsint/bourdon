@@ -47,6 +47,12 @@ static const design_t view_test_design = { .key_name = { [0] = "SOUND", [1] = "F
                                            .freq_slot = 0 };
 
 static int failed;
+static void check(const char *what, int ok);
+/* a knob's cable of `from` (knob.h) at `amount`, as its row's amount was set before step 2 (Kevin, 2026-12-17); 0 frees it. A test here never sets a fourth source */
+static void cable(knob_mod_t mod[KNOB_MODS], uint32_t from, int32_t amount)
+{
+    check("a test's cable has room on its knob", knob_mod_set(mod, from, amount));
+}
 static void check(const char *what, int ok)
 {
     if (!ok) {
@@ -504,6 +510,79 @@ static int as_if_drawn_again_but_the_past(const view_model_t *m)
         else
             same &= !memcmp(screen_drawn[y], screen[y], sizeof screen[y]);
     return same;
+}
+
+/* step 2 of Kevin's plan (2026-12-17: "A knob is a global function to any parameters, that function accept the knob value and other feature like the lfo and the envelope"): the ENV key held on
+ * every page where the LFO key makes the knobs cables, as it does on the VCA: the top line says the envelope, in turquoise; the row of the twelve envelopes with it framed; a knob's marks are the
+ * envelopes', its turquoise range the envelope's; the value line its amount, or "3 MAX" when the knob has its three cables and none of it */
+static void env_key_pages_tests(const char *directory)
+{
+    char text[32];
+    view_model_t k = plain(), b = bank_model(), e = bank_model(), q = plain();
+    uint32_t n;
+    k.page = PANEL_KICK, k.selected = PANEL_KICK_OP, k.voices_heard = 7 | 1u << MIXER_KICK;
+    for (n = 0; n < DRONE_KICK_NKNOB; n++)
+        k.kick_knob[n] = drone_kick_spec[n].start;
+    k.env_held = 1, k.env_shown = 2, k.env_level[2] = 32767, k.env_used = 1u << 2;
+    k.amount_touched = PANEL_ENC_VALUES + 3u;   /* DRIVE */
+    cable(k.kick_mod[DRONE_KICK_DRIVE], KNOB_FROM_LFO + 2, 40);
+    cable(k.kick_mod[DRONE_KICK_DRIVE], KNOB_FROM_ENV + 2, 50);
+    view_reset();
+    view_show(&k);
+    view_kick_value_text(text, &k);
+    check("the kick's page, the ENV key held: ENV 3 in turquoise at the top, DRIVE +50, its dial in turquoise from 0 to half its travel, the envelopes' row with ENV 3 framed",
+          same(text, "DRIVE +50") && pixels_of(VIEW_TURQUOISE, 56, 4, 60, 18) > 30 && pixels_of(VIEW_TURQUOISE, VIEW_DIAL_X(3) - 25, VIEW_DIAL_Y - 25, 51, 51) > 20
+          && pixels_of(VIEW_TURQUOISE, 8 + 2 * VIEW_ROW_STEP - 1, VIEW_LINKS_Y, VIEW_ROW_STEP, VIEW_ROW_H) > 40 && as_if_drawn_again(&k));
+    check("and DRIVE's marks are the envelopes': ENV 3 turquoise, no LFO's", pixels_of(VIEW_TURQUOISE, VIEW_DIAL_X(3) - 23 + 8, VIEW_MARKS_Y - 5, 3, 5) == 15
+          && pixels_of(VIEW_LILAC, VIEW_DIAL_X(3) - 23, VIEW_MARKS_Y - 5, 47, 5) == 0);
+    save(directory, "9v0_kick_env_held");
+    cable(k.kick_mod[DRONE_KICK_DRIVE], KNOB_FROM_ENV + 7, -10);
+    k.env_shown = 5;
+    view_show(&k);
+    view_kick_value_text(text, &k);
+    check("its three cables and another envelope chosen: DRIVE 3 MAX", same(text, "DRIVE " KNOB_FULL_TEXT) && as_if_drawn_again(&k));
+
+    q.page = PANEL_SEQ, q.selected = PANEL_KICK_OP, q.voices_heard = 7 | 1u << MIXER_KICK;
+    for (n = 0; n < KICKSEQ_NVALUE; n++)
+        q.seq_knob[n] = q.seq_value[n] = (uint8_t)kickseq_spec[n].start;
+    q.env_held = 1, q.env_shown = 0, q.amount_touched = PANEL_ENC_VALUES;
+    cable(q.seq_mod[panel_seq_banked(PANEL_ENC_VALUES, 0)], KNOB_FROM_ENV, -30);
+    view_reset();
+    view_show(&q);
+    view_seq_value_text(text, &q);
+    check("the sequencer's page, the ENV key held: ENV 1 at the top, the first knob's envelope's amount, the envelopes' row", !strncmp(text, view_seq_name[panel_seq_banked(PANEL_ENC_VALUES, 0)], 3)
+          && strstr(text, "-30") && pixels_of(VIEW_TURQUOISE, 56, 4, 60, 18) > 30 && pixels_of(VIEW_TURQUOISE, 7, VIEW_LINKS_Y, VIEW_ROW_STEP, VIEW_ROW_H) > 40 && as_if_drawn_again(&q));
+
+    b.env_held = 1, b.env_source = 1, b.bank_lfo = 4, b.amount_touched = PANEL_ENC_VALUES + 1u;
+    cable(b.bank_cables[1], KNOB_FROM_ENV + 1, 60);
+    view_reset();
+    view_show(&b);
+    view_bank_value_text(text, &b);
+    check("the bank's page, the ENV key held: the path ENV 2 > LFO 5, the source's amount on the knob turned last, the envelopes' row with ENV 2 framed",
+          !strncmp(text, view_bank_param_name[drone_bank_cabled_param[panel_bank_cable(PANEL_BANK_WAVE, 1)]], 4) && strstr(text, "+60") && pixels_of(VIEW_TURQUOISE, 8, 4, 60, 18) > 30
+          && pixels_of(VIEW_TURQUOISE, 8 + VIEW_ROW_STEP - 1, VIEW_BANK_ROW_Y, VIEW_ROW_STEP, VIEW_ROW_H) > 40 && as_if_drawn_again(&b));
+    save(directory, "9v1_bank_env_held");
+
+    e.page = PANEL_ENV, e.env_shown = 2, e.env_held = 1, e.env_source = 0, e.amount_touched = PANEL_ENC_VALUES + 2u;
+    for (n = 0; n < DRONE_ENV_NPARAM; n++)
+        e.env_knob[n] = e.env_value[n] = (uint8_t)drone_env_spec[n].start;
+    cable(e.env_cables[2], KNOB_FROM_ENV, 25);
+    cable(e.env_cables[2], KNOB_FROM_ENV + 2, -25);     /* its own: the level of the call before (drone.h) */
+    view_reset();
+    view_show(&e);
+    view_env_value_text(text, &e);
+    check("the ENV page, the ENV key held: the path ENV 1 > ENV 3, SUSTAIN +25, the envelopes' row with ENV 1 framed in turquoise and ENV 3 in yellow",
+          same(text, "SUSTAIN +25") && pixels_of(VIEW_TURQUOISE, 8, 4, 60, 18) > 30 && pixels_of(VIEW_TURQUOISE, 7, VIEW_BANK_ROW_Y, VIEW_ROW_STEP, VIEW_ROW_H) > 40
+          && pixels_of(VIEW_YELLOW, 8 + 2 * VIEW_ROW_STEP - 1, VIEW_BANK_ROW_Y, VIEW_ROW_STEP, VIEW_ROW_H) > 40 && as_if_drawn_again(&e));
+    save(directory, "9v2_env_env_held");
+
+    e.page = PANEL_SEL, e.env_source = 6, e.touched = PANEL_ENC_VALUES;
+    cable(e.tempo_mod, KNOB_FROM_ENV + 6, 40);
+    view_reset();
+    view_show(&e);
+    view_sel_value_text(text, &e);
+    check("the SEL page, the ENV key held: the path ENV 7 > TEMPO, TEMPO +40, the envelopes' row with ENV 7 framed", same(text, "TEMPO +40") && pixels_of(VIEW_TURQUOISE, 8, 4, 60, 18) > 30
+          && pixels_of(VIEW_TURQUOISE, 8 + 6 * VIEW_ROW_STEP - 1, VIEW_LINKS_Y, VIEW_ROW_STEP, VIEW_ROW_H) > 40 && as_if_drawn_again(&e));
 }
 
 int main(int argc, char **argv)
@@ -1014,7 +1093,7 @@ int main(int argc, char **argv)
         m.clock_phase = r * 40503u;
         m.bank_knob[(r >> 8) % DRONE_BANK_NPARAM] = (uint8_t)(r >> 12);
         m.bank_value[(r >> 4) % DRONE_BANK_NPARAM] = (uint8_t)(r >> 14);
-        m.bank_amount[(r >> 5) % PLAY_NBANKED][(r >> 9) % DRONE_BANK_LFOS] = (int8_t)(r >> 15);
+        m.banked_mod[(r >> 5) % PLAY_NBANKED][(r >> 9) % KNOB_MODS] = (knob_mod_t){ (uint8_t)(r >> 11), (int8_t)(r >> 15) };     /* any source, past the 24 too, any amount */
         m.bank_out[(r >> 6) % DRONE_BANK_LFOS] = (int16_t)(r >> 13);
         for (p = 0; p < DRONE_SLOTS; p++) {     /* any blocks, also with gaps and values out of range */
             m.block[p].type = (uint8_t)((r >> (p + 1) ^ r >> 14) % 6u);
@@ -1437,8 +1516,8 @@ int main(int argc, char **argv)
         d.design_place[1] = 64;
         d.design_place[2] = 0;
         d.knob[PLAY_TONE] = 99;                 /* the voice's own TONE: on no key of a designed voice */
-        d.bank_amount[PLAY_BANKED_SPEED][2] = 38;      /* and amounts of another style: no marks */
-        d.bank_amount[PLAY_BANKED_FREQ][2] = 12;
+        cable(d.banked_mod[PLAY_BANKED_SPEED], KNOB_FROM_LFO + 2, 38);      /* and amounts of another style: no marks */
+        cable(d.banked_mod[PLAY_BANKED_FREQ], KNOB_FROM_LFO + 2, 12);
         d.touched = PANEL_ENC_VALUES + 1;
         view_reset();
         view_show(&d);
@@ -1503,14 +1582,14 @@ int main(int argc, char **argv)
             view_amount_line_text(text, &c);
             check("the LFO key held on a designed knob with no cable: its amount, 0", same(text, "MOV +0") && as_if_drawn_again(&c));
             c.amount_touched = PANEL_ENC_VALUES;        /* the design's FREQ knob: the FREQ's amount, as PRESETS sets it (Kevin: "every knob the same") */
-            c.bank_amount[PLAY_BANKED_FREQ][2] = 40;
+            cable(c.banked_mod[PLAY_BANKED_FREQ], KNOB_FROM_LFO + 2, 40);
             view_show(&c);
             view_amount_line_text(text, &c);
             dial = view_play_dial(&c, 0, 0);
             check("the LFO key held on the FREQ knob: \"FREQ +40\", the LFO's range in turquoise, its mark turquoise, FREQ bright", same(text, "FREQ +40")
                   && dial.ink == VIEW_TURQUOISE && dial.from < dial.knob && dial.to > dial.knob && pixels_of(VIEW_TURQUOISE, VIEW_DIAL_X(0) - 23 + 8, 166, 3, 5) == 15
                   && pixels_of(VIEW_WHITE, 10, 150, 52, 14) == (int)tall_pixels("FREQ") && as_if_drawn_again(&c));
-            c.bank_amount[PLAY_BANKED_FREQ][2] = 0;
+            cable(c.banked_mod[PLAY_BANKED_FREQ], KNOB_FROM_LFO + 2, 0);
             c.amount_touched = PANEL_ENC_VALUES + 1;
             c.design_mod[1][1] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 40 };
             view_show(&c);
@@ -1542,9 +1621,9 @@ int main(int argc, char **argv)
             c.env_shown = 4;
             view_amount_line_text(text, &c);
             check("another envelope: its amount, none", same(text, "MOV +0"));
-            c.amount_touched = PANEL_ENC_VALUES + 3;    /* KNOB4, which FLOOR's white key 1 does not have: the VCA's line, as before */
+            c.amount_touched = PANEL_ENC_VALUES + 3;    /* KNOB4, which FLOOR's white key 1 does not have */
             view_amount_line_text(text, &c);
-            check("the ENV key on a knob that holds no amount: the VCA's, as before", !strncmp(text, "VCA ", 4));
+            check("the ENV key on a knob that holds nothing: no line, as with the LFO key (step 2: the ENV key is on every knob, no more on the VCA's alone)", same(text, ""));
             c.env_held = 0;
             c.design_mod[1][2] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 100 };
             c.design_place[1] = 64;
@@ -1642,7 +1721,7 @@ int main(int argc, char **argv)
         d.layer = PANEL_PLAY_BAND_LAYER;        /* white key 3: the band, as on every voice (Kevin, 2026-12-08) */
         d.touched = PANEL_ENC_VALUES;
         d.knob[PLAY_HP] = 40;
-        d.bank_amount[PLAY_BANKED_HP][3] = 50;
+        cable(d.banked_mod[PLAY_BANKED_HP], KNOB_FROM_LFO + 3, 50);
         view_show(&d);
         view_play_value_text(text, &d, panel_voice_knob(d.touched, d.layer, 0, d.design));
         check("its white key 3: the band, HP, POS (dim: HP alone is no band-pass) and LP under the dials, HP's line in hertz, and the LFO's marks under HP", same(text, "HP 180 HZ")
@@ -1650,7 +1729,7 @@ int main(int argc, char **argv)
               && pixels_of(VIEW_LILAC, 178, 150, 52, 14) == (int)tall_pixels("LP") && pixels_of(VIEW_LILAC, 13, 166, 48, 5) > 0 && as_if_drawn_again(&d));
         save(directory, "9c4_play_designed_band");
         d.knob[PLAY_HP] = 0;
-        d.bank_amount[PLAY_BANKED_HP][3] = 0;
+        cable(d.banked_mod[PLAY_BANKED_HP], KNOB_FROM_LFO + 3, 0);
         d.layer = PANEL_PLAY_VCA_LAYER;
         d.touched = PANEL_ENC_VALUES + 3;
         view_show(&d);
@@ -1753,14 +1832,14 @@ int main(int argc, char **argv)
             bow.layer = five[who].layer;
             bow.amount_touched = five[who].encoder;
             bow.bank_lfo = 4;
-            bow.bank_amount[banked[who]][4] = 38;
+            cable(bow.banked_mod[banked[who]], KNOB_FROM_LFO + 4, 38);
             view_amount_line_text(text, &bow);
             check("a BOW, the LFO key held: the name and the amount, PRESS +38, SPEED +38, POINT +38, RING +38, BRIGHT +38, BOUNCE +38, STRUCT +38, FEEDBACK +38, COMB +38, COMB FREQ +38, CUTOFF +38, RESONANCE +38",
                   same(text, amount_line[who]));
             other_style.layer = five[who].layer;
             other_style.amount_touched = five[who].encoder;
             other_style.bank_lfo = 4;
-            other_style.bank_amount[banked[who]][4] = 38;
+            cable(other_style.banked_mod[banked[who]], KNOB_FROM_LFO + 4, 38);
             view_amount_line_text(text, &other_style);
             check("another style: its TONE, SPEED and GRIT keep their names, and RING, BRIGHT, BOUNCE, STRUCTURE and the loop's five hold nothing", who < 3u ? same(text, who == 0 ? "TONE +38" : who == 1 ? "SPEED +38" : "GRIT +38")
                   : same(text, ""));
@@ -1769,15 +1848,15 @@ int main(int argc, char **argv)
             bow.layer = 1;
             bow.amount_touched = PANEL_ENC_VALUES + 3;
             bow.bank_lfo = 4;
-            bow.bank_amount[PLAY_BANKED_BOUNCE][4] = (int8_t)((int)at - 100);
+            cable(bow.banked_mod[PLAY_BANKED_BOUNCE], KNOB_FROM_LFO + 4, (int8_t)((int)at - 100));
             view_amount_line_text(text, &bow);
             width_ok &= font_text_width(text, 2) <= VIEW_DIAL_VALUE_W && !strncmp(text, "BOUNCE ", 7);
         }
         check("the LFO key's line for BOUNCE, at every amount from -100 to +100: it fits the value line", width_ok);
-        bow.bank_amount[PLAY_BANKED_BOUNCE][4] = 38;
-        lfo_amount = bow.bank_amount[PLAY_BANKED_RING][4];
-        bow.bank_amount[PLAY_BANKED_RING][4] = 0;
-        bow.bank_amount[PLAY_BANKED_BRIGHT][4] = 0;
+        cable(bow.banked_mod[PLAY_BANKED_BOUNCE], KNOB_FROM_LFO + 4, 38);
+        lfo_amount = (int8_t)knob_mod_amount(bow.banked_mod[PLAY_BANKED_RING], KNOB_FROM_LFO + 4u);
+        cable(bow.banked_mod[PLAY_BANKED_RING], KNOB_FROM_LFO + 4, 0);
+        cable(bow.banked_mod[PLAY_BANKED_BRIGHT], KNOB_FROM_LFO + 4, 0);
         bow.layer = 0;
         bow.touched = PANEL_ENC_VALUES;
         bow.knob[PLAY_TONE] = 64;
@@ -1814,7 +1893,7 @@ int main(int argc, char **argv)
               knob_line(2) >= 0 && near(knob_line(2), (int)(bow.knob[PLAY_BRIGHT] * VIEW_DIAL_STEPS / 127)) && pixels_of(VIEW_WHITE, 122, 150, 52, 14) > 20
               && pixels_of(VIEW_LILAC, 8, 150, 52, 14) == 0 && pixels_of(VIEW_LILAC, 66, 150, 52, 14) == 0 && as_if_drawn_again(&bow));
         save(directory, "9e_play_bow_bright");
-        bow.bank_amount[PLAY_BANKED_BRIGHT][2] = 100;       /* an LFO on it: the dial has its range arc, as the others' */
+        cable(bow.banked_mod[PLAY_BANKED_BRIGHT], KNOB_FROM_LFO + 2, 100);       /* an LFO on it: the dial has its range arc, as the others' */
         bow.bank_lfo = 2;
         bow.bank_low[2] = -32767;               /* the LFO goes over its whole range */
         bow.bank_high[2] = 32767;
@@ -1831,7 +1910,7 @@ int main(int argc, char **argv)
             bow.layer = 3;
             bow.touched = PANEL_ENC_VALUES;
             bow.knob[PLAY_STRUCTURE] = 127;
-            bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 100;
+            cable(bow.banked_mod[PLAY_BANKED_STRUCTURE], KNOB_FROM_LFO + 2, 100);
             bow.bank_lfo = 2;
             view_show(&bow);
             check("BOW, the fourth layer: its squares, the fourth yellow and the others lilac frames", squares_are(panel_play_layers(PANEL_PLAY_BOW), 3));
@@ -1914,7 +1993,7 @@ int main(int argc, char **argv)
             view_show(&bow);
             bow.lfo_held = 1;
             bow.amount_touched = PANEL_ENC_VALUES;
-            bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 38;
+            cable(bow.banked_mod[PLAY_BANKED_STRUCTURE], KNOB_FROM_LFO + 2, 38);
             view_show(&bow);
             view_amount_line_text(text, &bow);
             check("the LFO key held: the value line is STRUCT +38", same(text, "STRUCT +38") && as_if_drawn_again(&bow));
@@ -1933,7 +2012,7 @@ int main(int argc, char **argv)
             bow.layer = 0;
             view_show(&bow);
             check("a voice on the fourth layer that stops being a BOW: the first layer, its squares, no STRUCT dial", squares_are(panel_play_layers(0), 0) && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 14) > 20 && as_if_drawn_again(&bow));
-            bow.bank_amount[PLAY_BANKED_STRUCTURE][2] = 0;
+            cable(bow.banked_mod[PLAY_BANKED_STRUCTURE], KNOB_FROM_LFO + 2, 0);
             bow.knob[PLAY_SYMPA] = 0;
         }
         {   /* a BOW's fifth layer, its loop: COMB, COMB FREQ, CUTOFF, RESONANCE; in the sound's place, what the loop lets through, 20 Hz to 20 kHz */
@@ -2004,7 +2083,7 @@ int main(int argc, char **argv)
             check("CUTOFF at its top: CUTOFF OFF, and the curve stays up to 20 kHz", same(text, "CUTOFF OFF") && pixels_of(VIEW_YELLOW, 200, 31, 30, 40) > 20
                   && as_if_drawn_again(&bow));
             save(directory, "9l_play_bow_loop_off");
-            bow.bank_amount[PLAY_BANKED_CUTOFF][2] = -100;      /* an LFO on CUTOFF, now at its top: the loop as it moves it, in lilac under the knob's */
+            cable(bow.banked_mod[PLAY_BANKED_CUTOFF], KNOB_FROM_LFO + 2, -100);      /* an LFO on CUTOFF, now at its top: the loop as it moves it, in lilac under the knob's */
             bow.bank_low[2] = -32767;
             bow.bank_high[2] = 32767;
             bow.bank_out[2] = 32767;
@@ -2015,7 +2094,7 @@ int main(int argc, char **argv)
             bow.bank_out[2] = 0;
             view_show(&bow);
             check("the LFO at 0: the lilac curve is under the yellow one again", pixels_of(VIEW_LILAC, 9, 31, 222, 60) < (int)k + 40 && as_if_drawn_again(&bow));
-            bow.bank_amount[PLAY_BANKED_CUTOFF][2] = 0;
+            cable(bow.banked_mod[PLAY_BANKED_CUTOFF], KNOB_FROM_LFO + 2, 0);
             bow.layer = 3;
             view_show(&bow);
             check("from the fifth layer to the fourth: the BOW's scene again, as if drawn from the start", scene_shown(STYLE_BOW) && as_if_drawn_again(&bow));
@@ -2069,7 +2148,7 @@ int main(int argc, char **argv)
             src.lfo_held = 0;
             src.amount_touched = src.touched;
             src.bank_lfo = 4;
-            src.bank_amount[PLAY_BANKED_SOURCE1 + source[who].n][4] = 38;
+            cable(src.banked_mod[PLAY_BANKED_SOURCE1 + source[who].n], KNOB_FROM_LFO + 4, 38);
             view_amount_line_text(text, &src);
             {
                 char want[16];
@@ -2079,10 +2158,10 @@ int main(int argc, char **argv)
             other_style.layer = 3;
             other_style.style = STYLE_REED;
             other_style.amount_touched = src.touched;
-            other_style.bank_amount[PLAY_BANKED_SOURCE1 + source[who].n][4] = 38;
+            cable(other_style.banked_mod[PLAY_BANKED_SOURCE1 + source[who].n], KNOB_FROM_LFO + 4, 38);
             view_amount_line_text(text, &other_style);
             check("another style has no fourth layer: no amount line there", same(text, ""));
-            src.bank_amount[PLAY_BANKED_SOURCE1 + source[who].n][4] = 0;
+            cable(src.banked_mod[PLAY_BANKED_SOURCE1 + source[who].n], KNOB_FROM_LFO + 4, 0);
         }
         check("all 128 places of each: a line, and it fits the wide line (the formula's own text at the small size)", width_ok);
         {   /* METAL's SHAPE between its three places: a part of the way, string 0 % .. bell 100 % */
@@ -2136,7 +2215,7 @@ int main(int argc, char **argv)
                 src.layer = 3;
                 src.touched = PANEL_ENC_VALUES + in_hand[st];
                 src.knob[PLAY_SOURCE1 + in_hand[st]] = 100;
-                src.bank_amount[PLAY_BANKED_SOURCE1 + in_hand[st]][2] = 60;      /* an LFO on the knob in hand: its marks and its range */
+                cable(src.banked_mod[PLAY_BANKED_SOURCE1 + in_hand[st]], KNOB_FROM_LFO + 2, 60);      /* an LFO on the knob in hand: its marks and its range */
                 src.bank_lfo = 2;
                 src.bank_low[2] = -32767;
                 src.bank_high[2] = 32767;
@@ -2218,7 +2297,7 @@ int main(int argc, char **argv)
     check("KNOB2 and KNOB4 hold nothing there: no marks under them", pixels_of(VIEW_FAINT, 69, 166, 48, 5) == 0 && pixels_of(VIEW_FAINT, 181, 166, 48, 5) == 0);
     {   /* an LFO's amount onto the GAIN */
         view_model_t gained = m;
-        gained.bank_amount[PLAY_BANKED_GAIN][3] = 20;
+        cable(gained.banked_mod[PLAY_BANKED_GAIN], KNOB_FROM_LFO + 3, 20);
         gained.bank_lfo = 3;
         gained.amount_touched = PANEL_ENC_VALUES + 2;
         view_show(&gained);
@@ -2260,7 +2339,7 @@ int main(int argc, char **argv)
             gained.bank_low[l] = -32767;
             gained.bank_high[l] = 32767;
         }
-        gained.bank_amount[PLAY_BANKED_GAIN][3] = 100;
+        cable(gained.banked_mod[PLAY_BANKED_GAIN], KNOB_FROM_LFO + 3, 100);
         gained.mixer[0][MIXER_LEVEL] = 100;
         view_show(&gained);
         check("the GAIN at 100 with an LFO of 100: the arc from the bottom up to 0 dB (127: 130 on the dial), not to the end", arc_is(2, VIEW_YELLOW, 0, 130) && as_if_drawn_again(&gained));
@@ -2271,7 +2350,7 @@ int main(int argc, char **argv)
         view_show(&gained);
         check("the GAIN at 188: up nowhere (the arc ends at the knob, at the end of the dial), down to 61", arc_is(2, VIEW_YELLOW, 62, 192) && as_if_drawn_again(&gained));
         gained.mixer[0][MIXER_LEVEL] = 20;
-        gained.bank_amount[PLAY_BANKED_GAIN][3] = 20;
+        cable(gained.banked_mod[PLAY_BANKED_GAIN], KNOB_FROM_LFO + 3, 20);
         view_show(&gained);
         check("the GAIN at 20 with an amount of 20: 25 places each way, as ever, 0 to 45 (up to 0 dB is far)", arc_is(2, VIEW_YELLOW, 0, 46) && as_if_drawn_again(&gained));
     }
@@ -2403,7 +2482,7 @@ int main(int argc, char **argv)
             graph.knob[PLAY_LP] = 96;
             view_show(&graph);
             cut = first_column_of(VIEW_YELLOW, 9, 60, 222, 2);
-            graph.bank_amount[PLAY_BANKED_LP][2] = -50;
+            cable(graph.banked_mod[PLAY_BANKED_LP], KNOB_FROM_LFO + 2, -50);
             graph.bank_out[2] = 16384;          /* half its way up: LP 32 steps down, where 64 has it */
             view_show(&graph);
             check("an LFO on LP: the curve in yellow where the knob has the cut, in lilac where the LFO has it now",
@@ -2414,7 +2493,7 @@ int main(int argc, char **argv)
             view_show(&graph);
             check("the LFO at its middle: the lilac curve is under the knob's, not seen", first_column_of(VIEW_YELLOW, 9, 60, 222, 2) == cut
                   && pixels_of(VIEW_LILAC, 9, 36, 222, 60) == 0 && as_if_drawn_again(&graph));
-            graph.bank_amount[PLAY_BANKED_LP][2] = 0;
+            cable(graph.banked_mod[PLAY_BANKED_LP], KNOB_FROM_LFO + 2, 0);
             graph.band_graph = 0;
             view_show(&graph);
             check("the second after the last turn gone: the scene is back", scene_shown(graph.style) && as_if_drawn_again(&graph));
@@ -2424,7 +2503,7 @@ int main(int argc, char **argv)
             check("on another layer: no band's graph", scene_shown(graph.style) && as_if_drawn_again(&graph));
             view_show(&band);
         }
-        band.bank_amount[PLAY_BANKED_LP][2] = -30;
+        cable(band.banked_mod[PLAY_BANKED_LP], KNOB_FROM_LFO + 2, -30);
         band.bank_lfo = 2;
         band.amount_touched = PANEL_ENC_VALUES + 3;
         view_show(&band);
@@ -2958,7 +3037,7 @@ int main(int argc, char **argv)
         c.env[2][DRONE_ENV_STEPS] = engine_view.value[2][DRONE_ENV_STEPS] = 8;
         c.env[2][DRONE_ENV_TRIGS] = engine_view.value[2][DRONE_ENV_TRIGS] = 5;
         c.env[2][DRONE_ENV_RAND] = engine_view.value[2][DRONE_ENV_RAND] = 1;
-        c.env_amount[2][DRONE_ENV_GATE - DRONE_ENV_ATTACK][4] = 30;
+        cable(c.env_mod[2][DRONE_ENV_GATE - DRONE_ENV_ATTACK], KNOB_FROM_LFO + 4, 30);
         c.tempo = 120;
         engine_view.level[2] = 20000;
         engine_view.since[2] = 900;
@@ -3046,8 +3125,8 @@ int main(int argc, char **argv)
         view_play_value_text(text, &e, panel_play_knob(e.touched, e.layer, 0));
         check("the VCA at 38 %: VCA 38%, its dial there", same(text, "VCA 38%") && near(knob_line(3), 38 * VIEW_DIAL_STEPS / 100) && as_if_drawn_again(&e));
         e.vca_less = 50;                        /* at 50 %: the envelope's range, up to 88 %, shows */
-        e.vca_env[2] = 38;
-        e.vca_env[8] = -25;
+        cable(e.vca_mod, KNOB_FROM_ENV + 2, 38);
+        cable(e.vca_mod, KNOB_FROM_ENV + 8, -25);
         e.env_used = 1u << 2 | 1u << 8;
         e.env_held = 1;                         /* the ENV key held: ENV 3's amount, +38 */
         e.amount_touched = PANEL_ENC_VALUES + 3;
@@ -3062,7 +3141,7 @@ int main(int argc, char **argv)
         save(directory, "9t1_play_vca_env_held");
         e.env_held = 0;
         e.lfo_held = 1;                         /* the LFO key held: LFO 1's amount onto the VCA */
-        e.vca_bank[0] = -40;
+        cable(e.vca_mod, KNOB_FROM_LFO + 0, -40);
         e.bank_lfo = 0;
         view_show(&e);
         view_amount_line_text(text, &e);
@@ -3683,8 +3762,8 @@ int main(int argc, char **argv)
         m = bank_model();
         m.lfo_held = 1;
         m.bank_source = 3;
-        m.bank_cabled[1][3] = 40;
-        m.bank_cabled[1][4] = -70;
+        cable(m.bank_cables[1], KNOB_FROM_LFO + 3, 40);
+        cable(m.bank_cables[1], KNOB_FROM_LFO + 4, -70);
         m.amount_touched = PANEL_ENC_VALUES + 1;
         view_bank_value_text(text, &m);
         check("the LFO key held: the value KNOB2 holds and the source's amount on it", same(text, "WIDTH +40"));
@@ -3696,7 +3775,7 @@ int main(int argc, char **argv)
         check("the STEPS set: KNOB2 is onto STEPS", same(text, "STEPS -70"));
         m.bank_set = PANEL_BANK_LOOP;
         m.amount_touched = PANEL_ENC_VALUES + 3;
-        m.bank_cabled[3][4] = 100;
+        cable(m.bank_cables[3], KNOB_FROM_LFO + 4, 100);
         view_bank_value_text(text, &m);
         check("the LOOP set's KNOB4: onto L SHIFT", same(text, "L SHIFT +100"));
         m.bank_set = PANEL_BANK_MORE;
@@ -3949,8 +4028,8 @@ int main(int argc, char **argv)
     m.bank_used = 1u << 3;
     m.bank_out[3] = 32767;
     m.bank_out[4] = 16384;
-    m.bank_cabled[1][3] = 40;                   /* LFO 4 at its top: WIDTH 50 + 40 */
-    m.bank_cabled[2][9] = -20;                  /* LFO 10 at 0: LEVEL as it is */
+    cable(m.bank_cables[1], KNOB_FROM_LFO + 3, 40);                   /* LFO 4 at its top: WIDTH 50 + 40 */
+    cable(m.bank_cables[2], KNOB_FROM_LFO + 9, -20);                  /* LFO 10 at 0: LEVEL as it is */
     view_reset();
     view_show(&m);
     check("a cable moves WIDTH: its line at half, the arc its range 10 % .. 90 %, the dot at 90 %; a tall lilac mark for LFO 4",
@@ -4015,10 +4094,10 @@ int main(int argc, char **argv)
     m.style = STYLE_GLASS;
     m.freq = 50u * 128u + 40u;
     m.bank_lfo = 2;
-    m.bank_amount[PLAY_BANKED_TONE][2] = 40;
-    m.bank_amount[PLAY_BANKED_GRIT][2] = -60;
-    m.bank_amount[PLAY_BANKED_GRIT][7] = 20;
-    m.bank_amount[PLAY_BANKED_FREQ][2] = -12;
+    cable(m.banked_mod[PLAY_BANKED_TONE], KNOB_FROM_LFO + 2, 40);
+    cable(m.banked_mod[PLAY_BANKED_GRIT], KNOB_FROM_LFO + 2, -60);
+    cable(m.banked_mod[PLAY_BANKED_GRIT], KNOB_FROM_LFO + 7, 20);
+    cable(m.banked_mod[PLAY_BANKED_FREQ], KNOB_FROM_LFO + 2, -12);
     view_reset();
     view_show(&m);
     check("under each dial, twelve marks: taller and lilac, an LFO with an amount on that knob; low and faint, none",
@@ -4072,7 +4151,7 @@ int main(int argc, char **argv)
     {   /* an LFO on the SPEED: its dial has the range, as any knob's */
         view_model_t sped = m;
         sped.lfo_held = 0;
-        sped.bank_amount[PLAY_BANKED_SPEED][7] = 25;    /* LFO 8, -1 .. 1: a quarter of the knob's range each way of its middle */
+        cable(sped.banked_mod[PLAY_BANKED_SPEED], KNOB_FROM_LFO + 7, 25);    /* LFO 8, -1 .. 1: a quarter of the knob's range each way of its middle */
         sped.bank_out[7] = 32767;
         view_show(&sped);
         check("an LFO on the SPEED, 25: its range a quarter of the dial each way of the knob's line, the dot where it has it now, its mark",
@@ -4083,7 +4162,7 @@ int main(int argc, char **argv)
     {   /* ALGORITHM is the amount onto the STYLE: no dial has it, the value line shows it */
         view_model_t styled = m;
         styled.amount_touched = PANEL_ENC_KIND;
-        styled.bank_amount[PLAY_BANKED_STYLE][2] = 40;
+        cable(styled.banked_mod[PLAY_BANKED_STYLE], KNOB_FROM_LFO + 2, 40);
         view_show(&styled);
         view_amount_line_text(text, &styled);
         check("an LFO on the STYLE, 40: STYLE +40 on the value line, no dial's name in white, and no dial has an arc for it",
@@ -4119,7 +4198,7 @@ int main(int argc, char **argv)
     save(directory, "11_play_range");
     m.lfo_held = 0;
     m.layer = 1;
-    m.bank_amount[PLAY_BANKED_FREQ][2] = 100;   /* LFO 3, -1 .. 0 here, onto the FREQ: an octave down at its bottom */
+    cable(m.banked_mod[PLAY_BANKED_FREQ], KNOB_FROM_LFO + 2, 100);   /* LFO 3, -1 .. 0 here, onto the FREQ: an octave down at its bottom */
     m.freq = 60u * 128u;
     m.bank_out[2] = -32767;
     view_show(&m);
@@ -4139,7 +4218,7 @@ int main(int argc, char **argv)
     check("KNOB2 (SPEED) holds no amount there: nothing on the line", same(text, ""));
     save(directory, "11_play_freq");
     m.layer = 0;
-    m.bank_amount[PLAY_BANKED_FREQ][2] = -12;
+    cable(m.banked_mod[PLAY_BANKED_FREQ], KNOB_FROM_LFO + 2, -12);
     m.amount_touched = PANEL_ENC_VALUES;
     m.lfo_held = 0;
     view_show(&m);
@@ -4295,7 +4374,7 @@ int main(int argc, char **argv)
         sel.key_mode = 3;
         sel.touched = PANEL_ENC_VALUES + 1;
         sel.load_percent = 31;
-        sel.tempo_amount[5] = 50;
+        cable(sel.tempo_mod, KNOB_FROM_LFO + 5, 50);
         sel.bank_source = 3;
         view_reset();
         view_show(&sel);
@@ -4343,8 +4422,8 @@ int main(int argc, char **argv)
         sel.tempo = 120;
         sel.lfo_held = 1;
         sel.amount_touched = PANEL_ENC_VALUES;
-        sel.tempo_amount[3] = 40;
-        sel.tempo_amount[5] = 0;
+        cable(sel.tempo_mod, KNOB_FROM_LFO + 3, 40);
+        cable(sel.tempo_mod, KNOB_FROM_LFO + 5, 0);
         view_show(&sel);
         view_sel_value_text(text, &sel);
         check("the LFO key held: the value line is TEMPO +40 (the source's amount)", same(text, "TEMPO +40"));
@@ -4405,7 +4484,7 @@ int main(int argc, char **argv)
         check("its second layer: shown again, nothing is drawn", draws == 0 && as_if_drawn_again(&k));
         k.lfo_held = 1;
         k.amount_touched = PANEL_ENC_VALUES + 3u;
-        k.kick_amount[DRONE_KICK_LPQ][2] = 40;
+        cable(k.kick_mod[DRONE_KICK_LPQ], KNOB_FROM_LFO + 2, 40);
         k.bank_lfo = 2;
         view_show(&k);
         watch();
@@ -4422,9 +4501,9 @@ int main(int argc, char **argv)
         k.voices_heard = 7 | 1u << MIXER_KICK;
         for (n = 0; n < DRONE_KICK_NKNOB; n++)
             k.kick_knob[n] = drone_kick_spec[n].start;
-        k.kick_amount[DRONE_KICK_DRIVE][2] = 40;        /* the amounts of the knob at KNOB4 of layer 1, and of the one at KNOB3 of it */
-        k.kick_amount[DRONE_KICK_TEXTURE][5] = -30;
-        k.kick_amount[DRONE_KICK_LPQ][3] = 10;          /* and of the knob at KNOB4 of layer 2 */
+        cable(k.kick_mod[DRONE_KICK_DRIVE], KNOB_FROM_LFO + 2, 40);        /* the amounts of the knob at KNOB4 of layer 1, and of the one at KNOB3 of it */
+        cable(k.kick_mod[DRONE_KICK_TEXTURE], KNOB_FROM_LFO + 5, -30);
+        cable(k.kick_mod[DRONE_KICK_LPQ], KNOB_FROM_LFO + 3, 10);          /* and of the knob at KNOB4 of layer 2 */
         k.touched = PANEL_ENC_VALUES + 3u;              /* DRIVE turned last, on the first layer */
         view_reset();
         view_show(&k);
@@ -4479,8 +4558,8 @@ int main(int argc, char **argv)
         k.kick_layer = 1;
         for (n = 0; n < DRONE_KICK_NKNOB; n++)
             k.kick_knob[n] = drone_kick_spec[n].start;
-        k.kick_amount[DRONE_KICK_HP][4] = 20;
-        k.kick_amount[DRONE_KICK_LP][4] = 20;
+        cable(k.kick_mod[DRONE_KICK_HP], KNOB_FROM_LFO + 4, 20);
+        cable(k.kick_mod[DRONE_KICK_LP], KNOB_FROM_LFO + 4, 20);
         k.touched = PANEL_ENC_VALUES;
         view_reset();
         view_show(&k);
@@ -4691,7 +4770,7 @@ int main(int argc, char **argv)
             t.lfo_held = 1;
             t.bank_lfo = 2;
             t.amount_touched = PANEL_ENC_VALUES;
-            t.seq_amount[KICKSEQ_HITS][2] = 40;
+            cable(t.seq_mod[KICKSEQ_HITS], KNOB_FROM_LFO + 2, 40);
             view_seq_value_text(text, &t);
             check("the LFO key held: the knob's name and the LFO's amount on it", same(text, "HITS +40"));
         }
@@ -4739,7 +4818,7 @@ int main(int argc, char **argv)
         q.bank_lfo = 2;
         q.seq_layer = 2;
         q.amount_touched = PANEL_ENC_VALUES + 3u;
-        q.seq_amount[KICKSEQ_SPREAD][2] = -60;
+        cable(q.seq_mod[KICKSEQ_SPREAD], KNOB_FROM_LFO + 2, -60);
         q.seq_knob[KICKSEQ_SPREAD] = 64;
         q.bank_low[2] = -32767;
         q.bank_high[2] = 32767;
@@ -4770,11 +4849,11 @@ int main(int argc, char **argv)
         view_show(&q);
         check("VARY turned up: the row comes at once", bottom_drawn >= (int)VIEW_LINKS_Y && pixels_of(VIEW_WHITE, 8, VIEW_LINKS_Y + 5, 224, 10) == 8 * 220 && as_if_drawn_again(&q));
         q.seq_knob[KICKSEQ_VARY] = q.seq_value[KICKSEQ_VARY] = 0;
-        q.seq_amount[KICKSEQ_VARY][4] = 30;     /* the knob at 0, an LFO with an amount on it: VARY can be above 0 (the engine's value is 0 until the LFO moves it) */
+        cable(q.seq_mod[KICKSEQ_VARY], KNOB_FROM_LFO + 4, 30);     /* the knob at 0, an LFO with an amount on it: VARY can be above 0 (the engine's value is 0 until the LFO moves it) */
         view_show(&q);
         check("VARY 0 but an LFO has an amount on it: the row is drawn (every loop low and dim while the value is 0)", pixels_of(VIEW_DIM, 8, VIEW_LINKS_Y + 8, 224, 4) == 8 * 88
               && pixels_of(VIEW_WHITE, 8, VIEW_LINKS_Y, 224, 22) == 0 && as_if_drawn_again(&q));
-        q.seq_amount[KICKSEQ_VARY][4] = 0;
+        cable(q.seq_mod[KICKSEQ_VARY], KNOB_FROM_LFO + 4, 0);
         watch();
         view_show(&q);
         check("and the amount taken off: the row goes at once", pixels_of(VIEW_NIGHT, 0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y) == 240 * (int)(VIEW_VOICES_Y - VIEW_LINKS_Y)
@@ -4883,6 +4962,7 @@ int main(int argc, char **argv)
         }
     }
 
+    env_key_pages_tests(directory);
     outside = 0;
     r = 23;
     for (i = 0; i < 4000; i++) {                /* any values on the bank's page and the play page: nothing outside the screen */
@@ -4892,6 +4972,7 @@ int main(int argc, char **argv)
         m.layer = (uint8_t)(r >> 4 & 1u);
         m.bank_set = (uint8_t)(r >> 9 & 3u);
         m.lfo_held = (uint8_t)(r >> 5 & 1u);
+        m.env_held = (uint8_t)(r >> 6 & 1u), m.env_source = (uint8_t)(r >> 17), m.env_shown = (uint8_t)(r >> 21);    /* the ENV key too, with any envelopes */
         m.lfo_preview = (uint8_t)(r >> 6 & 1u);
         m.touched = (uint8_t)(r >> 10 & 31u);
         m.amount_touched = (uint8_t)(r >> 14 & 7u);
@@ -4907,7 +4988,7 @@ int main(int argc, char **argv)
         m.bank_loop = r * 69069u >> (r >> 27);
         m.bank_loop_at = r * 1103515245u >> (r >> 26 & 15u);
         m.bank_held = (int16_t)(r >> 9);
-        m.tempo_amount[(r >> 3) % DRONE_BANK_LFOS] = (int8_t)(r >> 3);
+        m.tempo_mod[(r >> 3) % KNOB_MODS] = (knob_mod_t){ (uint8_t)(r >> 5), (int8_t)(r >> 3) };
         m.key_root = (uint8_t)(r >> 5);
         m.key_scale = (uint8_t)(r >> 11);
         m.key_mode = (uint8_t)(r >> 15);
@@ -4922,10 +5003,10 @@ int main(int argc, char **argv)
             m.bank_value[p] = (uint8_t)(r >> ((p + 5u) % 24u) ^ r >> 20);
             m.bank_source_knob[p] = (uint8_t)(r >> ((p + 9u) % 24u) ^ r >> 18);
         }
-        for (p = 0; p < 4u * DRONE_BANK_LFOS; p++)
-            m.bank_cabled[p / DRONE_BANK_LFOS][p % DRONE_BANK_LFOS] = (int8_t)(r >> (p % 23u));
-        for (p = 0; p < PLAY_NBANKED * DRONE_BANK_LFOS; p++)
-            m.bank_amount[p / DRONE_BANK_LFOS][p % DRONE_BANK_LFOS] = (int8_t)(r >> (p % 24u));
+        for (p = 0; p < 4u * KNOB_MODS; p++)
+            m.bank_cables[p / KNOB_MODS][p % KNOB_MODS] = (knob_mod_t){ (uint8_t)(r >> (p % 19u)), (int8_t)(r >> (p % 23u)) };
+        for (p = 0; p < PLAY_NBANKED * KNOB_MODS; p++)
+            m.banked_mod[p / KNOB_MODS][p % KNOB_MODS] = (knob_mod_t){ (uint8_t)(r >> (p % 21u)), (int8_t)(r >> (p % 24u)) };
         if (i % 89 == 0)
             view_reset();
         view_show(&m);
