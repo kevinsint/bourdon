@@ -440,17 +440,22 @@ static void patch_controls(volatile drone_voice_controls_t *voice, uint8_t *plac
 }
 
 /* a voice's style, frequency and knobs, and its channel of the mixer with its mute, into the engine's controls, and on a designed style its design's moves after them (design.h: the GAIN is the
- * mixer's first); the voice is on (the engine rests a muted one that no BOW hears as its SOURCE). A designed voice with a cable on a knob goes before its design, with its knobs, which the
- * engine moves and applies each call (style.h's play_voice_controls). The patch and the knobs go in with the interrupts off (once the start has them on): a call that took the one and not
- * the other would play the voice before its design, or with it twice */
+ * mixer's first); the voice is on (the engine rests a muted one that no BOW hears as its SOURCE). A designed voice with a cable on a knob goes with its knobs, which the engine moves each
+ * call, and its controls before its design (`play_unmoved`), from which it applies again the values they reach (style.h's play_voice_controls). They go in with the interrupts off (once
+ * the start has them on): a call that took some and not the others would apply a value again from another patch's bytes */
 static uint8_t interrupts_on;                   /* the start has turned the interrupts on (fm1_irq_enable_all): play_apply must not turn them on before */
+static drone_voice_controls_t play_unmoved[DRONE_VOICES];       /* each voice's controls before its design, which the engine reads through drone_controls.knobs (drone_knobs_t) */
 static void play_apply(uint32_t v)
 {
-    drone_voice_controls_t patch;
+    drone_voice_controls_t patch, unmoved;
     drone_knobs_t knobs;
-    play_voice_controls(&play_voice[v], &mixer_channels[v], mixer_duck[v], (int)(mixer_muted >> v & 1u), &patch, &knobs);
+    play_voice_controls(&play_voice[v], &mixer_channels[v], mixer_duck[v], (int)(mixer_muted >> v & 1u), &patch, &unmoved, &knobs);
+    if (knobs.design)                           /* where the engine finds them */
+        knobs.unmoved = &play_unmoved[v];
     if (interrupts_on)
         fm1_irq_off();
+    if (knobs.design)
+        play_unmoved[v] = unmoved;
     drone_controls.voice[v] = patch;
     drone_controls.knobs[v] = knobs;
     if (interrupts_on)

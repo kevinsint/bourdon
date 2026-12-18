@@ -5578,10 +5578,19 @@ static void sides_voice(drone_voice_controls_t *v, uint32_t n)
     for (k = 0; k < DRONE_SOURCE_NCTL; k++)
         v->source[k] = (uint8_t)sides_below(128);
 }
-/* the designed knobs of half the voices (knob.h, design.h): Kevin's FLOOR's or REED's design on the voice's controls, its places, and cables at random, some from nothing or past the
- * twelve envelopes (the engine takes them as none). drone_play_start moves the knobs and applies the design before the sides: the sides read the moved controls */
+/* the designed knobs of half the voices (knob.h, design.h): Kevin's FLOOR's or REED's design on the voice's controls (as they were drawn: the controls before the design; the voice's are then
+ * the design applied, as play_voice_patch gives them), its places, and cables at random, some from nothing or past the twelve envelopes (the engine takes them as none). drone_play_start
+ * moves the knobs and applies again the values they reach before the sides: the sides read the moved controls */
 static uint8_t sides_place[DRONE_VOICES][DESIGN_SLOTS];
 static knob_mod_t sides_mod[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
+static drone_voice_controls_t sides_unmoved[DRONE_VOICES];
+static void sides_knobs_of(drone_controls_t *c, uint32_t n, const design_t *design, uint16_t freq)      /* voice n's controls as the design's before it, the design applied */
+{
+    sides_unmoved[n] = c->voice[n];
+    design_apply(design, sides_place[n], freq, &c->voice[n]);
+    c->knobs[n] = (drone_knobs_t){ design, sides_place[n], (const knob_mod_t (*)[KNOB_MODS])sides_mod[n], &sides_unmoved[n],
+                                   design_reached(design, (const knob_mod_t (*)[KNOB_MODS])sides_mod[n]), freq };
+}
 static void sides_knobs(drone_controls_t *c)
 {
     uint32_t n, s, m;
@@ -5591,7 +5600,7 @@ static void sides_knobs(drone_controls_t *c)
         for (s = 0; s < DESIGN_SLOTS; s++)
             for (sides_place[n][s] = (uint8_t)sides_below(128), m = 0; m < KNOB_MODS; m++)
                 sides_mod[n][s][m] = sides_below(3) ? (knob_mod_t){ 0, 0 } : (knob_mod_t){ (uint8_t)sides_below(KNOB_FROM_END + 2u), sides_amount() };
-        c->knobs[n] = (drone_knobs_t){ design_of_style[sides_below(2)], sides_place[n], sides_mod[n], (uint16_t)sides_below(17000) };
+        sides_knobs_of(c, n, design_of_style[sides_below(2)], (uint16_t)sides_below(17000));
     }
 }
 static drone_controls_t sides_controls(void)    /* a whole random setting */
@@ -5827,9 +5836,9 @@ static void sides_runner_tests(void)
           sides_runner_calls > 25u && sides_runner_calls < 40u && with.sides_run == sides_runner && sides_runner_controls == &c && sides_runner_frames == DRONE_BLOCK_FRAMES);
     check("the sides' runner: the two engines end in the same state", sides_same_state(&with, &without, DRONE_BLOCK_FRAMES));
 }
-/* the designed knobs moved by their cables (knob.h): an engine that moves them itself (each voice's controls before its design, its design, places and cables) plays what an engine plays
- * that is given each call the controls moved by hand (design_apply_moved with the same call's bank outputs and envelopes), the whole voices: its howl's MIX (which drone_play_start gives the
- * howls by), its sides, its end. The bank's LFO 1 at its top all the time, the others and the envelopes as they come */
+/* the designed knobs moved by their cables (knob.h): an engine that moves them itself (each voice's whole controls, its controls before its design, its design, places and cables) plays what
+ * an engine plays that is given each call the controls moved by hand (design_apply_moved on the controls before the design, with the same call's bank outputs and envelopes), the whole
+ * voices: its howl's MIX (which drone_play_start gives the howls by), its sides, its end. The bank's LFO 1 at its top all the time, the others and the envelopes as they come */
 static void knob_moved_tests(void)
 {
     static drone_t moving, given;
@@ -5842,11 +5851,12 @@ static void knob_moved_tests(void)
     c = sides_controls();
     c.stopped = 0;
     for (n = 0; n < DRONE_VOICES; n++) {          /* every voice designed, MOV's cable on the LFO that is at its top */
-        if (!c.knobs[n].design)
-            c.knobs[n] = (drone_knobs_t){ design_of_style[n % 2u], sides_place[n], sides_mod[n], (uint16_t)(2000u + 1000u * n) };
+        if (c.knobs[n].design)                  /* the controls before the design, as drawn */
+            c.voice[n] = sides_unmoved[n];
         sides_mod[n][2][0] = (knob_mod_t){ KNOB_FROM_LFO, 100 };
         sides_place[n][2] = 10;
         c.voice[n].on = 1, c.voice[n].muted = 0;
+        sides_knobs_of(&c, n, c.knobs[n].design ? c.knobs[n].design : design_of_style[n % 2u], c.knobs[n].design ? c.knobs[n].freq : (uint16_t)(2000u + 1000u * n));
     }
     c.bank[0][DRONE_BANK_LEVEL] = 0, c.bank[0][DRONE_BANK_OFFSET] = 200;
     memset(&moving, 0, sizeof moving), memset(&given, 0, sizeof given);
@@ -5858,8 +5868,9 @@ static void knob_moved_tests(void)
             env_now[e] = moving.bank.env[e].level >> 9;
         for (n = 0; n < DRONE_VOICES; n++) {
             knobbed += moving.call.voice[n] == &moving.knobbed[n];
+            by_hand.voice[n] = sides_unmoved[n];
             design_apply_moved(c.knobs[n].design, c.knobs[n].place, c.knobs[n].mod, c.knobs[n].freq, moving.call.bank_now, env_now, &by_hand.voice[n]);
-            by_hand.knobs[n] = (drone_knobs_t){ 0, 0, 0, 0 };
+            by_hand.knobs[n] = (drone_knobs_t){ 0, 0, 0, 0, 0, 0 };
         }
         drone_render(&given, &by_hand, given_out, DRONE_BLOCK_FRAMES);
         same &= !memcmp(moving_out, given_out, sizeof moving_out);

@@ -4,6 +4,7 @@
  * value in its range. */
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "style.h"
 #include "voice_cases.h"
 #include "voice_patch_golden.h"
@@ -179,13 +180,14 @@ static void reed_patch_tests(void)
 }
 
 /* the designed knobs' cables in the engine (Kevin, 2026-12-17: "A knob is a global function to any parameters ... the lfo and the envelope"): play_voice_controls, what main.c's play_apply
- * gives the engine, and drone_play_start, which moves the knobs by their cables each call and applies the design on the voice's controls before it (core 0, before the two sides) */
+ * gives the engine, and drone_play_start, which moves the knobs by their cables each call and applies again, from the voice's controls before its design, the values that a cabled knob
+ * reaches (core 0, before the two sides) */
 static void knob_engine_tests(void)
 {
     static drone_t d;
     static drone_controls_t c;
     static const uint8_t designed_styles[2] = { STYLE_FLOOR, STYLE_REED };
-    drone_voice_controls_t whole, sent, unmoved;
+    static drone_voice_controls_t whole, sent, unmoved, before;
     drone_knobs_t knobs;
     play_voice_t voice;
     mixer_channel_t channel;
@@ -197,14 +199,14 @@ static void knob_engine_tests(void)
             voice_case(designed_styles[i], n, &voice, &channel, &duck, &muted);
             memset(&whole, 0, sizeof whole), memset(&sent, 0, sizeof sent), memset(&unmoved, 0, sizeof unmoved);
             play_voice_patch(&voice, &channel, duck, muted, &whole);
-            play_voice_controls(&voice, &channel, duck, muted, &sent, &knobs);
+            play_voice_controls(&voice, &channel, duck, muted, &sent, &before, &knobs);
             plain_ok &= !knobs.design && !memcmp(&sent, &whole, sizeof whole);
-            /* through the engine with all the cables at 0: the controls it plays are play_voice_patch's, to the bit */
+            /* through the engine with all the cables at 0, every value of the design taken again from the ones before it: the controls it plays are play_voice_patch's, to the bit */
             play_voice_unmoved(&voice, &channel, duck, muted, &unmoved);
             memset(&c, 0, sizeof c);
             c.master = DRONE_MASTER_MAX;
-            c.voice[n % DRONE_STRING_VOICE] = unmoved;
-            c.knobs[n % DRONE_STRING_VOICE] = (drone_knobs_t){ style_design(designed_styles[i]), voice.design_place, voice.design_mod, voice.freq };
+            c.voice[n % DRONE_STRING_VOICE] = whole;
+            c.knobs[n % DRONE_STRING_VOICE] = (drone_knobs_t){ style_design(designed_styles[i]), voice.design_place, voice.design_mod, &unmoved, ~(uint32_t)0, voice.freq };
             drone_play_start(&d, &c, DRONE_BLOCK_FRAMES);
             forced_ok &= d.call.voice[n % DRONE_STRING_VOICE] == &d.knobbed[n % DRONE_STRING_VOICE] && !memcmp(&d.knobbed[n % DRONE_STRING_VOICE], &whole, sizeof whole);
             for (k = 0; k < DRONE_VOICES; k++)
@@ -219,7 +221,7 @@ static void knob_cable_tests(void)
 {
     static drone_t d;
     static drone_controls_t c;
-    drone_voice_controls_t whole, sent, unmoved;
+    static drone_voice_controls_t whole, sent, unmoved, before;
     drone_knobs_t knobs;
     uint32_t k, n;
     {
@@ -235,15 +237,17 @@ static void knob_cable_tests(void)
         floor.design_place[2] = 64, floor.design_place[4] = 30;
         floor.design_mod[0][0] = (knob_mod_t){ KNOB_FROM_LFO, 100 };            /* on its FREQ knob: no cable there, the FREQ has its own amounts */
         floor.design_mod[9][0] = (knob_mod_t){ KNOB_FROM_LFO, 100 };            /* on a knob FLOOR does not have */
-        play_voice_controls(&floor, &level, 0, 0, &sent, &knobs);
+        play_voice_controls(&floor, &level, 0, 0, &sent, &before, &knobs);
         play_voice_patch(&floor, &level, 0, 0, &whole);
         check("a cable on the FREQ knob or on a knob the design does not have is none: the whole controls, nothing to move", !knobs.design && !memcmp(&sent, &whole, sizeof whole));
         floor.design_mod[2][1] = (knob_mod_t){ KNOB_FROM_LFO, 100 };            /* MOV, from 64 */
-        play_voice_controls(&floor, &level, 0, 0, &sent, &knobs);
+        play_voice_controls(&floor, &level, 0, 0, &sent, &before, &knobs);
         play_voice_unmoved(&floor, &level, 0, 0, &unmoved);
-        check("a cable on MOV: the voice's controls before its design, and its design, places, cables and FREQ for the engine",
+        play_voice_patch(&floor, &level, 0, 0, &whole);
+        check("a cable on MOV: the voice's whole controls as ever, and for the engine its controls before its design, its design, places, cables, the values MOV reaches and its FREQ",
               knobs.design == style_design(STYLE_FLOOR) && knobs.place == floor.design_place && knobs.mod == (const knob_mod_t (*)[KNOB_MODS])floor.design_mod
-              && knobs.freq == floor.freq && !memcmp(&sent, &unmoved, sizeof sent) && sent.on == 1);
+              && knobs.unmoved == &before && !memcmp(&before, &unmoved, sizeof unmoved) && knobs.reached == design_reached(knobs.design, knobs.mod) && knobs.reached
+              && knobs.freq == floor.freq && !memcmp(&sent, &whole, sizeof sent) && sent.on == 1);
         c.voice[0] = sent, c.knobs[0] = knobs;
         drone_init(&d);
         drone_play_start(&d, &c, DRONE_BLOCK_FRAMES);
@@ -259,6 +263,87 @@ static void knob_cable_tests(void)
         at_top.design_place[2] = 0;
         play_voice_patch(&at_top, &level, 0, 0, &whole);
         check("at its bottom: MOV at 0", d.call.bank_now[0] == -32767 && !memcmp(&d.knobbed[0], &whole, sizeof whole));
+    }
+}
+
+/* cables at random on FLOOR and REED (one knob, two, every knob), the bank's LFOs and the envelopes at random: the engine's controls of the voice, which recomputes the values its cabled knobs
+ * reach (Kevin's D7: "Cut it now"), are design_apply's on the whole voice at the moved places, to the bit, call after call */
+static void knob_random_tests(void)
+{
+    static drone_t d;
+    static drone_controls_t c;
+    static drone_voice_controls_t before, full;
+    static const uint32_t cabled_knobs[3] = { 1, 2, DESIGN_SLOTS };
+    play_voice_t voice;
+    mixer_channel_t channel;
+    uint16_t at[DESIGN_SLOTS];
+    int32_t env_now[DRONE_ENVS];
+    uint32_t i, k, n, call, e, duck, cases = 0, same = 1, fewer = 0;
+    int muted;
+    for (i = 0; i < 2u; i++)
+        for (k = 0; k < 3u; k++)
+            for (n = 0; n < 100u; n++) {
+                const design_t *design = style_design(i ? STYLE_REED : STYLE_FLOOR);
+                uint32_t m;
+                voice_case(i ? STYLE_REED : STYLE_FLOOR, n, &voice, &channel, &duck, &muted);
+                for (m = 0; m < (cabled_knobs[k] < DESIGN_SLOTS ? cabled_knobs[k] : DESIGN_SLOTS); m++) {
+                    uint32_t slot = cabled_knobs[k] < DESIGN_SLOTS ? 1u + voice_cases_next() % 7u : m;
+                    voice.design_mod[slot][voice_cases_next() % KNOB_MODS] = (knob_mod_t){ (uint8_t)(KNOB_FROM_LFO + voice_cases_next() % 24u), (int8_t)((int32_t)(voice_cases_next() % 201u) - 100) };
+                }
+                memset(&c, 0, sizeof c);
+                c.master = DRONE_MASTER_MAX;
+                c.tempo = (uint16_t)(DRONE_TEMPO_LOW + voice_cases_next() % 200u);
+                for (e = 0; e < DRONE_BANK_LFOS; e++)
+                    for (m = 0; m < DRONE_BANK_NPARAM; m++)
+                        c.bank[e][m] = (uint8_t)(m == DRONE_BANK_RATE ? 100u + voice_cases_next() % 28u : drone_bank_spec[m].start), c.env[e][m % DRONE_ENV_NPARAM] = (uint8_t)(voice_cases_next() % 64u);
+                play_voice_controls(&voice, &channel, duck, muted, &c.voice[1], &before, &c.knobs[1]);
+                if (!c.knobs[1].design)
+                    continue;
+                cases++;
+                fewer += k == 0u && c.knobs[1].reached != ((uint64_t)1 << design->targets) - 1u;
+                drone_init(&d);
+                for (call = 0; call < 6u; call++) {
+                    drone_play_start(&d, &c, DRONE_BLOCK_FRAMES);
+                    for (e = 0; e < DRONE_ENVS; e++)
+                        env_now[e] = d.bank.env[e].level >> 9;
+                    full = before;
+                    design_moved_places(design, voice.design_place, (const knob_mod_t (*)[KNOB_MODS])voice.design_mod, d.call.bank_now, env_now, at);
+                    design_apply_fine(design, at, voice.freq, &full);
+                    same &= d.call.voice[1] == &d.knobbed[1] && !memcmp(&d.knobbed[1], &full, sizeof full);
+                }
+            }
+    printf("style_test: %u voices with cables at random through the engine, %u of one cabled knob that recompute fewer values than the design has\n", cases, fewer);
+    check("cables at random on FLOOR and REED, one knob, two, all: the engine's controls are design_apply's on the whole voice at the moved places, to the bit", same && cases > 500u && fewer > 150u);
+}
+/* the time drone_knobs_run takes on this computer (a print, no check: the FM-1's is measured on it): FLOOR and three REEDs, one cable each (on MOV and PD1), and every designed knob of the four
+ * cabled (two cables each). The bank's LFOs and the envelopes at their start, each call */
+static void knob_timing_print(void)
+{
+    static drone_t d;
+    static drone_controls_t c;
+    static play_voice_t timed[4];
+    static drone_voice_controls_t unmoved_of[4];
+    static const uint8_t style_of[4] = { STYLE_FLOOR, STYLE_REED, STYLE_REED, STYLE_REED };
+    mixer_channel_t level = mixer_channel_new();
+    uint32_t all, v, s, n, calls = 20000u;
+    for (all = 0; all < 2u; all++) {
+        clock_t from;
+        memset(&c, 0, sizeof c);
+        c.master = DRONE_MASTER_MAX;
+        for (v = 0; v < 4u; v++) {
+            timed[v] = plain(style_of[v]);
+            timed[v].design_place[2] = 40;
+            for (s = 1; s < DESIGN_SLOTS; s++)
+                if (all ? style_design(style_of[v])->designed >> s & 1u : s == 2u)
+                    timed[v].design_mod[s][0] = (knob_mod_t){ KNOB_FROM_LFO + s % 12u, 50 }, timed[v].design_mod[s][1] = (knob_mod_t){ all ? KNOB_FROM_ENV + s % 12u : 0u, all ? -30 : 0 };
+            play_voice_controls(&timed[v], &level, 0, 0, &c.voice[v], &unmoved_of[v], &c.knobs[v]);
+        }
+        drone_init(&d);
+        from = clock();
+        for (n = 0; n < calls; n++)
+            drone_knobs_run(&d, &c);
+        printf("style_test: drone_knobs_run, FLOOR and three REEDs, %s: %.2f us a call on this computer\n", all ? "every designed knob cabled" : "one cable each",
+               (double)(clock() - from) * 1e6 / CLOCKS_PER_SEC / calls);
     }
 }
 
@@ -1384,6 +1469,8 @@ int main(void)
     }
     knob_engine_tests();
     knob_cable_tests();
+    knob_random_tests();
+    knob_timing_print();
     {   /* the VCA (D26, D27): the voice's level and its amounts, the same on every style, into the engine; a change of style, RANDOM VOICE and SET VOICE keep them, RESET LFO
          * takes the LFOs' amounts away */
         play_voice_t voice, kept;

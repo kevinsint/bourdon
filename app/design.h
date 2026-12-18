@@ -79,18 +79,20 @@ static int32_t design_held(int32_t value, int32_t low, int32_t high)
 {
     return value < low ? low : value > high ? high : value;
 }
-/* n / d, down (toward minus infinity), d > 0: the bits one at a time */
+/* n / d, down (toward minus infinity), d > 0: by hand, a bit of the quotient at a time, from its highest. The design's quotients are a move, a few bits (a byte's, a pitch's 1/128
+ * semitones): a dozen turns of the loops where all 64 bits took 64 (the engine runs it each call for a cabled knob, Kevin's D7: "Cut it now"). Each 64-bit step is a shift, a compare or a
+ * subtraction: no 64-bit divide or multiply (the FM-1 has no helper for them) */
 static int64_t design_div_down(int64_t n, uint64_t d)
 {
-    uint64_t rest = 0, quotient = 0, top = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
-    int bit;
-    for (bit = 63; bit >= 0; bit--) {
-        rest = rest << 1 | (top >> bit & 1u);
-        if (rest >= d) {
-            rest -= d;
-            quotient |= (uint64_t)1 << bit;
+    uint64_t rest = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n, step = d, bit = 1, quotient = 0;
+    uint32_t shifts;
+    for (shifts = 0; shifts < 63u && step <= rest >> 1; shifts++)     /* the largest d * 2^k that is not above the numerator: no shift past the top bit */
+        step <<= 1, bit <<= 1;
+    for (; bit; step >>= 1, bit >>= 1)
+        if (rest >= step) {
+            rest -= step;
+            quotient |= bit;
         }
-    }
     return n < 0 ? -(int64_t)quotient - (rest != 0) : (int64_t)quotient;
 }
 /* where the FREQ knob is, 0 .. DESIGN_PLACE_TOP: `freq` along freq_left .. freq_right, to the nearest 1/256 of a step of the knob */
@@ -202,27 +204,30 @@ static void design_apply_oscillator(const design_target_t *target, int32_t move,
     pitch[1] = (uint8_t)(both % 128);
 }
 /* design_apply at places in 1/256 of a step, `at` (0 .. DESIGN_PLACE_TOP): the same controls as design_apply at at / 256 when each is a whole place */
+/* target n of the design moved in `controls`, the knobs at `at`, the FREQ knob at `freq_at` */
+static void design_apply_target(const design_t *design, uint32_t n, const uint16_t at[DESIGN_SLOTS], int32_t freq_at, drone_voice_controls_t *controls)
+{
+    const design_target_t *target = &design->target[n];
+    uint8_t *byte = (uint8_t *)controls + target->at;
+    int32_t move = design_target_move(design, n, at, freq_at), now;
+    if (target->kind == DESIGN_HOWL_PITCH)
+        design_apply_howl_pitch(target, move, controls);
+    else if (target->kind == DESIGN_OSC_PITCH || target->kind == DESIGN_OSC_FINE)
+        design_apply_oscillator(target, move, controls);
+    else if (target->kind == DESIGN_U8_LESS)
+        *byte = (uint8_t)(target->high - design_held(target->high - *byte + move, target->low, target->high));
+    else {
+        now = target->kind == DESIGN_S8 ? (int8_t)*byte : *byte;
+        if (target->kind != DESIGN_LEVEL || now != 0)       /* a GAIN that is OFF stays OFF */
+            *byte = (uint8_t)design_held(now + move, target->low, target->high);
+    }
+}
 static void design_apply_fine(const design_t *design, const uint16_t at[DESIGN_SLOTS], uint32_t freq, drone_voice_controls_t *controls)
 {
     int32_t freq_at = design && design->freq_slot != DESIGN_NO_SLOT ? design_freq_place(design, freq) : 0;
     uint32_t n;
-    for (n = 0; design && n < design->targets; n++) {
-        const design_target_t *target = &design->target[n];
-        uint8_t *byte = (uint8_t *)controls + target->at;
-        int32_t move = design_target_move(design, n, at, freq_at), now;
-        if (target->kind == DESIGN_HOWL_PITCH)
-            design_apply_howl_pitch(target, move, controls);
-        else if (target->kind == DESIGN_OSC_PITCH || target->kind == DESIGN_OSC_FINE)
-            design_apply_oscillator(target, move, controls);
-        else if (target->kind == DESIGN_U8_LESS)
-            *byte = (uint8_t)(target->high - design_held(target->high - *byte + move, target->low, target->high));
-        else {
-            now = target->kind == DESIGN_S8 ? (int8_t)*byte : *byte;
-            if (target->kind == DESIGN_LEVEL && now == 0)       /* a GAIN that is OFF stays OFF */
-                continue;
-            *byte = (uint8_t)design_held(now + move, target->low, target->high);
-        }
-    }
+    for (n = 0; design && n < design->targets; n++)
+        design_apply_target(design, n, at, freq_at, controls);
 }
 static void design_apply(const design_t *design, const uint8_t *place, uint32_t freq, drone_voice_controls_t *controls)
 {
@@ -253,7 +258,7 @@ static void design_moved_places(const design_t *design, const uint8_t *place, co
     }
 }
 /* the controls of a voice whose designed knobs its cables move: `controls` as before its design (style_patch and mixer_apply), its places, its cables and its FREQ, the bank's outputs and the
- * envelopes' of this call. With no cable: design_apply's controls, to the bit. drone_play_start runs it each call for a voice that has a cable, on the first core */
+ * envelopes' of this call. With no cable: design_apply's controls, to the bit. All of the design, each time: the reference that design_apply_reached, the engine's, is held to */
 static void design_apply_moved(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *lfo_now, const int32_t *env_now,
                                drone_voice_controls_t *controls)
 {
@@ -262,4 +267,66 @@ static void design_apply_moved(const design_t *design, const uint8_t *place, con
         return;
     design_moved_places(design, place, mod, lfo_now, env_now, at);
     design_apply_fine(design, at, freq, controls);
+}
+
+/* ---- what the engine applies again each call (Kevin's D7, 2026-12-17: "Cut it now"): the values a cabled knob's links reach, not the whole design ---- */
+/* the bytes of the controls a target writes (its `at`; an oscillator's pair the next one too, the howl's PITCH howl_fine): their count, 1 or 2 */
+static uint32_t design_target_bytes(const design_target_t *target, uint32_t byte[2])
+{
+    byte[0] = target->at;
+    byte[1] = target->kind == DESIGN_HOWL_PITCH ? (uint32_t)offsetof(drone_voice_controls_t, howl_fine) : target->at + 1u;
+    return target->kind == DESIGN_HOWL_PITCH || target->kind == DESIGN_OSC_PITCH || target->kind == DESIGN_OSC_FINE ? 2u : 1u;
+}
+static int design_targets_share(const design_target_t *a, const design_target_t *b)      /* the two write a byte in common */
+{
+    uint32_t in_a[2], in_b[2], count_a = design_target_bytes(a, in_a), count_b = design_target_bytes(b, in_b), i, j;
+    for (i = 0; i < count_a; i++)
+        for (j = 0; j < count_b; j++)
+            if (in_a[i] == in_b[j])
+                return 1;
+    return 0;
+}
+#define DESIGN_REACHED_BITS 32u         /* a target past them is always applied again: a set of 32 bits says the others (Kevin's FLOOR has 26 targets, his REED 7), and keeps the controls small */
+static int design_is_reached(uint32_t reached, uint32_t n)
+{
+    return n >= DESIGN_REACHED_BITS || (reached >> n & 1u);
+}
+/* the targets the engine applies again for these cables: each one a link of a cabled knob (not the FREQ knob) reaches, the Together mode's other links with it (design_target_move takes all
+ * of a target's links), and each one that writes a byte with one of them, again and again until no more (so the bytes it writes are no other target's, and the order of the targets on a
+ * byte stays the design's). Bit n: target n (a target from DESIGN_REACHED_BITS on is always). The main loop's, when a cable changes (style.h's play_voice_controls) */
+static uint32_t design_reached(const design_t *design, const knob_mod_t (*mod)[KNOB_MODS])
+{
+    uint32_t reached = 0;
+    uint32_t n, k, rounds, grown = 1;
+    for (n = 0; design && n < design->links; n++) {
+        const design_link_t *link = &design->link[n];
+        if (link->slot < DESIGN_SLOTS && link->slot != design->freq_slot && !knob_uncabled(mod[link->slot]) && link->target < DESIGN_REACHED_BITS)
+            reached |= 1u << link->target;
+    }
+    for (rounds = 0; design && grown && rounds <= design->targets; rounds++)
+        for (n = 0, grown = 0; n < design->targets && n < DESIGN_REACHED_BITS; n++)
+            for (k = 0; k < design->targets && !design_is_reached(reached, n); k++)
+                if (k != n && design_is_reached(reached, k) && design_targets_share(&design->target[n], &design->target[k]))
+                    reached |= 1u << n, grown = 1;
+    return reached;
+}
+/* the engine's step for a voice whose knobs have cables: `controls` are its whole controls (play_voice_patch's, its knobs at their places); each reached target's bytes go back to what they
+ * were before the design (`unmoved`), and the reached targets are applied again, in their order, the knobs where their cables have them. The other targets reach no cabled knob and share
+ * no byte with a reached one: their values are the same at the moved places. So the controls are design_apply_moved's, to the bit (tests/design_test.c, tests/style_test.c) */
+static void design_apply_reached(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *lfo_now, const int32_t *env_now,
+                                 uint32_t reached, const drone_voice_controls_t *unmoved, drone_voice_controls_t *controls)
+{
+    uint16_t at[DESIGN_SLOTS];
+    uint32_t n, b, count, byte[2];
+    int32_t freq_at;
+    if (!design)
+        return;
+    freq_at = design->freq_slot != DESIGN_NO_SLOT ? design_freq_place(design, freq) : 0;
+    design_moved_places(design, place, mod, lfo_now, env_now, at);
+    for (n = 0; n < design->targets; n++)
+        for (b = 0, count = design_is_reached(reached, n) ? design_target_bytes(&design->target[n], byte) : 0u; b < count; b++)
+            ((uint8_t *)controls)[byte[b]] = ((const uint8_t *)unmoved)[byte[b]];
+    for (n = 0; n < design->targets; n++)
+        if (design_is_reached(reached, n))
+            design_apply_target(design, n, at, freq_at, controls);
 }

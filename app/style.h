@@ -26,8 +26,8 @@
  * A designed style (design.h; today FLOOR, Kevin's) has the knobs Kevin made in Macro Craft, his voice designer, and no others: on its play page only the keys and knobs of his design, and the
  * VCA on white key 10 (Kevin's D5, 2026-12-07: "Keep key 7 (VCA) on every voice until Macro Craft has a VCA"; the VCA is on white key 10 since the three fixed keys of 2026-12-08). Its sound is what Macro Craft plays: the values the page does not show are at their
  * start (style_heard: its knobs, its band, its howl, the LFO amounts onto them), the voice's own stay as they are for another style, and the design moves the controls after the mixer
- * (play_voice_patch: design_apply with the voice's `design_place`). Its knobs take the bank's LFOs and the envelopes, three cables a knob (knob.h, `design_mod`; Kevin, 2026-12-17): a voice
- * with a cable in use goes to the engine before its design, and the engine moves the knobs and applies the design each call (play_voice_controls, drone.h's drone_knobs_run).
+ * (play_voice_patch: design_apply with the voice's `design_place`). Its knobs take the bank's LFOs and the envelopes, three cables a knob (knob.h, `design_mod`; Kevin, 2026-12-17): for a
+ * voice with a cable in use the engine moves the knobs and applies again the values they reach each call (play_voice_controls, drone.h's drone_knobs_run).
  * A style that has no design is played as before (Kevin, 2026-12-07: "don't change other not yet crafted").
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
  * REED (made again on 2026-12-13, two oscillators since 2026-12-14) is a phase distortion oscillator (drone.h: PD RESO, Kevin 2026-12-15: "this voice is only reso") and a second VCO that is not heard and moves it at audio
@@ -547,17 +547,19 @@ static int play_voice_cabled(const play_voice_t *play)
             return 1;
     return 0;
 }
-/* what main.c's play_apply gives the engine for a voice: with no cable, play_voice_patch's controls and no knobs (the engine has nothing to do); with one, the controls before the design
- * (play_voice_unmoved), and its design, its places, its cables and its FREQ, which the engine moves and applies each call. With all its cables at 0 the engine's are play_voice_patch's, to the bit */
-static void play_voice_controls(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch, drone_knobs_t *knobs)
+/* what main.c's play_apply gives the engine for a voice: play_voice_patch's controls, always; with a cable on a designed knob also its knobs: its design, its places, its cables, its controls
+ * before the design (play_voice_unmoved, into `unmoved`, which the knobs point at: the caller keeps them there), the targets its cabled knobs reach (design_reached) and its FREQ, which the
+ * engine moves and applies again each call. With all its cables at 0 the engine's controls are play_voice_patch's, to the bit */
+static void play_voice_controls(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch, drone_voice_controls_t *unmoved,
+                                drone_knobs_t *knobs)
 {
-    *knobs = (drone_knobs_t){ 0, 0, 0, 0 };
-    if (!play_voice_cabled(play)) {
-        play_voice_patch(play, channel, duck, muted, patch);
+    const design_t *design = style_design(style_now(play));
+    *knobs = (drone_knobs_t){ 0, 0, 0, 0, 0, 0 };
+    play_voice_patch(play, channel, duck, muted, patch);
+    if (!play_voice_cabled(play))
         return;
-    }
-    play_voice_unmoved(play, channel, duck, muted, patch);
-    *knobs = (drone_knobs_t){ style_design(style_now(play)), play->design_place, play->design_mod, play->freq };
+    play_voice_unmoved(play, channel, duck, muted, unmoved);
+    *knobs = (drone_knobs_t){ design, play->design_place, play->design_mod, unmoved, design_reached(design, play->design_mod), play->freq };
 }
 /* the sources of the cables the voice is heard with (play_voice_cabled's): bit KNOB_FROM_LFO + l the bank's LFO l, KNOB_FROM_ENV + e envelope e */
 static uint32_t play_voice_sources(const play_voice_t *play)

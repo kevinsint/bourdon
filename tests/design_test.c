@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 #include "design.h"
 #include "design_table.h"
@@ -508,12 +509,127 @@ static void moved_switch(void)
     check("about 50: its middle stop, 64 (the curve there: 0.51, to 1)", moved_by.mod_sync == 1);
 }
 
+/* ---- the cut (Kevin's D7, 2026-12-17: "Cut it now"): the engine recomputes only the values a cabled knob reaches, and the divide loops over the quotient's bits ---- */
+/* the divide as it was (before the cut): the bits one at a time, all 64 */
+static int64_t div_down_before(int64_t n, uint64_t d)
+{
+    uint64_t rest = 0, quotient = 0, top = n < 0 ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
+    int bit;
+    for (bit = 63; bit >= 0; bit--) {
+        rest = rest << 1 | (top >> bit & 1u);
+        if (rest >= d) {
+            rest -= d;
+            quotient |= (uint64_t)1 << bit;
+        }
+    }
+    return n < 0 ? -(int64_t)quotient - (rest != 0) : (int64_t)quotient;
+}
+static uint64_t next64(void)
+{
+    uint64_t high = next(), low = next();
+    return high << 40 ^ low << 16 ^ next();
+}
+static void fast_divide(void)
+{
+    static const int64_t edge_n[] = { 0, 1, -1, 2, -2, 1057030144, -1057030144, 2114060288, -2114060287, INT64_MAX, -INT64_MAX, INT64_MAX - 1, -(INT64_MAX - 1),
+                                      (int64_t)1 << 62, -((int64_t)1 << 62), ((int64_t)1 << 45) + 12345, -((int64_t)1 << 45) - 12345 };
+    static const uint64_t edge_d[] = { 1, 2, 3, 1057030144, 2114060288, 2u * 1057030144u * 59u, (uint64_t)1 << 62, ((uint64_t)1 << 63) - 1, (uint64_t)1 << 63, UINT64_MAX };
+    uint32_t i, j, same = 1, shift;
+    for (i = 0; i < sizeof edge_n / sizeof edge_n[0]; i++)
+        for (j = 0; j < sizeof edge_d / sizeof edge_d[0]; j++)
+            same &= design_div_down(edge_n[i], edge_d[j]) == div_down_before(edge_n[i], edge_d[j]);
+    check("the divide: as before at the edges (0, 1, the signs, the largest numerators and divisors)", same);
+    for (i = 0, same = 1; i < 200000u; i++) {
+        int64_t n = (int64_t)(next64() >> (next() % 64u));
+        uint64_t d = next64() >> (shift = next() % 64u);
+        n = next() % 2u ? -n : n;
+        d = d ? d : 1u;
+        same &= design_div_down(n, d) == div_down_before(n, d);
+    }
+    for (i = 0; i < 200000u; i++) {          /* as the design divides: a sum of moves over 2 * DESIGN_ONE * count */
+        uint64_t d = 2u * (uint64_t)DESIGN_ONE * (1u + next() % 60u);
+        int64_t n = ((int64_t)(next() % 2000000u) - 1000000) * (int64_t)(next() % 1100000000u) + (int64_t)(d / 2u);
+        same &= design_div_down(n, d) == div_down_before(n, d);
+    }
+    check("the divide: as before, to the bit, for 400000 numerators and divisors at random, the design's own among them", same);
+}
+/* a design whose values share bytes: an oscillator's pitch and its fine tuning are one pair (two targets on it), the howl's PITCH writes howl_fine too, which another target moves */
+static const design_target_t share_target[] = {
+    { AT(block[1].param[0]), DESIGN_OSC_PITCH, DESIGN_ADD, -24, 24, 0, 0 }, { AT(band_low), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },
+    { AT(block[1].param[0]), DESIGN_OSC_FINE, DESIGN_ADD, -100, 100, 0, 0 }, { AT(howl[DRONE_HOWL_PITCH]), DESIGN_HOWL_PITCH, DESIGN_ADD, 0, DRONE_HOWL_PITCH_TOP, 0, 0 },
+    { AT(howl_fine), DESIGN_U8, DESIGN_STRONGEST, 0, 127, 0, 0 }, { AT(param[DRONE_LEVEL]), DESIGN_LEVEL, DESIGN_AVERAGE, 0, 188, 0, 0 },
+};
+static const design_link_t share_link[] = { { 1, 0, DESIGN_LATE, -5, 7 }, { 2, 1, DESIGN_EVEN, 0, 90 }, { 3, 2, DESIGN_EARLY, -60, 50 }, { 4, 3, DESIGN_EVEN, -900, 1200 },
+                                            { 5, 4, DESIGN_EVEN, 0, 100 }, { 6, 5, DESIGN_EVEN, -40, 40 }, { 1, 5, DESIGN_LATE, 10, -10 }, { 0, 1, DESIGN_EVEN, -20, 20 } };
+/* the engine's way (design_apply_reached: the whole controls, the reached values again from the ones before the design) against design_apply_fine on the whole voice at the moved places */
+static int reached_same(const design_t *design, uint32_t freq)
+{
+    static drone_voice_controls_t before, whole, cut, full;
+    uint16_t at[DESIGN_SLOTS];
+    uint32_t b;
+    for (b = 0; b < sizeof before; b++)
+        ((uint8_t *)&before)[b] = (uint8_t)(next() % 128u);
+    before.param[DRONE_LEVEL] = (uint8_t)(next() % 4u ? 1u + next() % 180u : 0u);
+    whole = before;
+    design_apply(design, place, freq, &whole);
+    cut = whole;
+    design_apply_reached(design, place, (const knob_mod_t (*)[KNOB_MODS])mod, freq, lfo_now, env_now, design_reached(design, (const knob_mod_t (*)[KNOB_MODS])mod), &before, &cut);
+    full = before;
+    design_moved_places(design, place, (const knob_mod_t (*)[KNOB_MODS])mod, lfo_now, env_now, at);
+    design_apply_fine(design, at, freq, &full);
+    return !memcmp(&cut, &full, sizeof full);
+}
+static void random_cables(uint32_t knobs)      /* cables on `knobs` slots at random (64: on every slot), the LFOs and the envelopes at random */
+{
+    uint32_t s, k;
+    memset(mod, 0, sizeof mod);
+    for (s = 0; s < DESIGN_SLOTS; s++)
+        place[s] = (uint8_t)(next() % 128u);
+    for (k = 0; k < DRONE_BANK_LFOS; k++)
+        lfo_now[k] = (int32_t)(next() % 65535u) - 32767, env_now[k] = (int32_t)(next() % 32769u);
+    for (k = 0; k < (knobs < DESIGN_SLOTS ? knobs : DESIGN_SLOTS); k++) {
+        s = knobs < DESIGN_SLOTS ? next() % 8u : k;     /* FLOOR's and REED's knobs are slots 0 .. 7 */
+        mod[s][next() % KNOB_MODS] = (knob_mod_t){ (uint8_t)(KNOB_FROM_LFO + next() % 24u), (int8_t)((int32_t)(next() % 201u) - 100) };
+    }
+}
+static void reached_values(void)
+{
+    static const uint32_t knobs[4] = { 1, 2, 5, DESIGN_SLOTS };
+    design_t shared = made(share_target, 6, share_link, 8);
+    uint32_t d, k, n, same = 1, fewer = 0;
+    shared.freq_slot = 0, shared.freq_left = 0, shared.freq_right = 12000;
+    for (d = 0; d < 3u; d++)
+        for (k = 0; k < 4u; k++)
+            for (n = 0; n < 400u; n++) {
+                const design_t *design = d == 2u ? &shared : design_of_style[d];
+                random_cables(knobs[k]);
+                same &= reached_same(design, next() % 17000u);
+                fewer += k == 0u && design_reached(design, (const knob_mod_t (*)[KNOB_MODS])mod) != ((uint64_t)1 << design->targets) - 1u;
+            }
+    check("the engine recomputes the values a cabled knob reaches alone: the same controls as the whole design at the moved places, to the bit (FLOOR, REED, a design whose values share bytes; one "
+          "cabled knob, two, five, all)", same && fewer > 1000u);
+    {   /* sharing bytes: a cable on the knob of the fine tuning alone reaches its pitch too, and one on howl_fine's knob the howl's PITCH */
+        memset(mod, 0, sizeof mod);
+        mod[3][0] = (knob_mod_t){ KNOB_FROM_LFO, 50 };
+        n = (uint32_t)design_reached(&shared, (const knob_mod_t (*)[KNOB_MODS])mod);
+        memset(mod, 0, sizeof mod);
+        mod[5][2] = (knob_mod_t){ KNOB_FROM_ENV, 50 };
+        k = (uint32_t)design_reached(&shared, (const knob_mod_t (*)[KNOB_MODS])mod);
+        memset(mod, 0, sizeof mod);
+        mod[0][0] = (knob_mod_t){ KNOB_FROM_LFO, 50 };        /* the FREQ knob: no cable there */
+        check("what a cable reaches: its knob's values, and every value that shares a byte with one of them; on the FREQ knob nothing", n == (1u << 0 | 1u << 2)
+              && k == (1u << 3 | 1u << 4) && design_reached(&shared, (const knob_mod_t (*)[KNOB_MODS])mod) == 0u);
+    }
+}
+
 int main(void)
 {
     memset(place, 0, sizeof place);
     fine_places();
     moved_places();
     moved_switch();
+    fast_divide();
+    reached_values();
     memset(place, 0, sizeof place);
     kinds_and_curves();
     halves();

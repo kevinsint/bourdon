@@ -671,16 +671,19 @@ typedef struct {
 
 /* a designed voice's knobs with their cables (knob.h; Kevin, 2026-12-17: "A knob is a global function to any parameters, that function accept the knob value and other feature like the lfo
  * and the envelope"). The design (design.h: Kevin's knobs from Macro Craft, which this file includes at its end, as it plays them) moves many values of the voice from each knob's place; a knob's
- * three cables move that place, each call (drone_play_start, on the first core: the two cores never run the same code in RAM at the same time). The voice's controls are then the ones before its
- * design (style.h's play_voice_unmoved), and the engine applies the design itself on its own copy of them (drone_t's `knobbed`). With no design here (0), the voice's controls are whole, the
- * design already applied (style.h's play_voice_patch): a voice with no cable costs one test. The places and the cables are the voice's own (style.h's play_voice_t), read where they are: not
- * copied with the controls each call. The audio interrupt runs on the core of the main loop that writes them, which does not run while it does, and a turn writes a byte at a time; a change
- * between two calls is heard from the next one, as a knob's turn is */
+ * three cables move that place, each call (drone_play_start, on the first core: the two cores never run the same code in RAM at the same time). The voice's controls are whole as ever, its
+ * design applied at the knobs' places (style.h's play_voice_patch). With a design here, the engine copies them (drone_t's `knobbed`) and applies again the targets that a cabled knob reaches
+ * (`reached`, design.h's design_reached), each from its bytes before the design (`unmoved`), the knobs where their cables have them (design_apply_reached): only those, not the whole design
+ * (Kevin's D7, 2026-12-17: "Cut it now"). With no design here (0), a voice costs one test. The places, the cables and the controls before the design are the main loop's (style.h's
+ * play_voice_t, main.c's play_apply), read where they are: not copied with the controls each call. The audio interrupt runs on the core of the main loop that writes them, which does not
+ * run while it does: a turn writes a byte at a time, and play_apply writes these with the interrupts off; a change between two calls is heard from the next one, as a knob's turn is */
 typedef struct design design_t;
 typedef struct {
-    const design_t *design;             /* the voice's style's design; 0: none, `place`, `mod` and `freq` are not read */
+    const design_t *design;             /* the voice's style's design; 0: none, the other fields are not read */
     const uint8_t *place;               /* its 64 knobs' places, 0 .. 127 (a slot is key * 4 + knob) */
     const knob_mod_t (*mod)[KNOB_MODS]; /* and their cables, three each */
+    const drone_voice_controls_t *unmoved;      /* its controls before its design (style.h's play_voice_unmoved): the reached targets' bytes are taken from them */
+    uint32_t reached;                   /* the targets its cabled knobs reach (design.h's design_reached): bit n, target n */
     uint16_t freq;                      /* its FREQ, 1/128 semitone: the design's FREQ knob's place */
 } drone_knobs_t;
 _Static_assert(KNOB_LFOS == DRONE_BANK_LFOS && KNOB_ENVS == DRONE_ENVS, "a cable's sources are the bank's LFOs and the envelopes");
@@ -4832,11 +4835,11 @@ static void drone_sides_give(drone_t *d)
         call->side_of[u] = (uint8_t)side_of[u];
     call->kick_side = (uint8_t)side_of[DRONE_VOICES];
 }
-/* each voice's controls in this call (d->call.voice): the controls' own, or, for a voice whose designed knobs have cables (c->knobs), its own copy of them with its design applied at the knobs'
- * places that the cables move (design.h's design_apply_moved), the bank's outputs and the envelopes as this call has them. Before all that reads a voice's controls (which voices run, the
- * howls, the disruptors, the sides): a design moves its howl's MIX too */
-static void design_apply_moved(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *lfo_now, const int32_t *env_now,
-                               drone_voice_controls_t *controls);
+/* each voice's controls in this call (d->call.voice): the controls' own, or, for a voice whose designed knobs have cables (c->knobs), its own copy of them with the targets its cabled knobs reach
+ * applied again at the knobs' places that the cables move (design.h's design_apply_reached), the bank's outputs and the envelopes as this call has them. Before all that reads a voice's
+ * controls (which voices run, the howls, the disruptors, the sides): a design moves its howl's MIX too */
+static void design_apply_reached(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *lfo_now, const int32_t *env_now,
+                                 uint32_t reached, const drone_voice_controls_t *unmoved, drone_voice_controls_t *controls);
 static void drone_knobs_run(drone_t *d, const drone_controls_t *c)
 {
     drone_call_t *call = &d->call;
@@ -4845,13 +4848,13 @@ static void drone_knobs_run(drone_t *d, const drone_controls_t *c)
     for (n = 0; n < DRONE_VOICES; n++) {
         const drone_knobs_t *knobs = &c->knobs[n];
         call->voice[n] = &c->voice[n];
-        if (!knobs->design || !knobs->place || !knobs->mod)
+        if (!knobs->design || !knobs->place || !knobs->mod || !knobs->unmoved)
             continue;
         for (e = 0; e < DRONE_ENVS && !read; e++)       /* the first such voice: each envelope's level after drone_env_run, used or not, at the same time as the bank's outputs */
             env_now[e] = d->bank.env[e].level >> 9;
         read = 1;
         d->knobbed[n] = c->voice[n];
-        design_apply_moved(knobs->design, knobs->place, knobs->mod, knobs->freq, call->bank_now, env_now, &d->knobbed[n]);
+        design_apply_reached(knobs->design, knobs->place, knobs->mod, knobs->freq, call->bank_now, env_now, knobs->reached, knobs->unmoved, &d->knobbed[n]);
         call->voice[n] = &d->knobbed[n];
     }
 }
