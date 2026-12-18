@@ -290,7 +290,10 @@ int main(void)
     values_in.vca_bank[4][7] = 100;
     values_in.vca_env[0][11] = -100;
     check("a record of this layout is sealed", store_seal(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 26", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 26u);
+    values_in.design_mod[1][2][0] = (knob_mod_t){ KNOB_FROM_LFO + 4u, -35 };
+    values_in.design_mod[4][7][2] = (knob_mod_t){ KNOB_FROM_ENV + 11u, 100 };
+    check("a record of this layout is sealed, with the designed knobs' cables", store_seal(record, &values_in, 7));
+    check("a sealed record is a saved one, with its count, of layout 27", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 27u);
     memset(&values_out, 0x55, sizeof values_out);
     store_values_take(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls, their fine pitch, FLOOR's loop macros, the envelopes and the VCAs", !memcmp(&values_in, &values_out, sizeof values_in)
@@ -2063,6 +2066,81 @@ int main(void)
         store_voices_swap(&was, 1, 4);
         check("the swap of two voices moves their designed knobs, and no other's", was.design_place[1][0] == 5 && was.design_place[4][0] == 2 && was.design_place[1][63] == 104
               && was.design_place[4][63] == 101 && was.design_place[0][0] == 1 && was.design_place[2][63] == 102 && was.design_place[3][0] == 4);
+    }
+
+    /* ---- the designed knobs' cables (layout 27; knob.h, Kevin 2026-12-17: "A knob is a global function to any parameters ... the lfo and the envelope"): each voice's three cables of each of
+     * its 64 knobs at the values' end. A record of layout 26 has the values before them: every cable empty, so no saved patch changes its sound ---- */
+    {
+        static store_values_t was, taken;
+        static store_record_t old;
+        static const knob_mod_t no_cable[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
+        play_voice_t voice, back;
+        uint32_t v, k, m;
+        int ok = 1;
+        check("layout 26's values are the 21158 bytes before the cables, the padding byte at their end in them (as its firmware wrote them: the first cable's source now)", STORE_VALUES_V26 == 21158u
+              && STORE_VALUES_V26 == 2u * ((offsetof(store_values_t, design_mod) + 1u) / 2u) && offsetof(store_values_t, design_mod) + sizeof no_cable <= sizeof(store_values_t));
+        for (v = 0; v < DRONE_VOICES; v++) {     /* a voice's cables go into the values as they are and come back; one that is none or not ours comes back empty */
+            memset(&was, 0x55, sizeof was);
+            play_voice_start(&voice, v);
+            store_voice_save(&was, v, &voice);
+            ok &= !memcmp(was.design_mod[v], no_cable[v], sizeof no_cable[v]);
+            for (k = 0; k < DESIGN_SLOTS; k++)
+                for (m = 0; m < KNOB_MODS; m++)
+                    voice.design_mod[k][m] = (knob_mod_t){ (uint8_t)(KNOB_FROM_LFO + (k + m + v) % (KNOB_FROM_END - 1u)), (int8_t)((int32_t)((k * 7u + m + v) % 200u) - 100) };
+            for (k = 0; k < DESIGN_SLOTS; k++)
+                for (m = 0; m < KNOB_MODS; m++)
+                    if (!voice.design_mod[k][m].amount)
+                        voice.design_mod[k][m].from = 0;
+            store_voice_save(&was, v, &voice);
+            memset(&back, 0x33, sizeof back);
+            store_voice_load(&was, v, &back);
+            ok &= !memcmp(back.design_mod, voice.design_mod, sizeof voice.design_mod);
+            was.design_mod[v][9][0] = (knob_mod_t){ KNOB_FROM_END, 50 };
+            was.design_mod[v][9][1] = (knob_mod_t){ KNOB_FROM_LFO, 0 };
+            was.design_mod[v][9][2] = (knob_mod_t){ KNOB_FROM_ENV, 120 };
+            was.design_mod[v][10][0] = (knob_mod_t){ KNOB_FROM_ENV, -128 };
+            store_voice_load(&was, v, &back);
+            ok &= !back.design_mod[9][0].from && !back.design_mod[9][0].amount && !back.design_mod[9][1].from && !back.design_mod[9][1].amount
+                  && back.design_mod[9][2].from == KNOB_FROM_ENV && back.design_mod[9][2].amount == 100 && back.design_mod[10][0].amount == -100;
+        }
+        check("a voice's cables: none at its start, all zeros in the values; set, they come back; from nothing or past the 24 sources, or no amount: empty; an amount past 100: 100", ok);
+        real_values(&was);                      /* three cables on each of the eight knobs of every voice (Kevin's FLOOR has eight), with memories in use: it fits, and comes back */
+        memories_used(&was, 4, 2);
+        for (v = 0; v < DRONE_VOICES; v++)
+            for (k = 0; k < 8u; k++)
+                for (m = 0; m < KNOB_MODS; m++)
+                    was.design_mod[v][k][m] = (knob_mod_t){ (uint8_t)(KNOB_FROM_LFO + (k * 3u + m) % 24u), (int8_t)(10 + (int32_t)(v + k + m)) };
+        check("three cables on each of eight knobs of every voice: the save fits, and comes back byte for byte", store_seal(&slots[0], &was, 13) && store_valid(&slots[0])
+              && (store_values_take(&slots[0], &taken), 1) && !memcmp(&taken, &was, sizeof was));
+        real_values(&was);                      /* a record of layout 26, sealed as its firmware did: its values packed */
+        was.design_place[2][5] = 99;
+        was.vca_env[1][3] = -40;
+        memset(&old, 0, sizeof old);
+        ok = store_pack(&was, STORE_VALUES_V26, old.values, sizeof old.values) > 0;
+        old.magic = STORE_MAGIC;
+        old.layout = 26;
+        old.count = 5;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[1], &old, sizeof old);
+        memset(&taken, 0x55, sizeof taken);
+        store_values_take(&slots[1], &taken);
+        ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && !memcmp(taken.design_mod, no_cable, sizeof no_cable);
+        check("a layout 26 record is a saved one: every cable empty, every other value as saved, byte for byte", ok && !memcmp(&taken, &was, STORE_VALUES_V26));
+        memset(&old, 0, sizeof old);            /* a layout 26 record whose zeros run past its values' end (into the cables): no saved one */
+        for (v = 1, k = 0; k + 255u <= STORE_VALUES_V26; k += 255u, v += 2u)
+            old.values[v] = 255u;
+        old.values[v] = 255u;
+        old.magic = STORE_MAGIC;
+        old.layout = 26;
+        old.check = store_crc(&old, sizeof old);
+        check("a layout 26 record whose zeros say more than its values hold: not a saved one", !store_valid(&old));
+        real_values(&was);                      /* the swap of two voices takes their cables with them */
+        for (v = 0; v < DRONE_VOICES; v++)
+            was.design_mod[v][0][0] = (knob_mod_t){ (uint8_t)(v + 1u), 10 }, was.design_mod[v][63][2] = (knob_mod_t){ (uint8_t)(13u + v), -10 };
+        store_voices_swap(&was, 1, 4);
+        check("the swap of two voices moves their cables, and no other's", was.design_mod[1][0][0].from == 5 && was.design_mod[4][0][0].from == 2 && was.design_mod[1][63][2].from == 17
+              && was.design_mod[4][63][2].from == 14 && was.design_mod[0][0][0].from == 1 && was.design_mod[2][63][2].from == 15 && was.design_mod[3][0][0].from == 4);
     }
 
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");

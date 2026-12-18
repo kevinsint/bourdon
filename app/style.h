@@ -26,7 +26,9 @@
  * A designed style (design.h; today FLOOR, Kevin's) has the knobs Kevin made in Macro Craft, his voice designer, and no others: on its play page only the keys and knobs of his design, and the
  * VCA on white key 10 (Kevin's D5, 2026-12-07: "Keep key 7 (VCA) on every voice until Macro Craft has a VCA"; the VCA is on white key 10 since the three fixed keys of 2026-12-08). Its sound is what Macro Craft plays: the values the page does not show are at their
  * start (style_heard: its knobs, its band, its howl, the LFO amounts onto them), the voice's own stay as they are for another style, and the design moves the controls after the mixer
- * (main.c's play_apply: design_apply with the voice's `design_place`). A style that has no design is played as before (Kevin, 2026-12-07: "don't change other not yet crafted").
+ * (play_voice_patch: design_apply with the voice's `design_place`). Its knobs take the bank's LFOs and the envelopes, three cables a knob (knob.h, `design_mod`; Kevin, 2026-12-17): a voice
+ * with a cable in use goes to the engine before its design, and the engine moves the knobs and applies the design each call (play_voice_controls, drone.h's drone_knobs_run).
+ * A style that has no design is played as before (Kevin, 2026-12-07: "don't change other not yet crafted").
  * A style says what TONE and GRIT move in its patch (its routes). A knob at 64 leaves the patch as the style has it.
  * REED (made again on 2026-12-13, two oscillators since 2026-12-14) is a phase distortion oscillator (drone.h: PD RESO, Kevin 2026-12-15: "this voice is only reso") and a second VCO that is not heard and moves it at audio
  * rate (DRONE_MOD: its phase, its frequency, its PD amount, by three depths that are the voice's `source` places, Macro Craft's to set): its TONE moves the PD oscillator's amount,
@@ -101,8 +103,10 @@ typedef struct {
                                          * the style. The saved record has it apart too */
     int8_t vca_bank[DRONE_BANK_LFOS];   /* the bank LFOs' amounts onto it, -100 .. 100: the voice's, not a style's (no PLAY_BANKED_ place) */
     int8_t vca_env[DRONE_ENVS];         /* the envelopes' amounts onto it, -100 .. 100 */
-    uint8_t design_place[DESIGN_SLOTS]; /* where each designed knob is (design.h: a slot, key * 4 + knob), 0 .. 127, 0 at a start; heard on a designed style alone, whatever the style
-                                         * (no LFO moves them). The saved record has them apart too, at the values' end */
+    uint8_t design_place[DESIGN_SLOTS]; /* where each designed knob is (design.h: a slot, key * 4 + knob), 0 .. 127, 0 at a start; heard on a designed style alone, whatever the style.
+                                         * The saved record has them apart too, at the values' end */
+    knob_mod_t design_mod[DESIGN_SLOTS][KNOB_MODS];     /* each designed knob's three cables (knob.h: an LFO of the bank or an envelope, by an amount), none at a start; the voice's, as its
+                                                         * places, and heard where they are: on a designed style's knob that is not its FREQ. The saved record has them after the places */
 } play_voice_t;
 /* the pitch of a voice's howl in 1/128 semitone, 0 .. DRONE_HOWL_PITCH_TOP (3072 is the voice's FREQ): its whole semitones and the part of one above them (a fine past 127, or a whole PITCH past its top, is held to its range); and the voice's howl set to a pitch */
 static uint32_t play_howl_pitch(const play_voice_t *play)
@@ -519,14 +523,52 @@ static void style_patch(const play_voice_t *play, drone_voice_controls_t *patch)
 }
 /* a voice into the engine's controls, the one path for it (main.c's play_apply, and local/voice_test/engine.c's FM-1 path, which the proof that the FM-1 plays what Macro Craft plays runs): the patch
  * of its style (style_patch), its channel of the mixer with its DUCK and its mute (mixer_apply: the GAIN is the mixer's), then on a designed style its design's moves (design_apply, after the GAIN); the voice on */
+/* the same before the design: the patch of its style and its channel; the voice on. What the engine takes of a voice whose designed knobs have cables, and applies the design on itself */
+static void play_voice_unmoved(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch)
+{
+    style_patch(play, patch);
+    mixer_apply(channel, duck, muted, patch);
+    patch->on = 1;
+}
 static void play_voice_patch(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch)
 {
     const design_t *design = style_design(style_now(play));
-    style_patch(play, patch);
-    mixer_apply(channel, duck, muted, patch);
+    play_voice_unmoved(play, channel, duck, muted, patch);
     if (design)
         design_apply(design, play->design_place, play->freq, patch);
-    patch->on = 1;
+}
+/* a cable in use on a knob of the voice's style's design (not its FREQ, which has its own amounts): the engine moves that knob each call (drone.h's drone_knobs_run) */
+static int play_voice_cabled(const play_voice_t *play)
+{
+    const design_t *design = style_design(style_now(play));
+    uint32_t s;
+    for (s = 0; design && s < DESIGN_SLOTS; s++)
+        if ((design->designed >> s & 1u) && s != design->freq_slot && !knob_uncabled(play->design_mod[s]))
+            return 1;
+    return 0;
+}
+/* what main.c's play_apply gives the engine for a voice: with no cable, play_voice_patch's controls and no knobs (the engine has nothing to do); with one, the controls before the design
+ * (play_voice_unmoved), and its design, its places, its cables and its FREQ, which the engine moves and applies each call. With all its cables at 0 the engine's are play_voice_patch's, to the bit */
+static void play_voice_controls(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch, drone_knobs_t *knobs)
+{
+    *knobs = (drone_knobs_t){ 0, 0, 0, 0 };
+    if (!play_voice_cabled(play)) {
+        play_voice_patch(play, channel, duck, muted, patch);
+        return;
+    }
+    play_voice_unmoved(play, channel, duck, muted, patch);
+    *knobs = (drone_knobs_t){ style_design(style_now(play)), play->design_place, play->design_mod, play->freq };
+}
+/* the sources of the cables the voice is heard with (play_voice_cabled's): bit KNOB_FROM_LFO + l the bank's LFO l, KNOB_FROM_ENV + e envelope e */
+static uint32_t play_voice_sources(const play_voice_t *play)
+{
+    const design_t *design = style_design(style_now(play));
+    uint32_t s, n, sources = 0;
+    for (s = 0; design && s < DESIGN_SLOTS; s++)
+        for (n = 0; n < KNOB_MODS && (design->designed >> s & 1u) && s != design->freq_slot; n++)
+            if (knob_mod_on(&play->design_mod[s][n]))
+                sources |= 1u << play->design_mod[s][n].from;
+    return sources;
 }
 
 /* EDIT, RANDOM VOICE: a voice at random. Its TONE, STYLE (one of the nine that are not BOW), GRIT and SPEED each get any value of the knob, and the
@@ -575,8 +617,8 @@ static void play_random_lfo(play_voice_t *play, uint32_t *seed)
     for (r = 0; r < sizeof play_random_value / sizeof play_random_value[0]; r++)
         play_random_amount(play, seed, r);
 }
-/* EDIT, RESET LFO: every amount of the bank onto the voice goes to 0 (the FREQ's, GAIN's, band's and VCA's too), and
- * the push the bank gave its STYLE. The envelopes' amounts onto the VCA stay: they are not the bank's */
+/* EDIT, RESET LFO: every amount of the bank onto the voice goes to 0 (the FREQ's, GAIN's, band's and VCA's too, and its designed knobs' cables from an LFO), and
+ * the push the bank gave its STYLE. The envelopes' amounts onto the VCA and the designed knobs stay: they are not the bank's */
 static void play_reset_lfo(play_voice_t *play)
 {
     uint32_t k, l;
@@ -585,16 +627,23 @@ static void play_reset_lfo(play_voice_t *play)
             play->bank_amount[k][l] = 0;
     for (l = 0; l < DRONE_BANK_LFOS; l++)
         play->vca_bank[l] = 0;
+    for (k = 0; k < DESIGN_SLOTS; k++)
+        for (l = 0; l < KNOB_MODS; l++)
+            if (play->design_mod[k][l].from < KNOB_FROM_ENV)
+                play->design_mod[k][l] = (knob_mod_t){ 0, 0 };
     play->style_push = 0;
 }
-/* EDIT, SET VOICE: the knobs at their power-on values, the designed knobs too (at 0), the STYLE as it is. Its frequency, its SOURCE, its
+/* EDIT, SET VOICE: the knobs at their power-on values, the designed knobs too (at 0, with no cable), the STYLE as it is. Its frequency, its SOURCE, its
  * disruptors, its howl and its bank amounts stay */
 static void play_set_voice(play_voice_t *play)
 {
-    uint32_t k;
+    uint32_t k, n;
     for (k = 0; k < PLAY_NKNOB; k++)
         if (k != PLAY_STYLE)
             play->knob[k] = (uint8_t)play_knob_spec[k].start;
-    for (k = 0; k < DESIGN_SLOTS; k++)
+    for (k = 0; k < DESIGN_SLOTS; k++) {
         play->design_place[k] = 0;
+        for (n = 0; n < KNOB_MODS; n++)
+            play->design_mod[k][n] = (knob_mod_t){ 0, 0 };
+    }
 }

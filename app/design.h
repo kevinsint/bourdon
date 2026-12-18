@@ -7,11 +7,14 @@
  * What it does is what Macro Craft plays (its macro.js, program() and together()): each link's move from the page's rest value, at the knob's place, all the moves of one
  * value put together by its Together mode, then the rest's own move from the style's value and those moves added to the value the controls have (the style's own value, or the player's own for GAIN, LOW, HIGH and the howl), rounded once
  * to the nearest whole step (a half goes up, as Math.round) and held within the value's range. A move is in the value's own units: a byte, an LFO amount, the GAIN, the howl's PITCH.
- * The bank's LFOs, the envelopes and the sequencers are not a part of a design (Kevin, 2026-12-07: "lfo, env, seq are out of scope"): they move the voice after it, as on any style. */
+ * The bank's LFOs and the envelopes are not a part of a design: they move its knobs (knob.h; Kevin, 2026-12-17: "A knob is a global function to any parameters, that function accept the knob value
+ * and other feature like the lfo and the envelope"), three cables a knob, each call in the engine (drone.h's drone_play_start: design_apply_moved), and the design follows the knob's moved place.
+ * drone.h includes this file at its end, and has design_t's name (it plays the design): either one can be included first. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 #include "drone.h"
+#include "knob.h"
 
 #define DESIGN_KEYS 16u
 #define DESIGN_KNOBS 4u
@@ -44,7 +47,7 @@ typedef struct {
     uint8_t slot, target, curve;        /* target: its place in the design's `target` list */
     int16_t left, right;                /* the move from Macro Craft's rest value with the knob at 0 and at its top, in the target's units */
 } design_link_t;
-typedef struct {
+struct design {                                 /* design_t (drone.h has the name) */
     const char *key_name[DESIGN_KEYS];          /* Macro Craft's button names; "" none */
     const char *knob_name[DESIGN_SLOTS];        /* its knob names, upper case as the FM-1 writes them; "" none */
     uint64_t designed;                          /* bit `slot`: a designed knob (it has a link or a name): it takes that knob's place on its key */
@@ -57,13 +60,20 @@ typedef struct {
     uint8_t targets;
     const design_link_t *link;
     uint8_t links;
-} design_t;
+};
 
 /* The controls of a voice with its designed knobs at their places: `place` the voice's 64 places (0 .. 127; the freq_slot's is not read), `freq` its FREQ. Every target's
  * value in `controls` (as style_patch and mixer_apply made it) has its links' moves added, put together by its mode. Run after mixer_apply (the GAIN is the mixer's).
  * It is Macro Craft's own arithmetic (macro.js: place(), together(), and the runner's Math.round) in whole numbers: the moves of one target are kept as a fraction of
- * DESIGN_PLACE_TOP squared (and the AVERAGE's count), and rounded once. No float, and no 64-bit divide (the FM-1 has no helper for it): design_div_down divides by hand. */
+ * DESIGN_PLACE_TOP squared (and the AVERAGE's count), and rounded once. No float, and no 64-bit divide (the FM-1 has no helper for it): design_div_down divides by hand.
+ * The places go in as fine places, 1/256 of a step (design_apply_fine): a knob that its cables move (design_apply_moved) is between two whole places */
 #define DESIGN_ONE ((int64_t)DESIGN_PLACE_TOP * DESIGN_PLACE_TOP)      /* a curve's 1, as a link's fraction: the place over DESIGN_PLACE_TOP, twice */
+/* a 32 x 32 -> 64-bit product in a function of its own: the engine runs the design each call (design_apply_moved), and felucca-bsp's docs/CPU.md saw such products inlined among 16-bit
+ * loads (a link's `left` and `right`) leave a register a bit off on the FM-1; out of line, the product is whole before the next load */
+__attribute__((noinline)) static int64_t design_product(int32_t a, int32_t b)
+{
+    return (int64_t)a * b;
+}
 
 static int32_t design_held(int32_t value, int32_t low, int32_t high)
 {
@@ -96,10 +106,11 @@ static int64_t design_link_move(const design_link_t *link, int32_t at)
 {
     int32_t top = DESIGN_PLACE_TOP;
     int32_t curve = link->curve == DESIGN_LATE ? at * at : link->curve == DESIGN_EARLY ? at * (2 * top - at) : at * top;       /* 0 .. DESIGN_ONE: 30 bits */
-    return (int64_t)link->left * (int32_t)DESIGN_ONE + (int64_t)((int32_t)link->right - link->left) * curve;
+    return design_product(link->left, (int32_t)DESIGN_ONE) + design_product((int32_t)link->right - link->left, curve);
 }
-/* what a target is moved by: its rest's move, then its links' moves from the rest, all put together by its mode, to the nearest whole step (a half goes up, as Math.round; the rest is whole) */
-static int32_t design_target_move(const design_t *design, uint32_t target, const uint8_t *place, int32_t freq_at)
+/* what a target is moved by: its rest's move, then its links' moves from the rest, all put together by its mode, to the nearest whole step (a half goes up, as Math.round; the rest is whole).
+ * `at`: each slot's place, 0 .. DESIGN_PLACE_TOP (the freq_slot's is `freq_at`) */
+static int32_t design_target_move(const design_t *design, uint32_t target, const uint16_t *at, int32_t freq_at)
 {
     int64_t sum = 0, strongest = 0, one;
     uint64_t size;
@@ -108,7 +119,7 @@ static int32_t design_target_move(const design_t *design, uint32_t target, const
         const design_link_t *link = &design->link[n];
         if (link->target != target)
             continue;
-        one = design_link_move(link, link->slot == design->freq_slot ? freq_at : (place[link->slot] > 127 ? 127 : place[link->slot]) * 256);
+        one = design_link_move(link, link->slot == design->freq_slot ? freq_at : at[link->slot % DESIGN_SLOTS]);
         sum += one;
         count++;
         if ((one < 0 ? -one : one) > (strongest < 0 ? -strongest : strongest))     /* a tie keeps the first */
@@ -118,8 +129,15 @@ static int32_t design_target_move(const design_t *design, uint32_t target, const
         sum = strongest, count = 1;
     else if (design->target[target].mode == DESIGN_ADD || !count)        /* no link: no move but the rest's */
         count = 1;
-    size = (uint64_t)(uint32_t)DESIGN_ONE * count;
+    size = (uint64_t)design_product((int32_t)DESIGN_ONE, (int32_t)count);
     return design->target[target].rest + (int32_t)design_div_down(2 * sum + (int64_t)size, 2 * size);
+}
+/* the whole places 0 .. 127 (past 127: 127) as places in 1/256 of a step */
+static void design_places_fine(const uint8_t *place, uint16_t at[DESIGN_SLOTS])
+{
+    uint32_t s;
+    for (s = 0; s < DESIGN_SLOTS; s++)
+        at[s] = (uint16_t)((place[s] > 127u ? 127u : place[s]) * 256u);
 }
 static int design_is_switch(const design_t *design, uint32_t slot)
 {
@@ -140,10 +158,12 @@ static uint32_t design_switch_state(const design_t *design, uint32_t slot, const
 {
     int32_t index = design_switch_target(design, slot);
     const design_target_t *target = &design->target[index < 0 ? 0 : index];
+    uint16_t at[DESIGN_SLOTS];
     int32_t move;
     if (index < 0)
         return 0;
-    move = design_target_move(design, (uint32_t)index, place, design->freq_slot != DESIGN_NO_SLOT ? design_freq_place(design, freq) : 0);
+    design_places_fine(place, at);
+    move = design_target_move(design, (uint32_t)index, at, design->freq_slot != DESIGN_NO_SLOT ? design_freq_place(design, freq) : 0);
     return (uint32_t)(design_held(target->home + move, target->low, target->high) - target->low);
 }
 /* a switch's steps: the values its first link goes over, less one; 1 at least (a switch of two places: 1) */
@@ -181,14 +201,15 @@ static void design_apply_oscillator(const design_target_t *target, int32_t move,
     pitch[0] = (uint8_t)(both / 128);
     pitch[1] = (uint8_t)(both % 128);
 }
-static void design_apply(const design_t *design, const uint8_t *place, uint32_t freq, drone_voice_controls_t *controls)
+/* design_apply at places in 1/256 of a step, `at` (0 .. DESIGN_PLACE_TOP): the same controls as design_apply at at / 256 when each is a whole place */
+static void design_apply_fine(const design_t *design, const uint16_t at[DESIGN_SLOTS], uint32_t freq, drone_voice_controls_t *controls)
 {
     int32_t freq_at = design && design->freq_slot != DESIGN_NO_SLOT ? design_freq_place(design, freq) : 0;
     uint32_t n;
     for (n = 0; design && n < design->targets; n++) {
         const design_target_t *target = &design->target[n];
         uint8_t *byte = (uint8_t *)controls + target->at;
-        int32_t move = design_target_move(design, n, place, freq_at), now;
+        int32_t move = design_target_move(design, n, at, freq_at), now;
         if (target->kind == DESIGN_HOWL_PITCH)
             design_apply_howl_pitch(target, move, controls);
         else if (target->kind == DESIGN_OSC_PITCH || target->kind == DESIGN_OSC_FINE)
@@ -202,4 +223,43 @@ static void design_apply(const design_t *design, const uint8_t *place, uint32_t 
             *byte = (uint8_t)design_held(now + move, target->low, target->high);
         }
     }
+}
+static void design_apply(const design_t *design, const uint8_t *place, uint32_t freq, drone_voice_controls_t *controls)
+{
+    uint16_t at[DESIGN_SLOTS];
+    design_places_fine(place, at);
+    design_apply_fine(design, at, freq, controls);
+}
+
+/* ---- the designed knobs moved by their cables (knob.h) ---- */
+/* a switch's place in 1/256 of a step on its nearest stop (design_stepped's stops: one for each value, even over the knob) */
+static uint16_t design_stop_fine(const design_t *design, uint32_t slot, int32_t at)
+{
+    int32_t steps = (int32_t)design_steps(design, slot), stop = (at * steps * 2 + DESIGN_PLACE_TOP) / (2 * DESIGN_PLACE_TOP);
+    return (uint16_t)((stop * 254 + steps) / (2 * steps) * 256);
+}
+/* each knob's place moved by its cables (`mod`: three a slot; `lfo_now` the bank's outputs, `env_now` the envelopes', as knob_moved_q8 takes them): a knob with no cable stays at its place, as
+ * design_apply has it; a switch with one goes over its stops, the nearest to where its cables have it (the FREQ knob's place is the voice's FREQ: its cables are not read) */
+static void design_moved_places(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], const int32_t *lfo_now, const int32_t *env_now, uint16_t at[DESIGN_SLOTS])
+{
+    uint32_t s;
+    design_places_fine(place, at);
+    for (s = 0; s < DESIGN_SLOTS; s++) {
+        if (knob_uncabled(mod[s]) || s == design->freq_slot)
+            continue;
+        at[s] = (uint16_t)knob_moved_q8(at[s], 127, mod[s], lfo_now, env_now);
+        if (design_is_switch(design, s))
+            at[s] = design_stop_fine(design, s, at[s]);
+    }
+}
+/* the controls of a voice whose designed knobs its cables move: `controls` as before its design (style_patch and mixer_apply), its places, its cables and its FREQ, the bank's outputs and the
+ * envelopes' of this call. With no cable: design_apply's controls, to the bit. drone_play_start runs it each call for a voice that has a cable, on the first core */
+static void design_apply_moved(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *lfo_now, const int32_t *env_now,
+                               drone_voice_controls_t *controls)
+{
+    uint16_t at[DESIGN_SLOTS];
+    if (!design)
+        return;
+    design_moved_places(design, place, mod, lfo_now, env_now, at);
+    design_apply_fine(design, at, freq, controls);
 }

@@ -440,12 +440,21 @@ static void patch_controls(volatile drone_voice_controls_t *voice, uint8_t *plac
 }
 
 /* a voice's style, frequency and knobs, and its channel of the mixer with its mute, into the engine's controls, and on a designed style its design's moves after them (design.h: the GAIN is the
- * mixer's first); the voice is on (the engine rests a muted one that no BOW hears as its SOURCE). The audio interrupt reads the patch while this writes it: as for patch_controls, one block of sound at most is wrong */
+ * mixer's first); the voice is on (the engine rests a muted one that no BOW hears as its SOURCE). A designed voice with a cable on a knob goes before its design, with its knobs, which the
+ * engine moves and applies each call (style.h's play_voice_controls). The patch and the knobs go in with the interrupts off (once the start has them on): a call that took the one and not
+ * the other would play the voice before its design, or with it twice */
+static uint8_t interrupts_on;                   /* the start has turned the interrupts on (fm1_irq_enable_all): play_apply must not turn them on before */
 static void play_apply(uint32_t v)
 {
     drone_voice_controls_t patch;
-    play_voice_patch(&play_voice[v], &mixer_channels[v], mixer_duck[v], (int)(mixer_muted >> v & 1u), &patch);
+    drone_knobs_t knobs;
+    play_voice_controls(&play_voice[v], &mixer_channels[v], mixer_duck[v], (int)(mixer_muted >> v & 1u), &patch, &knobs);
+    if (interrupts_on)
+        fm1_irq_off();
     drone_controls.voice[v] = patch;
+    drone_controls.knobs[v] = knobs;
+    if (interrupts_on)
+        fm1_irq_on();
 }
 
 /* the kick's channel and its mute into the engine's controls */
@@ -583,6 +592,16 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
         play_apply(v);
 }
 
+/* a designed knob's cable of `from` (knob.h) after the clicks of encoder `i`, turned as any amount (1 a click notch by notch, further fast; OCT- held: to the next of -100, -50, 0, 50, 100).
+ * A new source on a knob that has its three cables is refused: nothing changes, and the value line says so (view.h, KNOB_FULL_TEXT). The encoder is the one turned last either way.
+ * 1: a cable changed */
+static int design_cable_turned(uint32_t i, knob_mod_t mod[KNOB_MODS], uint32_t from, int32_t clicks, int snap)
+{
+    int32_t was = knob_mod_amount(mod, from), now = amount_turned(i, was, clicks, snap);
+    amount_touched = (uint8_t)i;
+    return now != was && knob_mod_set(mod, from, now);
+}
+
 /* SELECT's clicks with the LFO key held: they choose an LFO, and the top line shows its wave for a second */
 static int32_t lfo_select_take(void)
 {
@@ -594,7 +613,8 @@ static int32_t lfo_select_take(void)
 
 /* the LFO key held on the play page: SELECT chooses the bank's LFO, the encoders are its amounts onto what they
  * hold in the layer in hand (TONE, SPEED, GRIT, and the STYLE on ALGORITHM, but OP5's, the BOW's: it has no amount onto its STYLE; in the second layer the FREQ, and a BOW's
- * RING and BOUNCE; in a BOW's third its BRIGHT; in the eighth the GAIN; in the ninth the band's HP, POSITION and LP; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four; on a designed voice the STYLE and the three fixed keys' alone: a designed knob takes none), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
+ * RING and BOUNCE; in a BOW's third its BRIGHT; in the eighth the GAIN; in the ninth the band's HP, POSITION and LP; in the BOW's fourth its STRUCTURE and its FEEDBACK, in its fifth its COMB, COMB FREQ, CUTOFF and RESONANCE, in a RUNGLER's, METAL's or FORMULA's fourth its four; on a designed voice the STYLE, the three fixed keys' and its designed knobs' (one of a knob's three cables, knob.h:
+ * a fourth LFO on a knob that has three is refused, the value line says so; its FREQ knob the FREQ's, as PRESETS), PRESETS onto its FREQ: as any knob, 1 a click notch by notch; OCT- held: to the next of -100, -50, 0, 50,
  * 100. An encoder with no amount (the BOW's SOURCE): its clicks are dropped, or they would come after
  * the key is let go */
 static void amount_controls(uint32_t v, int layer, int snap)
@@ -611,6 +631,10 @@ static void amount_controls(uint32_t v, int layer, int snap)
             banked = PLAY_NBANKED;              /* the VCA: its own amounts, not a PLAY_BANKED_ place */
         if (!clicks || banked < 0)
             continue;
+        if (panel_banked_design(banked) >= 0) { /* a designed knob: the LFO's cable on it */
+            changed |= design_cable_turned(i, play->design_mod[panel_banked_design(banked)], KNOB_FROM_LFO + bank_lfo, clicks, snap);
+            continue;
+        }
         amount = banked == PLAY_NBANKED ? &play->vca_bank[bank_lfo] : &play->bank_amount[banked][bank_lfo];
         *amount = amount_turned(i, *amount, clicks, snap);
         amount_touched = (uint8_t)i;
@@ -623,7 +647,8 @@ static void amount_controls(uint32_t v, int layer, int snap)
 }
 
 /* the ENV key held on the play page: SELECT chooses the envelope, and the VCA's knob (white key 10, KNOB4) is its amount onto the selected voice's VCA, as any amount, 1 a click notch by
- * notch, with OCT- held to the next of -100, -50, 0, 50, 100. The other encoders hold nothing: their clicks are dropped, or they would come after the key is let go */
+ * notch, with OCT- held to the next of -100, -50, 0, 50, 100; a designed knob (not its FREQ) the envelope's cable on it, the same way (knob.h: a fourth source on a knob that has three is
+ * refused). The other encoders hold nothing: their clicks are dropped, or they would come after the key is let go */
 static void env_amount_controls(uint32_t v, int layer, int snap)
 {
     play_voice_t *play = &play_voice[v];
@@ -631,8 +656,12 @@ static void env_amount_controls(uint32_t v, int layer, int snap)
     int changed = 0;
     env_shown = panel_bank_select(env_shown, fm1_enc_take(ENC_SELECT));
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
-        int32_t clicks = fm1_enc_take(i);
-        if (!clicks || panel_voice_knob(i, layer, panel_play_kind(style_now(play)), style_design(style_now(play))) != PANEL_PLAY_VCA)
+        int32_t clicks = fm1_enc_take(i), knob = panel_voice_knob(i, layer, panel_play_kind(style_now(play)), style_design(style_now(play)));
+        if (clicks && panel_play_design(knob) >= 0) {
+            changed |= design_cable_turned(i, play->design_mod[panel_play_design(knob)], KNOB_FROM_ENV + env_shown, clicks, snap);
+            continue;
+        }
+        if (!clicks || knob != PANEL_PLAY_VCA)
             continue;
         play->vca_env[env_shown] = amount_turned(i, play->vca_env[env_shown], clicks, snap);
         amount_touched = (uint8_t)i;
@@ -913,6 +942,7 @@ static void values_move(store_values_t *values, int give)
                    && sizeof values->tempo_amount == sizeof drone_controls.tempo_amount && sizeof values->play[0] == offsetof(play_voice_t, howl)
                    && sizeof values->play / sizeof values->play[0] == DRONE_VOICES && sizeof values->howl[0] == sizeof play_voice[0].howl
                    && sizeof values->howl_fine[0] == sizeof play_voice[0].howl_fine && sizeof values->design_place[0] == sizeof play_voice[0].design_place
+                   && sizeof values->design_mod[0] == sizeof play_voice[0].design_mod
                    && sizeof values->mixer == sizeof mixer_channels && sizeof values->duck_amount == sizeof mixer_duck && sizeof values->duck == sizeof drone_controls.duck && sizeof values->dj == sizeof dj_knob && sizeof values->muted * 8u > MIXER_KICK
                    && sizeof values->kick == STORE_KICK_KNOBS && sizeof drone_controls.kick.knob == DRONE_KICK_NKNOB
                    && sizeof drone_controls.kick.bank_amount == DRONE_KICK_NKNOB * DRONE_BANK_LFOS
@@ -1247,6 +1277,11 @@ static void controls_show(uint32_t now_ms)
     model.design = style_design(model.style);  /* the style's now, after play_controls: it changes with the style, never a frame apart */
     for (i = 0; i < DESIGN_SLOTS; i++)
         model.design_place[i] = play_voice[selected_voice].design_place[i];
+    for (i = 0; i < 4u; i++) {                  /* the cables of the designed knobs of the layer in hand */
+        int32_t slot = panel_play_design(panel_voice_knob(PANEL_ENC_VALUES + i, panel.play_layer, panel_play_kind(model.style), model.design));
+        for (v = 0; v < KNOB_MODS; v++)
+            model.design_mod[i][v] = slot >= 0 ? play_voice[selected_voice].design_mod[slot][v] : (knob_mod_t){ 0, 0 };
+    }
     /* the MIX it sounds with up (the engine's: a designed voice's as its design sets it) and no howl, as the two are other voices' (a free one, which the next call takes, is not "full") */
     model.howl_full = (uint8_t)(drone_controls.voice[selected_voice].howl[DRONE_HOWL_MIX] && drone_howl_full(&drone_engine, selected_voice));
     for (i = 0; i < DRONE_DISRUPTORS; i++) {
@@ -1650,6 +1685,7 @@ static void app_main(void)
     screen_draw();
     fm1_guard_lock_top();
     fm1_irq_enable_all();
+    interrupts_on = 1;
     fm1_lcd_backlight(1);
     for (;;) {
         uint32_t now = uptime_ms();

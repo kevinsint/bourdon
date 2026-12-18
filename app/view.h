@@ -96,6 +96,7 @@ typedef struct {                        /* all that the screen shows */
     uint8_t howl_full;                  /* the MIX it sounds with is up (a designed voice's: as its design sets it) and the two howls are other voices' (drone_howl_full): it has none */
     const design_t *design;             /* its style's design (style_design), or 0: none; its play page is its design's keys and knobs (panel_voice_knob) */
     uint8_t design_place[DESIGN_SLOTS]; /* its designed knobs' places (play_voice_t's), 0 .. 127 */
+    knob_mod_t design_mod[4][KNOB_MODS];        /* the cables of the designed knobs KNOB1 .. KNOB4 hold in the layer in hand (play_voice_t's design_mod); none on another knob */
     uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK). A voice's level goes to DRONE_FADER_TOP, the kick's to 127 */
     uint8_t post[PANEL_CHANNELS];       /* its sends are taken after its level */
     uint8_t channel;                    /* the channel selected there: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
@@ -2661,15 +2662,15 @@ static int view_env_amounts(const view_model_t *m)
 {
     return m->env_held && !m->lfo_held;
 }
-/* the VCA's dial: its level, and the range the LFOs and the envelopes move it over (each envelope from 0 to its top); the LFO key held, in turquoise the current LFO's alone; the ENV key
- * held, the shown envelope's alone */
-static view_dial_t view_vca_dial(const view_model_t *m)
+/* what the LFOs (`lfo_amount`, a row of twelve) and the envelopes (`env_amount`) move a value of `top` over, as its dial shows it (each envelope from 0 to its top): all of them; the LFO key held,
+ * the current LFO alone; the ENV key held, the shown envelope alone */
+static view_moved_t view_moved_both(const view_model_t *m, const int8_t *lfo_amount, const int8_t *env_amount, int32_t top)
 {
-    int32_t value = (int32_t)view_vca(m) * 256, e;
+    int32_t e;
     int env = view_env_amounts(m);
-    view_moved_t moved = view_moved(m, m->vca_bank, (int32_t)DRONE_VCA_TOP, m->lfo_held ? view_bank_lfo(m) : env ? DRONE_BANK_LFOS + 1u : DRONE_BANK_LFOS);
+    view_moved_t moved = view_moved(m, lfo_amount, top, m->lfo_held ? view_bank_lfo(m) : env ? DRONE_BANK_LFOS + 1u : DRONE_BANK_LFOS);
     for (e = 0; e < (int32_t)DRONE_ENVS && !m->lfo_held; e++) {   /* an envelope gives 0 .. its top: its amount times that */
-        int32_t amount = drone_limited(m->vca_env[e], DRONE_AMOUNT_TOP), reach = amount * (int32_t)DRONE_VCA_TOP * 256 / DRONE_AMOUNT_TOP;
+        int32_t amount = drone_limited(env_amount[e], DRONE_AMOUNT_TOP), reach = amount * top * 256 / DRONE_AMOUNT_TOP;
         if (!amount || (env && (uint32_t)e != view_env_shown(m)))
             continue;
         moved.low += reach < 0 ? reach : 0;
@@ -2677,7 +2678,36 @@ static view_dial_t view_vca_dial(const view_model_t *m)
         moved.now += reach * (m->env_level[e] < 0 ? 0 : m->env_level[e]) / 32767;
         moved.any = 1;
     }
-    return view_dial_of(value, &moved, DRONE_VCA_TOP, m->lfo_held || env ? VIEW_TURQUOISE : VIEW_YELLOW);
+    return moved;
+}
+/* the VCA's dial: its level, and the range the LFOs and the envelopes move it over; the LFO key or the ENV key held, in turquoise */
+static view_dial_t view_vca_dial(const view_model_t *m)
+{
+    view_moved_t moved = view_moved_both(m, m->vca_bank, m->vca_env, (int32_t)DRONE_VCA_TOP);
+    return view_dial_of((int32_t)view_vca(m) * 256, &moved, DRONE_VCA_TOP, m->lfo_held || view_env_amounts(m) ? VIEW_TURQUOISE : VIEW_YELLOW);
+}
+/* a designed knob's cables (knob.h) as rows, as a VCA's amounts are: each LFO's amount on it, each envelope's; 0 where it has no cable of it. `n`: the knob, KNOB1 .. KNOB4 of the layer in hand */
+static void view_design_rows(const view_model_t *m, uint32_t n, int8_t lfo_amount[DRONE_BANK_LFOS], int8_t env_amount[DRONE_ENVS])
+{
+    uint32_t k;
+    for (k = 0; k < DRONE_BANK_LFOS; k++)
+        lfo_amount[k] = 0;
+    for (k = 0; k < DRONE_ENVS; k++)
+        env_amount[k] = 0;
+    for (k = 0; k < KNOB_MODS && n < 4u; k++) {
+        const knob_mod_t *mod = &m->design_mod[n][k];
+        if (!knob_mod_on(mod))
+            continue;
+        if (mod->from < KNOB_FROM_ENV)
+            lfo_amount[mod->from - KNOB_FROM_LFO] = mod->amount;
+        else
+            env_amount[mod->from - KNOB_FROM_ENV] = mod->amount;
+    }
+}
+/* the ENV key held on the play page and the knob of the amount turned last a designed one: the line and the dials are the envelope's amounts on it, not the VCA's */
+static int view_env_on_design(const view_model_t *m)
+{
+    return view_env_amounts(m) && panel_play_design(panel_voice_knob(m->amount_touched, m->layer, panel_play_kind(m->style), m->design)) >= 0;
 }
 static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
 {
@@ -2705,6 +2735,12 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
     }
     if (knob == PANEL_PLAY_VCA)
         return view_vca_dial(m);
+    if (panel_banked_design(banked) >= 0) {     /* a designed knob: the range its cables move it over (its whole travel each way at 100, as any knob), the LFO key or the ENV key held in turquoise */
+        int8_t lfo_amount[DRONE_BANK_LFOS], env_amount[DRONE_ENVS];
+        view_design_rows(m, n, lfo_amount, env_amount);
+        moved = view_moved_both(m, lfo_amount, env_amount, (int32_t)top);
+        return view_dial_of(value, &moved, top, m->lfo_held || view_env_amounts(m) ? VIEW_TURQUOISE : VIEW_YELLOW);
+    }
     if (banked < 0)                             /* it holds nothing */
         return view_dial_of(value, 0, top, VIEW_YELLOW);
     /* the range the LFOs move it over; the LFO key held: in turquoise, the range the current LFO alone moves it over.
@@ -2724,17 +2760,27 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
     }
     return view_dial_of(value, &moved, top, m->lfo_held ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
-/* the LFO key held: the value line is the knob's name and the current LFO's amount on it, "TONE +38" */
+/* the LFO key held: the value line is the knob's name and the current LFO's amount on it, "TONE +38"; on a designed knob "MOV +40", the ENV key held the shown envelope's, and "MOV 3 MAX"
+ * when the knob has its three cables and none of that source (knob.h: a turn is refused) */
 static void view_amount_line_text(char *to, const view_model_t *m)
 {
     int kind = panel_play_kind(m->style);
-    int32_t banked = panel_voice_banked(m->amount_touched, m->layer, kind, m->design);
+    int32_t knob = panel_voice_knob(m->amount_touched, m->layer, kind, m->design), banked = panel_voice_banked(m->amount_touched, m->layer, kind, m->design);
     *to = 0;
-    if (view_env_amounts(m) || panel_voice_knob(m->amount_touched, m->layer, kind, m->design) == PANEL_PLAY_VCA) {      /* the VCA's own amounts: with ENV held the envelope's (its one value), or the LFO's, "VCA +38" */
+    if (panel_play_design(knob) >= 0 && (m->lfo_held || view_env_on_design(m))) {
+        const knob_mod_t *mod = m->design_mod[(m->amount_touched - PANEL_ENC_VALUES) & 3u];
+        uint32_t from = m->lfo_held ? KNOB_FROM_LFO + view_bank_lfo(m) : KNOB_FROM_ENV + view_env_shown(m);
+        if (knob_mod_full(mod, from))
+            view_put(view_put(view_put(to, view_play_name(knob, kind, m->style, m->design)), " "), KNOB_FULL_TEXT);
+        else
+            view_amount_text(to, view_play_name(knob, kind, m->style, m->design), knob_mod_amount(mod, from));
+        return;
+    }
+    if (view_env_amounts(m) || knob == PANEL_PLAY_VCA) {      /* the VCA's own amounts: with ENV held the envelope's (its one value), or the LFO's, "VCA +38" */
         view_amount_text(to, "VCA", drone_limited(view_env_amounts(m) ? m->vca_env[view_env_shown(m)] : m->vca_bank[view_bank_lfo(m)], DRONE_AMOUNT_TOP));
         return;
     }
-    if (banked >= 0)
+    if (banked >= 0 && banked < PLAY_NBANKED)
         view_amount_text(to, banked >= PLAY_BANKED_SOURCE1 && banked <= PLAY_BANKED_SOURCE4 ? view_source_name[view_source_of(m->style)][banked - PLAY_BANKED_SOURCE1]
                              : kind & PANEL_PLAY_BOW && view_bow_banked_name[banked] ? view_bow_banked_name[banked] : view_banked_name[banked],
                          drone_limited(m->bank_amount[banked][view_bank_lfo(m)], DRONE_AMOUNT_TOP));
@@ -3218,7 +3264,9 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
     /* `held`: the LFO key held or the ENV key (envs: its envelope's amount onto the VCA, the row of the twelve envelopes) */
     int envs = view_env_amounts(m), was_envs = view_env_amounts(shown), held = m->lfo_held || envs, held_new = all || held != (shown->lfo_held || was_envs) || envs != was_envs;
     int amounts_new = held_new || view_bank_lfo(m) != view_bank_lfo(shown) || !view_same(m->bank_amount, shown->bank_amount, sizeof m->bank_amount)
-                   || view_env_shown(m) != view_env_shown(shown) || !view_same(m->vca_bank, shown->vca_bank, sizeof m->vca_bank) || !view_same(m->vca_env, shown->vca_env, sizeof m->vca_env);
+                   || view_env_shown(m) != view_env_shown(shown) || !view_same(m->vca_bank, shown->vca_bank, sizeof m->vca_bank) || !view_same(m->vca_env, shown->vca_env, sizeof m->vca_env)
+                   || !view_same(m->design_mod, shown->design_mod, sizeof m->design_mod);
+    int env_design = view_env_on_design(m);     /* the ENV key's amount is a designed knob's, not the VCA's */
     int graph = band && m->band_graph, was_graph = shown->layer == PANEL_PLAY_BAND_LAYER && shown->band_graph, line_new;
     uint32_t n;
     if (loop) {
@@ -3235,11 +3283,14 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
         int32_t knob = panel_voice_knob(PANEL_ENC_VALUES + n, m->layer, kind, m->design), banked = panel_voice_banked(PANEL_ENC_VALUES + n, m->layer, kind, m->design);
         view_dial_t now = view_play_dial(m, n, kind), before = view_play_dial(shown, n, was_kind);
         const char *name = view_play_name(knob, kind, m->style, m->design);
-        /* the LFO key held: the knob the amount turned last is on */
-        int vca = knob == PANEL_PLAY_VCA;
-        int bright = envs ? vca : held ? (banked >= 0 || vca) && m->amount_touched == PANEL_ENC_VALUES + n : knob >= 0 && knob == touched;
-        if (amounts_new || all || m->layer != shown->layer || kind != was_kind || m->design != shown->design)      /* what the dial holds changed: its marks too (the VCA's: the LFOs', or the envelopes' with ENV held) */
-            view_marks(n, vca ? (envs ? m->vca_env : m->vca_bank) : banked >= 0 && !envs ? m->bank_amount[banked] : 0,
+        /* the LFO key held: the knob the amount turned last is on; the ENV key: the VCA, or the designed knob turned last */
+        int vca = knob == PANEL_PLAY_VCA, designed = panel_banked_design(banked) >= 0;
+        int bright = envs ? (env_design ? designed && m->amount_touched == PANEL_ENC_VALUES + n : vca) : held ? (banked >= 0 || vca) && m->amount_touched == PANEL_ENC_VALUES + n
+                   : knob >= 0 && knob == touched;
+        int8_t lfo_amount[DRONE_BANK_LFOS], env_amount[DRONE_ENVS];     /* a designed knob's cables as rows */
+        view_design_rows(m, n, lfo_amount, env_amount);
+        if (amounts_new || all || m->layer != shown->layer || kind != was_kind || m->design != shown->design)      /* what the dial holds changed: its marks too (the VCA's and a designed knob's: the LFOs', or the envelopes' with ENV held) */
+            view_marks(n, vca ? (envs ? m->vca_env : m->vca_bank) : designed ? (envs ? env_amount : lfo_amount) : banked >= 0 && !envs ? m->bank_amount[banked] : 0,
                        envs ? view_env_shown(m) : m->lfo_held ? view_bank_lfo(m) : DRONE_BANK_LFOS);
         if (!all && !held_new && m->layer == shown->layer && m->touched == shown->touched && kind == was_kind && m->style == shown->style
             && m->amount_touched == shown->amount_touched && view_same(&now, &before, sizeof now))

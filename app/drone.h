@@ -99,14 +99,15 @@
  *   Wasp      two poles, a soft distortion that is not the same up and down
  *
  * A call is three parts, for the FM-1's two cores (Kevin, 2026-12-17: the voices' render in half the time, with no sample changed). drone_play_start does all that the
- * voices take as it is: the bank, the envelopes, the kick's hit, the duck, which voices run, the howls, the disruptors; and it gives each voice and the kick a side
+ * voices take as it is: the bank, the envelopes, the kick's hit, the duck, a designed voice's knobs that their cables move (drone_knobs_run), which voices run, the howls, the disruptors; and it gives each voice and the kick a side
  * (drone_sides_give). drone_play_side renders one side's voices and its kick, each into its own state and its side's room (drone_side_t) alone, so the two sides can run
  * at the same time, one on each core: a side reads nothing that the other one writes (the BOW and the voice it takes are on one side). drone_play_end adds the two
  * sides' sums and does the end. The sums are whole numbers added, which give the same in any order: whatever the sides, the samples are the same, and drone_play
  * (the three on one core) gives the same samples as two cores.
  *
  * Whole numbers only, and no product above 32 bits: felucca-bsp's docs/CPU.md reports wrong results from 64-bit
- * multiplies on this processor. STOP (drone_controls_t.stopped) fades the sound out over DRONE_STOP_FRAMES, then every call gives 0 and runs nothing; the
+ * multiplies on this processor. The exception the knobs bring (drone_knobs_run): a design's 32 x 32 -> 64-bit products, each in a function of its own on purpose (design.h's
+ * design_product, noinline: out of line the product is whole before the next load, as CPU.md found). STOP (drone_controls_t.stopped) fades the sound out over DRONE_STOP_FRAMES, then every call gives 0 and runs nothing; the
  * engine is put back to its start (drone_init) a few calls later, so PLAY is a new start, the same as a new engine's, from the first beat (drone_stopping).
  * It has no hardware code in it, so tests/drone_test.c runs it on a computer.
  *
@@ -124,6 +125,7 @@
 #endif
 #include "kick.h"
 #include "kickseq.h"
+#include "knob.h"                       /* a knob's three cables (knob_mod_t): a designed voice's knobs take them (drone_knobs_t) */
 
 #define DRONE_VOICES 5u
 #define DRONE_STRING_VOICE (DRONE_VOICES - 1u)      /* OP5: the only voice that has a string (the BOW). A STRING block in another voice's chain plays nothing */
@@ -667,6 +669,22 @@ typedef struct {
                                          * (drone_pd_frame). Any other value: free */
 } drone_voice_controls_t;
 
+/* a designed voice's knobs with their cables (knob.h; Kevin, 2026-12-17: "A knob is a global function to any parameters, that function accept the knob value and other feature like the lfo
+ * and the envelope"). The design (design.h: Kevin's knobs from Macro Craft, which this file includes at its end, as it plays them) moves many values of the voice from each knob's place; a knob's
+ * three cables move that place, each call (drone_play_start, on the first core: the two cores never run the same code in RAM at the same time). The voice's controls are then the ones before its
+ * design (style.h's play_voice_unmoved), and the engine applies the design itself on its own copy of them (drone_t's `knobbed`). With no design here (0), the voice's controls are whole, the
+ * design already applied (style.h's play_voice_patch): a voice with no cable costs one test. The places and the cables are the voice's own (style.h's play_voice_t), read where they are: not
+ * copied with the controls each call. The audio interrupt runs on the core of the main loop that writes them, which does not run while it does, and a turn writes a byte at a time; a change
+ * between two calls is heard from the next one, as a knob's turn is */
+typedef struct design design_t;
+typedef struct {
+    const design_t *design;             /* the voice's style's design; 0: none, `place`, `mod` and `freq` are not read */
+    const uint8_t *place;               /* its 64 knobs' places, 0 .. 127 (a slot is key * 4 + knob) */
+    const knob_mod_t (*mod)[KNOB_MODS]; /* and their cables, three each */
+    uint16_t freq;                      /* its FREQ, 1/128 semitone: the design's FREQ knob's place */
+} drone_knobs_t;
+_Static_assert(KNOB_LFOS == DRONE_BANK_LFOS && KNOB_ENVS == DRONE_ENVS, "a cable's sources are the bank's LFOs and the envelopes");
+
 /* the KICK (OP6): not a voice, a drum of its own, kick.h's engine. Its eight knobs, in the order of its page: the engine's three parts' MOD LEVELs (CLICK, BODY,
  * TEXTURE: kick.h's KICK_CLICK ..) and DRIVE, an overdrive; then a high-pass and a low-pass, each with its own resonance (HP, LP, HPQ, LPQ: the DJ filter's two cuts, a knob each). Each takes the bank's LFOs, its whole range each way. Its sequencer hits it (kickseq.h: twelve knobs make its loop,
  * which runs on the bank's clock, and each takes the bank's LFOs as these do), or a hand */
@@ -718,6 +736,7 @@ typedef struct {
     drone_key_t key;                    /* the global scale: the FREQ's note names are white in it (view.h); the engine does not take it */
     uint16_t master;                    /* 0..DRONE_MASTER_MAX */
     uint8_t stopped;                    /* PLAY/STOP: not 0 is STOP, the main loop sets it (drone_render: the sound is cut and all starts again at PLAY) */
+    drone_knobs_t knobs[DRONE_VOICES];  /* each voice's designed knobs, when a cable moves one: its `voice` is then as before its design */
 } drone_controls_t;
 
 typedef struct {                        /* a value on its way to a new one, in 1/32768: values 0..65535 */
@@ -1011,6 +1030,7 @@ typedef struct {                        /* what drone_play_start gives the sides
     int32_t kick_hit_at;                /* the frame of the kick's hit in this call, or KICK_NO_HIT */
     uint32_t kick_hold_frames;          /* and its GATE */
     drone_howl_t *voice_howl[DRONE_VOICES];     /* each voice's howl in this call, or 0 (drone_howls_give) */
+    const drone_voice_controls_t *voice[DRONE_VOICES];  /* each voice's controls in this call: the controls' own, or its knobs moved (drone_t's `knobbed`, drone_knobs_run) */
 } drone_call_t;
 
 typedef struct drone {
@@ -1036,6 +1056,7 @@ typedef struct drone {
     int32_t env_at[DRONE_ENVS][DRONE_ENV_POINTS];       /* each envelope a voice takes in this call, at its start and at each piece's end: 0 .. 32768 (drone_env_run) */
     drone_side_t side[DRONE_SIDES];             /* each side's rooms and sums (drone_play_side) */
     drone_call_t call;                          /* what the sides take of the call (drone_play_start) */
+    drone_voice_controls_t knobbed[DRONE_VOICES];       /* a voice's controls with its designed knobs moved by their cables in this call (drone_knobs_run) */
     uint8_t side_forced;                        /* 0: the sides as drone_sides_give's policy has them; DRONE_SIDE_FORCED and a bit each: as the bits say (the tests'). drone_init leaves it */
     /* 0: drone_play runs side 0, then side 1. Else it calls this in their place, with the call's own values: the FM-1's, which gives one side to its second core and runs
      * the other at the same time. It must run each side one time (drone_play_side) and come back when both are done. drone_init leaves it */
@@ -4275,16 +4296,17 @@ static void drone_howl_take(drone_howl_t *h, uint32_t voice)   /* the voice take
 }
 /* before the voices of a call: a howl goes back when its voice does not run in it (it rests) or has its MIX at 0 and glided out; then each voice that runs with its MIX up and
  * has none takes a free one, OP1 first */
-static void drone_howls_give(drone_t *d, const drone_controls_t *c, const uint8_t *runs)
+static void drone_howls_give(drone_t *d, const uint8_t *runs)
 {
+    const drone_voice_controls_t *const *voice = d->call.voice;     /* each voice's controls in this call, its knobs moved (a design's knob moves its MIX) */
     uint32_t k, n;
     for (k = 0; k < DRONE_HOWLS; k++) {
         drone_howl_t *h = &d->howl[k];
-        if (h->voice < DRONE_VOICES && (!runs[h->voice] || (!(c->voice[h->voice].howl[DRONE_HOWL_MIX] & 127u) && !(h->mix.now >> 15))))
+        if (h->voice < DRONE_VOICES && (!runs[h->voice] || (!(voice[h->voice]->howl[DRONE_HOWL_MIX] & 127u) && !(h->mix.now >> 15))))
             h->voice = DRONE_VOICES;
     }
     for (n = 0; n < DRONE_VOICES; n++)
-        for (k = 0; k < DRONE_HOWLS && runs[n] && (c->voice[n].howl[DRONE_HOWL_MIX] & 127u) && !drone_howl_has(d, n); k++)
+        for (k = 0; k < DRONE_HOWLS && runs[n] && (voice[n]->howl[DRONE_HOWL_MIX] & 127u) && !drone_howl_has(d, n); k++)
             if (d->howl[k].voice >= DRONE_VOICES)
                 drone_howl_take(&d->howl[k], n);
 }
@@ -4757,19 +4779,20 @@ static int32_t drone_duck_places_q8(const drone_t *d, const drone_controls_t *c,
 
 /* which voices run in this call (d->call.runs) and the voice that the BOW takes (`from`, `taken_voice`). Heard: it sounds, and it is not muted or its mute's fade is still
  * going down (from rest a muted voice's starts at 0) */
-static void drone_runs(drone_t *d, const drone_controls_t *c)
+static void drone_runs(drone_t *d)
 {
     drone_call_t *call = &d->call;
+    const drone_voice_controls_t *const *voice = call->voice;
     uint32_t n;
     for (n = 0; n < DRONE_VOICES; n++)
-        call->runs[n] = (c->voice[n].on || d->voice[n].level_q16)
-                        && !(c->voice[n].muted && (!d->voice[n].moving || !d->voice[n].out.heard_q16));
+        call->runs[n] = (voice[n]->on || d->voice[n].level_q16)
+                        && !(voice[n]->muted && (!d->voice[n].moving || !d->voice[n].out.heard_q16));
     /* a muted voice runs only when the BOW (the string's voice, DRONE_STRING_VOICE) runs and takes it: its SOURCE, with FEEDBACK above 0 or a bank LFO on it, while
      * that voice sounds. The others rest: they cost nothing */
-    call->from = drone_loop_voice(&c->voice[DRONE_STRING_VOICE], DRONE_STRING_VOICE);
+    call->from = drone_loop_voice(voice[DRONE_STRING_VOICE], DRONE_STRING_VOICE);
     call->taken_voice = DRONE_VOICES;
-    if (call->runs[DRONE_STRING_VOICE] && call->from < DRONE_VOICES && drone_loop_opens(&c->voice[DRONE_STRING_VOICE])
-        && (c->voice[call->from].on || d->voice[call->from].level_q16)) {
+    if (call->runs[DRONE_STRING_VOICE] && call->from < DRONE_VOICES && drone_loop_opens(voice[DRONE_STRING_VOICE])
+        && (voice[call->from]->on || d->voice[call->from].level_q16)) {
         call->runs[call->from] = 1;
         call->taken_voice = call->from;
     }
@@ -4809,7 +4832,30 @@ static void drone_sides_give(drone_t *d)
         call->side_of[u] = (uint8_t)side_of[u];
     call->kick_side = (uint8_t)side_of[DRONE_VOICES];
 }
-/* the start of a call: all that the voices take as it is (the sides' sums cleared, the bank, the envelopes, the kick's hit, the duck, which voices run, the howls, the
+/* each voice's controls in this call (d->call.voice): the controls' own, or, for a voice whose designed knobs have cables (c->knobs), its own copy of them with its design applied at the knobs'
+ * places that the cables move (design.h's design_apply_moved), the bank's outputs and the envelopes as this call has them. Before all that reads a voice's controls (which voices run, the
+ * howls, the disruptors, the sides): a design moves its howl's MIX too */
+static void design_apply_moved(const design_t *design, const uint8_t *place, const knob_mod_t (*mod)[KNOB_MODS], uint32_t freq, const int32_t *lfo_now, const int32_t *env_now,
+                               drone_voice_controls_t *controls);
+static void drone_knobs_run(drone_t *d, const drone_controls_t *c)
+{
+    drone_call_t *call = &d->call;
+    int32_t env_now[DRONE_ENVS];
+    uint32_t n, e, read = 0;
+    for (n = 0; n < DRONE_VOICES; n++) {
+        const drone_knobs_t *knobs = &c->knobs[n];
+        call->voice[n] = &c->voice[n];
+        if (!knobs->design || !knobs->place || !knobs->mod)
+            continue;
+        for (e = 0; e < DRONE_ENVS && !read; e++)       /* the first such voice: each envelope's level after drone_env_run, used or not, at the same time as the bank's outputs */
+            env_now[e] = d->bank.env[e].level >> 9;
+        read = 1;
+        d->knobbed[n] = c->voice[n];
+        design_apply_moved(knobs->design, knobs->place, knobs->mod, knobs->freq, call->bank_now, env_now, &d->knobbed[n]);
+        call->voice[n] = &d->knobbed[n];
+    }
+}
+/* the start of a call: all that the voices take as it is (the sides' sums cleared, the bank, the envelopes, the kick's hit, the duck, the voices' designed knobs, which voices run, the howls, the
  * disruptors) and the sides (drone_sides_give), into d->call. The BANK stage */
 static void drone_play_start(drone_t *d, const drone_controls_t *c, uint32_t frames)
 {
@@ -4832,13 +4878,14 @@ static void drone_play_start(drone_t *d, const drone_controls_t *c, uint32_t fra
     DRONE_PART_LAP(d, DRONE_PART_BANK_SEQ, stage_last);
     drone_duck_run(d, c, call->kick_hit_at != KICK_NO_HIT, frames);
     DRONE_PART_LAP(d, DRONE_PART_BANK_DUCK, stage_last);
-    drone_runs(d, c);
-    drone_howls_give(d, c, call->runs);
+    drone_knobs_run(d, c);
+    drone_runs(d);
+    drone_howls_give(d, call->runs);
     for (n = 0; n < DRONE_VOICES; n++)
         call->voice_howl[n] = drone_howl_of(d, n);
     for (l = 0; l < DRONE_DISRUPTORS; l++)      /* a disruptor runs only for a voice that takes some and runs */
         for (n = 0; n < DRONE_VOICES; n++)
-            if ((c->voice[n].dis[l] & 127u) && call->runs[n]) {
+            if ((call->voice[n]->dis[l] & 127u) && call->runs[n]) {
                 if (l == DRONE_DIS_NOISE)
                     drone_noise(&d->noise, c->dis[l], d->dis_out[l], frames);
                 else if (l == DRONE_DIS_CHOP)
@@ -4928,7 +4975,7 @@ static void drone_voice_dis_out(const drone_t *d, const drone_voice_controls_t *
 static void drone_voice_end(drone_t *d, drone_side_t *side, const drone_controls_t *c, uint32_t n, const int32_t *lfo_now, int32_t *wave, uint32_t frames)
 {
     const drone_call_t *call = &d->call;
-    const drone_voice_controls_t *controls = &c->voice[n];
+    const drone_voice_controls_t *controls = call->voice[n];   /* its knobs moved (drone_knobs_run) */
     drone_voice_t *v = &d->voice[n];
     param_spec_t level_spec = drone_param_spec[DRONE_LEVEL];
     int32_t level_q8;
@@ -4954,7 +5001,7 @@ static void drone_play_voice(drone_t *d, drone_side_t *side, const drone_control
     const drone_call_t *call = &d->call;
     drone_voice_t *v = &d->voice[n];
     drone_string_t *string = drone_voice_string(d, n);
-    const drone_voice_controls_t *controls = &c->voice[n];
+    const drone_voice_controls_t *controls = call->voice[n];   /* its knobs moved (drone_knobs_run) */
     const int32_t *bank_now = call->bank_now;
     int32_t lfo_now[DRONE_LFOS], *wave = side->one_voice, banked_q8[DRONE_SLOTS + 1u][DRONE_BLOCK_NPARAM], string_q8[DRONE_STRING_NCTL], loop_q8[DRONE_LOOP_NCTL];
     int32_t cutoff_q8, bend_depth = 0;          /* what the disruptors add to its filters' cutoffs, and how far they bend its pitch */
@@ -5160,3 +5207,5 @@ static void drone_render(drone_t *d, const drone_controls_t *c, int32_t *out, ui
     else
         drone_stopping(d, c, out, frames);
 }
+
+#include "design.h"                     /* the designed voices' knobs (drone_knobs_run): after all of this file, as design.h takes its controls */

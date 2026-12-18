@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "design.h"
+#include "design_table.h"
 
 static int failed;
 static void check(const char *what, int ok)
@@ -387,8 +388,132 @@ static void switch_state(void)
     }
 }
 
+/* ---- the knobs moved by their cables (app/knob.h; Kevin, 2026-12-17: "A knob is a global function to any parameters ... the lfo and the envelope") ---- */
+static knob_mod_t mod[DESIGN_SLOTS][KNOB_MODS];
+static int32_t lfo_now[DRONE_BANK_LFOS], env_now[DRONE_ENVS];
+static uint32_t seed = 1u;
+static uint32_t next(void)
+{
+    seed = seed * 1664525u + 1013904223u;
+    return seed >> 8;
+}
+/* `design` at the places `place`, as design_apply and as design_apply_moved: the two controls, from the same bytes */
+static drone_voice_controls_t applied, moved_by;
+static void base(drone_voice_controls_t *c)    /* the controls before a design */
+{
+    memset(c, 0, sizeof *c);
+    c->param[DRONE_LEVEL] = 90;                 /* a GAIN that is not OFF */
+    c->block[2].param[0] = 70;                  /* and a few values in their middle */
+    c->howl[DRONE_HOWL_FEEDBACK] = 60;
+}
+static void apply_at(const design_t *design, uint32_t freq)       /* design_apply alone, at `place` */
+{
+    base(&applied);
+    design_apply(design, place, freq, &applied);
+}
+static void both(const design_t *design, uint32_t freq)
+{
+    apply_at(design, freq);
+    base(&moved_by);
+    design_apply_moved(design, place, mod, freq, lfo_now, env_now, &moved_by);
+}
+static void fine_places(void)
+{
+    const design_t *designs[2] = { design_of_style[0], design_of_style[1] };
+    uint16_t at[DESIGN_SLOTS];
+    uint32_t d, n, s, freq, same = 1;
+    for (d = 0; d < 2u; d++)
+        for (n = 0; n < 500u; n++) {
+            for (s = 0; s < DESIGN_SLOTS; s++)
+                place[s] = (uint8_t)(next() % 140u), at[s] = (uint16_t)((place[s] > 127u ? 127u : place[s]) * 256u);
+            freq = next() % 17000u;
+            memset(&applied, 0x21, sizeof applied);
+            memset(&moved_by, 0x21, sizeof moved_by);
+            design_apply(designs[d], place, freq, &applied);
+            design_apply_fine(designs[d], at, freq, &moved_by);
+            same &= !memcmp(&applied, &moved_by, sizeof applied);
+        }
+    check("Kevin's FLOOR and REED: the places in 1/256 of a step (each whole place times 256, past 127 held) give the controls of the whole places, to the bit", designs[0] && designs[1] && same);
+}
+static void moved_places(void)
+{
+    const design_t *floor = design_of_style[0];
+    uint32_t s, n, same = 1, top = 1, bottom = 1, env = 1, cabled = 0;
+    memset(mod, 0, sizeof mod);
+    memset(lfo_now, 0, sizeof lfo_now);
+    memset(env_now, 0, sizeof env_now);
+    for (n = 0; n < 300u; n++) {
+        for (s = 0; s < DESIGN_SLOTS; s++)
+            place[s] = (uint8_t)(next() % 128u);
+        lfo_now[next() % DRONE_BANK_LFOS] = (int32_t)(next() % 65535u) - 32767;
+        env_now[next() % DRONE_ENVS] = (int32_t)(next() % 32769u);
+        both(floor, next() % 17000u);
+        same &= !memcmp(&applied, &moved_by, sizeof applied);
+    }
+    check("no cable: design_apply_moved is design_apply, to the bit, whatever the LFOs and the envelopes give", same);
+    lfo_now[4] = 32767, env_now[9] = 32768;
+    for (s = 1; s < 8u; s++) {             /* FLOOR's designed knobs but its FREQ (slot 0) */
+        memset(place, 0, sizeof place);
+        memset(mod, 0, sizeof mod);
+        place[s] = 64;
+        mod[s][1] = (knob_mod_t){ KNOB_FROM_LFO + 4u, 100 };
+        both(floor, 4000u);
+        place[s] = 127;
+        apply_at(floor, 4000u);
+        top &= !memcmp(&applied, &moved_by, sizeof applied);
+        mod[s][1].amount = -100;
+        place[s] = 64;
+        both(floor, 4000u);
+        place[s] = 0;
+        apply_at(floor, 4000u);
+        bottom &= !memcmp(&applied, &moved_by, sizeof applied);
+        mod[s][1] = (knob_mod_t){ 0, 0 }, mod[s][2] = (knob_mod_t){ KNOB_FROM_ENV + 9u, 100 };
+        place[s] = 0;
+        both(floor, 4000u);
+        place[s] = 127;
+        apply_at(floor, 4000u);
+        env &= !memcmp(&applied, &moved_by, sizeof applied);
+        place[s] = 0;
+        apply_at(floor, 4000u);
+        cabled += memcmp(&applied, &moved_by, sizeof applied) != 0;      /* and the knob moves something */
+    }
+    check("an LFO at its top, amount 100, from the middle: the knob at its top, every link of it as there (FLOOR's seven knobs)", top);
+    check("amount -100: the knob at 0, every link as there", bottom);
+    check("an envelope at its top, amount 100, from 0: the knob at its top", env && cabled == 7u);
+}
+static void moved_switch(void)
+{
+    /* a switch of three values on a late curve: at place 100 the curve gives 1 (2 * 0.62 = 1.24), and the stop nearest to 100 is the last one, 127 (2 of 2), which gives 2 */
+    static const design_link_t late = { 7, 0, DESIGN_LATE, 0, 2 };
+    design_target_t target = { AT(mod_sync), DESIGN_U8, DESIGN_ADD, 0, 2, 0, 0 };
+    design_t design = made(&target, 1, &late, 1);
+    design.switched = 1ull << 7;
+    memset(mod, 0, sizeof mod);
+    memset(lfo_now, 0, sizeof lfo_now);
+    memset(env_now, 0, sizeof env_now);
+    memset(place, 0, sizeof place);
+    place[7] = 100;
+    both(&design, 0);
+    check("a switch with no cable keeps its place as it is: 100 gives what it gave (1)", moved_by.mod_sync == 1 && applied.mod_sync == 1);
+    place[7] = 0;
+    mod[7][0] = (knob_mod_t){ KNOB_FROM_ENV, 100 };
+    env_now[0] = 32768 * 100 / 127;        /* the knob moved to about 100 */
+    both(&design, 0);
+    check("with a cable, its moved place goes over its stops: about 100 is its last stop (2), not what the curve gives there", moved_by.mod_sync == 2);
+    env_now[0] = 32768 * 20 / 127;
+    both(&design, 0);
+    check("about 20: its first stop (0)", moved_by.mod_sync == 0);
+    env_now[0] = 32768 * 50 / 127;
+    both(&design, 0);
+    check("about 50: its middle stop, 64 (the curve there: 0.51, to 1)", moved_by.mod_sync == 1);
+}
+
 int main(void)
 {
+    memset(place, 0, sizeof place);
+    fine_places();
+    moved_places();
+    moved_switch();
     memset(place, 0, sizeof place);
     kinds_and_curves();
     halves();

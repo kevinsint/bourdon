@@ -1449,7 +1449,9 @@ int main(int argc, char **argv)
         check("its KNOB4, which the design does not have, draws nothing: no ring, no name, no marks (Kevin: \"if not done in craft, it's not showing\")",
               pixels_of(VIEW_NIGHT, VIEW_DIAL_X(3) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_ROWS + FONT_TALL_H + 7)
               == (int)VIEW_DIAL_SIZE * (VIEW_DIAL_ROWS + FONT_TALL_H + 7));
-        check("no marks under its dials: a designed knob takes no LFO", pixels_of(VIEW_LILAC, 13, 166, 4 * 56, 5) == 0 && pixels_of(VIEW_TURQUOISE, 13, 166, 4 * 56, 5) == 0);
+        check("marks under its dials: the FREQ knob's, its FREQ's amounts (LFO 3: 12), and none of another style's amounts (SPEED's) under MOV or GRIT",
+              pixels_of(VIEW_LILAC, VIEW_DIAL_X(0) - 23 + 8, 166, 3, 5) == 15 && pixels_of(VIEW_LILAC, VIEW_DIAL_X(1) - 23, 166, 2 * 56, 5) == 0
+              && pixels_of(VIEW_TURQUOISE, 13, 166, 4 * 56, 5) == 0);
         check("its squares: white keys 1 and 2 (its design's) and 8 to 10 (the fixed three), the first in hand", squares_are(1u << 0 | 1u << 1 | PANEL_PLAY_FIXED, 0));
         save(directory, "9c0_play_designed_key1");
         for (at = 0; at < 3u; at++) {
@@ -1489,18 +1491,73 @@ int main(int argc, char **argv)
         d.design_place[1] = 65;
         view_show(&d);
         check("a click of a designed knob draws its line again", draws > 0 && as_if_drawn_again(&d));
-        d.lfo_held = 1;
-        d.amount_touched = PANEL_ENC_VALUES + 1;
-        view_show(&d);
-        view_amount_line_text(text, &d);
-        check("the LFO key held on a designed knob: no amount on the line", text[0] == 0 && as_if_drawn_again(&d));
-        d.lfo_held = 0;
+        {   /* its cables (knob.h; Kevin, 2026-12-17: "A knob is a global function to any parameters ... the lfo and the envelope"): with the LFO key held, the LFO's amount on a designed knob,
+             * "MOV +40", its mark and its range in turquoise; with the ENV key, the envelope's; a fourth source on a knob that has three: "MOV 3 MAX" (his D3) */
+            view_model_t c = d;
+            view_dial_t dial;
+            c.lfo_held = 1;
+            c.amount_touched = PANEL_ENC_VALUES + 1;
+            c.bank_lfo = 2;
+            c.bank_low[2] = -32767, c.bank_high[2] = 32767, c.bank_out[2] = 0;
+            view_show(&c);
+            view_amount_line_text(text, &c);
+            check("the LFO key held on a designed knob with no cable: its amount, 0", same(text, "MOV +0") && as_if_drawn_again(&c));
+            c.amount_touched = PANEL_ENC_VALUES;        /* the design's FREQ knob: the FREQ's amount, as PRESETS sets it (Kevin: "every knob the same") */
+            c.bank_amount[PLAY_BANKED_FREQ][2] = 40;
+            view_show(&c);
+            view_amount_line_text(text, &c);
+            dial = view_play_dial(&c, 0, 0);
+            check("the LFO key held on the FREQ knob: \"FREQ +40\", the LFO's range in turquoise, its mark turquoise, FREQ bright", same(text, "FREQ +40")
+                  && dial.ink == VIEW_TURQUOISE && dial.from < dial.knob && dial.to > dial.knob && pixels_of(VIEW_TURQUOISE, VIEW_DIAL_X(0) - 23 + 8, 166, 3, 5) == 15
+                  && pixels_of(VIEW_WHITE, 10, 150, 52, 14) == (int)tall_pixels("FREQ") && as_if_drawn_again(&c));
+            c.bank_amount[PLAY_BANKED_FREQ][2] = 0;
+            c.amount_touched = PANEL_ENC_VALUES + 1;
+            c.design_mod[1][1] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 40 };
+            view_show(&c);
+            view_amount_line_text(text, &c);
+            dial = view_play_dial(&c, 1, 0);
+            check("a cable of the LFO on MOV: \"MOV +40\", its mark turquoise under MOV's dial, MOV bright", same(text, "MOV +40") && pixels_of(VIEW_TURQUOISE, VIEW_DIAL_X(1) - 23 + 8, 166, 3, 5) == 15
+                  && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV") && as_if_drawn_again(&c));
+            c.design_mod[1][1].amount = 100;
+            dial = view_play_dial(&c, 1, 0);
+            check("amount 100 from the middle: the knob's whole travel each way, in turquoise", dial.from == 0 && dial.to == VIEW_DIAL_STEPS && dial.ink == VIEW_TURQUOISE
+                  && near(dial.dot, 64 * 192 / 127));
+            c.bank_lfo = 5;
+            c.design_mod[1][0] = (knob_mod_t){ KNOB_FROM_LFO + 3u, -20 }, c.design_mod[1][2] = (knob_mod_t){ KNOB_FROM_ENV + 1u, 30 };
+            view_show(&c);
+            view_amount_line_text(text, &c);
+            check("three cables on MOV and another LFO chosen: the line says the knob is full, \"MOV 3 MAX\"", same(text, "MOV " KNOB_FULL_TEXT) && as_if_drawn_again(&c));
+            c.bank_lfo = 3;
+            view_amount_line_text(text, &c);
+            check("one of its three: its amount", same(text, "MOV -20"));
+            c.lfo_held = 0, c.env_held = 1, c.env_shown = 1, c.env_level[1] = 16384;
+            c.design_mod[1][0] = c.design_mod[1][1] = (knob_mod_t){ 0, 0 };
+            c.design_place[1] = 0;
+            view_show(&c);
+            view_amount_line_text(text, &c);
+            dial = view_play_dial(&c, 1, 0);
+            check("the ENV key held on MOV: the envelope's amount, \"MOV +30\"; the dial from 0 to 30 % in turquoise, its dot where the envelope has it now", same(text, "MOV +30")
+                  && dial.from == 0 && near(dial.to, 192 * 30 / 100) && near(dial.dot, 192 * 15 / 100) && dial.ink == VIEW_TURQUOISE
+                  && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV") && as_if_drawn_again(&c));
+            c.env_shown = 4;
+            view_amount_line_text(text, &c);
+            check("another envelope: its amount, none", same(text, "MOV +0"));
+            c.amount_touched = PANEL_ENC_VALUES + 3;    /* KNOB4, which FLOOR's white key 1 does not have: the VCA's line, as before */
+            view_amount_line_text(text, &c);
+            check("the ENV key on a knob that holds no amount: the VCA's, as before", !strncmp(text, "VCA ", 4));
+            c.env_held = 0;
+            c.design_mod[1][2] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 100 };
+            c.design_place[1] = 64;
+            dial = view_play_dial(&c, 1, 0);
+            check("no key held: the range all its cables move it over, in yellow", dial.from == 0 && dial.to == VIEW_DIAL_STEPS && dial.ink == VIEW_YELLOW);
+            view_show(&d);
+        }
         view_show(&reed);
         check("its style changes to one with no design: TONE, SPD, GRIT again", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("TONE")
               && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("SPD") && as_if_drawn_again(&reed));
         view_show(&d);
         check("and back: its design's", pixels_of(VIEW_LILAC, 10, 150, 52, 14) == (int)tall_pixels("FREQ") && pixels_of(VIEW_WHITE, 66, 150, 52, 14) == (int)tall_pixels("MOV")
-              && pixels_of(VIEW_LILAC, 13, 166, 48, 5) == 0 && as_if_drawn_again(&d));
+              && pixels_of(VIEW_LILAC, VIEW_DIAL_X(0) - 23 + 8, 166, 3, 5) == 15 && as_if_drawn_again(&d));     /* its FREQ knob's mark: the FREQ's amount of LFO 3 */
         d.layer = 1;
         d.touched = PANEL_ENC_VALUES + 3;
         d.design_place[7] = 127;

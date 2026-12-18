@@ -417,7 +417,7 @@ int main(void)
             static const int kinds[3] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE };
             static const int32_t want[3][4] = { { PANEL_PLAY_FREQ, D + 1, D + 2, -1 }, { D + 4, D + 5, D + 6, D + 7 }, { D + 40, -1, -1, -1 } };
             static const int layer_of[3] = { 0, 1, 10 };
-            uint32_t layers = panel_voice_layers(0, &design), k, n, e, held_ok = 1, empty = 1, none = 1, same = 1, codes = 1;
+            uint32_t layers = panel_voice_layers(0, &design), k, n, e, held_ok = 1, empty = 1, none = 1, same = 1, codes = 1, cabled = 1;
             int layer;
             check("its layers: the keys its design has knobs on (white keys 1, 2 and 11), and the three fixed, white keys 8 to 10", panel_design_keys(&design) == (1u << 0 | 1u << 1 | 1u << 10)
                   && layers == (1u << 0 | 1u << 1 | 1u << 10 | PANEL_PLAY_FIXED) && panel_voice_layers(PANEL_PLAY_BOW, &design) == layers);
@@ -428,8 +428,10 @@ int main(void)
                   && panel_layer_lights(layers, 10, 1000) == (1u << 0 | 1u << 2 | 1u << 12 | 1u << 14 | 1u << 16));
             for (k = 0; k < 3u; k++)
                 for (n = 0; n < 4u; n++) {
+                    int32_t banked = panel_voice_banked(PANEL_ENC_VALUES + n, layer_of[k], 0, &design);
                     held_ok &= panel_voice_knob(PANEL_ENC_VALUES + n, layer_of[k], 0, &design) == want[k][n];
-                    none &= panel_voice_banked(PANEL_ENC_VALUES + n, layer_of[k], 0, &design) < 0;
+                    cabled &= want[k][n] == PANEL_PLAY_FREQ ? banked == PLAY_BANKED_FREQ && panel_banked_design(banked) < 0
+                            : want[k][n] < 0 ? banked < 0 : banked == PANEL_BANKED_DESIGN + want[k][n] - D && panel_banked_design(banked) == want[k][n] - D;
                 }
             check("each designed knob on its key: the FREQ knob the voice's FREQ, the others their slot; a knob it does not design is empty", held_ok);
             for (layer = 0; layer < (int)PANEL_LAYER_KEYS; layer++)
@@ -440,8 +442,7 @@ int main(void)
                         continue;
                     }
                     if (layer != 0 && layer != 1 && layer != 10)
-                        empty &= knob == -1;
-                    none &= panel_voice_banked(PANEL_ENC_VALUES + n, layer, 0, &design) < 0;
+                        empty &= knob == -1, none &= panel_voice_banked(PANEL_ENC_VALUES + n, layer, 0, &design) < 0;
                 }
             check("no usual control but the fixed three: TONE, the raw loop and the rest are on no key; the GAIN (and its amount) on 8, the band on 9, the VCA on 10",
                   empty && panel_voice_knob(PANEL_ENC_VALUES, PANEL_PLAY_BAND_LAYER, 0, &design) == PLAY_HP && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_BAND_LAYER, 0, &design) == PLAY_LP
@@ -449,7 +450,11 @@ int main(void)
                   && panel_voice_knob(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, 0, &design) == PANEL_PLAY_GAIN && panel_voice_banked(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, 0, &design) == PLAY_BANKED_GAIN
                   && panel_voice_knob(PANEL_ENC_VALUES, 2, 0, &design) == -1 && panel_voice_knob(PANEL_ENC_VALUES, 5, 0, &design) == -1
                   && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_VCA_LAYER, 0, &design) == PANEL_PLAY_VCA);
-            check("no LFO amount onto a designed knob (out of scope), the FREQ knob too", none);
+            check("the LFO key held (Kevin, 2026-12-17: \"A knob is a global function ... the lfo and the envelope\"): a designed knob is its own cables' (PANEL_BANKED_DESIGN + its slot), "
+                  "the FREQ knob the FREQ's amounts (Kevin: \"every knob the same\"; the ones PRESETS sets, as KNOB1 of layer 2 on a voice with no design), an empty knob none", cabled && none);
+            check("a designed knob's code is past the VCA's (PLAY_NBANKED) and every PLAY_BANKED_ place", PANEL_BANKED_DESIGN > PLAY_NBANKED && panel_banked_design(PANEL_BANKED_DESIGN - 1) < 0
+                  && panel_banked_design(PANEL_BANKED_DESIGN + (int32_t)DESIGN_SLOTS) < 0 && panel_banked_design(-1) < 0 && panel_banked_design(PLAY_BANKED_TONE) < 0
+                  && panel_banked_design(PANEL_BANKED_DESIGN + 63) == 63);
             for (layer = 0; layer < (int)PANEL_LAYER_KEYS; layer++)
                 same &= panel_voice_knob(PANEL_ENC_KIND, layer, 0, &design) == PLAY_STYLE && panel_voice_banked(PANEL_ENC_KIND, layer, 0, &design) == PLAY_BANKED_STYLE
                         && panel_voice_banked(PANEL_ENC_MOVE, layer, 0, &design) == PLAY_BANKED_FREQ && panel_voice_knob(PANEL_ENC_MOVE, layer, 0, &design) < 0
@@ -1391,6 +1396,12 @@ int main(void)
         voices[2].bank_amount[PLAY_BANKED_FREQ][11] = 30;
         voices[2].bank_amount[PLAY_BANKED_TONE][4] = 1;
         check("an LFO is in use when any voice has an amount of it, on anything", panel_bank_used(voices) == (1u << 4 | 1u << 11));
+        voices[0].knob[PLAY_STYLE] = STYLE_FLOOR, voices[3].knob[PLAY_STYLE] = STYLE_GLASS;
+        voices[0].design_mod[2][1] = (knob_mod_t){ KNOB_FROM_LFO + 7u, 20 }, voices[0].design_mod[3][0] = (knob_mod_t){ KNOB_FROM_ENV + 2u, -20 };
+        voices[0].design_mod[0][0] = (knob_mod_t){ KNOB_FROM_LFO + 8u, 20 };     /* FLOOR's FREQ knob: no cable there */
+        voices[3].design_mod[2][0] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 20 }, voices[3].design_mod[2][1] = (knob_mod_t){ KNOB_FROM_ENV + 5u, 20 };      /* GLASS has no design: not heard */
+        check("and a designed knob's cable of an LFO, on a voice whose style has that knob", panel_bank_used(voices) == (1u << 4 | 1u << 11 | 1u << 7));
+        check("an envelope is in use when a voice has an amount of it onto its VCA or a cable of it on a designed knob", panel_env_used(voices) == 1u << 2);
     }
 
     check("the mixer has six channels", PANEL_CHANNELS == 6u);

@@ -22,6 +22,7 @@ static uint32_t stage_clock(void)
 #define DRONE_STAGE_NOW() stage_clock()
 #endif
 #include "drone.h"
+#include "design_table.h"                       /* Kevin's FLOOR and REED, for the designed knobs in the two sides' proof */
 
 static int failed;
 static void check(const char *what, int ok)
@@ -5577,6 +5578,22 @@ static void sides_voice(drone_voice_controls_t *v, uint32_t n)
     for (k = 0; k < DRONE_SOURCE_NCTL; k++)
         v->source[k] = (uint8_t)sides_below(128);
 }
+/* the designed knobs of half the voices (knob.h, design.h): Kevin's FLOOR's or REED's design on the voice's controls, its places, and cables at random, some from nothing or past the
+ * twelve envelopes (the engine takes them as none). drone_play_start moves the knobs and applies the design before the sides: the sides read the moved controls */
+static uint8_t sides_place[DRONE_VOICES][DESIGN_SLOTS];
+static knob_mod_t sides_mod[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
+static void sides_knobs(drone_controls_t *c)
+{
+    uint32_t n, s, m;
+    for (n = 0; n < DRONE_VOICES; n++) {
+        if (sides_below(2))
+            continue;
+        for (s = 0; s < DESIGN_SLOTS; s++)
+            for (sides_place[n][s] = (uint8_t)sides_below(128), m = 0; m < KNOB_MODS; m++)
+                sides_mod[n][s][m] = sides_below(3) ? (knob_mod_t){ 0, 0 } : (knob_mod_t){ (uint8_t)sides_below(KNOB_FROM_END + 2u), sides_amount() };
+        c->knobs[n] = (drone_knobs_t){ design_of_style[sides_below(2)], sides_place[n], sides_mod[n], (uint16_t)sides_below(17000) };
+    }
+}
 static drone_controls_t sides_controls(void)    /* a whole random setting */
 {
     drone_controls_t c;
@@ -5612,6 +5629,7 @@ static drone_controls_t sides_controls(void)    /* a whole random setting */
     c.bank_amount[sides_below(DRONE_BANK_LFOS)][sides_below(DRONE_BANK_NCABLED)][sides_below(DRONE_BANK_LFOS)] = sides_amount();
     c.tempo = (uint16_t)(DRONE_TEMPO_LOW + sides_below(DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW + 1u));
     c.master = DRONE_MASTER_MAX;
+    sides_knobs(&c);
     return c;
 }
 static void sides_move(drone_controls_t *c)    /* a call's change: now and then a voice on or off, muted, its howl, a knob, the BOW's SOURCE, a hit, STOP or PLAY */
@@ -5665,7 +5683,7 @@ static int sides_call(drone_t *d, const drone_controls_t *c, int32_t *o, uint32_
     drone_play_end(d, c, o, frames);
     return 1;
 }
-typedef struct { uint32_t calls, taken, apart, two_howls, metal_second, kick_second, stopped, split; } sides_seen_t;
+typedef struct { uint32_t calls, taken, apart, two_howls, metal_second, kick_second, stopped, split, knobbed; } sides_seen_t;
 static void sides_count(const drone_t *d, const drone_controls_t *c, sides_seen_t *seen)       /* what a call that played went through, and the BOW's rule */
 {
     uint32_t n, metal = 0, on_second = 0;
@@ -5678,6 +5696,7 @@ static void sides_count(const drone_t *d, const drone_controls_t *c, sides_seen_
     for (n = 0; n < DRONE_VOICES; n++) {
         metal |= d->call.runs[n] && d->call.side_of[n] == 1u && c->voice[n].block[0].kind == DRONE_METAL;
         on_second += d->call.runs[n] && d->call.side_of[n] == 1u;
+        seen->knobbed += d->call.runs[n] && d->call.voice[n] == &d->knobbed[n] && d->call.side_of[n] == 1u;
     }
     seen->metal_second += metal;
     seen->split += on_second && on_second < DRONE_VOICES;
@@ -5730,13 +5749,14 @@ static void sides_tests(void)
             same_state &= sides_same_state(&other, &reference_end, played ? frames[SIDES_CALLS - 1u] : 0u);
         }
     }
-    printf("  two sides: %u calls that played, the BOW taking a voice in %u, two howls in %u, METAL on side 1 in %u, a hit on side 1 in %u, stopped in %u, voices on both sides in %u\n",
-           seen.calls, seen.taken, seen.two_howls, seen.metal_second, seen.kick_second, seen.stopped, seen.split);
+    printf("  two sides: %u calls that played, the BOW taking a voice in %u, two howls in %u, METAL on side 1 in %u, a hit on side 1 in %u, stopped in %u, voices on both sides in %u, a voice with its knobs moved on side 1 in %u\n",
+           seen.calls, seen.taken, seen.two_howls, seen.metal_second, seen.kick_second, seen.stopped, seen.split, seen.knobbed);
     check("two sides: every frame out is the one of all on side 0, for every assignment and both orders of the sides", same_out);
     check("two sides: and the engine's state at the end of each run (voices, string, kick, bank, effects, the sums, the kick's sound)", same_state);
     check("two sides: the BOW and the voice it takes are always on one side, also with an assignment that puts them apart", seen.apart == 0u);
     check("two sides: the runs went through the BOW that takes a voice, two howls, METAL and a hit on side 1, STOP, and voices on both sides",
           seen.taken > 50u && seen.two_howls > 50u && seen.metal_second > 50u && seen.kick_second > 5u && seen.stopped > 50u && seen.split > 1000u);
+    check("two sides: with designed knobs moved by their cables (FLOOR's and REED's designs) on side 1 too", seen.knobbed > 1000u);
 }
 /* the policy: each voice and the kick by its cost in the call before (its stage's ticks), the heaviest first onto the side with less; all at 0 (no clock: the
  * host): OP1, OP3, OP5 on side 0, OP2, OP4 and the kick on side 1; and the BOW's rule over it */
@@ -5806,6 +5826,46 @@ static void sides_runner_tests(void)
     check("the sides' runner: called one time in each call that plays, also after STOP and PLAY, with the call's controls and frames",
           sides_runner_calls > 25u && sides_runner_calls < 40u && with.sides_run == sides_runner && sides_runner_controls == &c && sides_runner_frames == DRONE_BLOCK_FRAMES);
     check("the sides' runner: the two engines end in the same state", sides_same_state(&with, &without, DRONE_BLOCK_FRAMES));
+}
+/* the designed knobs moved by their cables (knob.h): an engine that moves them itself (each voice's controls before its design, its design, places and cables) plays what an engine plays
+ * that is given each call the controls moved by hand (design_apply_moved with the same call's bank outputs and envelopes), the whole voices: its howl's MIX (which drone_play_start gives the
+ * howls by), its sides, its end. The bank's LFO 1 at its top all the time, the others and the envelopes as they come */
+static void knob_moved_tests(void)
+{
+    static drone_t moving, given;
+    static drone_controls_t c, by_hand;
+    static int32_t moving_out[2u * DRONE_BLOCK_FRAMES], given_out[2u * DRONE_BLOCK_FRAMES];
+    int32_t env_now[DRONE_ENVS];
+    uint32_t call, n, e, knobbed = 0;
+    int same = 1;
+    sides_seed = 4242u;
+    c = sides_controls();
+    c.stopped = 0;
+    for (n = 0; n < DRONE_VOICES; n++) {          /* every voice designed, MOV's cable on the LFO that is at its top */
+        if (!c.knobs[n].design)
+            c.knobs[n] = (drone_knobs_t){ design_of_style[n % 2u], sides_place[n], sides_mod[n], (uint16_t)(2000u + 1000u * n) };
+        sides_mod[n][2][0] = (knob_mod_t){ KNOB_FROM_LFO, 100 };
+        sides_place[n][2] = 10;
+        c.voice[n].on = 1, c.voice[n].muted = 0;
+    }
+    c.bank[0][DRONE_BANK_LEVEL] = 0, c.bank[0][DRONE_BANK_OFFSET] = 200;
+    memset(&moving, 0, sizeof moving), memset(&given, 0, sizeof given);
+    drone_init(&moving), drone_init(&given);
+    for (call = 0; call < 40u; call++) {
+        drone_render(&moving, &c, moving_out, DRONE_BLOCK_FRAMES);
+        by_hand = c;
+        for (e = 0; e < DRONE_ENVS; e++)
+            env_now[e] = moving.bank.env[e].level >> 9;
+        for (n = 0; n < DRONE_VOICES; n++) {
+            knobbed += moving.call.voice[n] == &moving.knobbed[n];
+            design_apply_moved(c.knobs[n].design, c.knobs[n].place, c.knobs[n].mod, c.knobs[n].freq, moving.call.bank_now, env_now, &by_hand.voice[n]);
+            by_hand.knobs[n] = (drone_knobs_t){ 0, 0, 0, 0 };
+        }
+        drone_render(&given, &by_hand, given_out, DRONE_BLOCK_FRAMES);
+        same &= !memcmp(moving_out, given_out, sizeof moving_out);
+    }
+    check("designed knobs moved in the engine: every frame out is the one of the controls moved by hand, the whole voices with their howls", same && knobbed == 40u * DRONE_VOICES);
+    check("and the two engines end in the same state", sides_same_state(&moving, &given, DRONE_BLOCK_FRAMES));
 }
 
 int main(void)
@@ -9812,6 +9872,7 @@ int main(void)
     sides_policy_tests();
     sides_tests();
     sides_runner_tests();
+    knob_moved_tests();
 #ifndef STAGE_NO_CLOCK
     stage_tests();
 #endif

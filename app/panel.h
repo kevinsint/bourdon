@@ -832,8 +832,9 @@ static uint32_t panel_play_layer_in(uint32_t layer, int kind)
  * layer (Kevin's D16, 2026-12-08). The exceptions are the three fixed keys of every voice (Kevin, 2026-12-08: "the loop, filter, gain and vca are 100% the same across all voices", then D15):
  * white key 8 the GAIN, 9 the band (HP, POSITION, LP and the LFOs' amounts onto them), 10 the VCA (PANEL_PLAY_FIXED): no design takes them (tools/design_to_c.js refuses a design with a knob on
  * Macro Craft's buttons 8 to 10, and a knob there would be left out). ALGORITHM is its STYLE, PRESETS takes the LFOs' amounts onto its FREQ, as on every voice. The design's FREQ knob (`freq_slot`) is the voice's
- * FREQ (PANEL_PLAY_FREQ), turned as FREQ is; the other designed knobs PANEL_PLAY_DESIGN + their slot, turned as a 0 .. 127 knob. No LFO amount onto a designed knob ("lfo, env, seq are out of
- * scope"). `design` 0: a voice with no design, as before (panel_play_layers, panel_play_knob, panel_banked) */
+ * FREQ (PANEL_PLAY_FREQ), turned as FREQ is; the other designed knobs PANEL_PLAY_DESIGN + their slot, turned as a 0 .. 127 knob. A designed knob takes the bank's LFOs and the envelopes, three
+ * cables a knob (knob.h; Kevin, 2026-12-17: "A knob is a global function to any parameters ... the lfo and the envelope"): the LFO key held, the LFO's amount on it (panel_voice_banked); the ENV
+ * key held, the envelope's; its FREQ knob the FREQ's amounts with the LFO key (as PRESETS), nothing with the ENV key yet. `design` 0: a voice with no design, as before (panel_play_layers, panel_play_knob, panel_banked) */
 static uint32_t panel_design_keys(const design_t *design)      /* the keys with a designed knob: bit n, white key n + 1 */
 {
     uint32_t key, keys = 0;
@@ -1160,18 +1161,30 @@ static int32_t panel_banked(uint32_t encoder, int layer, int kind)
                  : banked[layer][n];
     return onto >= PLAY_BANKED_RING && onto <= PLAY_BANKED_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : onto;
 }
-/* the same on a designed voice (panel_voice_knob): ALGORITHM and PRESETS as on every voice, the defaults' keys as on every voice (the GAIN's and the band's amounts), the four right encoders
- * else none (a designed knob takes no amount; the VCA's are its own) */
+/* a designed knob's cables (knob.h), the LFO key held: PANEL_BANKED_DESIGN + its slot, past every PLAY_BANKED_ place and the VCA's (main.c takes PLAY_NBANKED for it). Not a row of
+ * the voice's bank_amount: the LFO's amount is one of the knob's three cables (play_voice_t's design_mod) */
+#define PANEL_BANKED_DESIGN (PLAY_NBANKED + 1)
+static int32_t panel_banked_design(int32_t banked)     /* the slot a designed knob's code is of, or -1 */
+{
+    return banked >= PANEL_BANKED_DESIGN && banked < PANEL_BANKED_DESIGN + (int32_t)DESIGN_SLOTS ? banked - PANEL_BANKED_DESIGN : -1;
+}
+/* the same on a designed voice (panel_voice_knob): ALGORITHM and PRESETS as on every voice, the defaults' keys as on every voice (the GAIN's and the band's amounts); the four right encoders
+ * else what they hold: a designed knob its cables (PANEL_BANKED_DESIGN + its slot); the design's FREQ knob the FREQ's amounts, the ones PRESETS sets, as KNOB1 of the second layer on a voice
+ * with no design (Kevin, 2026-12-17: "every knob the same"); an empty knob none (the VCA's are its own) */
 static int32_t panel_voice_banked(uint32_t encoder, int layer, int kind, const design_t *design)
 {
     int usual = layer >= 0 && layer < (int)PANEL_LAYER_KEYS && PANEL_PLAY_FIXED >> layer & 1u;
-    return design && encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u && !usual ? -1 : panel_banked(encoder, layer, kind);
+    int32_t knob = panel_voice_knob(encoder, layer, kind, design);
+    if (!design || encoder < PANEL_ENC_VALUES || encoder >= PANEL_ENC_VALUES + 4u || usual)
+        return panel_banked(encoder, layer, kind);
+    return knob == PANEL_PLAY_FREQ ? PLAY_BANKED_FREQ : panel_play_design(knob) >= 0 ? PANEL_BANKED_DESIGN + panel_play_design(knob) : -1;
 }
-/* bit l: a voice has an amount of the bank's LFO l, onto anything (its VCA too) */
+/* bit l: a voice has an amount of the bank's LFO l, onto anything (its VCA too, and a cable on a designed knob it is heard with) */
 static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])
 {
     uint32_t v, b, l, used = 0;
     for (v = 0; v < DRONE_VOICES; v++) {
+        used |= play_voice_sources(&voice[v]) >> KNOB_FROM_LFO & ((1u << DRONE_BANK_LFOS) - 1u);
         for (b = 0; b < PLAY_NBANKED; b++)
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 used |= (uint32_t)(voice[v].bank_amount[b][l] != 0) << l;
@@ -1180,13 +1193,15 @@ static uint32_t panel_bank_used(const play_voice_t voice[DRONE_VOICES])
     }
     return used;
 }
-/* bit e: a voice has an amount of envelope e onto its VCA */
+/* bit e: a voice has an amount of envelope e onto its VCA, or a cable of it on a designed knob it is heard with */
 static uint32_t panel_env_used(const play_voice_t voice[DRONE_VOICES])
 {
     uint32_t v, e, used = 0;
-    for (v = 0; v < DRONE_VOICES; v++)
+    for (v = 0; v < DRONE_VOICES; v++) {
+        used |= play_voice_sources(&voice[v]) >> KNOB_FROM_ENV & ((1u << DRONE_ENVS) - 1u);
         for (e = 0; e < DRONE_ENVS; e++)
             used |= (uint32_t)(voice[v].vca_env[e] != 0) << e;
+    }
     return used;
 }
 
