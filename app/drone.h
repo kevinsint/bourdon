@@ -596,11 +596,13 @@ static const uint8_t drone_env_cable_reach[DRONE_ENV_NCABLED] = {
     127, 127, 127,                              /* the three CURVEs */
     DRONE_TRIG_N - 1, 200, 1, 1,                /* TRIGGER, THRESH, SLOPE, GATE */
 };
-/* a SEQ's values at a start: the kick's sequencer's (kickseq_spec), but HITS 4: four on the floor at 1/16, a trig a beat, as an envelope had at its start */
+/* a SEQ's values at a start: the kick's sequencer's (kickseq_spec), but HITS 4: four on the floor at 1/16, a trig a beat, as an envelope had at its start, and GATE 32: two steps of
+ * 1/16, half a beat, so that a fresh envelope (TRIGGER its SEQ, GATE OPEN) has a sustain, as it held half a beat before the triggers */
 #define DRONE_SEQ_HITS_START 4u
+#define DRONE_SEQ_GATE_START 32u
 static uint32_t drone_seq_start(uint32_t k)
 {
-    return k == KICKSEQ_HITS ? DRONE_SEQ_HITS_START : kickseq_spec[k].start;
+    return k == KICKSEQ_HITS ? DRONE_SEQ_HITS_START : k == KICKSEQ_GATE ? DRONE_SEQ_GATE_START : kickseq_spec[k].start;
 }
 /* a time's frames, 44118 a second: round(44.118 * 10000^(knob / 127)), 1 ms .. 10 s */
 static const uint32_t drone_env_frames[128] = {

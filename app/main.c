@@ -14,11 +14,12 @@
  *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks while its voice is muted
  *   - ARP and REC mute all the voices and the kick (panel_mutes_all); the other buttons have a use; the MASTER knob is the level
- *   - the ENV key, pressed and let go, opens the ENV page, the twelve envelopes (drone.h), and again goes back; held on the play page, SELECT chooses the envelope and the VCA's knob
+ *   - the ENV key, pressed and let go, opens the ENV page, the twelve envelopes (drone.h: ATK DCY SUS REL, a curve for each stage, and the TRIGGER that trigs them, an LFO or a sequencer), and
+ *     again goes back; held on the play page, SELECT chooses the envelope and the VCA's knob
  *     (white key 10, KNOB4) is its amount onto the selected voice's VCA
  *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP5 on the play page, selects it and opens its page (in the end of the chain the mixer on its channel); its white keys hit it, or its
- *     sequencer (kickseq.h): the SEQ key opens its page, twelve knobs on three layers that make its loop, and again goes back; OCT- and OP6 mute it; its channel is
- *     the mixer's sixth strip
+ *     sequencer (kickseq.h): the SEQ key opens its page, twelve knobs on three layers that make its loop, and again goes back; there SELECT chooses the kick's sequencer or SEQ 1 to SEQ 12,
+ *     twelve copies of it that trig the envelopes and the LFOs; OCT- and OP6 mute it; its channel is the mixer's sixth strip
  *   - SAVE writes all the values the player sets into the flash, and a start reads them back (store.h); EDIT opens a menu
  *     of four actions on the selected voice: random voice, random LFO amounts, reset LFO amounts, set the knobs (panel.h, style.h)
  * Each voice is a patch (drone.h): a chain of blocks that the player makes, on its own page (panel.h):
@@ -30,7 +31,7 @@
  *     (white keys 1 to 3; OP5, the BOW, has a fourth and a fifth, keys 4 and 5, and its ALGORITHM is its SOURCE, what its loop takes: its string's own sound (SELF), which goes back into the bow's speed, or another voice's, OP1 to OP4, which pushes the string; a RUNGLER, METAL or FORMULA voice a fourth), the bank's page's four (white keys 1 to 4). No key opens a patch's page, so its second set has none
  *   - OCT+ moves the pitch of the oscillator under the cursor an octave up; with OCT- held, an octave down
  *   - the LFO key, pressed and let go, opens the bank's page (V0.32): the twelve LFOs for the whole instrument and
- *     the clock's tempo, white keys 1 to 4 the layer, the set of an LFO's values the right encoders hold; again, it
+ *     the clock's tempo, white keys 1 to 5 the layer, the set of an LFO's values the right encoders hold (the fifth: its TRIGGER, THRESH and SLOPE); again, it
  *     goes back. Held there: a source LFO's amounts onto the shown one's values and the tempo. Held on the play
  *     page: the bank's amounts onto the selected voice. With OCT- held, a press of it holds it for us (assign mode) until LFO or HOME is pressed
  *   - on the play page SELECT chooses the voice (OP1 to OP5), a click each; with the LFO key held or latched, the bank's LFO
@@ -301,8 +302,9 @@ static uint32_t dj_rest_ms(uint32_t now_ms)
 {
     return dj_turned_ms ? now_ms - dj_turned_ms : PANEL_DJ_REST_MS;
 }
-static uint8_t seq_value[KICKSEQ_NVALUE];       /* the SEQ page: the sequencer's values as the engine gave them last, with the bank's LFOs, */
+static uint8_t seq_value[KICKSEQ_NVALUE];       /* the SEQ page: the kick's sequencer's values as the engine gave them last, with the bank's LFOs, */
 static uint32_t seq_count;                      /* and the step it was in */
+static drone_seqs_view_t seqs_now, seqs_seen;   /* SEQ 1 .. 12 the same way: as the engine gave them last, and as the screen takes them, ten times a second with the bank */
 static uint32_t held_at;                        /* ms: the engine's out_held seen last; 0: not since the start */
 #define MIX_LIGHT_MS 300u                       /* the end of the chain's LIM light stays on this long after it */
 static uint32_t band_turned_at;                 /* ms: a band knob's last click (panel_band_graph); 0: none since the start */
@@ -775,6 +777,14 @@ static void bank_take(uint32_t now_ms)
             drone_env_ask(env_view);
         }
     }
+    {   /* and SEQ 1 .. 12's */
+        drone_seqs_view_t *seqs_view = &drone_engine.bank.seq_view;
+        if (!seqs_view->wanted) {
+            __asm__ volatile("" ::: "memory");
+            seqs_now = *seqs_view;
+            drone_seqs_ask(seqs_view);
+        }
+    }
     for (v = 0; v < KNOB_FROM_END; v++)         /* the sources' outputs by a cable's `from` (knob.h), for the cables onto the STYLE: the pictures' (an envelope's top is 32767 there) */
         sources_now[v] = v >= KNOB_FROM_ENV ? env_now.level[v - KNOB_FROM_ENV] : v >= KNOB_FROM_LFO ? bank_now.out[v - KNOB_FROM_LFO] : 0;
     for (v = 0; v < DRONE_VOICES; v++) {
@@ -786,6 +796,7 @@ static void bank_take(uint32_t now_ms)
     if (now_ms - bank_shown_at >= PICTURE_EVERY_MS) {
         bank_shown = bank_now;
         env_seen = env_now;
+        seqs_seen = seqs_now;
         bank_shown_at = now_ms;
     }
 }
@@ -844,27 +855,33 @@ static void kick_controls(int snap, int held, int env)
     }
 }
 
-/* the kick's sequencer's page: KNOB1 to KNOB4 hold the layer in hand's values (panel_seq_knob), ALGORITHM the DIVISION (layers 1 and 3) or EVERY (layer 2), PRESETS
+/* the kick's sequencer's page, or SEQ 1 to SEQ 12's (SELECT with the LFO key not held chooses: KICK, SEQ 1 .. SEQ 12, panel_seq_select; the same knobs, on their own values and cables):
+ * KNOB1 to KNOB4 hold the layer in hand's values (panel_seq_knob), ALGORITHM the DIVISION (layers 1 and 3) or EVERY (layer 2), PRESETS
  * the DICE. HITS, STEPS, SHIFT and the three choices go one a click and stop at their ends (panel_seq_clicked); the nine others turn as a play knob does, OCT- held
  * (`snap`): they snap. The LFO key held or latched, or the ENV key held (`held`; `env`: the ENV key): SELECT chooses the bank's LFO or the envelope and the four knobs are its cables onto
- * what they hold; ALGORITHM's and PRESETS' clicks are dropped. SELECT not held holds nothing here: its clicks are dropped, or they would come after the page is left */
+ * what they hold; ALGORITHM's and PRESETS' clicks are dropped */
 static void seq_controls(int snap, int held, int env)
 {
-    volatile drone_kick_controls_t *kick = &drone_controls.kick;
+    volatile uint8_t *seq;
+    volatile knob_mod_t (*seq_mod)[KNOB_MODS];
     uint32_t i, *source = env ? &env_shown : &bank_lfo;
     int32_t select = held && !env ? lfo_select_take() : fm1_enc_take(ENC_SELECT);
     if (held)
         *source = panel_bank_select(*source, select);
+    else
+        panel.seq_which = (uint8_t)panel_seq_select(panel.seq_which, select);
+    seq = panel.seq_which ? drone_controls.seq[panel.seq_which - 1u] : drone_controls.kick.seq;      /* after SELECT: the sequencer now on the page */
+    seq_mod = panel.seq_which ? drone_controls.seq_mod[panel.seq_which - 1u] : drone_controls.kick.seq_mod;
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
         int32_t clicks = fm1_enc_take(i), which = held ? panel_seq_banked(i, panel.seq_layer) : panel_seq_knob(i, panel.seq_layer);
         if (!clicks || which < 0)
             continue;
         if (held) {
-            controls_cable_turned(i, kick->seq_mod[which], (env ? KNOB_FROM_ENV : KNOB_FROM_LFO) + *source, clicks, snap);
+            controls_cable_turned(i, seq_mod[which], (env ? KNOB_FROM_ENV : KNOB_FROM_LFO) + *source, clicks, snap);
             continue;
         }
-        kick->seq[which] = panel_seq_by_click((uint32_t)which) ? (uint8_t)panel_seq_clicked((uint32_t)which, kick->seq[which], clicks)
-                                                               : knob_turned(i, &kickseq_spec[which], kick->seq[which], clicks, snap);
+        seq[which] = panel_seq_by_click((uint32_t)which) ? (uint8_t)panel_seq_clicked((uint32_t)which, seq[which], clicks)
+                                                         : knob_turned(i, &kickseq_spec[which], seq[which], clicks, snap);
         touched[PANEL_SEQ] = (uint8_t)i;
     }
 }
@@ -1077,11 +1094,11 @@ static void controls_show(uint32_t now_ms)
 {
     uint32_t i, v, buttons = fm1_in.buttons, released, pressed = fm1_input_edges(&released);
     uint32_t notes_pressed = fm1_input_note_edges();
-    int32_t key_set = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_BANK_NSET));      /* one of white keys 1 to 4 pressed: a layer of the bank's page */
+    int32_t key_set = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_BANK_NSET));      /* one of white keys 1 to 5 pressed: a layer of the bank's page */
     int32_t key_layer;                                          /* or of the play page: white keys 1 to 3, and 4 and 5 on a BOW voice, 4 on a RUNGLER, METAL or FORMULA; 6 and 7 the howl's */
     int32_t kick_layer = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS));     /* or of the kick's page: white keys 1 and 2 */
     int32_t seq_layer = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS));       /* or of its sequencer's: white keys 1 to 3 */
-    int32_t env_set = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_ENV_NSET));           /* or of the ENV page: white keys 1 to 4 */
+    int32_t env_set = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_ENV_NSET));           /* or of the ENV page: white keys 1 to 3 */
     int play_kind;                                              /* the selected voice's kind (panel_play_kind): what layers it has */
     const design_t *play_design;                                /* and its style's design (style_design), or 0: a designed voice has its design's layers */
     uint32_t keys_on = 0, blink_ms = blink_now(now_ms);
@@ -1228,7 +1245,7 @@ static void controls_show(uint32_t now_ms)
     /* on the mixer's page the yellow mark is the selected channel's: with none selected, no voice has it. The kick's box has it while the kick is selected, but on the
      * play page and a disruptor's, which act on a voice */
     model.selected = (uint8_t)(panel.page == PANEL_MIXER && !mixer_selected ? DRONE_VOICES
-                               : (panel.kick && panel.page != PANEL_PLAY && panel_page_dis(panel.page) < 0) || panel.page == PANEL_SEQ ? PANEL_KICK_OP : selected_voice);
+                               : (panel.kick && panel.page != PANEL_PLAY && panel_page_dis(panel.page) < 0) || (panel.page == PANEL_SEQ && !panel.seq_which) ? PANEL_KICK_OP : selected_voice);
     model.channel = (uint8_t)mixer_selected;
     for (v = 0; v < PANEL_CHANNELS; v++) {      /* the five voices' channels, then the kick's */
         const mixer_channel_t *channel = strip_channel(v);
@@ -1321,6 +1338,8 @@ static void controls_show(uint32_t now_ms)
     bank_take(now_ms);                          /* the bank: the shown LFO as the engine gave it, its cables, the selected voice's amounts */
     view_bank_take(&model, &drone_controls, &bank_shown, bank_lfo, bank_source, panel.bank_set);
     view_env_take(&model, &drone_controls, &env_seen, env_shown, panel.env_set);
+    view_seq_take(&model, &drone_controls, &seqs_seen, panel.seq_which);            /* SEQ n on the SEQ page: after the kick's, which it replaces */
+    view_trigger_take(&model, &bank_shown, &seqs_seen, seq_value);                   /* what the shown envelope's or LFO's TRIGGER is */
     model.env_held = (uint8_t)env_held;
     model.env_source = (uint8_t)env_source;
     model.env_used = (uint16_t)panel_env_used(play_voice, &drone_controls);

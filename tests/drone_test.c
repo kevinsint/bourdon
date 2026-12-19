@@ -4347,10 +4347,10 @@ static void seq_copy_tests(void)
         }
     }
     for (k = 0; k < KICKSEQ_NVALUE; k++)
-        starts_ok &= drone_seq_start(k) == (k == KICKSEQ_HITS ? 4u : kickseq_spec[k].start);
+        starts_ok &= drone_seq_start(k) == (k == KICKSEQ_HITS ? 4u : k == KICKSEQ_GATE ? 32u : kickseq_spec[k].start);
     printf("    SEQ 1 .. 12 against the kick's sequencer: %u hits in 2000 calls, the same frames and gates\n", (unsigned)hits);
     check("SEQ 1 .. 12, each with the kick's values: the kick's own hits, at the same frames, with the same GATE, in every call (2000 calls)", same && hits > 100u);
-    check("a SEQ at its start: the kick sequencer's values, but HITS 4 (a trig a beat at 1/16)", starts_ok);
+    check("a SEQ at its start: the kick sequencer's values, but HITS 4 (a trig a beat at 1/16) and GATE 32 (half a beat)", starts_ok);
 }
 /* an envelope from a SEQ: the ATTACK starts at the hit's frame; GATE OPEN holds for the hit's GATE (kickseq's hold), from the trig; GATE TRIG: the attack, then at once the release */
 static void env_seq_tests(void)
@@ -4387,6 +4387,21 @@ static void env_seq_tests(void)
     check("an envelope from a SEQ: a trig in each call of a hit and in no other, its ATTACK from the hit's frame", only && at_hit && trigs > 40u);
     check("GATE OPEN: the gate is the hit's GATE, from the trig", held);
     check("GATE TRIG: a trig only, the ATTACK then at once the RELEASE", trig_only && released > 30u);
+}
+/* a fresh FM-1's envelope (TRIGGER SEQ n, GATE OPEN) has a sustain: its SEQ at its start holds each hit for GATE 32, two 1/16 steps, half a beat (where an envelope held half a beat before the triggers) */
+static void seq_start_gate_tests(void)
+{
+    drone_controls_t c = banked();
+    uint32_t n, hold = 0, beat = 44118u * 60u / 120u;
+    int gate_ok = drone_seq_start(KICKSEQ_GATE) == 32u && kickseq_gate_q8(&(uint8_t[KICKSEQ_NVALUE]){ [KICKSEQ_GATE] = 32 }[0]) == 512u;
+    seqs_start(c.seq[0]);
+    c.tempo = 120;
+    drone_init(&engine);
+    for (n = 0; n < 400u && !hold; n++) {
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        hold = engine.bank.seq_at[0] ? engine.bank.seq_hold[0] : 0u;
+    }
+    check("a SEQ at its start: GATE 32, two steps of 1/16: each hit is held half a beat (within 1 %), for an envelope's SUSTAIN", gate_ok && hold > beat / 2u - beat / 100u && hold < beat / 2u + beat / 100u);
 }
 /* drone_trig_cross on a straight line in a call against the same line frame by frame: RISE and FALL trig at the frame (within one); the gate lets go back past THRESH by the band;
  * a wave that shakes by 1 % around THRESH trigs once */
@@ -5026,6 +5041,7 @@ static void env_vca_tests(void)
     env_shape_tests();
     seq_copy_tests();
     env_seq_tests();
+    seq_start_gate_tests();
     trig_cross_tests();
     env_lfo_tests();
     lfo_trig_tests();

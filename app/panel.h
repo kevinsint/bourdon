@@ -73,6 +73,7 @@ typedef struct {
                                      * selected last */
     uint8_t kick_layer;             /* the kick's page's layer: 0 CLICK, BODY, TEXTURE, DRIVE; 1 HP, LP, HPQ, LPQ */
     uint8_t seq_layer;              /* the SEQ page's layer: 0 HITS, BREAK, ROLL, GATE; 1 VARY, PROB, JITTER, SWING; 2 STEPS, SHIFT, CURVE, SPREAD */
+    uint8_t seq_which;              /* the SEQ page's sequencer, SELECT's stop: PANEL_SEQ_KICK (the kick's) or 1 .. 12, SEQ n */
     uint8_t before_env;             /* the page the ENV page was opened from: the ENV key goes back to it */
     uint8_t env_used;               /* this press of the ENV key has turned a knob: its release opens no page */
     uint8_t env_set;                /* the ENV page's layer: PANEL_ENV_ADSR .. PANEL_ENV_TRIG */
@@ -980,29 +981,31 @@ static int32_t panel_knob_steps(uint32_t per_click, int32_t clicks, uint32_t now
  *   STEPS  KNOB1 PROB, KNOB2 STEPS, KNOB3 TRIGS, KNOB4 SHIFT
  *   LOOP   KNOB1 LOOP, KNOB2 NAP, KNOB3 WAKE, KNOB4 LSHIFT
  *   MORE   KNOB1 PHASE, KNOB2 SLEW, KNOB3 PAD, KNOB4 RAND
+ *   TRIG   KNOB1 TRIGGER, KNOB2 THRESH, KNOB3 SLOPE, KNOB4 nothing (white key 5, Kevin 2026-12-18: what trigs the LFO's cycle again at its PHASE)
  * ALGORITHM is the SHAPE, and a new SHAPE sets the RANGE it fits (in MORE: the RANGE). OCT+ turns
  * its SYNC on or off; PRESETS holds nothing (the clock's tempo is on the SEL page). The LFO key held there: SELECT chooses a source
  * LFO, the four right encoders are its amounts onto the values they hold, of the shown LFO (MORE's have none);
  * the shown LFO's own values do not move. The LFO key held on the play page:
  * SELECT chooses the LFO (the shown one), and the right encoders and PRESETS are its amounts onto the
  * selected voice. */
-enum { PANEL_BANK_WAVE, PANEL_BANK_STEPS, PANEL_BANK_LOOP, PANEL_BANK_MORE, PANEL_BANK_NSET };
+enum { PANEL_BANK_WAVE, PANEL_BANK_STEPS, PANEL_BANK_LOOP, PANEL_BANK_MORE, PANEL_BANK_TRIG, PANEL_BANK_NSET };
 _Static_assert(PANEL_BANK_NSET <= PANEL_LAYER_KEYS, "a key for each layer");
 static const param_spec_t panel_bank_lfo_spec = { DRONE_BANK_LFOS - 1u, 1, 0 };
-/* each set's four values, KNOB1 to KNOB4. The first three sets' are in the order of the bank's cables onto an LFO
- * (DRONE_BANK_TO_...): set s, knob n is cable 4 s + n. MORE's values have no cable */
+/* each set's four values, KNOB1 to KNOB4, in the order of the bank's cables onto an LFO (DRONE_BANK_TO_...): set s, knob n is cable 4 s + n. An empty place (TRIG's fourth) is
+ * DRONE_BANK_NPARAM: it holds no value and no cable */
 static const uint8_t panel_bank_knob[PANEL_BANK_NSET][4] = {
     [PANEL_BANK_WAVE] = { DRONE_BANK_RATE, DRONE_BANK_WIDTH, DRONE_BANK_LEVEL, DRONE_BANK_OFFSET },
     [PANEL_BANK_STEPS] = { DRONE_BANK_PROB, DRONE_BANK_STEPS, DRONE_BANK_TRIGS, DRONE_BANK_SHIFT },
     [PANEL_BANK_LOOP] = { DRONE_BANK_LOOP, DRONE_BANK_NAP, DRONE_BANK_WAKE, DRONE_BANK_LSHIFT },
     [PANEL_BANK_MORE] = { DRONE_BANK_PHASE, DRONE_BANK_SLEW, DRONE_BANK_PAD, DRONE_BANK_RAND },
+    [PANEL_BANK_TRIG] = { DRONE_BANK_TRIGGER, DRONE_BANK_THRESH, DRONE_BANK_SLOPE, DRONE_BANK_NPARAM },
 };
-_Static_assert(DRONE_BANK_TO_TRIGGER == 4 * PANEL_BANK_NSET && DRONE_BANK_TO_PROB == 4 && DRONE_BANK_TO_LOOP == 8 && DRONE_BANK_TO_PHASE == 12,
-               "a cable onto each value the sets' knobs hold, in the sets' order: each value of the four knobs takes an LFO (the TRIGGER's three, after them, have no layer here yet)");
+_Static_assert(DRONE_BANK_TO_TRIGGER == 4 * PANEL_BANK_TRIG && DRONE_BANK_NCABLED == 4 * PANEL_BANK_TRIG + 3 && DRONE_BANK_TO_PROB == 4 && DRONE_BANK_TO_LOOP == 8 && DRONE_BANK_TO_PHASE == 12,
+               "a cable onto each value the sets' knobs hold, in the sets' order: each value of the knobs takes an LFO (the last layer's three, its fourth place none)");
 /* the cable (DRONE_BANK_TO_...) onto the value KNOB n + 1 holds in a set, or DRONE_BANK_NCABLED: none */
 static uint32_t panel_bank_cable(uint32_t set, uint32_t n)
 {
-    return set < PANEL_BANK_NSET && n < 4u ? 4u * set + n : DRONE_BANK_NCABLED;
+    return set < PANEL_BANK_NSET && n < 4u && 4u * set + n < DRONE_BANK_NCABLED ? 4u * set + n : DRONE_BANK_NCABLED;
 }
 
 static uint32_t panel_bank_select(uint32_t lfo, int32_t clicks)        /* SELECT: the LFO, 1 to 12 */
@@ -1035,7 +1038,7 @@ static panel_bank_holds_t panel_bank_holds(uint32_t set, uint32_t encoder, int h
             holds.kind = PANEL_HOLDS_AMOUNT;
             holds.which = (uint8_t)panel_bank_cable(set, n);
         }
-    } else if (encoder >= PANEL_ENC_VALUES && n < 4u) {
+    } else if (encoder >= PANEL_ENC_VALUES && n < 4u && panel_bank_knob[set][n] < DRONE_BANK_NPARAM) {
         holds.kind = PANEL_HOLDS_VALUE;
         holds.which = panel_bank_knob[set][n];
         holds.which = holds.which == DRONE_BANK_RATE && sync ? DRONE_BANK_RATIO : holds.which;
@@ -1050,6 +1053,7 @@ static uint32_t panel_bank_turned(uint32_t param, uint32_t value, int32_t steps,
     const param_spec_t *spec = &drone_bank_spec[param < DRONE_BANK_NPARAM ? param : DRONE_BANK_RATE];
     param_spec_t by_one = panel_fine(spec);
     uint32_t turned;
+    snap = snap && param != DRONE_BANK_TRIGGER && param != DRONE_BANK_SLOPE;     /* a switch goes one stop a click with `snap` too: its places are not its stops */
     if (param == DRONE_BANK_PHASE && !snap) {
         int32_t phase = ((int32_t)(value & 127u) + steps % 128) % 128;
         return (uint32_t)(phase < 0 ? phase + 128 : phase);
@@ -1122,11 +1126,12 @@ static panel_bank_holds_t panel_env_holds(uint32_t set, uint32_t encoder, int he
     return holds;
 }
 /* an envelope's value after its knob's steps (its smallest ones, or the clicks as they are for a value of one step a click), or with `snap` after its clicks to the next of its places
- * (param_snapped) */
+ * (param_snapped). A switch (TRIGGER, SLOPE, GATE) goes one stop a click with `snap` too: its places are not its stops */
 static uint32_t panel_env_turned(uint32_t param, uint32_t value, int32_t steps, int snap)
 {
     const param_spec_t *spec = &drone_env_spec[param < DRONE_ENV_NPARAM ? param : DRONE_ENV_ATTACK];
     param_spec_t by_one = panel_fine(spec);
+    snap = snap && param != DRONE_ENV_TRIGGER && param != DRONE_ENV_SLOPE && param != DRONE_ENV_GATE;
     return (uint32_t)(snap ? param_snapped(spec, (int32_t)value, steps) : param_turned(&by_one, (int32_t)value, steps));
 }
 /* an encoder's clicks on the ENV page onto what it holds (panel_env_holds): envelope `env`'s value, or the cable of `from` (knob.h) onto it. `steps`: the knob's steps, or with `snap` its clicks */
@@ -1137,6 +1142,21 @@ static void panel_env_apply(volatile drone_controls_t *c, uint32_t env, uint32_t
         c->env[env][holds.which] = (uint8_t)panel_env_turned(holds.which, c->env[env][holds.which], steps, snap);
     else if (holds.kind == PANEL_HOLDS_AMOUNT && holds.which < DRONE_ENV_NCABLED)
         panel_cable_turned(c->env_mod[env][holds.which], from, steps, snap);
+}
+
+/* THRESH and SLOPE are for an LFO as the TRIGGER: with OFF, a SEQ or the kick's sequencer they do nothing, and their dials go dim (VIEW_DIM, as a dead knob's). `trigger`: the TRIGGER the engine
+ * has now (DRONE_TRIG_...), with its cables */
+static int panel_trigger_is_lfo(uint32_t trigger)
+{
+    return trigger >= DRONE_TRIG_LFO && trigger < DRONE_TRIG_SEQ;
+}
+static int panel_env_dim(uint32_t param, uint32_t trigger)     /* an envelope's value `param` (DRONE_ENV_...) does nothing with that TRIGGER */
+{
+    return (param == DRONE_ENV_THRESH || param == DRONE_ENV_SLOPE) && !panel_trigger_is_lfo(trigger);
+}
+static int panel_bank_dim(uint32_t param, uint32_t trigger)    /* the same of a bank LFO's value (DRONE_BANK_...) */
+{
+    return (param == DRONE_BANK_THRESH || param == DRONE_BANK_SLOPE) && !panel_trigger_is_lfo(trigger);
 }
 
 /* ---- the SEL page ----
@@ -1213,8 +1233,8 @@ static int32_t panel_voice_banked(uint32_t encoder, int layer, int kind, const d
         return panel_banked(encoder, layer, kind);
     return knob == PANEL_PLAY_FREQ ? PLAY_BANKED_FREQ : panel_play_design(knob) >= 0 ? PANEL_BANKED_DESIGN + panel_play_design(knob) : -1;
 }
-/* the sources a cable takes (knob.h's knob_sources): the voices' (play_voice_sources: their knobs, their VCAs, their designed knobs that they are heard with), the kick's, its sequencer's and
- * the envelopes' knobs'. `c`: the controls (the kick, its sequencer, the envelopes) */
+/* the sources a cable takes (knob.h's knob_sources): the voices' (play_voice_sources: their knobs, their VCAs, their designed knobs that they are heard with), the kick's, its sequencer's, SEQ 1 to
+ * SEQ 12's and the envelopes' knobs'. `c`: the controls (the kick, the sequencers, the envelopes) */
 static uint32_t panel_knob_sources(const volatile knob_mod_t mod[KNOB_MODS])     /* knob_sources of a knob in the controls */
 {
     knob_mod_t now[KNOB_MODS];
@@ -1232,6 +1252,8 @@ static uint32_t panel_sources_used(const play_voice_t voice[DRONE_VOICES], const
         used |= panel_knob_sources(c->kick.knob_mod[k]);
     for (k = 0; k < KICKSEQ_NKNOB; k++)
         used |= panel_knob_sources(c->kick.seq_mod[k]);
+    for (k = 0; k < DRONE_SEQS * KICKSEQ_NKNOB; k++)
+        used |= panel_knob_sources(c->seq_mod[k / KICKSEQ_NKNOB][k % KICKSEQ_NKNOB]);
     for (k = 0; k < DRONE_ENVS * DRONE_ENV_NCABLED; k++)
         used |= panel_knob_sources(c->env_mod[k / DRONE_ENV_NCABLED][k % DRONE_ENV_NCABLED]);
     return used;
@@ -1272,13 +1294,22 @@ static int panel_kick_hit(uint32_t notes, uint32_t layers)
     return (int)hit;
 }
 
-/* ---- the kick's sequencer's page (the SEQ key) ----
+/* ---- the kick's sequencer's page (the SEQ key), and SEQ 1 to SEQ 12's ----
+ * SELECT (the LFO key not held) chooses the sequencer the page is of: the kick's (PANEL_SEQ_KICK), then SEQ 1 to SEQ 12, thirteen stops that end at both ends. SEQ n is a copy of the kick's:
+ * the same three layers, the same knobs and cables on its own values (drone_controls_t's seq, seq_mod); the white keys that are not a layer's hit the kick on both.
  * Three layers, on white keys 1 to 3; KNOB1 to KNOB4 hold: the first HITS, BREAK, ROLL, GATE (and ALGORITHM the DIVISION), the second VARY, PROB, JITTER, SWING
  * (ALGORITHM EVERY), the third STEPS, SHIFT, CURVE, SPREAD (ALGORITHM the DIVISION again); PRESETS the DICE in all. The other white keys hit the kick by hand, as on its
  * page. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the four knobs are its amounts onto what they hold, in the three layers; nothing else
- * moves. SELECT (the LFO key not held), EDIT and OCT+ do nothing there */
+ * moves. EDIT and OCT+ do nothing there */
 #define PANEL_SEQ_LAYERS 3u
 _Static_assert(PANEL_SEQ_LAYERS <= PANEL_LAYER_KEYS, "a key for each layer");
+#define PANEL_SEQ_KICK 0u
+#define PANEL_SEQ_STOPS (DRONE_SEQS + 1u)
+static const param_spec_t panel_seq_which_spec = { DRONE_SEQS, 1, PANEL_SEQ_KICK };
+static uint32_t panel_seq_select(uint32_t which, int32_t clicks)       /* SELECT's clicks on the SEQ page: KICK, SEQ 1 .. SEQ 12 */
+{
+    return (uint32_t)param_turned(&panel_seq_which_spec, (int32_t)(which > DRONE_SEQS ? DRONE_SEQS : which), clicks);
+}
 static int32_t panel_seq_knob(uint32_t encoder, int layer)     /* KICKSEQ_..., or -1: none */
 {
     static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_HITS, KICKSEQ_BREAK, KICKSEQ_ROLL, KICKSEQ_GATE }, { KICKSEQ_VARY, KICKSEQ_PROB, KICKSEQ_JITTER, KICKSEQ_SWING },

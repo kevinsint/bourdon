@@ -142,6 +142,7 @@ typedef struct {                        /* all that the screen shows */
     knob_mod_t seq_mod[KICKSEQ_NKNOB][KNOB_MODS];
     uint32_t seq_count;
     uint8_t seq_layer;
+    uint8_t seq_which;                  /* the sequencer the page is of: 0 the kick's, 1 .. 12 SEQ n (panel_t's seq_which); then seq_knob, seq_value, seq_mod and seq_count are SEQ n's */
     /* the envelopes (ENV, Kevin's D27 and D28) and the selected voice's VCA (D26). On the ENV page `touched` is what was turned last: a DRONE_ENV_... value. view_env_take fills the envelopes' part */
     uint8_t env_held;                   /* the ENV key is held, not the LFO key: the knobs are an envelope's cables, on every page where the LFO key makes them an LFO's */
     uint8_t env_shown;                  /* the envelope on the ENV page, and the one the play page's, the kick's and the sequencer's cables are of: 0 .. */
@@ -152,6 +153,12 @@ typedef struct {                        /* all that the screen shows */
     int16_t env_level[DRONE_ENVS];      /* each envelope's level as the engine gave it last, 0 .. 32767 */
     uint32_t env_since;                 /* the shown one's frames since its trig */
     uint16_t env_used;                  /* bit e: a cable takes envelope e (panel_env_used) */
+    /* the TRIGGERs (Kevin, 2026-12-18): each envelope's and each bank LFO's (DRONE_TRIG_..., as the engine takes it), for the SEQ page's "ENV 2 LFO 5"; and what the shown one's source is
+     * (view_trigger_take): an LFO's values as the engine has them, a SEQ's or the kick's sequencer's, for the pictures of the ENV page's third layer and the bank's fifth */
+    uint8_t env_trigger[DRONE_ENVS];
+    uint8_t lfo_trigger[DRONE_BANK_LFOS];
+    uint8_t trig_lfo[DRONE_BANK_NPARAM];
+    uint8_t trig_seq[KICKSEQ_NVALUE];
     uint8_t vca_less;                   /* the selected voice's VCA: 100 less its level (play_voice_t's) */
     knob_mod_t vca_mod[KNOB_MODS];      /* and its cables */
 } view_model_t;
@@ -1675,6 +1682,7 @@ static void view_bank_take(view_model_t *m, const volatile drone_controls_t *c, 
         m->bank_low[l] = (int16_t)drone_bank_out(value[DRONE_BANK_RANGE] ? 0 : -32767, value);
         m->bank_high[l] = (int16_t)drone_bank_out(32767, value);
         m->bank_synced |= (uint16_t)((c->bank[l][DRONE_BANK_SYNC] != 0) << l);
+        m->lfo_trigger[l] = (uint8_t)view_bank_kept(DRONE_BANK_TRIGGER, engine->value[l][DRONE_BANK_TRIGGER]);
     }
     for (p = 0; p < DRONE_BANK_NPARAM; p++) {
         m->bank_knob[p] = c->bank[lfo][p];
@@ -1731,6 +1739,35 @@ static char *view_bank_counted(char *to, uint32_t count, const char *unit)     /
     to = view_put(view_put(view_put_number(to, count), " "), unit);
     return count > 1u ? view_put(to, "S") : to;
 }
+/* a TRIGGER's source as the screen names it: "OFF", "LFO 3", "SEQ 4", "KICK" */
+static void view_trigger_text(char *to, uint32_t source)
+{
+    if (source >= DRONE_TRIG_KICK)
+        view_put(to, "KICK");
+    else if (source >= DRONE_TRIG_SEQ)
+        view_put_number(view_put(to, "SEQ "), source - DRONE_TRIG_SEQ + 1u);
+    else if (source >= DRONE_TRIG_LFO)
+        view_put_number(view_put(to, "LFO "), source - DRONE_TRIG_LFO + 1u);
+    else
+        view_put(to, "OFF");
+}
+/* a THRESH (0 .. 200) as the screen says it: "+40%", "0%", "-100%" */
+static void view_thresh_text(char *to, uint32_t value)
+{
+    value = value > 200u ? 200u : value;
+    if (value != DRONE_THRESH_ZERO)
+        *to++ = value < DRONE_THRESH_ZERO ? '-' : '+';
+    view_put(view_put_number(to, value < DRONE_THRESH_ZERO ? DRONE_THRESH_ZERO - value : value - DRONE_THRESH_ZERO), "%");
+}
+static void view_bank_trigger_text(char *to, uint32_t param, uint32_t value)    /* its TRIGGER "SEQ 4", THRESH "+40%", SLOPE "RISE" or "FALL" */
+{
+    if (param == DRONE_BANK_TRIGGER)
+        view_trigger_text(to, value);
+    else if (param == DRONE_BANK_THRESH)
+        view_thresh_text(to, value);
+    else
+        view_put(to, value == DRONE_SLOPE_FALL ? "FALL" : "RISE");
+}
 /* a value of the shown LFO as the value line says it: "50%", "+20%", "OFF", "4 BEATS" */
 static void view_bank_param_text(char *to, const view_model_t *m, uint32_t param)
 {
@@ -1780,6 +1817,11 @@ static void view_bank_param_text(char *to, const view_model_t *m, uint32_t param
         break;
     case DRONE_BANK_WAKE:
         view_bank_counted(to, value, "LOOP");
+        break;
+    case DRONE_BANK_TRIGGER:
+    case DRONE_BANK_THRESH:
+    case DRONE_BANK_SLOPE:
+        view_bank_trigger_text(to, param, value);
         break;
     default:
         view_put_number(to, value);
@@ -1885,12 +1927,15 @@ static int32_t view_bank_y(int32_t out)        /* in the canvas */
 /* how wide a step of the shown LFO's picture is: 56 pixels while a step takes half a second or more, then a half of
  * that each time the LFO is twice as fast, down to 7: the wave goes left at 112 pixels a second at most, until a step
  * is shorter than 1/8 s. A synced LFO's step from the tempo and its ratio, a free one's from its RATE */
+static uint32_t view_lfo_step_frames(const uint8_t *value, uint32_t tempo)     /* a step in frames, from an LFO's values (view_bank_kept) */
+{
+    uint32_t ratio = value[DRONE_BANK_RATIO] < DRONE_BANK_RATIOS ? value[DRONE_BANK_RATIO] : DRONE_BANK_RATIOS - 1u;
+    return value[DRONE_BANK_SYNC] ? 44118u * 60u / tempo * drone_bank_beats[ratio] / drone_bank_times[ratio] : view_bank_cycle_frames(value[DRONE_BANK_RATE]);
+}
 static int32_t view_step_points(const uint8_t *value, uint32_t tempo)  /* from an LFO's values (view_bank_kept) */
 {
-    uint32_t frames, ratio = value[DRONE_BANK_RATIO] < DRONE_BANK_RATIOS ? value[DRONE_BANK_RATIO] : DRONE_BANK_RATIOS - 1u;
+    uint32_t frames = view_lfo_step_frames(value, tempo);
     int32_t points = VIEW_BANK_POINTS;
-    frames = value[DRONE_BANK_SYNC] ? 44118u * 60u / tempo * drone_bank_beats[ratio] / drone_bank_times[ratio]
-                                    : view_bank_cycle_frames(value[DRONE_BANK_RATE]);
     for (; points > 7 && frames < 22000u; frames *= 2u)     /* half a second, less what the divisions above lose */
         points /= 2;
     return points;
@@ -1992,6 +2037,207 @@ static int32_t view_bank_moved(const view_model_t *m, const view_model_t *shown,
     return -1;
 }
 
+#define VIEW_SEQ_STEP 13                /* a step's pixels in the picture: 16 of them are 208 */
+/* ---- the pictures of a TRIGGER (Kevin, 2026-12-18): what trigs, and what it does, in columns of a pixel ----
+ * A picture of a trigger is VIEW_TRIG_COLS columns, time going right, a column `fpp` frames. A `mark` of a column says a trig falls in it (VIEW_MARK_TRIG) or the gate lets go
+ * (VIEW_MARK_OFF). They come from the source's own values by the engine's own functions: a sequencer's hits from kickseq.h, an LFO's crossings of THRESH from drone_trig_cross (one column
+ * at a time, the Schmitt trigger the engine has). The pictures stand still: the source from its start, as PLAY starts it, as the preview of the LFO key does */
+#define VIEW_TRIG_COLS (4 * VIEW_BANK_POINTS)
+enum { VIEW_MARK_TRIG = 1, VIEW_MARK_OFF = 2 };
+static void view_mark_put(uint8_t *mark, int32_t x, uint8_t what)      /* a mark in a column, if it is in the picture */
+{
+    if (x >= 0 && x < (int32_t)VIEW_TRIG_COLS)
+        mark[x] |= what;
+}
+/* an LFO's output (-32767 .. 32767) in each column, from a start at its PHASE (`value`: view_bank_values; `points`: the columns of a step, view_step_points), as the preview walks it */
+static void view_lfo_wave(uint32_t lfo, const uint8_t *value, int32_t points, int16_t *out)
+{
+    int32_t on = (int32_t)value[DRONE_BANK_PHASE] * points / 128, i, height, most = drone_bank_slew_limit(0xFFFFFFFFu / (uint32_t)points, value[DRONE_BANK_SLEW]);
+    view_bank_at_t at = { 0, 0, 0 };
+    height = drone_bank_height(lfo, value, 0, 0, 0, 0);
+    for (i = 0; i < on + (int32_t)VIEW_TRIG_COLS; i++) {
+        if (i > 0 && i % points == 0)
+            at = view_bank_after(lfo, value, at);
+        height += drone_limited(drone_bank_height(lfo, value, at.step, at.loop, (uint32_t)(i % points) * (0xFFFFFFFFu / (uint32_t)points), at.held) - height, most);
+        if (i >= on)
+            out[i - on] = (int16_t)drone_bank_out(height, value);
+    }
+}
+/* the frames a column of an LFO's picture is: its step over the columns a step has (view_step_points) */
+static uint32_t view_lfo_fpp(const uint8_t *value, uint32_t tempo)
+{
+    uint32_t fpp = view_lfo_step_frames(value, tempo) / (uint32_t)view_step_points(value, tempo);
+    return fpp ? fpp : 1u;
+}
+/* where an LFO's wave (`wave`, columns of `from_fpp` frames) trigs and lets go on THRESH `thresh` (0 .. 200) and SLOPE `slope` (DRONE_SLOPE_...), as marks in columns of `to_fpp` frames */
+static void view_lfo_marks(const int16_t *wave, uint32_t thresh, uint32_t slope, uint32_t from_fpp, uint32_t to_fpp, uint8_t *mark)
+{
+    uint8_t crossed = 0;
+    uint32_t x, at, kind;
+    for (x = 0; x < VIEW_TRIG_COLS; x++) {
+        kind = drone_trig_cross(x ? wave[x - 1u] : wave[0], wave[x], drone_trig_thresh(thresh), slope, &crossed, 1u, &at);
+        if (kind != DRONE_CROSS_NONE)
+            view_mark_put(mark, (int32_t)(x * from_fpp / to_fpp), kind == DRONE_CROSS_ON ? VIEW_MARK_TRIG : VIEW_MARK_OFF);
+    }
+}
+/* a sequencer's step in frames, at the tempo and its DIVISION */
+static uint32_t view_seq_step_frames(const uint8_t *value, uint32_t tempo)
+{
+    return 44118u * 60u / tempo / kickseq_per_beat[kickseq_value(value, KICKSEQ_DIVISION)];
+}
+/* where a sequencer's hits fall (kickseq_step_hits, its first loop, repeated) and where each lets go (its GATE; none for a gate of 0: a trig only), a step `step_q8` columns (1/256 of one)
+ * wide, the first loop starting at column `x0` and one loop before it; at most one loop a column */
+static void view_seq_marks(const uint8_t *value, uint32_t step_q8, int32_t x0, uint8_t *mark)
+{
+    kickseq_hit_t hit[KICKSEQ_ROLL_TOP];
+    uint32_t steps = kickseq_steps(value), k, n, j;
+    int32_t loop_q8 = (int32_t)(steps * step_q8), start;
+    for (start = x0 * 256 - loop_q8; start < (int32_t)VIEW_TRIG_COLS * 256; start += loop_q8)
+        for (k = 0; k < steps; k++)
+            for (n = kickseq_step_hits(value, k, hit), j = 0; j < n; j++) {
+                int32_t at = start + (int32_t)(k * step_q8) + hit[j].at_q16 / 16 * (int32_t)step_q8 / 4096;
+                view_mark_put(mark, at >= 0 ? at / 256 : -1, VIEW_MARK_TRIG);
+                if (hit[j].gate_q8)
+                    view_mark_put(mark, (at + (int32_t)((hit[j].gate_q8 * step_q8) >> 8)) / 256, VIEW_MARK_OFF);
+            }
+}
+/* the ADSR as the engine runs it (drone_env_run), a column a step: `value` the envelope's values (kept), `mark` its trigs and where its gate lets go, `hold` its GATE is OPEN (a trig only
+ * if 0: the RELEASE follows the ATTACK). The level in each column, 0 .. 32768 of the top. A stage is at least a column long */
+typedef struct { int32_t level, from, to; uint32_t stage, t, cols, curve; } view_env_run_t;
+static void view_env_begin(view_env_run_t *run, uint32_t stage, int32_t to, uint32_t frames, uint32_t fpp, uint32_t curve)
+{
+    run->stage = stage;
+    run->from = run->level;
+    run->to = to;
+    run->t = 0;
+    run->cols = frames / fpp ? frames / fpp : 1u;
+    run->curve = curve;
+}
+static void view_env_step(view_env_run_t *run, const uint8_t *value, uint32_t fpp, int gate)
+{
+    int32_t sustain = (int32_t)(value[DRONE_ENV_SUSTAIN] > 100u ? 100u : value[DRONE_ENV_SUSTAIN]) * 32768 / 100;
+    uint32_t share;
+    if (run->stage != DRONE_ENV_IDLE && run->stage != DRONE_ENV_ATTACK_STAGE && run->stage != DRONE_ENV_RELEASE_STAGE && !gate)     /* the gate lets go: the RELEASE from where the level is */
+        view_env_begin(run, DRONE_ENV_RELEASE_STAGE, 0, drone_env_frames[value[DRONE_ENV_RELEASE] & 127u], fpp, value[DRONE_ENV_RELEASE_CURVE]);
+    if (run->stage == DRONE_ENV_IDLE)
+        return;
+    if (run->stage == DRONE_ENV_SUSTAIN_STAGE) {
+        run->level = sustain;
+        return;
+    }
+    run->t++;
+    share = run->t >= run->cols ? 32768u : drone_env_curve_q15(run->curve, run->to > run->from, run->t * 65536u / run->cols);
+    run->level = run->from + (run->to - run->from) * (int32_t)share / 32768;
+    if (run->t < run->cols)
+        return;
+    if (run->stage == DRONE_ENV_ATTACK_STAGE && gate)
+        view_env_begin(run, DRONE_ENV_DECAY_STAGE, sustain, drone_env_frames[value[DRONE_ENV_DECAY] & 127u], fpp, value[DRONE_ENV_DECAY_CURVE]);
+    else if (run->stage == DRONE_ENV_ATTACK_STAGE)
+        view_env_begin(run, DRONE_ENV_RELEASE_STAGE, 0, drone_env_frames[value[DRONE_ENV_RELEASE] & 127u], fpp, value[DRONE_ENV_RELEASE_CURVE]);
+    else
+        run->stage = run->stage == DRONE_ENV_DECAY_STAGE ? DRONE_ENV_SUSTAIN_STAGE : DRONE_ENV_IDLE;
+}
+static void view_env_levels(const uint8_t *value, const uint8_t *mark, uint32_t fpp, int hold, uint16_t *level)
+{
+    view_env_run_t run = { 0 };
+    int gate = 0;
+    uint32_t x;
+    for (x = 0; x < VIEW_TRIG_COLS; x++) {
+        if (mark[x] & VIEW_MARK_TRIG) {         /* from where the level is, in the ATTACK's time */
+            view_env_begin(&run, DRONE_ENV_ATTACK_STAGE, 32768, drone_env_frames[value[DRONE_ENV_ATTACK] & 127u], fpp, value[DRONE_ENV_ATTACK_CURVE]);
+            gate = hold;
+        }
+        if (mark[x] & VIEW_MARK_OFF)
+            gate = 0;
+        view_env_step(&run, value, fpp, gate);
+        level[x] = (uint16_t)(run.level < 0 ? 0 : run.level);
+    }
+}
+/* a line of columns, one pixel wide, joined to the column before it (`before`: its y, -1 for the first) */
+static void view_canvas_join(int32_t x, int32_t y, int32_t *before, uint8_t ink)
+{
+    int32_t from = *before < 0 ? y : *before;
+    view_canvas_rect(x, y < from ? y : from, 1, (y < from ? from - y : y - from) + 2, ink);
+    *before = y;
+}
+static void view_canvas_level(const uint16_t *level, int32_t zero_y, int32_t peak_y, uint8_t ink)      /* a level line, 0 .. 32768 between two rows */
+{
+    int32_t x, before = -1;
+    for (x = 0; x < (int32_t)VIEW_TRIG_COLS; x++)
+        view_canvas_join(x, zero_y - (zero_y - peak_y) * (int32_t)level[x] / 32768, &before, ink);
+}
+
+/* a bank LFO with a TRIGGER: its wave, started again at its PHASE at each trig and going on at its rate (Kevin's D2), with a dim line and a white mark at each trig, and the yellow mark
+ * where the picture stands (the mark and the wave's height as drawn: it stands still, it is not the output now). The source is a sequencer or the kick's (`trig_seq`: its loop from the
+ * column VIEW_BANK_RESTART, repeated) or an LFO (`trig_lfo`: its wave from the start, where it goes past THRESH and SLOPE). A key is all it is drawn from, bytes only */
+#define VIEW_BANK_RESTART 30            /* the column a sequencer's first loop starts at: a loop before it comes in from the left */
+typedef struct {
+    uint8_t value[DRONE_BANK_NPARAM], trig_lfo[DRONE_BANK_NPARAM], trig_seq[KICKSEQ_NVALUE];
+    uint8_t lfo, tempo_lo, tempo_hi;
+} view_bank_restart_t;
+static uint32_t view_bank_trigger(const view_model_t *m)       /* the shown LFO's TRIGGER as the engine takes it */
+{
+    return view_bank_kept(DRONE_BANK_TRIGGER, m->bank_value[DRONE_BANK_TRIGGER]);
+}
+static void view_bank_restart_key(const view_model_t *m, view_bank_restart_t *key)
+{
+    uint32_t p, source = view_bank_trigger(m);
+    *key = (view_bank_restart_t){ .lfo = 0 };
+    view_bank_values(m, key->value);
+    key->lfo = (uint8_t)view_bank_lfo(m);
+    key->tempo_lo = (uint8_t)view_tempo(m), key->tempo_hi = (uint8_t)(view_tempo(m) >> 8);
+    for (p = 0; p < DRONE_BANK_NPARAM && panel_trigger_is_lfo(source); p++)
+        key->trig_lfo[p] = (uint8_t)view_bank_kept(p, m->trig_lfo[p]);
+    for (p = 0; p < KICKSEQ_NVALUE && source >= DRONE_TRIG_SEQ; p++)
+        key->trig_seq[p] = m->trig_seq[p];
+}
+static void view_bank_restart_draw(const view_bank_restart_t *key)
+{
+    uint8_t mark[VIEW_TRIG_COLS] = { 0 };
+    int16_t wave[VIEW_TRIG_COLS], source_wave[VIEW_TRIG_COLS];
+    uint32_t tempo = key->tempo_lo | (uint32_t)key->tempo_hi << 8, fpp = view_lfo_fpp(key->value, tempo), source = key->value[DRONE_BANK_TRIGGER], x, k;
+    int32_t points = view_step_points(key->value, tempo), before = -1, last = -1, now_y = 0;
+    if (panel_trigger_is_lfo(source)) {         /* the source LFO's wave, its crossings in this picture's columns */
+        uint32_t source_fpp = view_lfo_fpp(key->trig_lfo, tempo);
+        view_lfo_wave(source - DRONE_TRIG_LFO, key->trig_lfo, view_step_points(key->trig_lfo, tempo), source_wave);
+        view_lfo_marks(source_wave, key->value[DRONE_BANK_THRESH], key->value[DRONE_BANK_SLOPE], source_fpp, fpp, mark);
+    } else {
+        uint32_t step_q8 = view_seq_step_frames(key->trig_seq, tempo) * 256u / fpp;
+        view_seq_marks(key->trig_seq, step_q8 < 1u ? 1u : step_q8 > VIEW_TRIG_COLS * 256u ? VIEW_TRIG_COLS * 256u : step_q8, VIEW_BANK_RESTART, mark);
+    }
+    view_lfo_wave(key->lfo, key->value, points, wave);
+    view_canvas_start(4 * VIEW_BANK_POINTS, 64, 0, VIEW_INK_NIGHT);
+    for (x = 0; x < VIEW_TRIG_COLS; x += 8)
+        view_canvas_rect((int32_t)x, VIEW_BANK_MID, 4, 1, VIEW_INK_DIM);
+    for (x = 0; x < VIEW_TRIG_COLS; x++) {
+        int32_t y;
+        if (mark[x] & VIEW_MARK_TRIG) {
+            last = (int32_t)x;
+            view_canvas_rect((int32_t)x, 0, 1, 64, VIEW_INK_DIM);
+            view_canvas_rect((int32_t)x - 1, 59, 3, 5, VIEW_INK_WHITE);
+        }
+        k = (uint32_t)((int32_t)x - (last < 0 ? 0 : last));         /* the columns since the last trig: the wave from its start (before the first, from the left edge) */
+        y = view_bank_y(wave[k]);
+        view_canvas_join((int32_t)x, y, &before, VIEW_INK_WHITE);
+        if (x == VIEW_BANK_NOW)
+            now_y = y;
+    }
+    view_canvas_rect(VIEW_BANK_NOW, 0, 1, 64, VIEW_INK_YELLOW);
+    view_canvas_rect(VIEW_BANK_NOW - 2, now_y - 2, 5, 5, VIEW_INK_YELLOW);
+    view_canvas_send(8, VIEW_BANK_Y);
+}
+/* drawn when it is new, or again when what it is drawn from has changed */
+static void view_bank_restart(const view_model_t *m, int all)
+{
+    static view_bank_restart_t drawn;
+    view_bank_restart_t now;
+    view_bank_restart_key(m, &now);
+    if (!all && view_same(&now, &drawn, sizeof now))
+        return;
+    drawn = now;
+    view_bank_restart_draw(&now);
+}
+
 /* the picture: what is left of the mark stays as it was drawn and goes left with the wave; from the mark on, the
  * wave as the engine will play it. All of it is sent when it changed; only the output moved: the mark's columns */
 static void view_bank_picture(const view_model_t *m, const view_model_t *shown, int all)
@@ -2000,6 +2246,11 @@ static void view_bank_picture(const view_model_t *m, const view_model_t *shown, 
     view_bank_col_t col[VIEW_BANK_COLS];
     int32_t x, by, start = (int32_t)VIEW_BANK_NOW - mark.x - 2 * view_bank_points(m);  /* the first column of the step two before the one it is in */
     int same;
+    if (view_bank_trigger(m)) {                 /* a TRIGGER starts its cycle again: the picture of that, not of the wave as it comes */
+        view_bank_restart(m, all || !view_bank_trigger(shown));
+        return;
+    }
+    all = all || view_bank_trigger(shown);      /* the wave as it comes again, in full, after the picture of the restarts */
     if (!all && !view_bank_wave_new(m, shown) && mark.x == was.x && mark.y == was.y)
         return;
     view_bank_ahead(m, start, col);
@@ -2187,14 +2438,16 @@ static view_moved_t view_moved_cables(const view_model_t *m, const knob_mod_t *m
     }
     return moved;
 }
-typedef struct { view_dial_t dial; uint8_t bright, param; } view_bank_dial_t;  /* what a dial shows: no gap between its bytes */
+typedef struct { view_dial_t dial; uint8_t bright, param, dim, spare; } view_bank_dial_t;  /* what a dial shows: no gap between its bytes; `param` DRONE_BANK_NPARAM: an empty place */
 static view_bank_dial_t view_bank_dial(const view_model_t *m, uint32_t n)
 {
     int held = m->lfo_held || m->env_held;
     uint32_t cable = panel_bank_cable(view_bank_set(m), n);
     int cabled;
-    view_bank_dial_t d;
+    view_bank_dial_t d = { { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_YELLOW }, 0, DRONE_BANK_NPARAM, 0, 0 };
     view_moved_t moved;
+    if (panel_bank_knob[view_bank_set(m)][n] >= DRONE_BANK_NPARAM)      /* the TRIG layer's fourth place holds nothing */
+        return d;
     /* the value the knob holds; the LFO key or the ENV key held: the value the source's amount is on (a synced LFO: its RATE, not
      * its RATIO), and in turquoise the range the source alone moves it over */
     d.param = held && cable < DRONE_BANK_NCABLED ? (uint8_t)drone_bank_cabled_param[cable]
@@ -2205,7 +2458,8 @@ static view_bank_dial_t view_bank_dial(const view_model_t *m, uint32_t n)
     cabled = cable < DRONE_BANK_NCABLED && d.param == drone_bank_cabled_param[cable];
     moved = view_moved_cables(m, m->bank_cables[n], cabled ? drone_bank_cable_reach[cable] : 0, view_held_from(m, 1));
     moved.any = moved.any && cabled;
-    d.dial = view_dial_of((int32_t)view_bank_own(m, d.param) * 256, &moved, drone_bank_spec[d.param].top, held ? VIEW_TURQUOISE : VIEW_YELLOW);
+    d.dim = (uint8_t)(!held && panel_bank_dim(d.param, view_bank_trigger(m)));        /* THRESH and SLOPE of an LFO that no LFO trigs: they do nothing now */
+    d.dial = view_dial_of((int32_t)view_bank_own(m, d.param) * 256, &moved, drone_bank_spec[d.param].top, held ? VIEW_TURQUOISE : d.dim ? VIEW_DIM : VIEW_YELLOW);
     return d;
 }
 static void view_bank_dials(const view_model_t *m, const view_model_t *shown, int all)
@@ -2220,8 +2474,16 @@ static void view_bank_dials(const view_model_t *m, const view_model_t *shown, in
             view_cable_marks(n, panel_bank_cable(view_bank_set(m), n) < DRONE_BANK_NCABLED ? m->bank_cables[n] : 0, view_held_from(m, 1));
         if (!all && view_same(&now, &before, sizeof now))
             continue;
+        if (now.param >= DRONE_BANK_NPARAM) {   /* an empty place */
+            view_dial_blank(n);
+            view_dial_name(n, "", 0);
+            continue;
+        }
         view_dial(n, &now.dial);
-        view_dial_name(n, view_bank_param_name[now.param], now.bright);
+        if (now.dim)
+            view_dial_name_in(n, view_bank_param_name[now.param], VIEW_DIM);
+        else
+            view_dial_name(n, view_bank_param_name[now.param], now.bright);
     }
 }
 
@@ -2390,9 +2652,9 @@ static void view_bank_steps(const view_model_t *m, const view_model_t *shown, in
 
 static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
 {
-    /* the row of the twelve LFOs: with the WAVE and the MORE layers, and while the LFO key is held; the ENV key held, the twelve envelopes' */
-    int strip = m->lfo_held || m->env_held || view_bank_set(m) == PANEL_BANK_WAVE || view_bank_set(m) == PANEL_BANK_MORE;
-    int was_strip = shown->lfo_held || shown->env_held || view_bank_set(shown) == PANEL_BANK_WAVE || view_bank_set(shown) == PANEL_BANK_MORE;
+    /* the row of the twelve LFOs: with every layer but STEPS and LOOP (their own rows), and while the LFO key is held; the ENV key held, the twelve envelopes' */
+    int strip = m->lfo_held || m->env_held || (view_bank_set(m) != PANEL_BANK_STEPS && view_bank_set(m) != PANEL_BANK_LOOP);
+    int was_strip = shown->lfo_held || shown->env_held || (view_bank_set(shown) != PANEL_BANK_STEPS && view_bank_set(shown) != PANEL_BANK_LOOP);
     int envs = m->env_held && !m->lfo_held, row_new = all || strip != was_strip || envs != (shown->env_held && !shown->lfo_held);
     view_bank_picture(m, shown, all);
     view_bank_value_line(m, shown, all);
@@ -2426,18 +2688,6 @@ static uint32_t view_env_kept(uint32_t param, uint32_t value)  /* an envelope's 
 {
     return value > drone_env_spec[param % DRONE_ENV_NPARAM].top ? drone_env_spec[param % DRONE_ENV_NPARAM].top : value;
 }
-/* a TRIGGER's source as the screen names it: "OFF", "LFO 3", "SEQ 4", "KICK" */
-static void view_trigger_text(char *to, uint32_t source)
-{
-    if (source >= DRONE_TRIG_KICK)
-        view_put(to, "KICK");
-    else if (source >= DRONE_TRIG_SEQ)
-        view_put_number(view_put(to, "SEQ "), source - DRONE_TRIG_SEQ + 1u);
-    else if (source >= DRONE_TRIG_LFO)
-        view_put_number(view_put(to, "LFO "), source - DRONE_TRIG_LFO + 1u);
-    else
-        view_put(to, "OFF");
-}
 /* the envelopes in the model: envelope `env`'s own values (`c`, the controls) and what the engine gave of them (`engine`), each one's level, and the cables onto the values the knobs of
  * `set` hold. The VCA's (vca_less ..) and env_used are the main loop's */
 static void view_env_take(view_model_t *m, const volatile drone_controls_t *c, const drone_env_view_t *engine, uint32_t env, uint32_t set)
@@ -2446,8 +2696,10 @@ static void view_env_take(view_model_t *m, const volatile drone_controls_t *c, c
     env %= DRONE_ENVS;
     m->env_shown = (uint8_t)env;
     m->env_set = (uint8_t)set;
-    for (e = 0; e < DRONE_ENVS; e++)
+    for (e = 0; e < DRONE_ENVS; e++) {
         m->env_level[e] = engine->level[e];
+        m->env_trigger[e] = (uint8_t)view_env_kept(DRONE_ENV_TRIGGER, engine->value[e][DRONE_ENV_TRIGGER]);
+    }
     for (p = 0; p < DRONE_ENV_NPARAM; p++) {
         m->env_knob[p] = c->env[env][p];
         m->env_value[p] = engine->value[env][p];
@@ -2459,6 +2711,36 @@ static void view_env_take(view_model_t *m, const volatile drone_controls_t *c, c
             m->env_cables[n][e] = cable < DRONE_ENV_NCABLED ? (knob_mod_t){ mod->from, mod->amount } : (knob_mod_t){ 0, 0 };
         }
     m->env_since = engine->since[env];
+}
+/* the SEQ page's sequencer in the model (`which`: 0 the kick's, whose values main.c has put in seq_knob, seq_value, seq_mod and seq_count; 1 .. 12 SEQ n: its own values (`c`, the controls),
+ * as the engine has them (`seqs`, its picture), its cables and its step) */
+static void view_seq_take(view_model_t *m, const volatile drone_controls_t *c, const drone_seqs_view_t *seqs, uint32_t which)
+{
+    uint32_t k, n;
+    which = which > DRONE_SEQS ? DRONE_SEQS : which;
+    m->seq_which = (uint8_t)which;
+    if (!which)
+        return;
+    for (k = 0; k < KICKSEQ_NVALUE; k++) {
+        m->seq_knob[k] = c->seq[which - 1u][k];
+        m->seq_value[k] = seqs->value[which - 1u][k];
+    }
+    for (k = 0; k < KICKSEQ_NKNOB; k++)
+        for (n = 0; n < KNOB_MODS; n++)
+            m->seq_mod[k][n] = (knob_mod_t){ c->seq_mod[which - 1u][k][n].from, c->seq_mod[which - 1u][k][n].amount };
+    m->seq_count = seqs->count[which - 1u];
+}
+/* the source of the TRIGGER of the shown envelope (the ENV page) or LFO (the bank's page), as the engine takes it, in the model: an LFO's values from the engine's picture of the bank (`bank`),
+ * a SEQ's from its picture of them (`seqs`), the kick's sequencer's (`kick_value`) as main.c has them; for the pictures of the ENV page's third layer and the bank's fifth */
+static void view_trigger_take(view_model_t *m, const drone_bank_view_t *bank, const drone_seqs_view_t *seqs, const uint8_t *kick_value)
+{
+    uint32_t source = m->page == PANEL_ENV ? view_env_kept(DRONE_ENV_TRIGGER, m->env_value[DRONE_ENV_TRIGGER])
+                    : m->page == PANEL_BANK ? view_bank_kept(DRONE_BANK_TRIGGER, m->bank_value[DRONE_BANK_TRIGGER]) : DRONE_TRIG_OFF;
+    uint32_t k;
+    for (k = 0; k < DRONE_BANK_NPARAM && panel_trigger_is_lfo(source); k++)
+        m->trig_lfo[k] = bank->value[source - DRONE_TRIG_LFO][k];
+    for (k = 0; k < KICKSEQ_NVALUE && source >= DRONE_TRIG_SEQ; k++)
+        m->trig_seq[k] = source >= DRONE_TRIG_KICK ? kick_value[k] : seqs->value[source - DRONE_TRIG_SEQ][k];
 }
 static uint32_t view_env_ms(uint32_t knob)      /* a time's knob in ms, to the nearest (drone_env_frames) */
 {
@@ -2480,7 +2762,7 @@ static void view_env_param_text(char *to, const view_model_t *m, uint32_t param)
     else if (param == DRONE_ENV_GATE)
         view_put(to, value == DRONE_GATE_TRIG ? "TRIG" : "OPEN");
     else if (param == DRONE_ENV_THRESH)
-        view_put(view_put_number(view_put(to, value < DRONE_THRESH_ZERO ? "-" : "+"), value < DRONE_THRESH_ZERO ? DRONE_THRESH_ZERO - value : value - DRONE_THRESH_ZERO), "%");
+        view_thresh_text(to, value);
     else if (value == DRONE_ENV_LIN)            /* a CURVE */
         view_put(to, "LIN");
     else
@@ -2535,68 +2817,228 @@ static int view_env_top_new(const view_model_t *m, const view_model_t *shown)
     return view_env_shown(m) != view_env_shown(shown) || view_tempo(m) != view_tempo(shown) || view_env_trigger(m) != view_env_trigger(shown)
         || view_held_from(m, 1) != view_held_from(shown, 1);
 }
-/* the shape: all it shows, bytes only, so that two compare byte by byte (canvas x of each segment's end, y of the sustain and of the release's start; the mark) */
+/* ---- the ENV page's picture (Kevin's mock-up local/trig_mockups.png, A to D) ----
+ * Layers 1 and 2, and layer 3 with no source to draw (OFF): the envelope from one trig, a dim line at the trig, each stage as its CURVE bends it (view_env_levels: the engine's stages, a
+ * column a step; layer 2 names each curve, EXP, LIN or LOG, in lilac), the sustain dashed, a lilac tick where the gate lets go, the yellow mark where it is now. The gate is the source's: a
+ * SEQ's or the kick's GATE at the tempo, an LFO's until its wave goes back past THRESH, with none an ATTACK and two DECAYs; GATE TRIG: a trig only, no tick. The time is as wide as it is long:
+ * the trig to the end of the RELEASE fills the picture. Layer 3 with an LFO as the source: its wave (turquoise), THRESH a dashed lilac line, a white mark where it trigs, and below it the
+ * envelope (yellow) from each trig, a lilac tick where the gate lets go. With a SEQ or the kick's sequencer: its hits as ticks on a time line, a line every four steps, and the envelope
+ * below, from each hit at its GATE. Both stand still, from the source's start. A key is all they are drawn from, bytes only (view_env_pic_t) */
 #define VIEW_ENV_TRIG_X 20
 #define VIEW_ENV_END_X 210              /* the release ends here at the latest: a flat line after it */
 #define VIEW_ENV_PEAK_Y 6
 #define VIEW_ENV_ZERO_Y 58
-typedef struct { uint8_t attack, decay, gate, release, sustain_y, release_y, now_x, now_y; } view_env_shape_t;
+#define VIEW_LANE_WAVE_MID 17           /* layer 3 with an LFO: the wave's middle, how far it reaches, the envelope's lane */
+#define VIEW_LANE_WAVE_REACH 15
+#define VIEW_LANE_ZERO 61
+#define VIEW_LANE_PEAK 40
+#define VIEW_LANE_SEQ_PEAK 24           /* with a sequencer the envelope's lane goes up to just under the hits' ticks */
+enum { VIEW_PIC_SHAPE, VIEW_PIC_CURVES, VIEW_PIC_LFO, VIEW_PIC_SEQ };
+typedef struct {
+    uint8_t kind, tempo_lo, tempo_hi, now_x, now_y, lfo_index;
+    uint8_t value[DRONE_ENV_NPARAM], lfo[DRONE_BANK_NPARAM], seq[KICKSEQ_NVALUE];      /* the envelope's values and its source's, as the engine takes them */
+} view_env_pic_t;
+typedef struct { uint32_t gate, end, total, fpp; } view_env_time_t;     /* the shape's times in frames: the gate (0: a trig only), the RELEASE's start, the end, a column */
 static int32_t view_env_y(int32_t level_q15)    /* a level, 0 .. 32768, in the canvas */
 {
     return VIEW_ENV_ZERO_Y - (VIEW_ENV_ZERO_Y - VIEW_ENV_PEAK_Y) * (level_q15 < 0 ? 0 : level_q15 > 32768 ? 32768 : level_q15) / 32768;
 }
-static view_env_shape_t view_env_shape_of(const view_model_t *m)
+static uint32_t view_pic_tempo(const view_env_pic_t *k)
 {
-    view_env_shape_t s;
-    uint32_t value[DRONE_ENV_NPARAM], p, attack, decay, release, gate, end, total, since, sustain, at_release;
+    return k->tempo_lo | (uint32_t)k->tempo_hi << 8;
+}
+/* how long an LFO as the source holds the gate open: from where its wave first trigs to where it lets go (view_lfo_marks), in frames; 0: its wave does not do both in the picture. Kept
+ * while what it comes from is the same: the wave is worked out column by column */
+typedef struct { uint8_t lfo[DRONE_BANK_NPARAM], index, thresh, slope, tempo_lo, tempo_hi; } view_env_gate_key_t;
+static uint32_t view_env_lfo_gate_of(const view_env_pic_t *k)
+{
+    uint8_t mark[VIEW_TRIG_COLS] = { 0 };
+    int16_t wave[VIEW_TRIG_COLS];
+    uint32_t fpp = view_lfo_fpp(k->lfo, view_pic_tempo(k)), on = VIEW_TRIG_COLS, x;
+    view_lfo_wave(k->lfo_index, k->lfo, view_step_points(k->lfo, view_pic_tempo(k)), wave);
+    view_lfo_marks(wave, k->value[DRONE_ENV_THRESH], k->value[DRONE_ENV_SLOPE], fpp, fpp, mark);
+    for (x = 0; x < VIEW_TRIG_COLS; x++) {
+        if (mark[x] & VIEW_MARK_TRIG)
+            on = x;
+        if (mark[x] & VIEW_MARK_OFF && on < x)
+            return (x - on) * fpp;
+    }
+    return 0;
+}
+static uint32_t view_env_lfo_gate(const view_env_pic_t *k)
+{
+    static view_env_gate_key_t cached;
+    static uint32_t frames;
+    static int have;
+    view_env_gate_key_t now;
+    uint32_t p;
+    for (p = 0; p < DRONE_BANK_NPARAM; p++)
+        now.lfo[p] = k->lfo[p];
+    now.index = k->lfo_index, now.thresh = k->value[DRONE_ENV_THRESH], now.slope = k->value[DRONE_ENV_SLOPE], now.tempo_lo = k->tempo_lo, now.tempo_hi = k->tempo_hi;
+    if (!have || !view_same(&now, &cached, sizeof now)) {
+        frames = view_env_lfo_gate_of(k);
+        cached = now;
+        have = 1;
+    }
+    return frames;
+}
+static uint32_t view_env_gate_frames(const view_env_pic_t *k)
+{
+    uint32_t source = k->value[DRONE_ENV_TRIGGER], held;
+    if (k->value[DRONE_ENV_GATE] == DRONE_GATE_TRIG)
+        return 0;
+    if (source >= DRONE_TRIG_SEQ)               /* a SEQ's or the kick's: its GATE, in steps, at the tempo (a GATE of 0: a trig only) */
+        return kickseq_frames(kickseq_gate_q8(k->seq), view_seq_step_frames(k->seq, view_pic_tempo(k)));
+    held = panel_trigger_is_lfo(source) ? view_env_lfo_gate(k) : 0u;
+    return held ? held : drone_env_frames[k->value[DRONE_ENV_ATTACK] & 127u] + 2u * drone_env_frames[k->value[DRONE_ENV_DECAY] & 127u];
+}
+static view_env_time_t view_env_time(const view_env_pic_t *k)
+{
+    view_env_time_t t;
+    uint32_t attack = drone_env_frames[k->value[DRONE_ENV_ATTACK] & 127u];
+    t.gate = view_env_gate_frames(k);
+    t.end = t.gate > attack ? t.gate : attack;  /* the release starts here: never before the attack's top */
+    t.total = t.end + drone_env_frames[k->value[DRONE_ENV_RELEASE] & 127u];
+    t.fpp = (t.total + (VIEW_ENV_END_X - VIEW_ENV_TRIG_X) - 1u) / (VIEW_ENV_END_X - VIEW_ENV_TRIG_X);
+    return t;
+}
+static void view_env_pic_of(const view_model_t *m, view_env_pic_t *k)
+{
+    uint32_t p, source, layer = view_env_set(m);
+    *k = (view_env_pic_t){ .kind = VIEW_PIC_SHAPE };
     for (p = 0; p < DRONE_ENV_NPARAM; p++)
-        value[p] = view_env_kept(p, m->env_value[p]);
-    attack = drone_env_frames[value[DRONE_ENV_ATTACK]];
-    decay = drone_env_frames[value[DRONE_ENV_DECAY]];
-    release = drone_env_frames[value[DRONE_ENV_RELEASE]];
-    gate = value[DRONE_ENV_GATE] == DRONE_GATE_TRIG ? 0u : attack + 2u * decay;      /* a gate's length is its source's: one that holds the SUSTAIN a DECAY's time */
-    end = gate > attack ? gate : attack;        /* the release starts here: never before the attack's top */
-    sustain = value[DRONE_ENV_SUSTAIN] * 32768u / 100u;
-    at_release = end >= attack + decay ? sustain : 32768u - (32768u - sustain) * ((end - attack) >> 4) / ((decay >> 4) | 1u);
-    total = end + release;
-    since = m->env_since < total ? m->env_since : total;
-#define VIEW_ENV_X(t) ((uint8_t)(VIEW_ENV_TRIG_X + (t) * (uint32_t)(VIEW_ENV_END_X - VIEW_ENV_TRIG_X) / total))    /* 9.4 million frames at most (32 beats at 10 BPM and 10 s) times 190: under 2^32 */
-    s.attack = VIEW_ENV_X(attack);
-    s.decay = VIEW_ENV_X(attack + decay < end ? attack + decay : end);
-    s.gate = VIEW_ENV_X(end);
-    s.release = VIEW_ENV_X(total);
-    s.sustain_y = (uint8_t)view_env_y((int32_t)sustain);
-    s.release_y = (uint8_t)view_env_y((int32_t)at_release);
-    s.now_x = VIEW_ENV_X(since);
-#undef VIEW_ENV_X
-    s.now_y = (uint8_t)view_env_y(m->env_level[view_env_shown(m)]);
-    return s;
+        k->value[p] = (uint8_t)view_env_kept(p, m->env_value[p]);
+    source = k->value[DRONE_ENV_TRIGGER];
+    k->tempo_lo = (uint8_t)view_tempo(m), k->tempo_hi = (uint8_t)(view_tempo(m) >> 8);
+    if (panel_trigger_is_lfo(source)) {
+        k->lfo_index = (uint8_t)(source - DRONE_TRIG_LFO);
+        for (p = 0; p < DRONE_BANK_NPARAM; p++)
+            k->lfo[p] = (uint8_t)view_bank_kept(p, m->trig_lfo[p]);
+    } else if (source >= DRONE_TRIG_SEQ) {
+        for (p = 0; p < KICKSEQ_NVALUE; p++)
+            k->seq[p] = m->trig_seq[p];
+    }
+    if (layer == PANEL_ENV_CURVES) {
+        k->kind = VIEW_PIC_CURVES;
+    } else if (layer == PANEL_ENV_TRIG && source >= DRONE_TRIG_LFO) {
+        k->kind = panel_trigger_is_lfo(source) ? VIEW_PIC_LFO : VIEW_PIC_SEQ;
+    }
+    if (k->kind == VIEW_PIC_SHAPE || k->kind == VIEW_PIC_CURVES) {      /* the mark where it is now: the frames since its trig, its level now */
+        view_env_time_t t = view_env_time(k);
+        uint32_t since = m->env_since < t.total ? m->env_since : t.total;
+        k->now_x = (uint8_t)(VIEW_ENV_TRIG_X + since / t.fpp);
+        k->now_y = (uint8_t)view_env_y(m->env_level[view_env_shown(m)]);
+    }
+}
+static void view_env_curve_label(int32_t x, int32_t y, uint32_t curve)     /* a stage's curve in small lilac letters, inside the picture's width */
+{
+    const char *name = curve == DRONE_ENV_LIN ? "LIN" : curve > DRONE_ENV_LIN ? "EXP" : "LOG";
+    x = x < 8 ? 8 : x > 232 - (int32_t)font_text_width(name, 1) ? 232 - (int32_t)font_text_width(name, 1) : x;
+    font_draw_text((uint32_t)x, (uint32_t)y, 1, name, VIEW_LILAC);
+}
+static void view_env_shape_draw(const view_env_pic_t *k)
+{
+    view_env_time_t t = view_env_time(k);
+    uint8_t mark[VIEW_TRIG_COLS] = { 0 };
+    uint16_t level[VIEW_TRIG_COLS];
+    uint32_t attack = drone_env_frames[k->value[DRONE_ENV_ATTACK] & 127u], decay = drone_env_frames[k->value[DRONE_ENV_DECAY] & 127u];
+    int32_t x, gate_x = VIEW_ENV_TRIG_X + (int32_t)(t.end / t.fpp), sus_y = view_env_y((int32_t)k->value[DRONE_ENV_SUSTAIN] * 32768 / 100);
+    mark[VIEW_ENV_TRIG_X] |= VIEW_MARK_TRIG;
+    if (t.gate)
+        view_mark_put(mark, VIEW_ENV_TRIG_X + (int32_t)(t.gate / t.fpp), VIEW_MARK_OFF);
+    view_env_levels(k->value, mark, t.fpp, t.gate != 0, level);
+    view_canvas_start(4 * VIEW_BANK_POINTS, 64, 0, VIEW_INK_NIGHT);
+    for (x = VIEW_ENV_TRIG_X + (int32_t)((attack + decay) / t.fpp); x < gate_x; x += 8)     /* the sustain, dashed as an LFO's middle */
+        view_canvas_rect(x, sus_y, 4, 1, VIEW_INK_DIM);
+    view_canvas_rect(VIEW_ENV_TRIG_X, 0, 1, 64, VIEW_INK_DIM);     /* the trig, as a step's line */
+    if (t.gate)
+        view_canvas_rect(gate_x, 61, 1, 3, VIEW_INK_LILAC);         /* where the gate lets go, as a beat's tick */
+    view_canvas_level(level, VIEW_ENV_ZERO_Y, VIEW_ENV_PEAK_Y, VIEW_INK_WHITE);
+    view_canvas_rect(k->now_x, 0, 1, 64, VIEW_INK_YELLOW);
+    view_canvas_rect(k->now_x - 2, k->now_y - 2, 5, 5, VIEW_INK_YELLOW);
+    view_canvas_send(8, VIEW_BANK_Y);
+    if (k->kind == VIEW_PIC_CURVES) {
+        int32_t attack_x = VIEW_ENV_TRIG_X + (int32_t)(attack / t.fpp), decay_x = attack_x + (int32_t)(decay / t.fpp), release_x = (int32_t)(drone_env_frames[k->value[DRONE_ENV_RELEASE] & 127u] / t.fpp);
+        view_env_curve_label(8 + VIEW_ENV_TRIG_X + (attack_x - VIEW_ENV_TRIG_X) / 2 - 24, VIEW_BANK_Y + 30, k->value[DRONE_ENV_ATTACK_CURVE]);
+        view_env_curve_label(8 + attack_x + (decay_x - attack_x) / 2 + 10, VIEW_BANK_Y + 4, k->value[DRONE_ENV_DECAY_CURVE]);
+        view_env_curve_label(8 + gate_x + release_x / 2 + 8, VIEW_BANK_Y + 30, k->value[DRONE_ENV_RELEASE_CURVE]);
+    }
+}
+static void view_env_lfo_draw(const view_env_pic_t *k)
+{
+    uint8_t mark[VIEW_TRIG_COLS] = { 0 };
+    uint16_t level[VIEW_TRIG_COLS];
+    int16_t wave[VIEW_TRIG_COLS];
+    uint32_t tempo = view_pic_tempo(k), fpp = view_lfo_fpp(k->lfo, tempo), x;
+    int32_t percent = (int32_t)k->value[DRONE_ENV_THRESH] - (int32_t)DRONE_THRESH_ZERO, thresh_y = VIEW_LANE_WAVE_MID - percent * VIEW_LANE_WAVE_REACH / 100, before = -1, y;
+    char text[8];
+    view_lfo_wave(k->lfo_index, k->lfo, view_step_points(k->lfo, tempo), wave);
+    view_lfo_marks(wave, k->value[DRONE_ENV_THRESH], k->value[DRONE_ENV_SLOPE], fpp, fpp, mark);
+    view_env_levels(k->value, mark, fpp, k->value[DRONE_ENV_GATE] == DRONE_GATE_OPEN, level);
+    view_canvas_start(4 * VIEW_BANK_POINTS, 64, 0, VIEW_INK_NIGHT);
+    view_canvas_rect(0, VIEW_LANE_ZERO + 1, VIEW_TRIG_COLS, 1, VIEW_INK_DIM);
+    for (x = 0; x < VIEW_TRIG_COLS; x += 8) {
+        view_canvas_rect((int32_t)x, VIEW_LANE_WAVE_MID, 4, 1, VIEW_INK_DIM);       /* the wave's middle, and THRESH a longer dash of its own */
+        view_canvas_rect((int32_t)x + 2, thresh_y, 4, 1, VIEW_INK_LILAC);
+    }
+    for (x = 0; x < VIEW_TRIG_COLS; x++)
+        view_canvas_join((int32_t)x, VIEW_LANE_WAVE_MID - (int32_t)wave[x] * VIEW_LANE_WAVE_REACH / 32767, &before, VIEW_INK_TURQUOISE);
+    for (x = 0; x < VIEW_TRIG_COLS; x++) {
+        if (mark[x] & VIEW_MARK_TRIG) {
+            for (y = thresh_y + 4; y < VIEW_LANE_ZERO; y += 4)      /* from the crossing down to where the envelope starts */
+                view_canvas_rect((int32_t)x, y, 1, 2, VIEW_INK_DIM);
+            view_canvas_rect((int32_t)x - 2, thresh_y - 2, 5, 5, VIEW_INK_WHITE);
+        }
+        if (mark[x] & VIEW_MARK_OFF && k->value[DRONE_ENV_GATE] == DRONE_GATE_OPEN)
+            view_canvas_rect((int32_t)x, VIEW_LANE_ZERO - 2, 1, 4, VIEW_INK_LILAC);     /* the gate lets go */
+    }
+    view_canvas_level(level, VIEW_LANE_ZERO, VIEW_LANE_PEAK, VIEW_INK_YELLOW);
+    view_canvas_send(8, VIEW_BANK_Y);
+    view_thresh_text(text, k->value[DRONE_ENV_THRESH]);
+    font_draw_text(10, VIEW_BANK_Y + 3u, 1, text, VIEW_LILAC);
+}
+static void view_env_seq_draw(const view_env_pic_t *k)
+{
+    uint8_t mark[VIEW_TRIG_COLS] = { 0 };
+    uint16_t level[VIEW_TRIG_COLS];
+    uint32_t steps = kickseq_steps(k->seq), tempo = view_pic_tempo(k), fpp = view_seq_step_frames(k->seq, tempo) / VIEW_SEQ_STEP, n;
+    int32_t x, y;
+    fpp = fpp ? fpp : 1u;
+    view_seq_marks(k->seq, VIEW_SEQ_STEP * 256u, 8, mark);
+    view_env_levels(k->value, mark, fpp, k->value[DRONE_ENV_GATE] == DRONE_GATE_OPEN, level);
+    view_canvas_start(4 * VIEW_BANK_POINTS, 64, 0, VIEW_INK_NIGHT);
+    view_canvas_rect(0, 21, VIEW_TRIG_COLS, 1, VIEW_INK_DIM);
+    view_canvas_rect(0, VIEW_LANE_ZERO + 1, VIEW_TRIG_COLS, 1, VIEW_INK_DIM);
+    for (n = 0; n <= steps; n++)                /* a line for each step, a tall one every four */
+        view_canvas_rect(8 + VIEW_SEQ_STEP * (int32_t)n - (n % 4u ? 0 : 1), n % 4u ? 19 : 14, 1, n % 4u ? 3 : 8, n % 4u ? VIEW_INK_DIM : VIEW_INK_LILAC);
+    for (x = 0; x < (int32_t)VIEW_TRIG_COLS; x++) {
+        if (!(mark[x] & VIEW_MARK_TRIG))
+            continue;
+        view_canvas_rect(x, 3, 2, 19, VIEW_INK_WHITE);              /* the hit's tick, and a dim line down to where its attack starts */
+        view_canvas_rect(x - 2, 1, 5, 2, VIEW_INK_WHITE);
+        for (y = 24; y < VIEW_LANE_ZERO; y += 4)
+            view_canvas_rect(x, y, 1, 2, VIEW_INK_DIM);
+    }
+    view_canvas_level(level, VIEW_LANE_ZERO, VIEW_LANE_SEQ_PEAK, VIEW_INK_YELLOW);
+    view_canvas_send(8, VIEW_BANK_Y);
 }
 static void view_env_picture(const view_model_t *m, int all)
 {
-    static view_env_shape_t drawn;
-    view_env_shape_t s = view_env_shape_of(m);
-    int32_t x;
-    if (!all && view_same(&s, &drawn, sizeof s))
+    static view_env_pic_t drawn;
+    view_env_pic_t now;
+    view_env_pic_of(m, &now);
+    if (!all && view_same(&now, &drawn, sizeof now))
         return;
-    drawn = s;
-    view_canvas_start(4 * VIEW_BANK_POINTS, 64, 0, VIEW_INK_NIGHT);
-    for (x = s.decay; x < s.gate; x += 8)        /* the sustain, dashed as an LFO's middle */
-        view_canvas_rect(x, s.sustain_y, 4, 1, VIEW_INK_DIM);
-    view_canvas_rect(VIEW_ENV_TRIG_X, 0, 1, 64, VIEW_INK_DIM);     /* the trig, as a step's line */
-    view_canvas_rect(s.gate, 61, 1, 3, VIEW_INK_LILAC);             /* where the gate lets go, as a beat's tick */
-    view_canvas_line(0, VIEW_ENV_ZERO_Y, VIEW_ENV_TRIG_X, VIEW_ENV_ZERO_Y, VIEW_INK_WHITE);
-    view_canvas_line(VIEW_ENV_TRIG_X, VIEW_ENV_ZERO_Y, s.attack, VIEW_ENV_PEAK_Y, VIEW_INK_WHITE);
-    view_canvas_line(s.attack, VIEW_ENV_PEAK_Y, s.decay, s.decay < s.gate ? s.sustain_y : s.release_y, VIEW_INK_WHITE);
-    view_canvas_line(s.decay, s.decay < s.gate ? s.sustain_y : s.release_y, s.gate, s.release_y, VIEW_INK_WHITE);
-    view_canvas_line(s.gate, s.release_y, s.release, VIEW_ENV_ZERO_Y, VIEW_INK_WHITE);
-    view_canvas_line(s.release, VIEW_ENV_ZERO_Y, 4 * VIEW_BANK_POINTS - 1, VIEW_ENV_ZERO_Y, VIEW_INK_WHITE);
-    view_canvas_rect(s.now_x, 0, 1, 64, VIEW_INK_YELLOW);
-    view_canvas_rect(s.now_x - 2, s.now_y - 2, 5, 5, VIEW_INK_YELLOW);
-    view_canvas_send(8, VIEW_BANK_Y);
+    drawn = now;
+    if (now.kind == VIEW_PIC_LFO)
+        view_env_lfo_draw(&now);
+    else if (now.kind == VIEW_PIC_SEQ)
+        view_env_seq_draw(&now);
+    else
+        view_env_shape_draw(&now);
 }
 /* a dial: the value the knob holds in the layer in hand, the range its cables move it over (the LFO key or the ENV key held: in turquoise, the source's alone) */
-typedef struct { view_dial_t dial; uint8_t bright, param; } view_env_dial_t;
+typedef struct { view_dial_t dial; uint8_t bright, param, dim, spare; } view_env_dial_t;      /* `dim`: it does nothing now (THRESH and SLOPE of a TRIGGER that is no LFO) */
 static view_env_dial_t view_env_dial(const view_model_t *m, uint32_t n)
 {
     view_env_dial_t d;
@@ -2605,7 +3047,10 @@ static view_env_dial_t view_env_dial(const view_model_t *m, uint32_t n)
     view_moved_t moved = view_moved_cables(m, m->env_cables[n], drone_env_cable_reach[cable % DRONE_ENV_NCABLED], view_held_from(m, 1));
     d.param = (uint8_t)cable;
     d.bright = (uint8_t)(held ? m->amount_touched == PANEL_ENC_VALUES + n : m->touched == d.param);
-    d.dial = view_dial_of((int32_t)view_env_kept(d.param, m->env_knob[d.param % DRONE_ENV_NPARAM]) * 256, &moved, drone_env_spec[d.param % DRONE_ENV_NPARAM].top, held ? VIEW_TURQUOISE : VIEW_YELLOW);
+    d.dim = (uint8_t)(!held && panel_env_dim(d.param, view_env_kept(DRONE_ENV_TRIGGER, m->env_value[DRONE_ENV_TRIGGER])));
+    d.spare = 0;
+    d.dial = view_dial_of((int32_t)view_env_kept(d.param, m->env_knob[d.param % DRONE_ENV_NPARAM]) * 256, &moved, drone_env_spec[d.param % DRONE_ENV_NPARAM].top,
+                          held ? VIEW_TURQUOISE : d.dim ? VIEW_DIM : VIEW_YELLOW);
     return d;
 }
 static void view_env_dials(const view_model_t *m, const view_model_t *shown, int all)
@@ -2626,7 +3071,10 @@ static void view_env_dials(const view_model_t *m, const view_model_t *shown, int
             continue;
         }
         view_dial(n, &now.dial);
-        view_dial_name(n, view_env_param_name[now.param], now.bright);
+        if (now.dim)
+            view_dial_name_in(n, view_env_param_name[now.param], VIEW_DIM);
+        else
+            view_dial_name(n, view_env_param_name[now.param], now.bright);
     }
 }
 static void view_env(const view_model_t *m, const view_model_t *shown, int all)
@@ -3508,7 +3956,6 @@ static const char *const view_seq_name[KICKSEQ_NKNOB] = {
 };
 static const char *const view_seq_division_name[KICKSEQ_DIVISIONS] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
 static const char *const view_seq_every_name[KICKSEQ_EVERIES] = { "EVERY 8", "EVERY 4", "EVERY 2", "EVERY 1", "NEW" };
-#define VIEW_SEQ_STEP 13                /* a step's pixels in the picture: 16 of them are 208 */
 #define VIEW_SEQ_HIGH 36                /* a hit's shape at its full height */
 static uint32_t view_seq_layer(const view_model_t *m)
 {
@@ -3692,6 +4139,81 @@ static int view_seq_loops_new(const view_model_t *m, const view_model_t *shown)
         if (kickseq_varies(m->seq_value, i) != kickseq_varies(shown->seq_value, i))
             return 1;
     return view_seq_loop(m) % KICKSEQ_LOOPS != view_seq_loop(shown) % KICKSEQ_LOOPS;
+}
+/* the top line of SEQ n (the kick's has its own: OP6's box, SEQ in white, the dice, ALGORITHM's word): "SEQ 4" in yellow, the dice "#12" in lilac, and at the right in small letters what takes it
+ * as its TRIGGER, "ENV 2 LFO 5" (the envelopes first), with "+3" for those that do not fit, and under it what ALGORITHM holds, the DIVISION or EVERY */
+#define VIEW_SEQ_USERS_Y 5u
+static uint32_t view_seq_dice_x(const view_model_t *m)         /* the dice's place after "SEQ 4" */
+{
+    char name[8];
+    view_put_number(view_put(name, "SEQ "), m->seq_which);
+    return 8u + font_text_width(name, 2) + 12u;
+}
+static void view_seq_dice_text(char *to, const view_model_t *m)       /* "#12": the DICE, from 1 */
+{
+    view_put_number(view_put(to, "#"), kickseq_value(m->seq_knob, KICKSEQ_DICE) + 1u);
+}
+static uint32_t view_seq_users_room(const view_model_t *m)     /* the pixels between the dice and the right edge, less a gap */
+{
+    char dice[8];
+    view_seq_dice_text(dice, m);
+    return 232u - (view_seq_dice_x(m) + font_text_width(dice, 2) + 8u);
+}
+static void view_seq_users_text(char *to, const view_model_t *m, uint32_t room)     /* `to`: 64 characters; `room`: pixels, at the small size */
+{
+    uint32_t take[DRONE_ENVS + DRONE_BANK_LFOS], n = 0, at, e, l;
+    *to = 0;
+    for (e = 0; e < DRONE_ENVS; e++)
+        if (m->env_trigger[e] == DRONE_TRIG_SEQ + m->seq_which - 1u)
+            take[n++] = e;
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        if (m->lfo_trigger[l] == DRONE_TRIG_SEQ + m->seq_which - 1u)
+            take[n++] = DRONE_ENVS + l;
+    for (at = 0; at < n; at++) {
+        char line[64], full[64];
+        char *end = view_put(line, to);
+        end = view_put_number(view_put(at ? view_put(end, " ") : end, take[at] < DRONE_ENVS ? "ENV " : "LFO "), take[at] < DRONE_ENVS ? take[at] + 1u : take[at] - DRONE_ENVS + 1u);
+        end = view_put(full, line);
+        if (n - at - 1u)
+            view_put_number(view_put(end, " +"), n - at - 1u);
+        if (font_text_width(full, 1) > room) {  /* this one does not fit: "+" and how many are left */
+            end = to;
+            while (*end)
+                end++;
+            view_put_number(view_put(end, at ? " +" : "+"), n - at);
+            return;
+        }
+        view_put(to, line);
+    }
+}
+static void view_seq_top(const view_model_t *m)
+{
+    char dice[8], name[8], users[64];
+    view_seq_dice_text(dice, m);
+    if (!m->seq_which) {                        /* the kick's: SEQ, the dice and what ALGORITHM holds, after OP6's box */
+        font_draw_text(56, 6, 2, panel_page_name[PANEL_SEQ], VIEW_WHITE);
+        font_draw_text(100, 6, 2, dice, VIEW_LILAC);
+        font_draw_text(232u - font_text_width(view_seq_algorithm(m), 2), 6, 2, view_seq_algorithm(m), VIEW_WHITE);
+        return;
+    }
+    view_put_number(view_put(name, "SEQ "), m->seq_which);
+    font_draw_text(8, 6, 2, name, VIEW_YELLOW);
+    font_draw_text(view_seq_dice_x(m), 6, 2, dice, VIEW_LILAC);
+    view_seq_users_text(users, m, view_seq_users_room(m));
+    font_draw_text(232u - font_text_width(users, 1), VIEW_SEQ_USERS_Y, 1, users, VIEW_WHITE);
+    font_draw_text(232u - font_text_width(view_seq_algorithm(m), 1), 14, 1, view_seq_algorithm(m), VIEW_LILAC);
+}
+static int view_seq_top_new(const view_model_t *m, const view_model_t *shown)
+{
+    char users[64] = "", was[64] = "";           /* all of each is compared: no byte is left as it was */
+    if (m->lfo_held != shown->lfo_held || m->seq_which != shown->seq_which || view_seq_algorithm(m) != view_seq_algorithm(shown)
+        || kickseq_value(m->seq_knob, KICKSEQ_DICE) != kickseq_value(shown->seq_knob, KICKSEQ_DICE))
+        return 1;
+    if (!m->seq_which)
+        return 0;
+    view_seq_users_text(users, m, view_seq_users_room(m));
+    view_seq_users_text(was, shown, view_seq_users_room(shown));
+    return !view_same(users, was, sizeof users);
 }
 static void view_seq(const view_model_t *m, const view_model_t *shown, int all)
 {
@@ -4186,11 +4708,11 @@ static void view_show(const view_model_t *m)
     const view_model_t *shown = &view_shown;
     int all = view_all || (shown->edit_open && !m->edit_open), page_new = all || m->page != shown->page;
     int eoc = panel_page_eoc(m->page), play = m->page == PANEL_PLAY, mixer = m->page == PANEL_MIXER, dis = panel_page_dis(m->page);
-    int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL, envp = m->page == PANEL_ENV, bare = bank || sel || envp;     /* the bank's page, the SEL page and the ENV page have no voice's box */
     int kick = m->page == PANEL_KICK, seq = m->page == PANEL_SEQ;
+    int bank = m->page == PANEL_BANK, sel = m->page == PANEL_SEL, envp = m->page == PANEL_ENV, bare = bank || sel || envp || (seq && m->seq_which);     /* the bank's page, the SEL page, the ENV page and SEQ n's have no voice's box */
     int row_new = all || eoc != panel_page_eoc(shown->page) || play != (shown->page == PANEL_PLAY)
                || dis != panel_page_dis(shown->page) || bank != (shown->page == PANEL_BANK) || sel != (shown->page == PANEL_SEL) || kick != (shown->page == PANEL_KICK)
-               || seq != (shown->page == PANEL_SEQ) || envp != (shown->page == PANEL_ENV);
+               || seq != (shown->page == PANEL_SEQ) || envp != (shown->page == PANEL_ENV) || (seq && (m->seq_which != 0) != (shown->seq_which != 0));
     int top_new = page_new || (sel && view_held_from(m, 1) != view_held_from(shown, 1))
                || (play && (m->style != shown->style || m->freq != shown->freq || m->lfo_held != shown->lfo_held))
                || (play && (view_env_amounts(m) != view_env_amounts(shown) || (view_env_amounts(m) && view_env_shown(m) != view_env_shown(shown))))
@@ -4201,8 +4723,7 @@ static void view_show(const view_model_t *m)
                || (dis >= 0 && view_dis_on(m, (uint32_t)dis) != view_dis_on(shown, (uint32_t)dis))
                || (bank && view_bank_top_new(m, shown))
                || ((kick || seq) && (m->lfo_held != shown->lfo_held || (view_env_amounts(m) ? view_held_from(m, 0) : 0u) != (view_env_amounts(shown) ? view_held_from(shown, 0) : 0u)))
-               || (seq && (m->lfo_held != shown->lfo_held || kickseq_value(m->seq_knob, KICKSEQ_DICE) != kickseq_value(shown->seq_knob, KICKSEQ_DICE)
-                           || view_seq_algorithm(m) != view_seq_algorithm(shown)))
+               || (seq && view_seq_top_new(m, shown))
                || view_preview_new(m, shown)
                || ((kick || seq) && m->lfo_held && (view_bank_lfo(m) != view_bank_lfo(shown)
                                            || view_bank_own(m, DRONE_BANK_SHAPE) != view_bank_own(shown, DRONE_BANK_SHAPE)));
@@ -4255,25 +4776,21 @@ static void view_show(const view_model_t *m)
         } else if ((play || kick || seq) && view_env_amounts(m)) {     /* the ENV key held: the envelope its cables are of */
             char env[8];
             view_put_number(view_put(env, "ENV "), view_env_shown(m) + 1u);
-            font_draw_text(56, 6, 2, env, VIEW_TURQUOISE);
+            font_draw_text(bare ? 8 : 56, 6, 2, env, VIEW_TURQUOISE);
         } else if ((play || kick || seq) && m->lfo_held) {     /* the LFO key held: the current LFO, and its wave's name, or just chosen the wave itself */
             char lfo[8];
             const char *wave = view_bank_shape_name[view_bank_own(m, DRONE_BANK_SHAPE)];
             view_put_number(view_put(lfo, "LFO "), view_bank_lfo(m) + 1u);
-            font_draw_text(56, 6, 2, lfo, VIEW_TURQUOISE);
+            font_draw_text(bare ? 8 : 56, 6, 2, lfo, VIEW_TURQUOISE);
             if (!view_preview_on(m)) {          /* no room for the name after the number and a space (SOFT RANDOM): at half the size, in the line's middle */
-                uint32_t scale = 56u + font_text_width(lfo, 2) + 12u + font_text_width(wave, 2) > 232u ? 1u : 2u;
+                uint32_t scale = (bare ? 8u : 56u) + font_text_width(lfo, 2) + 12u + font_text_width(wave, 2) > 232u ? 1u : 2u;
                 font_draw_text(232u - font_text_width(wave, scale), scale == 1u ? 9u : 6u, scale, wave, VIEW_LILAC);
             }
         } else if (kick) {                      /* KICK, and SEQ in lilac: the page that hits it */
             font_draw_text(56, 6, 2, panel_page_name[PANEL_KICK], VIEW_WHITE);
             font_draw_text(232u - font_text_width(panel_page_name[PANEL_SEQ], 2), 6, 2, panel_page_name[PANEL_SEQ], VIEW_LILAC);
-        } else if (seq) {                       /* SEQ, the DICE in lilac, and what ALGORITHM holds */
-            char dice[8];
-            view_put_number(view_put(dice, "#"), kickseq_value(m->seq_knob, KICKSEQ_DICE) + 1u);
-            font_draw_text(56, 6, 2, panel_page_name[PANEL_SEQ], VIEW_WHITE);
-            font_draw_text(100, 6, 2, dice, VIEW_LILAC);
-            font_draw_text(232u - font_text_width(view_seq_algorithm(m), 2), 6, 2, view_seq_algorithm(m), VIEW_WHITE);
+        } else if (seq) {                       /* SEQ, the DICE in lilac, and what ALGORITHM holds; SEQ n: its number, the DICE, what takes it */
+            view_seq_top(m);
         } else if (play) {                      /* the voice's style and its frequency */
             char hz[12];
             int on_note = view_freq_note_text(hz, m->freq);  /* on a note: its name in the place of the hertz, in white when the global key has the note: a note out of the key is lilac, and is taken as any other */
