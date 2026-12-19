@@ -34,6 +34,19 @@ static void power_on(uint8_t *value)
     for (k = 0u; k < KICKSEQ_NVALUE; k++) value[k] = (uint8_t)kickseq_spec[k].start;
 }
 
+/* one sequencer alone under its own cap (drone.h's call for the 13: the worker, then each one's run; tests/kickseq_cap_test.c tests the 13 together) */
+static kickseq_budget_t budget;
+static void rest_one(kickseq_t *seq)            /* a start: the sequencer and its budget */
+{
+    kickseq_rest(seq);
+    memset(&budget, 0, sizeof budget);
+}
+static int32_t run_one(kickseq_t *seq, const uint8_t *value, uint32_t beats, uint32_t clock_phase, uint32_t frames, uint32_t *hold)
+{
+    kickseq_work(&budget, &seq, value, 1u);
+    return kickseq_run(seq, &budget, value, beats, clock_phase, frames, hold);
+}
+
 /* ---- the bank's clock, as drone_bank_run moves it, and where it is in 1/65536 of a step of `per` a beat (64 bits: no wrap in a test) ---- */
 typedef struct { uint32_t beats, phase, step; } bank_clock_t;
 static void clock_start(bank_clock_t *clock, double bpm)
@@ -88,7 +101,7 @@ static int run_as_player(const uint8_t *value, double bpm, uint32_t calls, int u
     uint32_t per = kickseq_per_beat[kickseq_value(value, KICKSEQ_LENGTH)], k;
     uint64_t prev = 0u;
     int same = 1;
-    kickseq_rest(&seq);
+    rest_one(&seq);
     clock_start(&clock, bpm);
     player_loop(&p, value, 0u);
     for (k = 0u; k < calls; k++) {
@@ -96,7 +109,7 @@ static int run_as_player(const uint8_t *value, double bpm, uint32_t calls, int u
         int32_t at, want = KICKSEQ_NO_HIT;
         uint64_t now, first = 0u, after;
         clock_tick(&clock, frames);
-        at = kickseq_run(&seq, value, clock.beats, clock.phase, frames, &hold);
+        at = run_one(&seq, value, clock.beats, clock.phase, frames, &hold);
         now = clock_q16(&clock, per);
         moved = (uint32_t)(now - prev);
         if (!moved) {
@@ -149,15 +162,15 @@ static void run_four_on_the_floor(void)
     value[KICKSEQ_HITS] = 4;
     value[KICKSEQ_GATE] = 99;                   /* 2 steps */
     check("HITS 4 of 16 at 120 BPM 1/16, GATE 2 steps: as the law plays it, over 16 bars", run_as_player(value, 120.0, 16u * 4u * 22059u / CALL, 0, &tally) && tally.hits == 64u && !tally.dropped);
-    kickseq_rest(&seq);
+    rest_one(&seq);
     clock_start(&clock, 120.0);
     clock_tick(&clock, CALL);
-    at = kickseq_run(&seq, value, clock.beats, clock.phase, CALL, &hold);
+    at = run_one(&seq, value, clock.beats, clock.phase, CALL, &hold);
     check("PLAY: loop 0's first step at the first call's start, its hit at frame 0", at == 0);
     for (k = 0u; k < 4000u; k++) {
         clock_tick(&clock, CALL);
         hold = 0u;
-        if (kickseq_run(&seq, value, clock.beats, clock.phase, CALL, &hold) != KICKSEQ_NO_HIT) {
+        if (run_one(&seq, value, clock.beats, clock.phase, CALL, &hold) != KICKSEQ_NO_HIT) {
             hits++;
             held &= hold == seqlaw_frames(2u * Q, seq.frames_a_step);
         }
@@ -206,13 +219,13 @@ static void loop_times(const uint8_t *value, uint32_t loops, uint32_t *count, in
     bank_clock_t clock;
     uint32_t per = kickseq_per_beat[kickseq_value(value, KICKSEQ_LENGTH)], steps = seqlaw_steps(value), hold, k;
     uint64_t prev = 0u, now;
-    kickseq_rest(&seq);
+    rest_one(&seq);
     clock_start(&clock, 60.0);
     memset(count, 0, loops * sizeof count[0]);
     for (k = 0u; k < 200000u; k++) {
         int32_t at;
         clock_tick(&clock, CALL);
-        at = kickseq_run(&seq, value, clock.beats, clock.phase, CALL, &hold);
+        at = run_one(&seq, value, clock.beats, clock.phase, CALL, &hold);
         now = clock_q16(&clock, per);
         if (at != KICKSEQ_NO_HIT) {             /* the hit's time, 1/65536 of a step from PLAY, to a call's frame */
             uint64_t when = prev + ((uint64_t)at * (now - prev) + CALL - 1u) / CALL;     /* up: the frame is the first at or after the hit's time */
@@ -301,7 +314,7 @@ static void run_moving(void)
         value[KICKSEQ_LENGTH] = (uint8_t)(3u + below(3u));
         per = kickseq_per_beat[kickseq_value(value, KICKSEQ_LENGTH)];
         clock_start(&clock, 120.0 + below(181u));
-        kickseq_rest(&seq);
+        rest_one(&seq);
         p.n = 0u, p.made_step = ~0u, p.steps = 1u, p.prev = 0u;
         for (k = 0u; k < 600u; k++, calls++) {
             uint32_t hold;
@@ -314,7 +327,7 @@ static void run_moving(void)
                 moves++;
             }
             clock_tick(&clock, CALL);
-            at = kickseq_run(&seq, value, clock.beats, clock.phase, CALL, &hold);
+            at = run_one(&seq, value, clock.beats, clock.phase, CALL, &hold);
             now = clock_q16(&clock, per);
             want = moving_want(&p, value, now, !k);
             same &= at == want;
@@ -336,15 +349,15 @@ static void run_length_change(void)
     power_on(value);
     value[KICKSEQ_HITS] = 3;                    /* at 0, 5.33 and 10.67 steps */
     clock_start(&clock, 120.0);
-    kickseq_rest(&seq);
+    rest_one(&seq);
     while (clock_q16(&clock, 1u) < 85197u) {      /* 1.3 beats */
         clock_tick(&clock, CALL);
-        kickseq_run(&seq, value, clock.beats, clock.phase, CALL, &hold);
+        run_one(&seq, value, clock.beats, clock.phase, CALL, &hold);
     }
     value[KICKSEQ_LENGTH] = 5;                  /* step 5 of 1/16 is step 10.4 of 1/32: no step starts in the next calls, and the hit at 10.67 is left */
     for (k = 0u; k < 4u; k++) {
         clock_tick(&clock, CALL);
-        quiet &= kickseq_run(&seq, value, clock.beats, clock.phase, CALL, &hold) == KICKSEQ_NO_HIT;
+        quiet &= run_one(&seq, value, clock.beats, clock.phase, CALL, &hold) == KICKSEQ_NO_HIT;
     }
     check("a new LENGTH mid-run: no hit in the call of the change, nor in the next three", quiet && seq.count == (uint32_t)(clock_q16(&clock, 8u) >> 16));
     value[KICKSEQ_HITS] = 16;                   /* from the next step's entry: a hit on each step */
@@ -352,7 +365,7 @@ static void run_length_change(void)
         uint64_t before = clock_q16(&clock, 8u), now;
         int32_t at, want;
         clock_tick(&clock, CALL);
-        at = kickseq_run(&seq, value, clock.beats, clock.phase, CALL, &hold);
+        at = run_one(&seq, value, clock.beats, clock.phase, CALL, &hold);
         now = clock_q16(&clock, 8u);
         want = now >> 16 > before >> 16 ? (int32_t)((((now >> 16) << 16) - before) * CALL / (now - before)) : KICKSEQ_NO_HIT;
         fired += at != KICKSEQ_NO_HIT && at == want;
@@ -413,11 +426,11 @@ static void count_wraps(void)
     uint32_t hold, k, hits = 0, step = 65536u * 4u / 16u;      /* a sixteenth at 1/16: 2^32 / 4 a step */
     power_on(value);
     value[KICKSEQ_HITS] = 16, value[KICKSEQ_STEPS] = 1;
-    kickseq_rest(&seq);
+    rest_one(&seq);
     seq.moving = 1, seq.per = 4, seq.beats = 0x3FFFFFFFu, seq.clock_phase = 0xA0000000u;  /* step 0xFFFFFFFE and a half: the calls go on past 0xFFFFFFFF to 0 */
     for (k = 0; k < 8u; k++) {
         uint32_t phase = seq.clock_phase + step * 65536u, beats = seq.beats + (phase < seq.clock_phase);
-        hits += kickseq_run(&seq, value, beats, phase, CALL, &hold) != KICKSEQ_NO_HIT;
+        hits += run_one(&seq, value, beats, phase, CALL, &hold) != KICKSEQ_NO_HIT;
     }
     check("the step count wraps past 2^32: each call returns, a hit for each step entered", hits == 8u && seq.count < 8u);
 }

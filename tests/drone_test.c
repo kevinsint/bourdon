@@ -3194,8 +3194,8 @@ static void string_voice_tests(void)
     }
 
     printf("sizeof(drone_t): %u bytes\n", (unsigned)sizeof(drone_t));
-    check("the engine has one string, not one in each voice, two howls (21.8 KB) and two sides' rooms (10 KB each, METAL's call in them), thirteen sequencers each with its loop's 128 hits: under 245,000 bytes",
-          sizeof(drone_t) < 245000u);
+    check("the engine has one string, not one in each voice, two howls (21.8 KB) and two sides' rooms (10 KB each, METAL's call in them), thirteen sequencers each with two lists of 128 hits (the one it plays and its spare): under 252,000 bytes",
+          sizeof(drone_t) < 252000u);
 }
 
 /* what a bank LFO keeps from a call to the next (its pattern's cells, a free one's move a frame): after a change of each value it comes from,

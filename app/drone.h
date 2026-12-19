@@ -983,6 +983,7 @@ typedef struct {
     drone_env_t env[DRONE_ENVS];        /* the envelopes, on the bank's clock */
     drone_env_view_t env_view;
     kickseq_t seq[DRONE_SEQS];          /* SEQ 1 .. 12, on the bank's clock (drone_seqs_run) */
+    kickseq_budget_t seq_budget;        /* the lists' work of a call, for SEQ 1 .. 12 and the kick's together (kickseq_work) */
     drone_seqs_view_t seq_view;
     /* the sequencers' hits in this call, SEQ 1 .. 12 then the kick's (DRONE_SEQS): 1 + the hit's frame, 0 none; and its GATE in frames (kickseq_run's hold) */
     uint16_t seq_at[DRONE_SEQS + 1u];
@@ -2719,7 +2720,7 @@ static void drone_init(drone_t *d)
     d->noise.held = 0;
     d->chop = (drone_chop_t){ .seed = 2u };
     d->ring = (drone_ring_t){ .seed = 3u };
-    kick_zero_words(&d->bank, sizeof d->bank);  /* in place: `d->bank = (drone_bank_t){ 0 }` builds the bank (9 KB with its thirteen kept loops) on the stack first, and STOP's call runs this
+    kick_zero_words(&d->bank, sizeof d->bank);  /* in place: `d->bank = (drone_bank_t){ 0 }` builds the bank (15 KB with its twelve SEQs' two lists each) on the stack first, and STOP's call runs this
                                                  * on the audio interrupt's 8 KB (app/app.ld's _sstack) */
     kick_rest(&d->kick.kick);
     d->kick.filter = (drone_dj_t){ .moving = 0 };
@@ -4798,17 +4799,16 @@ static void drone_kick_top(uint32_t *top_gain, int32_t *wave, uint32_t frames)
     *top_gain = gain;
 }
 /* the frame of the kick's hit in this call, or KICK_NO_HIT, and its GATE (`hold`, frames): by hand (a new count) at the first frame, with the GATE as it is now
- * (kickseq_gate_frames), or by its sequencer on the bank's clock (drone_clock_run has run), which runs every call, its knobs' cables with the sources of the call before
- * (`knob_now`: drone_clock_run's `was`; drone_seqs_run). It runs before the bank's LFOs and the envelopes, which it can trig, and before the voices, as the duck starts at
- * the hit; drone_kick_run gets the frame. Muted or not, a hit is found. The main loop's view of the sequencer is given here when asked */
-static int32_t drone_kick_hit(drone_t *d, const drone_kick_controls_t *c, const int32_t *knob_now, uint32_t frames, uint32_t *hold)
+ * (kickseq_gate_frames), or by its sequencer on the bank's clock (drone_clock_run has run), which runs every call, after SEQ 1 .. 12 and under the same budget (drone_seqs_run),
+ * with its values of this call (`value`: drone_kickseq_values, its knobs' cables with the sources of the call before). It runs before the bank's LFOs and the envelopes, which
+ * it can trig, and before the voices, as the duck starts at the hit; drone_kick_run gets the frame. Muted or not, a hit is found. The main loop's view of the sequencer is given
+ * here when asked */
+static int32_t drone_kick_hit(drone_t *d, const drone_kick_controls_t *c, const uint8_t *value, uint32_t frames, uint32_t *hold)
 {
     drone_kick_t *k = &d->kick;
-    uint8_t value[KICKSEQ_NVALUE];
     int32_t hit_at;
     uint32_t n;
-    drone_kickseq_values(c, knob_now, value);
-    hit_at = kickseq_run(&k->seq, value, d->bank.beats, d->bank.clock_phase, frames, hold);
+    hit_at = kickseq_run(&k->seq, &d->bank.seq_budget, value, d->bank.beats, d->bank.clock_phase, frames, hold);
     if (!k->moving)                             /* the count the controls start with is no hit */
         k->hits_seen = c->hits;
     if (c->hits != k->hits_seen) {              /* by hand: at once. One hit a call: the sequencer's in the same call is left out */
@@ -5045,29 +5045,37 @@ static void drone_knobs_run(drone_t *d, const drone_controls_t *c)
     }
 }
 /* the sequencers' hits in this call, after the clock (`was`: the sources' outputs of the call before, for the cables onto their knobs): SEQ 1 .. 12, each the kick's law (kickseq_run) on
- * its own values, and the kick's own (drone_kick_hit: its hand hits too, at the first frame), each into drone_bank_t's seq_at and seq_hold for the TRIGGERs of the call. The main loop's
- * picture of the SEQs is given here when asked */
+ * its own values, and the kick's own (drone_kick_hit: its hand hits too, at the first frame), each into drone_bank_t's seq_at and seq_hold for the TRIGGERs of the call. The thirteen's
+ * values first, for the worker (kickseq_work), which fills their spare lists within the call's budget before they run under what it leaves. The main loop's picture of the SEQs is
+ * given here when asked */
 static void drone_seqs_run(drone_t *d, const drone_controls_t *c, const int32_t *was, uint32_t frames)
 {
     drone_bank_t *bank = &d->bank;
     drone_call_t *call = &d->call;
-    uint8_t value[KICKSEQ_NVALUE];
+    uint8_t value[DRONE_SEQS + 1u][KICKSEQ_NVALUE];     /* SEQ 1 .. 12's, then the kick's */
+    kickseq_t *seq[DRONE_SEQS + 1u];
     uint32_t s, k;
     for (s = 0; s < DRONE_SEQS; s++) {
+        drone_seq_values(c->seq[s], c->seq_mod[s], was, value[s]);
+        seq[s] = &bank->seq[s];
+    }
+    drone_kickseq_values(&c->kick, was, value[DRONE_SEQS]);
+    seq[DRONE_SEQS] = &d->kick.seq;
+    kickseq_work(&bank->seq_budget, seq, value[0], DRONE_SEQS + 1u);
+    for (s = 0; s < DRONE_SEQS; s++) {
         int32_t at;
-        drone_seq_values(c->seq[s], c->seq_mod[s], was, value);
         bank->seq_hold[s] = 0;
-        at = kickseq_run(&bank->seq[s], value, bank->beats, bank->clock_phase, frames, &bank->seq_hold[s]);
+        at = kickseq_run(&bank->seq[s], &bank->seq_budget, value[s], bank->beats, bank->clock_phase, frames, &bank->seq_hold[s]);
         bank->seq_at[s] = (uint16_t)(at == KICKSEQ_NO_HIT ? 0 : at + 1);
         if (!bank->seq_view.wanted)
             continue;
         for (k = 0; k < KICKSEQ_NVALUE; k++)
-            bank->seq_view.value[s][k] = value[k];
+            bank->seq_view.value[s][k] = value[s][k];
         bank->seq_view.count[s] = bank->seq[s].count;
     }
     bank->seq_view.wanted = 0;
     call->kick_hold_frames = 0;
-    call->kick_hit_at = drone_kick_hit(d, &c->kick, was, frames, &call->kick_hold_frames);     /* before the voices, as the duck starts at it; the kick runs after them */
+    call->kick_hit_at = drone_kick_hit(d, &c->kick, value[DRONE_SEQS], frames, &call->kick_hold_frames);     /* before the voices, as the duck starts at it; the kick runs after them */
     bank->seq_at[DRONE_SEQS] = (uint16_t)(call->kick_hit_at == KICK_NO_HIT ? 0 : call->kick_hit_at + 1);
     bank->seq_hold[DRONE_SEQS] = call->kick_hold_frames;
 }
