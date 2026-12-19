@@ -3,7 +3,7 @@
 /* The KICK's sequencer: a loop of 1 to 16 steps that twelve knobs make. No step is set by hand. It runs on the bank's clock, so PLAY starts
  * it on its first step, and it gives drone.h the frame of each hit and how long the kick's body holds (the GATE: kick.h's kick_hold).
  *
- * The law, the same for the engine and for the screen (every function here is a pure function of the values, but kickseq_run):
+ * The law, the same for the engine and for the screen (every function here is a pure function of the values, but kickseq_run and the loop it keeps, kickseq_step_kept):
  *   HITS    0 .. 16 hits in the loop, as far from each other as possible: hit k of h is on step k * STEPS / h (4 of 16: four on the floor)
  *   BREAK   0 .. 127: the hits leave those places, one hit after the other: the loop's last hit first (from BREAK 1), then the others in
  *           the DICE's order, the first hit only from 97 up. A hit goes early or late (the DICE says which, early 5 times in 8) by up to
@@ -102,48 +102,74 @@ static uint32_t kickseq_which(const uint8_t *value, uint32_t loop)
     return every ? loop / every % KICKSEQ_LOOPS : loop;
 }
 
-/* the base loop: HITS hits as far from each other as possible, then BREAK moves them off those places, one hit after the other */
+/* who moves first among the h hits (1 or more), with BREAK above 0: the loop's last hit (rank 0), then the others in the DICE's order (ranks 1 .. h - 2: the lower number first, a tie
+ * the lower hit first), then the first hit (rank h). first[k]: the k-th to move; rank[i]: hit i's. The middle ones sorted once, by their number and their place together (the number
+ * above its four bits) */
+static void kickseq_order(uint32_t dice, uint32_t h, uint8_t *first, uint8_t *rank)
+{
+    uint32_t key[KICKSEQ_STEPS_TOP], i, j;
+    for (i = 1; i + 1u < h; i++) {              /* insertion: at most 14, in order of their number then of their place */
+        uint32_t mine = kickseq_random(dice, KICKSEQ_USE_ORDER, i) << 4 | i;
+        for (j = i - 1u; j > 0 && key[j - 1u] > mine; j--)
+            key[j] = key[j - 1u];
+        key[j] = mine;
+    }
+    for (i = 1; i + 1u < h; i++)
+        first[i] = (uint8_t)(key[i - 1u] & 15u), rank[key[i - 1u] & 15u] = (uint8_t)i;
+    first[0] = (uint8_t)(h - 1u), rank[h - 1u] = 0;     /* the last hit first (h 1: it is the first hit too) */
+    first[h - 1u] = 0, rank[0] = (uint8_t)h;
+}
+/* how far hit i of h (its `rank`) is moved, in steps, early (-) or late: none until BREAK passes the step of its turn (the first hit's 96) */
+static int32_t kickseq_moved(uint32_t dice, uint32_t i, uint32_t rank, uint32_t n, uint32_t h, uint32_t brk)
+{
+    uint32_t gap = n / h, far = gap > 1 ? gap - 1 : 1, start = !i ? 96u : rank * 96u / h;
+    int32_t way, most;
+    if (brk <= start)
+        return 0;
+    way = kickseq_random(dice, KICKSEQ_USE_SIGN, i) % 8u < 5u ? -1 : 1;
+    most = 1 + (int32_t)(kickseq_random(dice, KICKSEQ_USE_FAR, i) % far);
+    return way * ((most * (int32_t)(brk - start) + (int32_t)(127u - start) - 1) / (int32_t)(127u - start));
+}
+/* the base loop: HITS hits as far from each other as possible, then BREAK moves them off those places, one hit after the other: the ones that stay take their places first, then
+ * the moved ones by who moves first (kickseq_order), a place that is taken sending the hit one step on, the way it goes. With BREAK 0 none moves */
 static void kickseq_base(const uint8_t *value, uint8_t *cell)
 {
     uint32_t n = kickseq_steps(value), h = kickseq_value(value, KICKSEQ_HITS), brk = kickseq_value(value, KICKSEQ_BREAK);
-    uint32_t dice = kickseq_value(value, KICKSEQ_DICE), i, j, rank[KICKSEQ_STEPS_TOP], order[KICKSEQ_STEPS_TOP];
+    uint32_t dice = kickseq_value(value, KICKSEQ_DICE), i, k;
+    uint8_t first[KICKSEQ_STEPS_TOP], rank[KICKSEQ_STEPS_TOP];
     int32_t moved[KICKSEQ_STEPS_TOP];
     for (i = 0; i < KICKSEQ_STEPS_TOP; i++)
         cell[i] = 0;
     h = h > n ? n : h;
-    for (i = 0; i < h; i++)             /* the DICE's number for each hit, once: the order is a compare of two of them */
-        order[i] = kickseq_random(dice, KICKSEQ_USE_ORDER, i);
-    for (i = 0; i < h; i++) {           /* who moves first: the last hit, then the DICE's order, then the first hit */
-        rank[i] = 0;
-        for (j = 1; j + 1 < h; j++)
-            rank[i] += i && i + 1 < h && (order[j] < order[i] || (order[j] == order[i] && j < i));
-        rank[i] = !i ? h : i + 1 == h ? 0 : 1 + rank[i];
+    if (!h)
+        return;
+    if (!brk) {                                 /* none moves: each on its place */
+        for (i = 0; i < h; i++)
+            cell[i * n / h] = 1;
+        return;
     }
-    for (i = 0; i < h; i++) {           /* how far each one is moved now, in steps, early (-) or late */
-        uint32_t gap = n / h, far = gap > 1 ? gap - 1 : 1, start = !i ? 96u : rank[i] * 96u / h;
-        int32_t way = kickseq_random(dice, KICKSEQ_USE_SIGN, i) % 8u < 5u ? -1 : 1;
-        int32_t most = 1 + (int32_t)(kickseq_random(dice, KICKSEQ_USE_FAR, i) % far);
-        moved[i] = brk > start ? way * ((most * (int32_t)(brk - start) + (int32_t)(127u - start) - 1) / (int32_t)(127u - start)) : 0;
+    kickseq_order(dice, h, first, rank);
+    for (i = 0; i < h; i++) {
+        moved[i] = kickseq_moved(dice, i, rank[i], n, h, brk);
         if (!moved[i])
-            cell[i * n / h] = 1;        /* the hits that stay take their places first */
+            cell[i * n / h] = 1;
     }
-    for (j = 0; j <= h; j++)            /* then the moved ones, by who moves first: a place that is taken sends the hit one step on */
-        for (i = 0; i < h; i++) {
-            uint32_t at = (i * n / h + (uint32_t)(moved[i] + 16 * (int32_t)n)) % n;
-            if (!moved[i] || rank[i] != j)
-                continue;
-            while (cell[at])
-                at = (at + (moved[i] < 0 ? n - 1u : 1u)) % n;
-            cell[at] = 1;
-        }
+    for (k = 0; k < h; k++) {                   /* the moved ones, by who moves first */
+        uint32_t at;
+        i = first[k];
+        if (!moved[i])
+            continue;
+        at = (i * n / h + (uint32_t)(moved[i] + 16 * (int32_t)n)) % n;
+        while (cell[at])
+            at = (at + (moved[i] < 0 ? n - 1u : 1u)) % n;
+        cell[at] = 1;
+    }
 }
 
 /* the loop as it plays in loop `loop`: cell[0 .. 15], 1 where a step has a hit (before PROB), 0 elsewhere and from STEPS on */
-static void kickseq_cells(const uint8_t *value, uint32_t loop, uint8_t *cell)
+static void kickseq_loop_cells(const uint8_t *value, uint32_t loop, uint8_t *base, uint8_t *cell)     /* the same from the base loop (kickseq_base; it is turned over) */
 {
     uint32_t n = kickseq_steps(value), shift = kickseq_value(value, KICKSEQ_SHIFT) % n, i;
-    uint8_t base[KICKSEQ_STEPS_TOP];
-    kickseq_base(value, base);
     if (kickseq_varies(value, loop)) {  /* VARY turns over up to a third of the steps, most of them near the loop's end */
         uint32_t which = kickseq_which(value, loop), dice = kickseq_value(value, KICKSEQ_DICE), f, flips = (kickseq_value(value, KICKSEQ_VARY) * n + 380u) / 381u;
         for (f = 0; f < flips; f++) {
@@ -155,6 +181,12 @@ static void kickseq_cells(const uint8_t *value, uint32_t loop, uint8_t *cell)
     }
     for (i = 0; i < KICKSEQ_STEPS_TOP; i++)
         cell[i] = i < n ? base[(i + n - shift) % n] : 0;
+}
+static void kickseq_cells(const uint8_t *value, uint32_t loop, uint8_t *cell)
+{
+    uint8_t base[KICKSEQ_STEPS_TOP];
+    kickseq_base(value, base);
+    kickseq_loop_cells(value, loop, base, cell);
 }
 
 /* GATE as it is with no SPREAD, in 1/256 of a step: a hit by hand's, and the value line's */
@@ -232,18 +264,16 @@ static int32_t kickseq_roll_at(const uint8_t *value, uint32_t j, uint32_t d, uin
 /* the hits that step number `count` starts (counted from PLAY, from 0: its loop is count / STEPS, its place count % STEPS), in the order
  * of their times, KICKSEQ_ROLL_TOP at most; returns how many. None when its cell is empty or PROB leaves it out in this pass. With ROLL,
  * JITTER and SWING at 0 a step with a hit starts one hit, at 0 */
-static uint32_t kickseq_step_hits(const uint8_t *value, uint32_t count, kickseq_hit_t *hit)
+static int kickseq_plays(const uint8_t *value, uint32_t count)     /* PROB lets step number `count`'s hit play in this pass */
 {
-    uint32_t n = kickseq_steps(value), loop = count / n, place = count % n, dice = kickseq_value(value, KICKSEQ_DICE), prob = kickseq_value(value, KICKSEQ_PROB);
-    uint32_t d, j, gap = 1u, gate_q8;
+    uint32_t prob = kickseq_value(value, KICKSEQ_PROB);
+    return prob >= 127u || kickseq_random(kickseq_value(value, KICKSEQ_DICE), KICKSEQ_USE_CHANCE, count) * 127u < prob << 16;
+}
+/* the hits of step number `count`, a step of the loop `cell` with a hit that plays and starts `d` hits (kickseq_roll_count): when, from its own start, and their gate */
+static uint32_t kickseq_hits_at(const uint8_t *value, uint32_t count, const uint8_t *cell, uint32_t d, kickseq_hit_t *hit)
+{
+    uint32_t n = kickseq_steps(value), place = count % n, dice = kickseq_value(value, KICKSEQ_DICE), j, gap = 1u, gate_q8;
     int32_t late;
-    uint8_t cell[KICKSEQ_STEPS_TOP];
-    kickseq_cells(value, loop, cell);
-    if (!cell[place])
-        return 0;
-    if (prob < 127u && kickseq_random(dice, KICKSEQ_USE_CHANCE, count) * 127u >= prob << 16)
-        return 0;
-    d = kickseq_roll_count(value, loop, cell, place);
     while (gap < n && !cell[(place + gap) % n])
         gap++;
     late = (int32_t)((place & 1u) ? kickseq_value(value, KICKSEQ_SWING) * 32768u / 127u : 0u);
@@ -255,6 +285,63 @@ static uint32_t kickseq_step_hits(const uint8_t *value, uint32_t count, kickseq_
         hit[j].gate_q8 = gate_q8;
     }
     return d;
+}
+static uint32_t kickseq_step_hits(const uint8_t *value, uint32_t count, kickseq_hit_t *hit)
+{
+    uint32_t n = kickseq_steps(value), loop = count / n, place = count % n;
+    uint8_t cell[KICKSEQ_STEPS_TOP];
+    kickseq_cells(value, loop, cell);
+    if (!cell[place] || !kickseq_plays(value, count))
+        return 0;
+    return kickseq_hits_at(value, count, cell, kickseq_roll_count(value, loop, cell, place), hit);
+}
+
+/* what kickseq_run keeps of the loop from a step to the next (Kevin's D12, 2026-12-18: "Yes, fix it now": twelve SEQs that each worked out their loop again at each step took
+ * thirty times a call's usual bank in the call where they all entered a step): the base loop, the loop's cells and each place's roll count, worked out again only when a value
+ * they come from has changed (`base_of`, `loop_of`, `which`: those values, each in its bits, and 1; 0: none yet). The same results as kickseq_step_hits, to the bit: it is these
+ * same functions, called when their values change */
+typedef struct {
+    uint32_t base_of;                   /* STEPS, HITS, BREAK and the DICE, as `base` came from them */
+    uint32_t loop_of;                   /* VARY, SHIFT and ROLL and whether the loop is a variation, with base_of: as `cell` and `roll` came from them ... */
+    uint32_t which;                     /* ... and which variation it is (kickseq_which), 0 when it is none */
+    uint16_t rolled;                    /* the places whose roll count is in `roll`, a bit each */
+    uint8_t base[KICKSEQ_STEPS_TOP], cell[KICKSEQ_STEPS_TOP], roll[KICKSEQ_STEPS_TOP];
+} kickseq_kept_t;
+_Static_assert(KICKSEQ_STEPS_TOP <= 16u, "a place's bit in `rolled`");
+static void kickseq_keep_loop(kickseq_kept_t *kept, const uint8_t *value, uint32_t loop)     /* the base and the cells of loop `loop`, kept or worked out again */
+{
+    uint32_t base_of = 1u | kickseq_steps(value) << 1 | kickseq_value(value, KICKSEQ_HITS) << 6 | kickseq_value(value, KICKSEQ_BREAK) << 11
+                       | kickseq_value(value, KICKSEQ_DICE) << 18;
+    uint32_t varies = (uint32_t)kickseq_varies(value, loop), which = varies ? kickseq_which(value, loop) : 0u;
+    uint32_t loop_of = 1u | kickseq_value(value, KICKSEQ_VARY) << 1 | kickseq_value(value, KICKSEQ_SHIFT) << 8 | kickseq_value(value, KICKSEQ_ROLL) << 12 | varies << 19;
+    if (kept->base_of != base_of) {
+        kickseq_base(value, kept->base);
+        kept->base_of = base_of;
+        kept->loop_of = 0;
+    }
+    if (kept->loop_of != loop_of || kept->which != which) {
+        uint8_t base[KICKSEQ_STEPS_TOP];
+        uint32_t i;
+        for (i = 0; i < KICKSEQ_STEPS_TOP; i++)
+            base[i] = kept->base[i];
+        kickseq_loop_cells(value, loop, base, kept->cell);
+        kept->loop_of = loop_of;
+        kept->which = which;
+        kept->rolled = 0;
+    }
+}
+/* kickseq_step_hits, with the loop kept (`kept`) */
+static uint32_t kickseq_step_kept(kickseq_kept_t *kept, const uint8_t *value, uint32_t count, kickseq_hit_t *hit)
+{
+    uint32_t n = kickseq_steps(value), loop = count / n, place = count % n;
+    kickseq_keep_loop(kept, value, loop);
+    if (!kept->cell[place] || !kickseq_plays(value, count))
+        return 0;
+    if (!(kept->rolled >> place & 1u)) {
+        kept->roll[place] = (uint8_t)kickseq_roll_count(value, loop, kept->cell, place);
+        kept->rolled = (uint16_t)(kept->rolled | 1u << place);
+    }
+    return kickseq_hits_at(value, count, kept->cell, kept->roll[place], hit);
 }
 
 /* a hit that waits for its time: due, in 1/65536 of a step from the clock at the last call's end, and its gate */
@@ -269,6 +356,7 @@ typedef struct {
     uint32_t frames_a_step;
     uint32_t beats, clock_phase;                /* the clock at the last call's end */
     uint32_t early;                             /* 1 + the step whose early hits are in the queue already, 0: none */
+    kickseq_kept_t kept;                        /* its loop, from a step to the next (kickseq_step_kept) */
     uint8_t moving;                             /* 0 from kickseq_rest: the clock was at 0 at this call's start */
     uint8_t per;                                /* the steps a beat of the last call */
     uint8_t waiting;                            /* hits in wait[] */
@@ -280,6 +368,7 @@ static void kickseq_rest(kickseq_t *seq)        /* at a start, and at STOP's res
     uint32_t k;
     seq->count = seq->frames_a_step = seq->beats = seq->clock_phase = seq->early = 0;
     seq->moving = seq->per = seq->waiting = 0;
+    seq->kept = (kickseq_kept_t){ 0 };
     for (k = 0; k < KICKSEQ_WAITING; k++)
         seq->wait[k].due = seq->wait[k].gate_q8 = 0;
 }
@@ -327,13 +416,13 @@ static void kickseq_enter(kickseq_t *seq, const uint8_t *value, uint32_t step, u
     uint32_t n;
     if (seq->early == step + 1u) {
         seq->early = 0;
-    } else if ((n = kickseq_step_hits(value, step, hit)) != 0) {
+    } else if ((n = kickseq_step_kept(&seq->kept, value, step, hit)) != 0) {
         /* early now, though it was not before: it starts at its own start, its hits as far from each other as they were */
         kickseq_put(seq, hit, n, fresh || hit[0].at_q16 < 0 ? hit[0].at_q16 : 0, offset);
     }
     if (!kickseq_value(value, KICKSEQ_JITTER))  /* only JITTER makes a step early: with none, the next step is not worked out here */
         return;
-    n = kickseq_step_hits(value, step + 1u, hit);
+    n = kickseq_step_kept(&seq->kept, value, step + 1u, hit);
     if (n && hit[0].at_q16 < 0) {
         kickseq_put(seq, hit, n, 0, offset + 65536u);
         seq->early = step + 2u;

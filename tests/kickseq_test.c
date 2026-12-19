@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "kickseq.h"
+#include "kickseq_reference.h"                /* today's law before its loop was kept (e9a0703): the kept code against it, hit for hit */
 
 #define RATE (24e6 / 544.0)
 #define CALL 256u                       /* the frames of a call */
@@ -511,6 +512,96 @@ static void run_division_change(void)
     check("after a DIVISION change a hit fires for each step the new division starts", fired.n - after == crossed && !fired.two_in_a_call);
 }
 
+
+/* ---- the kept loop (Kevin's D12, 2026-12-18: "Yes, fix it now"): kickseq_run keeps its loop's cells and rolls from step to step, and works them out again only when a value they
+ * come from changes. Beside the code of before (tests/kickseq_reference.h), with random values, a random tempo, calls of random lengths, and knobs that move from call to call as
+ * the bank's cables move them (one to three of the twelve, by a step or a jump; now and then DIVISION, the DICE or EVERY; now and then STOP and PLAY): every hit's frame and its hold the same ---- */
+static uint32_t same_seed = 20261218u;
+static uint32_t same_below(uint32_t n)
+{
+    same_seed ^= same_seed << 13, same_seed ^= same_seed >> 17, same_seed ^= same_seed << 5;
+    return same_seed % n;
+}
+static void same_values(uint8_t *value)        /* random values in their ranges; HITS, ROLL and JITTER often high, so that the dense loops come */
+{
+    uint32_t k;
+    for (k = 0u; k < KICKSEQ_NVALUE; k++)
+        value[k] = (uint8_t)same_below(kickseq_spec[k].top + 1u + (k < KICKSEQ_NKNOB ? 8u : 0u));     /* past the top now and then: kept in range as the engine does */
+    if (same_below(2u))
+        value[KICKSEQ_HITS] = (uint8_t)(8u + same_below(9u)), value[KICKSEQ_ROLL] = (uint8_t)(64u + same_below(64u));
+    if (same_below(2u))                         /* short loops, each a variation: the kept loop changes at each loop */
+        value[KICKSEQ_STEPS] = (uint8_t)(2u + same_below(6u)), value[KICKSEQ_VARY] = (uint8_t)(40u + same_below(88u)), value[KICKSEQ_EVERY] = (uint8_t)(3u + same_below(2u));
+}
+static void same_moved(uint8_t *value)         /* what the cables do to the knobs in a call: one to three of them, by a step or anywhere */
+{
+    uint32_t n = 1u + same_below(3u), k;
+    for (k = 0u; k < n; k++) {
+        uint32_t knob = same_below(KICKSEQ_NKNOB), top = kickseq_spec[knob].top;
+        int32_t to = same_below(2u) ? (int32_t)value[knob] + (same_below(2u) ? 1 : -1) : (int32_t)same_below(top + 1u);
+        value[knob] = (uint8_t)(to < 0 ? 0 : to > (int32_t)top ? (int32_t)top : to);
+    }
+    if (!same_below(40u))
+        value[KICKSEQ_DIVISION] = (uint8_t)same_below(KICKSEQ_DIVISIONS);
+    if (!same_below(40u))                       /* and the DICE or EVERY by hand */
+        value[same_below(2u) ? KICKSEQ_DICE : KICKSEQ_EVERY] = (uint8_t)same_below(same_below(2u) ? 128u : KICKSEQ_EVERIES);
+}
+static void run_kept_as_before(void)
+{
+    static kickseq_t seq;
+    static kickseq_ref_t ref;
+    uint8_t value[KICKSEQ_NVALUE], ref_value[KICKSEQ_NVALUE];
+    uint32_t run, call, calls = 0, hits = 0, moves = 0, k;
+    int same = 1;
+    for (run = 0u; run < 200u; run++) {
+        bank_clock_t clock;
+        clock_start(&clock, 30.0 + same_below(271u));
+        same_values(value);
+        kickseq_rest(&seq);
+        kickseq_ref_rest(&ref);
+        for (call = 0u; call < 128u; call++, calls++) {
+            uint32_t frames = same_below(4u) ? CALL : 1u + same_below(CALL), hold = 0, ref_hold = 0;
+            int32_t at, ref_at;
+            if (!same_below(3u))
+                same_moved(value), moves++;
+            if (!same_below(500u))
+                kickseq_rest(&seq), kickseq_ref_rest(&ref);
+            clock_tick(&clock);
+            for (k = 0u; k < KICKSEQ_NVALUE; k++)       /* as drone_seq_values gives them: each in its range, STEPS 1 or more */
+                ref_value[k] = (uint8_t)kickseq_value(value, k);
+            ref_value[KICKSEQ_STEPS] = ref_value[KICKSEQ_STEPS] ? ref_value[KICKSEQ_STEPS] : 1u;
+            at = kickseq_run(&seq, ref_value, clock.beats, clock.phase, frames, &hold);
+            ref_at = kickseq_ref_run(&ref, ref_value, clock.beats, clock.phase, frames, &ref_hold);
+            same &= at == ref_at && (at == KICKSEQ_NO_HIT || hold == ref_hold) && seq.count == ref.count;
+            hits += at != KICKSEQ_NO_HIT;
+        }
+    }
+    printf("  the kept loop beside the code of before: %u calls, %u hits, %u calls with knobs moved\n", (unsigned)calls, (unsigned)hits, (unsigned)moves);
+    check("the kept loop: every hit's frame and hold, and every step, as the code of before gives them (random values, tempos, call lengths, knobs moved by cables, DIVISION, STOP)",
+          same && calls >= 20000u && hits > 2000u);
+}
+/* and the pure law the screen draws with: a step's hits, for random values and steps, as before */
+static void step_hits_as_before(void)
+{
+    uint8_t value[KICKSEQ_NVALUE];
+    kickseq_hit_t hit[KICKSEQ_ROLL_TOP];
+    kickseq_ref_hit_t ref_hit[KICKSEQ_REF_ROLL_TOP];
+    uint8_t cell[KICKSEQ_STEPS_TOP], ref_cell[KICKSEQ_STEPS_TOP];
+    uint32_t k, j, n;
+    int same = 1;
+    for (k = 0u; k < 40000u; k++) {
+        uint32_t count = same_below(4u) ? same_below(64u) : same_seed;
+        same_values(value);
+        n = kickseq_step_hits(value, count, hit);
+        same &= n == kickseq_ref_step_hits(value, count, ref_hit);
+        for (j = 0u; j < n && j < KICKSEQ_ROLL_TOP; j++)
+            same &= hit[j].at_q16 == ref_hit[j].at_q16 && hit[j].gate_q8 == ref_hit[j].gate_q8;
+        kickseq_cells(value, count / kickseq_steps(value), cell);
+        kickseq_ref_cells(value, count / kickseq_steps(value), ref_cell);
+        same &= !memcmp(cell, ref_cell, sizeof cell);
+    }
+    check("a step's hits and a loop's cells (the screen's law), for 40000 random values and steps: as before", same);
+}
+
 int main(void)
 {
     printf("sizeof(kickseq_t) %u bytes\n", (unsigned)sizeof(kickseq_t));
@@ -525,6 +616,8 @@ int main(void)
     run_roll_loses_nothing();
     run_jitter_swing();
     run_division_change();
+    run_kept_as_before();
+    step_hits_as_before();
     printf("kickseq_test: %s\n", failed ? "FAIL" : "ok");
     return failed;
 }
