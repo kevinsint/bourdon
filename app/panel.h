@@ -1300,7 +1300,7 @@ static int panel_kick_hit(uint32_t notes, uint32_t layers)
  * Three layers, on white keys 1 to 3 (Kevin's D5 and D6, 2026-12-19: local/specs/seq_branches_mapping.md); KNOB1 to KNOB4 hold: the first STEPS, HITS, ROT, REST, the second
  * CURVE, GRID, BRANCHES and nothing (KNOB4 stays free: no value, no cable), the third SHAPE, CYCLES, GATE, DEPTH; ALGORITHM LENGTH and PRESETS the DICE in all. The other white keys hit the kick by hand, as on its
  * page. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the four knobs are its amounts onto what they hold, in the three layers; nothing else
- * moves. EDIT and OCT+ do nothing there */
+ * moves. EDIT does nothing there; OCT+ switches PER on the third layer (panel_seq_oct_up) */
 #define PANEL_SEQ_LAYERS 3u
 _Static_assert(PANEL_SEQ_LAYERS <= PANEL_LAYER_KEYS, "a key for each layer");
 #define PANEL_SEQ_KICK 0u
@@ -1340,4 +1340,23 @@ static uint32_t panel_seq_clicked(uint32_t which, uint32_t value, int32_t clicks
     const param_spec_t *spec = &kickseq_spec[which < KICKSEQ_NVALUE ? which : KICKSEQ_HITS];
     uint32_t to = (uint32_t)param_turned(spec, (int32_t)(value > spec->top ? spec->top : value), clicks);
     return which == KICKSEQ_STEPS && !to ? 1u : to;
+}
+/* OCT+ on the third layer switches PER, BAR or LOOP, as it switches a mixer channel's sends PRE or POST; on the first two layers it does nothing, nor with the LFO or ENV key held
+ * (`held`: the knobs are cables then). Gives the encoder whose value line then says it (CYCLES' words end A BAR or A LOOP), or -1: nothing was done */
+#define PANEL_SEQ_PER_LAYER 2
+static int32_t panel_seq_oct_up(int layer, int held, volatile uint8_t *seq)
+{
+    uint32_t n;
+    if (held || layer != PANEL_SEQ_PER_LAYER)
+        return -1;
+    seq[KICKSEQ_PER] = seq[KICKSEQ_PER] ? 0u : 1u;       /* a byte out of its range (above 1) is taken as 1: it goes to BAR */
+    for (n = 0; n < 4u; n++)
+        if (panel_seq_knob(PANEL_ENC_VALUES + n, layer) == KICKSEQ_CYCLES)
+            return (int32_t)(PANEL_ENC_VALUES + n);
+    return -1;
+}
+/* the buttons' lights (`lights`: panel_button_lights') on the SEQ page: OCT+ is lit on the third layer only, where it has a use; every other page keeps them as they are */
+static uint32_t panel_seq_lights(uint32_t lights, uint32_t page, int layer)
+{
+    return page == PANEL_SEQ && layer != PANEL_SEQ_PER_LAYER ? lights & ~(1u << PANEL_BTN_OCT_UP) : lights;
 }

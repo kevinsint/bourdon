@@ -1819,6 +1819,34 @@ int main(void)
                   && panel_seq_select(PANEL_SEQ_KICK, -1) == PANEL_SEQ_KICK && panel_seq_select(4, 0) == 4u);
             check("a stop out of range comes back into it", panel_seq_select(99, 0) == DRONE_SEQS && panel_seq_select(99, -1) == DRONE_SEQS - 1u);
         }
+        {   /* OCT+ toggles PER on the third layer, as it toggles a mixer channel's sends PRE / POST; on the first two layers it does nothing, and with the LFO or ENV key held neither */
+            uint8_t seq[KICKSEQ_NVALUE] = { 0 }, was[KICKSEQ_NVALUE];
+            int32_t shown;
+            uint32_t layer, on = 1;
+            shown = panel_seq_oct_up(2, 0, seq);
+            check("OCT+ on layer 3: PER BAR becomes LOOP, and the value line shows CYCLES (the encoder that PER's value line is on: its words end A LOOP)", seq[KICKSEQ_PER] == 1u && shown == PANEL_ENC_VALUES + 1
+                  && panel_seq_knob(PANEL_ENC_VALUES + 1u, 2) == KICKSEQ_CYCLES);
+            shown = panel_seq_oct_up(2, 0, seq);
+            check("OCT+ again: back to BAR", seq[KICKSEQ_PER] == 0u && shown == PANEL_ENC_VALUES + 1);
+            seq[KICKSEQ_PER] = 1;
+            memcpy(was, seq, sizeof was);
+            for (layer = 0; layer < 2u; layer++)
+                on &= panel_seq_oct_up((int)layer, 0, seq) < 0 && !memcmp(seq, was, sizeof seq);
+            check("on layers 1 and 2 OCT+ does nothing: no value moves, nothing is shown", on);
+            check("with the LFO or ENV key held (the knobs are cables) OCT+ does nothing on layer 3 either", panel_seq_oct_up(2, 1, seq) < 0 && !memcmp(seq, was, sizeof seq));
+            check("a layer out of range is the first: nothing", panel_seq_oct_up(7, 0, seq) < 0 && panel_seq_oct_up(-1, 0, seq) < 0 && !memcmp(seq, was, sizeof seq));
+            seq[KICKSEQ_PER] = 200;     /* a byte out of its range: one more press is a switch to BAR, not a number past 1 */
+            panel_seq_oct_up(2, 0, seq);
+            check("PER holds 0 or 1 whatever it was", seq[KICKSEQ_PER] <= 1u);
+        }
+        {   /* its light: lit on the third layer only, on the SEQ page; the other pages as panel_button_lights has them */
+            uint32_t used = PANEL_BTNS_USED, lit_bit = 1u << PANEL_BTN_OCT_UP, layer, ok = 1;
+            for (layer = 0; layer < 3u; layer++)
+                ok &= (panel_seq_lights(used, PANEL_SEQ, (int)layer) & lit_bit) == (layer == 2u ? lit_bit : 0u) && (panel_seq_lights(used, PANEL_SEQ, (int)layer) | lit_bit) == used;
+            check("on the SEQ page the OCT+ light is on at layer 3 and off at layers 1 and 2; the other lights stay as they were", ok);
+            check("on any other page it is left as it was, whatever the layer", panel_seq_lights(used, PANEL_KICK, 0) == used && panel_seq_lights(used, PANEL_PLAY, 1) == used && panel_seq_lights(used, PANEL_BANK, 0) == used);
+            check("a light that is dark is not lit by it, and a layer out of range is the first", panel_seq_lights(used & ~lit_bit, PANEL_SEQ, 2) == (used & ~lit_bit) && !(panel_seq_lights(used, PANEL_SEQ, 9) & lit_bit));
+        }
     }
     /* ---- THRESH and SLOPE are for an LFO as the TRIGGER ---- */
     {

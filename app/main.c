@@ -7,7 +7,7 @@
  *   - test commands on the serial port, each answered with the status line (serial_cmd.h): S<voice 1-4><style 0-9 but 6> sets a voice's style as
  *     the play page's STYLE knob does (OP5 is the BOW always, and no other voice is: it does nothing for voice 5 and for style 6, BOW), M<hex><hex> sets the mutes (bit 0 to 4 OP1 to OP5, bit 5 the kick), H hits the kick once, D<0-5><hh> sets a voice's DUCK
  *     (1 to 5) or the duck's DEPTH (0), hh from 00 to 7F, as OCT- with the level's knob and KNOB4 of the DUCK page do, Q<0-E><hh> sets a value of the kick's sequencer
- *     (0 STEPS .. E the DICE, kickseq.h's places, kept in its range), P is a press of PLAY/STOP, K puts the render on one core, or again on two (the same sound: a measure). V<hh> changes nothing: it gives part hh of the values as SAVE would keep them
+ *     (0 STEPS .. E the DICE, kickseq.h's places, kept in its range; hh to 7F), W<0-C><0-E><hh> a value of any sequencer (0 the kick's, 1 to C SEQ 1 to SEQ 12; hh to FF: STEPS and HITS 128), P is a press of PLAY/STOP, K puts the render on one core, or again on two (the same sound: a measure). V<hh> changes nothing: it gives part hh of the values as SAVE would keep them
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
  *   - a press of the voice's key selects it, on every page (in the end of the chain the mixer opens on its channel); a muted voice rests, except while the BOW (OP5) that is heard takes it as its SOURCE
@@ -857,10 +857,11 @@ static void kick_controls(int snap, int held, int env)
 
 /* the kick's sequencer's page, or SEQ 1 to SEQ 12's (SELECT with the LFO key not held chooses: KICK, SEQ 1 .. SEQ 12, panel_seq_select; the same knobs, on their own values and cables):
  * KNOB1 to KNOB4 hold the layer in hand's values (panel_seq_knob), ALGORITHM LENGTH (every layer), PRESETS
- * the DICE. The counts and the choices go one a click and stop at their ends (panel_seq_by_click, panel_seq_clicked); CURVE, SHAPE, GATE and DEPTH turn as a play knob does, OCT- held
+ * the DICE, OCT+ (`oct_up_pressed`) PER on the third layer (panel_seq_oct_up). The counts and the choices go one a click and stop at their ends (panel_seq_by_click, panel_seq_clicked); CURVE,
+ * SHAPE, GATE and DEPTH turn as a play knob does, OCT- held
  * (`snap`): they snap. The LFO key held or latched, or the ENV key held (`held`; `env`: the ENV key): SELECT chooses the bank's LFO or the envelope and the four knobs are its cables onto
- * what they hold; ALGORITHM's and PRESETS' clicks are dropped */
-static void seq_controls(int snap, int held, int env)
+ * what they hold; ALGORITHM's, PRESETS' and OCT+'s presses are dropped */
+static void seq_controls(int snap, int held, int env, int oct_up_pressed)
 {
     volatile uint8_t *seq;
     volatile knob_mod_t (*seq_mod)[KNOB_MODS];
@@ -872,6 +873,11 @@ static void seq_controls(int snap, int held, int env)
         panel.seq_which = (uint8_t)panel_seq_select(panel.seq_which, select);
     seq = panel.seq_which ? drone_controls.seq[panel.seq_which - 1u] : drone_controls.kick.seq;      /* after SELECT: the sequencer now on the page */
     seq_mod = panel.seq_which ? drone_controls.seq_mod[panel.seq_which - 1u] : drone_controls.kick.seq_mod;
+    if (oct_up_pressed) {
+        int32_t shown = panel_seq_oct_up(panel.seq_layer, held, seq);
+        if (shown >= 0)
+            touched[PANEL_SEQ] = (uint8_t)shown;
+    }
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
         int32_t clicks = fm1_enc_take(i), which = held ? panel_seq_banked(i, panel.seq_layer) : panel_seq_knob(i, panel.seq_layer);
         if (!clicks || which < 0)
@@ -1195,7 +1201,7 @@ static void controls_show(uint32_t now_ms)
     else if (panel.page == PANEL_KICK)
         kick_controls((int)snap, (int)(lfo_down || env_held), (int)env_held);
     else if (panel.page == PANEL_SEQ)
-        seq_controls((int)snap, (int)(lfo_down || env_held), (int)env_held);
+        seq_controls((int)snap, (int)(lfo_down || env_held), (int)env_held, octaves != 0);
     else if (panel.page == PANEL_MIXER)
         mixer_controls((int)snap, octaves != 0);
     else if (panel_page_dis(panel.page) >= 0)
@@ -1358,7 +1364,7 @@ static void controls_show(uint32_t now_ms)
     model.faults = (uint8_t)((fm1_crash.magic == FM1_CRASH_MAGIC ? VIEW_CRASHED : 0) | (audio_start_error ? VIEW_NO_AUDIO : 0));
     view_show(&model);
 
-    buttons |= panel_button_lights(panel.page, blink_ms, panel.edit_open, transport_stopped);         /* a button held is lit; the ones with a use too, the open page's blinking */
+    buttons |= panel_seq_lights(panel_button_lights(panel.page, blink_ms, panel.edit_open, transport_stopped), panel.page, panel.seq_layer);         /* a button held is lit; the ones with a use too, the open page's blinking */
     if (!panel_save_light(store_error, saved_at && now_ms - saved_at < SAVED_LIGHT_MS, blink_ms))
         buttons &= ~(1u << BTN_SAVE);           /* SAVE's says how the last save went */
     if (!panel_latch_light(panel.lfo_latched, blink_ms))
@@ -1517,6 +1523,10 @@ static void serial_status(uint32_t flash_id)
     serial_text(" seq=");                       /* the kick's sequencer's fifteen values, STEPS .. the DICE (kickseq.h's places) */
     for (i = 0; i < KICKSEQ_NVALUE; i++)
         serial_hex(drone_controls.kick.seq[i], 2);
+    serial_text(" seqs=");                      /* SEQ 1 to SEQ 12's, each its fifteen values: a way to read what W set, and to put it back (the queue holds 2048 characters, this line about 1100) */
+    for (v = 0; v < DRONE_SEQS; v++)
+        for (i = 0; i < KICKSEQ_NVALUE; i++)
+            serial_hex(drone_controls.seq[v][i], 2);
     /* the second core: 1 it runs, then why it does not (FM1_CPU1_*: 1 a misread, 2 late, 3 barred, 4 a fault, 5 no start; 0 it runs), then 1 the render gives it a side
      * (K: 0, all on the first core); its jobs that failed; the ticks (24 a microsecond) of each side of the last call */
     serial_text(" core2=");
@@ -1603,6 +1613,12 @@ static void serial_command(char c, uint32_t flash_id)
     case SERIAL_SEQ:                            /* a value of the kick's sequencer, kept in its range (STEPS 1 or more), as its knob sets it */
         drone_controls.kick.seq[a] = (uint8_t)panel_seq_clicked(a, b, 0);
         break;
+    case SERIAL_SEQN:                           /* a value of the kick's sequencer (a >> 4: 0) or of SEQ n, a & 15 its place: kept in its range (STEPS 1 or more), as its knob sets it */
+    {
+        volatile uint8_t *seq = a >> 4 ? drone_controls.seq[(a >> 4) - 1u] : drone_controls.kick.seq;
+        seq[a & 15u] = (uint8_t)panel_seq_clicked(a & 15u, b, 0);
+        break;
+    }
     case SERIAL_VALUES:                         /* the values as SAVE would keep them now (store_values_t), a part of them: they are read, nothing is saved */
         values_move(&store_room.values, 0);
         serial_text("values ");
