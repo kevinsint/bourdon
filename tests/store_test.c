@@ -58,13 +58,14 @@ static void to27(const store_values_t *now, store_values_v27_t *was)
     memset(was, 0, sizeof *was);
     plays_to27(now, was);
     TO27(mixer), TO27(reverb), TO27(delay), TO27(comp), TO27(dis), TO27(bank), TO27(tempo), TO27(dj), TO27(muted), TO27(root), TO27(scale), TO27(mode), TO27(kick);
-    TO27(kick_hit_lfo), TO27(kick_mixer), TO27(duck_amount), TO27(duck), TO27(kick_seq), TO27(howl), TO27(howl_fine), TO27(loop_macro_gone), TO27(env), TO27(vca_less);
+    TO27(kick_hit_lfo), TO27(kick_mixer), TO27(duck_amount), TO27(duck), TO27(kick_seq), TO27(howl), TO27(howl_fine), TO27(loop_macro_gone), TO27(vca_less);
     TO27(design_place), TO27(design_mod);
-    rows_of(&now->bank_mod[0][0][0], DRONE_BANK_LFOS * DRONE_BANK_NCABLED, &was->bank_amount[0][0][0], 0);
+    memcpy(was->env, now->env_v28, sizeof was->env);        /* layout 28's envelopes' places (layout 29's own are after all of these: the tests of layout 29 read them) */
+    rows_of(&now->bank_mod[0][0][0], DRONE_BANK_LFOS * STORE_BANK_CABLED_V28, &was->bank_amount[0][0][0], 0);
     rows_of(now->tempo_mod, 1u, was->tempo_amount, 0);
     rows_of(&now->kick_mod[0][0], STORE_KICK_KNOBS, &was->kick_amount[0][0], 0);
     rows_of(&now->kick_seq_mod[0][0], KICKSEQ_NKNOB, &was->kick_seq_amount[0][0], 0);
-    rows_of(&now->env_mod[0][0][0], DRONE_ENVS * DRONE_ENV_NCABLED, &was->env_amount[0][0][0], 0);
+    rows_of(&now->env_mod_v28[0][0][0], DRONE_ENVS * STORE_ENV_CABLED_V28, &was->env_amount[0][0][0], 0);
 }
 static store_values_v27_t capped(const store_values_v27_t *was)     /* the values as layout 28 keeps them: each row's three largest */
 {
@@ -119,19 +120,6 @@ static void voices_swap27(store_values_v27_t *values, uint32_t a, uint32_t b)
     to28(values, &now);
     store_voices_swap(&now, a, b);
     to27(&now, values);
-}
-static void envs_save27(store_values_v27_t *values, const volatile uint8_t (*knob)[DRONE_ENV_NPARAM])
-{
-    static store_values_t now;
-    to28(values, &now);
-    store_envs_save(&now, knob);
-    to27(&now, values);
-}
-static void envs_load27(const store_values_v27_t *values, volatile uint8_t (*knob)[DRONE_ENV_NPARAM])
-{
-    static store_values_t now;
-    to28(values, &now);
-    store_envs_load(&now, knob);
 }
 static void kick_load27(const store_values_v27_t *values, uint8_t *knob, int8_t *amount)       /* the kick's cables as the instrument has them, as rows */
 {
@@ -452,7 +440,7 @@ int main(void)
     values_in.design_mod[1][2][0] = (knob_mod_t){ KNOB_FROM_LFO + 4u, -35 };
     values_in.design_mod[4][7][2] = (knob_mod_t){ KNOB_FROM_ENV + 11u, 100 };
     check("a record of this layout is sealed, with the designed knobs' cables", seal28(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 28", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 28u);
+    check("a sealed record is a saved one, with its count, of layout 29", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 29u);
     memset(&values_out, 0x55, sizeof values_out);
     take27(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls, their fine pitch, FLOOR's loop macros, the envelopes and the VCAs", !memcmp(&values_in, &values_out, sizeof values_in)
@@ -2065,20 +2053,21 @@ int main(void)
         int ok = 1;
         check("layout 24's values are the 18180 bytes before the envelopes", STORE_VALUES_V24 == 18180u && STORE_VALUES_V24 == offsetof(store_values_v27_t, env)
               && STORE_VALUES_V24 == offsetof(store_values_v27_t, loop_macro_gone) + sizeof was.loop_macro_gone);
-        for (e = 0; e < DRONE_ENVS; e++)        /* the envelopes at their start are all zeros in the values; set, each comes back; a value past its top comes back at its top */
+        static const uint8_t no_env_now[DRONE_ENVS][DRONE_ENV_NPARAM];
+        for (e = 0; e < DRONE_ENVS; e++)        /* layout 29's envelopes at their start are all zeros in the values; set, each comes back; a value past its top comes back at its top */
             for (k = 0; k < DRONE_ENV_NPARAM; k++)
-                knob[e][k] = (uint8_t)drone_env_spec[k].start;
-        memset(&was, 0x55, sizeof was);
-        envs_save27(&was, knob);
-        ok &= !memcmp(was.env, no_env, sizeof no_env);
+                knob[e][k] = (uint8_t)drone_env_start(e, k);
+        memset(&now_in, 0x55, sizeof now_in);
+        store_envs_save(&now_in, knob);
+        ok &= !memcmp(now_in.env, no_env_now, sizeof no_env_now) && !memcmp(now_in.env_v28, no_env, sizeof no_env);     /* layout 28's places 0 */
         for (e = 0; e < DRONE_ENVS; e++)
             for (k = 0; k < DRONE_ENV_NPARAM; k++)
                 knob[e][k] = (uint8_t)((e * 7u + k * 3u) % (drone_env_spec[k].top + 1u));
-        envs_save27(&was, knob);
-        envs_load27(&was, back_knob);
+        store_envs_save(&now_in, knob);
+        store_envs_load(&now_in, back_knob);
         ok &= !memcmp(back_knob, knob, sizeof knob);
-        was.env[5][DRONE_ENV_SUSTAIN] = (uint8_t)(200u ^ drone_env_spec[DRONE_ENV_SUSTAIN].start);
-        envs_load27(&was, back_knob);
+        now_in.env[5][DRONE_ENV_SUSTAIN] = (uint8_t)(200u ^ drone_env_spec[DRONE_ENV_SUSTAIN].start);
+        store_envs_load(&now_in, back_knob);
         ok &= back_knob[5][DRONE_ENV_SUSTAIN] == 100u;
         check("the envelopes: at their start all zeros in the values; set, each value comes back; past its top, at its top", ok);
         for (v = 0, ok = 1; v < DRONE_VOICES; v++) {   /* a voice's VCA goes into the values as it is and comes back; a level past its end comes back at 0 % */
@@ -2369,6 +2358,7 @@ int main(void)
         memcpy(&slots[1], &old, sizeof old);
         take28(&slots[1], &taken);
         to28(&was, &expected);
+        store_values_from_28(&expected);        /* and the envelopes' sequencers as SEQs (layout 29: below) */
         ok &= !memcmp(&taken, &expected, sizeof taken);     /* every value but the cut rows as it was (store_values_from_27 is the store's own: below, the cuts themselves) */
         check("a row of five: its three largest, -90, 30 and 90, in the order of the LFOs", ok && taken.play[0].banked_mod[PLAY_BANKED_TONE][0].from == KNOB_FROM_LFO + 4u
               && taken.play[0].banked_mod[PLAY_BANKED_TONE][0].amount == -90 && taken.play[0].banked_mod[PLAY_BANKED_TONE][1].from == KNOB_FROM_LFO + 6u
@@ -2383,8 +2373,132 @@ int main(void)
         check("the VCA: its LFOs and envelopes ranked together, an LFO before an envelope at a tie: -60 on ENV 6, then 50 on LFO 12 and 50 on ENV 1; 25 and -25 go",
               taken.vca_mod[3][0].from == KNOB_FROM_LFO + 11u && taken.vca_mod[3][0].amount == 50 && taken.vca_mod[3][1].from == KNOB_FROM_ENV
               && taken.vca_mod[3][2].from == KNOB_FROM_ENV + 5u && taken.vca_mod[3][2].amount == -60);
-        check("layout 28's values are smaller: 13538 bytes, of 23078 (store_values_from_27 makes them in the same RAM)", sizeof(store_values_t) == 13538u
-              && sizeof(store_values_v27_t) == 23078u && sizeof(store_room_t) == sizeof(store_values_v27_t));
+        check("layout 28's values are smaller: 13538 bytes, of 23078 (store_values_from_27 makes them in the same RAM); layout 29's 15758, in the same room",
+              STORE_VALUES_V28 == 13538u && sizeof(store_values_t) == 15758u && sizeof(store_values_v27_t) == 23078u && sizeof(store_room_t) == sizeof(store_values_v27_t));
+    }
+
+
+    /* ---- layout 29 (Kevin, 2026-12-18: "I no longer want an integrated sequencer inside the envelopes. The envelopes will be triggered either by LFOs or by sequencers"): SEQ 1 .. 12, each
+     * envelope's ADSR, curves and TRIGGER, each bank LFO's TRIGGER, after all of layout 28's values. A record of layout 28 or older: each ENV n's sequencer as SEQ n, its TRIGGER SEQ n ---- */
+    {
+        static store_values_t taken, saved;
+        static uint8_t old_values[STORE_VALUES_V28], seq[KICKSEQ_NVALUE], seq_back[DRONE_SEQS][KICKSEQ_NVALUE], env_back[DRONE_ENVS][DRONE_ENV_NPARAM];
+        static uint8_t bank[DRONE_BANK_LFOS][DRONE_BANK_NPARAM], bank_back[DRONE_BANK_LFOS][DRONE_BANK_NPARAM], seqs[DRONE_SEQS][KICKSEQ_NVALUE], envs[DRONE_ENVS][DRONE_ENV_NPARAM];
+        static knob_mod_t bank_mod[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][KNOB_MODS], bank_mod_back[DRONE_BANK_LFOS][DRONE_BANK_NCABLED][KNOB_MODS];
+        static store_record_t old;
+        uint8_t was_env[STORE_ENV_V28];
+        uint32_t e, k, l, n, at = 0, zeros = 1, others = 1;
+        unsigned byte;
+        int ok = 1;
+        char path[1024];
+        FILE *hex;
+        snprintf(path, sizeof path, "%.*s%s", (int)(strlen(__FILE__) - strlen("store_test.c")), __FILE__, "patch_kevin_2026-12-18_layout28.hex");     /* beside this file */
+        hex = fopen(path, "r");
+        check("Kevin's patch of 2026-12-18 (layout 28, read over serial V): the fixture is there", hex != 0);
+        while (hex && at < STORE_VALUES_V28 && fscanf(hex, "%2x", &byte) == 1)
+            old_values[at++] = (uint8_t)byte;
+        if (hex)
+            fclose(hex);
+        check("and it is layout 28's values whole: 13538 bytes", at == STORE_VALUES_V28 && STORE_VALUES_V28 == 13538u);
+        memset(&old, 0, sizeof old);            /* sealed as layout 28's firmware did: its values packed, then zeros */
+        ok &= store_pack(old_values, STORE_VALUES_V28, old.values, sizeof old.values) > 0u;
+        old.magic = STORE_MAGIC, old.layout = 28, old.count = 41;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[0], &old, sizeof old);
+        ok &= store_valid(&slots[0]) && store_newest(slots) == 0 && store_size(28) == sizeof(store_record_t);
+        take28(&slots[0], &taken);
+        store_seqs_load(&taken, seq_back);
+        store_envs_load(&taken, env_back);
+        store_bank_load(&taken, bank_back, bank_mod_back);
+        check("Kevin's patch: a saved record of layout 28, taken", ok && !memcmp(&taken, old_values, offsetof(store_values_t, env_v28)) && taken.tempo == 120);
+        check("his ENV 1: its ADSR as it was (ATK 4, DCY 60, SUS 40, REL 50), its curves LIN, its TRIGGER SEQ 1, THRESH 0 %, SLOPE RISE, GATE OPEN",
+              env_back[0][DRONE_ENV_ATTACK] == 4 && env_back[0][DRONE_ENV_DECAY] == 60 && env_back[0][DRONE_ENV_SUSTAIN] == 40 && env_back[0][DRONE_ENV_RELEASE] == 50
+              && env_back[0][DRONE_ENV_ATTACK_CURVE] == DRONE_ENV_LIN && env_back[0][DRONE_ENV_DECAY_CURVE] == DRONE_ENV_LIN && env_back[0][DRONE_ENV_RELEASE_CURVE] == DRONE_ENV_LIN
+              && env_back[0][DRONE_ENV_TRIGGER] == DRONE_TRIG_SEQ && env_back[0][DRONE_ENV_THRESH] == DRONE_THRESH_ZERO && env_back[0][DRONE_ENV_SLOPE] == DRONE_SLOPE_RISE
+              && env_back[0][DRONE_ENV_GATE] == DRONE_GATE_OPEN);
+        /* its sequencer (synced, a step a beat, no pattern, PHASE 112: a trig 1/8 of a beat after each beat, GATE 100 %): 1/32, 8 steps a beat, one hit on step 1 */
+        check("his ENV 1's sequencer as SEQ 1: 1/32, STEPS 8, HITS 1, SHIFT 1 (PHASE 112 put its step 7/8 earlier: a trig 1/8 after the beat), GATE 127, PROB 127",
+              seq_back[0][KICKSEQ_DIVISION] == 5 && seq_back[0][KICKSEQ_STEPS] == 8 && seq_back[0][KICKSEQ_HITS] == 1 && seq_back[0][KICKSEQ_SHIFT] == 1
+              && seq_back[0][KICKSEQ_GATE] == 127 && seq_back[0][KICKSEQ_PROB] == 127 && seq_back[0][KICKSEQ_BREAK] == 0 && seq_back[0][KICKSEQ_CURVE] == 64
+              && seq_back[0][KICKSEQ_EVERY] == kickseq_spec[KICKSEQ_EVERY].start && seq_back[0][KICKSEQ_DICE] == 0);
+        for (e = 1; e < DRONE_ENVS; e++)        /* the others at the old start: a trig a beat, GATE 50 % */
+            others &= env_back[e][DRONE_ENV_TRIGGER] == DRONE_TRIG_SEQ + e && env_back[e][DRONE_ENV_ATTACK] == 34 && seq_back[e][KICKSEQ_DIVISION] == 5
+                      && seq_back[e][KICKSEQ_STEPS] == 8 && seq_back[e][KICKSEQ_HITS] == 1 && seq_back[e][KICKSEQ_SHIFT] == 0 && seq_back[e][KICKSEQ_GATE] == 64;
+        check("the other envelopes, at the old start: each from its SEQ, a trig on the beat, its GATE half the beat", others);
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            zeros &= bank_back[l][DRONE_BANK_TRIGGER] == DRONE_TRIG_OFF && bank_back[l][DRONE_BANK_THRESH] == DRONE_THRESH_ZERO && !knob_mod_on(&bank_mod_back[l][DRONE_BANK_TO_TRIGGER][0]);
+        check("every LFO's TRIGGER OFF, and the cables from ENV 1 that he had (OP2's designed knob 5 +50, OP3's -33, the kick's CLICK +36) as they were", zeros
+              && knob_mod_amount(taken.design_mod[1][4], KNOB_FROM_ENV) == 50 && knob_mod_amount(taken.play[2].banked_mod[5], KNOB_FROM_ENV) == -33
+              && knob_mod_amount(taken.kick_mod[store_kick_place_of(DRONE_KICK_CLICK)], KNOB_FROM_ENV) == 36);
+
+        memset(was_env, 0, sizeof was_env);     /* the law, case by case: an old sequencer's values (as they are) */
+        for (k = 0; k < STORE_ENV_V28; k++)
+            was_env[k] = store_env_v28_start[k];
+        was_env[STORE_V28_RATIO] = 17, was_env[STORE_V28_STEPS] = 4, was_env[STORE_V28_TRIGS] = 3, was_env[STORE_V28_SHIFT] = 1, was_env[STORE_V28_GATE] = 25;    /* 2 a beat */
+        store_seq_of_env(was_env, 120, seq);
+        ok = seq[KICKSEQ_DIVISION] == 5 && seq[KICKSEQ_STEPS] == 16 && seq[KICKSEQ_HITS] == 3 && seq[KICKSEQ_SHIFT] == 4 && seq[KICKSEQ_GATE] == 16;
+        was_env[STORE_V28_RATIO] = 0, was_env[STORE_V28_PHASE] = 64;   /* a step of 32 beats, 4 cells: no DIVISION has 128 beats of 16 steps or fewer */
+        store_seq_of_env(was_env, 120, seq);
+        ok &= seq[KICKSEQ_DIVISION] == 0 && seq[KICKSEQ_STEPS] == 16 && seq[KICKSEQ_HITS] == 3 && seq[KICKSEQ_SHIFT] == 2 && seq[KICKSEQ_GATE] == 16;
+        was_env[STORE_V28_SYNC] = 0, was_env[STORE_V28_STEPS] = 0, was_env[STORE_V28_PHASE] = 0, was_env[STORE_V28_RATE] = 52;     /* free, 52: a step of 3 s, 3 beats at 60 BPM */
+        store_seq_of_env(was_env, 60, seq);
+        ok &= seq[KICKSEQ_DIVISION] == 3 && seq[KICKSEQ_STEPS] == 12 && seq[KICKSEQ_HITS] == 1 && seq[KICKSEQ_GATE] == 48 && seq[KICKSEQ_PROB] == 127;
+        check("an old sequencer as a SEQ: the finest DIVISION that fits; with none, 16 steps; a free RATE at the nearest ratio of its tempo", ok);
+
+        memset(&saved, 0, sizeof saved);        /* the cables of the same meaning go onto the SEQ's knobs, the ADSR's stay on it, the others go */
+        saved.env_mod_v28[2][STORE_V28_DECAY - STORE_V28_ATTACK][0] = (knob_mod_t){ KNOB_FROM_LFO + 1u, 40 };
+        saved.env_mod_v28[2][STORE_V28_TRIGS - STORE_V28_ATTACK][1] = (knob_mod_t){ KNOB_FROM_ENV + 4u, -20 };
+        saved.env_mod_v28[2][STORE_V28_PHASE - STORE_V28_ATTACK][0] = (knob_mod_t){ KNOB_FROM_LFO + 6u, 70 };
+        saved.env_mod_v28[2][STORE_V28_GATE - STORE_V28_ATTACK][2] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 11 };
+        saved.tempo = 90;
+        store_values_from_28(&saved);
+        for (k = 0, n = 0; k < KICKSEQ_NKNOB; k++)
+            n += knob_mod_on(&saved.seq_mod[2][k][0]) + knob_mod_on(&saved.seq_mod[2][k][1]) + knob_mod_on(&saved.seq_mod[2][k][2]);
+        check("an old sequencer's cables: DECAY's on the DECAY, TRIGS' on HITS, GATE's on GATE; PHASE's go", saved.env_mod[2][DRONE_ENV_DECAY][0].from == KNOB_FROM_LFO + 1u
+              && saved.seq_mod[2][KICKSEQ_HITS][1].from == KNOB_FROM_ENV + 4u && saved.seq_mod[2][KICKSEQ_HITS][1].amount == -20
+              && saved.seq_mod[2][KICKSEQ_GATE][2].amount == 11 && n == 2u);
+
+        for (l = 0; l < DRONE_BANK_LFOS; l++)   /* a record of this layout: every new value set, and its cables, comes back byte for byte */
+            for (k = 0; k < DRONE_BANK_NPARAM; k++)
+                bank[l][k] = (uint8_t)((l * 5u + k * 3u) % (drone_bank_spec[k].top + 1u));
+        memset(bank_mod, 0, sizeof bank_mod);
+        bank_mod[3][DRONE_BANK_TO_THRESH][1] = (knob_mod_t){ KNOB_FROM_LFO + 7u, -45 };
+        bank_mod[11][DRONE_BANK_TO_RATE][0] = (knob_mod_t){ KNOB_FROM_ENV + 2u, 12 };
+        for (e = 0; e < DRONE_ENVS; e++)
+            for (k = 0; k < DRONE_ENV_NPARAM; k++)
+                envs[e][k] = (uint8_t)((e * 11u + k * 7u) % (drone_env_spec[k].top + 1u));
+        for (e = 0; e < DRONE_SEQS; e++)
+            for (k = 0; k < KICKSEQ_NVALUE; k++)
+                seqs[e][k] = (uint8_t)((e * 13u + k * 5u) % (kickseq_spec[k].top + 1u));
+        memset(&now_in, 0, sizeof now_in);
+        now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
+        store_bank_save(&now_in, bank, bank_mod);
+        store_envs_save(&now_in, envs);
+        store_seqs_save(&now_in, seqs);
+        now_in.env_mod[4][DRONE_ENV_TRIGGER][0] = (knob_mod_t){ KNOB_FROM_LFO + 3u, 100 };
+        now_in.seq_mod[9][KICKSEQ_SPREAD][2] = (knob_mod_t){ KNOB_FROM_ENV + 9u, -100 };
+        ok = store_seal(&slots[1], &now_in, 50) && store_valid(&slots[1]) && store_newest(slots) == 1;
+        memset(&now_out, 0x55, sizeof now_out);
+        take28(&slots[1], &now_out);
+        store_bank_load(&now_out, bank_back, bank_mod_back);
+        store_envs_load(&now_out, env_back);
+        store_seqs_load(&now_out, seq_back);
+        check("a record of layout 29: the bank's TRIGGERs, the envelopes, the SEQs and their cables come back byte for byte", ok && !memcmp(&now_in, &now_out, sizeof now_in)
+              && !memcmp(bank, bank_back, sizeof bank) && !memcmp(bank_mod, bank_mod_back, sizeof bank_mod) && !memcmp(envs, env_back, sizeof envs) && !memcmp(seqs, seq_back, sizeof seqs));
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            for (k = 0; k < DRONE_BANK_NPARAM; k++)
+                bank[l][k] = (uint8_t)drone_bank_spec[k].start;
+        for (e = 0; e < DRONE_SEQS; e++)
+            for (k = 0; k < KICKSEQ_NVALUE; k++)
+                seqs[e][k] = (uint8_t)drone_seq_start(k);
+        store_bank_save(&now_in, bank, bank_mod);
+        store_seqs_save(&now_in, seqs);
+        for (k = 0, zeros = 1; k < sizeof now_in.bank_trig; k++)
+            zeros &= !(&now_in.bank_trig[0][0])[k];
+        for (k = 0; k < sizeof now_in.seq; k++)
+            zeros &= !(&now_in.seq[0][0])[k];
+        check("at their start, the bank's TRIGGERs and the SEQs are all zeros in the values", zeros);
     }
 
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");

@@ -951,8 +951,9 @@ int main(void)
     {
         panel_t env = { .page = PANEL_PLAY };
         static const int kinds[3] = { 0, PANEL_PLAY_BOW, PANEL_PLAY_SOURCE };
-        static const uint8_t layer_knob[4][4] = { { DRONE_ENV_ATTACK, DRONE_ENV_DECAY, DRONE_ENV_SUSTAIN, DRONE_ENV_RELEASE }, { DRONE_ENV_PROB, DRONE_ENV_STEPS, DRONE_ENV_TRIGS, DRONE_ENV_SHIFT },
-                                                  { DRONE_ENV_LOOP, DRONE_ENV_NAP, DRONE_ENV_WAKE, DRONE_ENV_LSHIFT }, { DRONE_ENV_GATE, DRONE_ENV_PHASE, DRONE_ENV_PAD, DRONE_ENV_RAND } };
+        static const uint8_t layer_knob[3][4] = { { DRONE_ENV_ATTACK, DRONE_ENV_DECAY, DRONE_ENV_SUSTAIN, DRONE_ENV_RELEASE },
+                                                  { DRONE_ENV_ATTACK_CURVE, DRONE_ENV_DECAY_CURVE, DRONE_ENV_RELEASE_CURVE, DRONE_ENV_NPARAM },
+                                                  { DRONE_ENV_TRIGGER, DRONE_ENV_THRESH, DRONE_ENV_SLOPE, DRONE_ENV_GATE } };
         drone_controls_t c;
         uint32_t k, n, set, ok = 1;
         panel_env_key(&env, 1, 0, 0);
@@ -983,35 +984,30 @@ int main(void)
               ok && PANEL_PLAY_VCA == PANEL_PLAY_HOWL + (int32_t)DRONE_HOWL_NPARAM && panel_play_howl(PANEL_PLAY_VCA) < 0 && panel_play_design(PANEL_PLAY_VCA) < 0);
         for (set = 0, ok = 1; set < PANEL_ENV_NSET; set++)
             for (n = 0; n < 4u; n++) {
-                panel_bank_holds_t value = panel_env_holds(set, PANEL_ENC_VALUES + n, 0, 0), amount = panel_env_holds(set, PANEL_ENC_VALUES + n, 1, 0);
-                ok &= value.kind == PANEL_HOLDS_VALUE && value.which == layer_knob[set][n] && amount.kind == PANEL_HOLDS_AMOUNT && amount.which == 4u * set + n
-                      && DRONE_ENV_ATTACK + amount.which == layer_knob[set][n];
+                panel_bank_holds_t value = panel_env_holds(set, PANEL_ENC_VALUES + n, 0), amount = panel_env_holds(set, PANEL_ENC_VALUES + n, 1);
+                ok &= layer_knob[set][n] < DRONE_ENV_NPARAM ? value.kind == PANEL_HOLDS_VALUE && value.which == layer_knob[set][n] && amount.kind == PANEL_HOLDS_AMOUNT
+                                                             && amount.which == layer_knob[set][n]
+                                                           : value.kind == PANEL_HOLDS_NOTHING && amount.kind == PANEL_HOLDS_NOTHING;
             }
-        check("the ENV page's layers, white keys 1 to 4: ATTACK DECAY SUSTAIN RELEASE, PROB STEPS TRIGS SHIFT, LOOP NAP WAKE L SHIFT, GATE PHASE PAD RAND; the LFO key held: the source's amount onto each",
-              ok && PANEL_ENV_NSET == 4u);
-        check("ALGORITHM: the RATE, free, and the RATIO, synced, in every layer; held, nothing; SELECT and PRESETS hold nothing",
-              panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_KIND, 0, 0).which == DRONE_ENV_RATE && panel_env_holds(PANEL_ENV_MORE, PANEL_ENC_KIND, 0, 1).which == DRONE_ENV_RATIO
-              && panel_env_holds(PANEL_ENV_STEPS, PANEL_ENC_KIND, 0, 1).kind == PANEL_HOLDS_VALUE && panel_env_holds(PANEL_ENV_STEPS, PANEL_ENC_KIND, 1, 0).kind == PANEL_HOLDS_NOTHING
-              && panel_env_holds(PANEL_ENV_ADSR, 0, 0, 0).kind == PANEL_HOLDS_NOTHING && panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_MOVE, 0, 0).kind == PANEL_HOLDS_NOTHING
-              && panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_MOVE, 1, 0).kind == PANEL_HOLDS_NOTHING);
+        check("the ENV page's layers, white keys 1 to 3: ATTACK DECAY SUSTAIN RELEASE, the three CURVEs, TRIGGER THRESH SLOPE GATE; the LFO key held: the source's amount onto each",
+              ok && PANEL_ENV_NSET == 3u);
+        check("ALGORITHM holds nothing now, held or not; SELECT and PRESETS hold nothing",
+              panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_KIND, 0).kind == PANEL_HOLDS_NOTHING && panel_env_holds(PANEL_ENV_TRIG, PANEL_ENC_KIND, 1).kind == PANEL_HOLDS_NOTHING
+              && panel_env_holds(PANEL_ENV_ADSR, 0, 0).kind == PANEL_HOLDS_NOTHING && panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_MOVE, 0).kind == PANEL_HOLDS_NOTHING
+              && panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_MOVE, 1).kind == PANEL_HOLDS_NOTHING);
         memset(&c, 0, sizeof c);
-        c.env[3][DRONE_ENV_TRIGS] = 1;
         c.env[3][DRONE_ENV_ATTACK] = 120;
-        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_STEPS, PANEL_ENC_VALUES + 2u, 0, 0), -5, 0);
-        ok = c.env[3][DRONE_ENV_TRIGS] == 1u;
-        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES, 0, 0), 20, 0);
-        ok &= c.env[3][DRONE_ENV_ATTACK] == 127u;
-        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_MORE, PANEL_ENC_VALUES + 1u, 0, 0), -3, 0);
-        ok &= c.env[3][DRONE_ENV_PHASE] == 125u;            /* the PHASE goes round */
-        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES + 2u, 0, 0), 1, 1);
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES, 0), 20, 0);
+        ok = c.env[3][DRONE_ENV_ATTACK] == 127u;
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_TRIG, PANEL_ENC_VALUES, 0), 30, 0);
+        ok &= c.env[3][DRONE_ENV_TRIGGER] == DRONE_TRIG_N - 1u;     /* a list: it stops at its end */
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES + 2u, 0), 1, 1);
         ok &= c.env[3][DRONE_ENV_SUSTAIN] == 50u;           /* OCT- held: to the next of its places (its middle) */
-        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_KIND, 0, 1), 2, 0);
-        ok &= c.env[3][DRONE_ENV_RATIO] == 2u && c.env[3][DRONE_ENV_RATE] == 0u;
-        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_LOOP, PANEL_ENC_VALUES + 3u, 1, 0), 40, 0);
-        ok &= panel_cable_amount(c.env_mod[3][DRONE_ENV_LSHIFT - DRONE_ENV_ATTACK], KNOB_FROM_LFO + 7u) == 40 && !panel_cable_amount(c.env_mod[3][DRONE_ENV_LSHIFT - DRONE_ENV_ATTACK], KNOB_FROM_LFO + 6u);
-        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_LOOP, PANEL_ENC_VALUES + 3u, 1, 0), 1, 1);
-        ok &= panel_cable_amount(c.env_mod[3][DRONE_ENV_LSHIFT - DRONE_ENV_ATTACK], KNOB_FROM_LFO + 7u) == 50;
-        check("a turn on the ENV page: the shown envelope's value in its range (TRIGS 1 or more, the PHASE round, OCT- to its places, the RATIO on ALGORITHM); held, the source LFO's amount", ok);
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_TRIG, PANEL_ENC_VALUES + 3u, 1), 40, 0);
+        ok &= panel_cable_amount(c.env_mod[3][DRONE_ENV_GATE], KNOB_FROM_LFO + 7u) == 40 && !panel_cable_amount(c.env_mod[3][DRONE_ENV_GATE], KNOB_FROM_LFO + 6u);
+        panel_env_apply(&c, 3, KNOB_FROM_LFO + 7u, panel_env_holds(PANEL_ENV_TRIG, PANEL_ENC_VALUES + 3u, 1), 1, 1);
+        ok &= panel_cable_amount(c.env_mod[3][DRONE_ENV_GATE], KNOB_FROM_LFO + 7u) == 50;
+        check("a turn on the ENV page: the shown envelope's value in its range (OCT- to its places); held, the source LFO's amount", ok);
         check("SELECT: ENV 1 to 12, it stops at the ends", panel_bank_select(0, -3) == 0u && panel_bank_select(10, 5) == DRONE_ENVS - 1u && DRONE_ENVS == DRONE_BANK_LFOS);
     }
 
@@ -1118,7 +1114,7 @@ int main(void)
                 }
             check("WAVE: RATE WIDTH LEVEL OFFSET; STEPS: PROB STEPS TRIGS SHIFT; LOOP: LOOP NAP WAKE L SHIFT; MORE: PHASE SLEW PAD RAND", values);
             check("the LFO key held: each knob is the amount onto the value it holds, in each layer (the MORE layer too), whatever the sync",
-                  amounts && DRONE_BANK_NCABLED == 4 * PANEL_BANK_NSET && panel_bank_cable(PANEL_BANK_NSET, 0) == DRONE_BANK_NCABLED
+                  amounts && DRONE_BANK_TO_TRIGGER == 4 * PANEL_BANK_NSET && panel_bank_cable(PANEL_BANK_NSET, 0) == DRONE_BANK_NCABLED
                   && panel_bank_cable(PANEL_BANK_MORE, 4) == DRONE_BANK_NCABLED);
         }
         check("a synced LFO: KNOB1 of the WAVE knobs is its RATIO; the other layers do not change",
@@ -1237,7 +1233,7 @@ int main(void)
             for (set = 0; set < PANEL_BANK_NSET; set++)
                 for (e = PANEL_ENC_KIND; e <= PANEL_ENC_MOVE; e++)
                     panel_bank_apply(&c, 4, KNOB_FROM_LFO + 9u, panel_bank_holds(set, e, 1, 1), 15, 0);
-            for (e = 0; e < DRONE_BANK_NCABLED; e++)
+            for (e = 0; e < DRONE_BANK_TO_TRIGGER; e++)    /* the four layers' (the TRIGGER's three have no layer yet) */
                 ok &= panel_cable_amount(c.bank_mod[4][e], KNOB_FROM_LFO + 9u) == 15 && panel_cable_amount(c.bank_mod[4][e], KNOB_FROM_LFO + 8u) == 0
                       && panel_cable_amount(c.bank_mod[9][e], KNOB_FROM_LFO + 4u) == 0;
             check("the key held: the first three layers' knobs are LFO 9's amounts onto LFO 4's twelve values", ok);
@@ -1254,7 +1250,7 @@ int main(void)
             {   /* step 2 (Kevin, 2026-12-17: "limit the assignment modulator to a knob to 3, like 2 lfo + 1 env, 2env 1lfo, 3 env"): a knob of the bank's page, of the ENV page and the tempo
                  * take three cables, LFOs and envelopes mixed; a fourth source is refused, nothing changes; an amount of 0 frees a cable for it */
                 static drone_controls_t cabled;
-                panel_bank_holds_t rate = panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_VALUES, 1, 0), attack = panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES, 1, 0);
+                panel_bank_holds_t rate = panel_bank_holds(PANEL_BANK_WAVE, PANEL_ENC_VALUES, 1, 0), attack = panel_env_holds(PANEL_ENV_ADSR, PANEL_ENC_VALUES, 1);
                 volatile knob_mod_t *lfo_rate = cabled.bank_mod[2][rate.which], *env_attack = cabled.env_mod[6][attack.which];
                 memset(&cabled, 0, sizeof cabled);
                 panel_bank_apply(&cabled, 2, KNOB_FROM_LFO + 1u, rate, 30, 0);

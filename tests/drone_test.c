@@ -4093,7 +4093,7 @@ static void stage_call(drone_t *d, const drone_controls_t *c, uint32_t jump_at)
     stage_clock_on = 0;
 }
 
-/* The reads of one call, in order (the counting clock), all on side 0: read 0 starts it (drone_play_start); reads 1 to 6 end the BANK's parts (CLEAR, LFOS, ENVS, SEQ, DUCK, PRE);
+/* The reads of one call, in order (the counting clock), all on side 0: read 0 starts it (drone_play_start); reads 1 to 6 end the BANK's parts (CLEAR, SEQ, LFOS, ENVS, DUCK, PRE);
  * 7 starts side 0; 8 to 12 end OP1 to OP5; 13 ends the kick's VALUES, 14 and 15 are kick_take's own (the start and the end of its time, which moves from the ENGINE to VALUES),
  * 16 ends ENGINE, 17 SCAN, 18 FILTER, 19 DRIVE, 20 OUT; 21 starts side 1 (it has nothing); 22 starts drone_play_end; 23 ends DELAY, 24 REVERB, 25 END. */
 #define STAGE_CALL_READS 26u
@@ -4101,7 +4101,7 @@ static void stage_call(drone_t *d, const drone_controls_t *c, uint32_t jump_at)
  * A jump at a read that starts a side or the end lands in no stage: the time between two of the call's functions is no stage's */
 static void stage_expect(uint32_t k, uint32_t part[DRONE_NPART], uint32_t stage[DRONE_NSTAGE])
 {
-    static const uint8_t part_ends[DRONE_NPART] = { 1, 2, 3, 4, 5, 6, 13, 16, 17, 18, 19, 20 };
+    static const uint8_t part_ends[DRONE_NPART] = { 1, 3, 4, 2, 5, 6, 13, 16, 17, 18, 19, 20 };     /* the parts in their numbers' order: SEQ ends second */
     uint32_t n;
     for (n = 0; n < DRONE_NPART; n++)
         part[n] = 1u + (n == DRONE_PART_KICK_VALUES || n == DRONE_PART_KICK_ENGINE);
@@ -4208,11 +4208,17 @@ static void stage_tests(void)
 #endif
 
 /* ---- the envelopes and the VCA (Kevin's D26 to D28, 2026-12-07) ---- */
-static void env_start(uint8_t *value)           /* an envelope's values at their start */
+static void env_start(uint8_t *value)           /* an envelope's values at their start: ENV 1's (its TRIGGER SEQ 1) */
 {
     uint32_t p;
     for (p = 0; p < DRONE_ENV_NPARAM; p++)
         value[p] = (uint8_t)drone_env_spec[p].start;
+}
+static void seqs_start(uint8_t *value)           /* a SEQ's values at their start: the kick's sequencer's, HITS 4 */
+{
+    uint32_t k;
+    for (k = 0; k < KICKSEQ_NVALUE; k++)
+        value[k] = (uint8_t)drone_seq_start(k);
 }
 static int env_same(const drone_env_t *a, const drone_env_t *b)       /* where the two ADSRs are, to the bit */
 {
@@ -4299,48 +4305,355 @@ static void env_shape_tests(void)
     }
     check("a piece at a time (a voice takes it) or a whole call at once (none does): the same level, stage and gate, call after call", ok);
 }
-/* a bank LFO and an envelope of the same number with the same sequencer values: the envelope trigs at each step the LFO plays, and at no other */
-static void env_steps_case(uint32_t sync, const char *what)
+/* ---- the triggers (Kevin, 2026-12-18: "The envelopes will be triggered either by LFOs or by sequencers"; "Each LFO will accept, and each envelope will accept, a trigger parameter") ---- */
+static uint32_t trig_seed;
+static uint32_t trig_below(uint32_t n)          /* xorshift: the same numbers on every computer */
+{
+    trig_seed ^= trig_seed << 13, trig_seed ^= trig_seed >> 17, trig_seed ^= trig_seed << 5;
+    return trig_seed % n;
+}
+static uint32_t trig_hash(uint32_t hash, const void *bytes, size_t n)  /* FNV-1a, a byte at a time */
+{
+    const uint8_t *b = bytes;
+    while (n--)
+        hash = (hash ^ *b++) * 16777619u;
+    return hash;
+}
+/* SEQ 1 .. 12 (his D4: "Copies of the kick SEQ x 12"): each with the kick's sequencer's values gives the kick's own hits, at its frames, with its GATE, call after call (2000 calls of
+ * random values and tempos, some calls short); and a SEQ's values at a start are the kick's, but HITS 4 */
+static void seq_copy_tests(void)
+{
+    drone_controls_t c;
+    uint32_t setting, n, s, k, hits = 0, starts_ok = 1;
+    int same = 1;
+    trig_seed = 2468u;
+    for (setting = 0; setting < 8u; setting++) {
+        c = banked();
+        c.tempo = (uint16_t)(30u + trig_below(240));
+        c.kick.muted = 1;
+        for (k = 0; k < KICKSEQ_NVALUE; k++)
+            c.kick.seq[k] = (uint8_t)trig_below(128);
+        c.kick.seq[KICKSEQ_HITS] = (uint8_t)(1u + trig_below(8));
+        for (s = 0; s < DRONE_SEQS; s++)
+            memcpy(c.seq[s], c.kick.seq, sizeof c.seq[s]);
+        drone_init(&engine);
+        for (n = 0; n < 250u; n++) {
+            uint32_t frames = trig_below(4) ? DRONE_BLOCK_FRAMES : 1u + trig_below(DRONE_BLOCK_FRAMES);
+            render_bent(&engine, &c, out, frames);
+            for (s = 0; s < DRONE_SEQS; s++)
+                same &= engine.bank.seq_at[s] == engine.bank.seq_at[DRONE_SEQS] && (!engine.bank.seq_at[s] || engine.bank.seq_hold[s] == engine.bank.seq_hold[DRONE_SEQS]);
+            same &= engine.bank.seq_at[DRONE_SEQS] == (engine.call.kick_hit_at == KICK_NO_HIT ? 0u : (uint32_t)engine.call.kick_hit_at + 1u);
+            hits += engine.bank.seq_at[DRONE_SEQS] != 0;
+        }
+    }
+    for (k = 0; k < KICKSEQ_NVALUE; k++)
+        starts_ok &= drone_seq_start(k) == (k == KICKSEQ_HITS ? 4u : kickseq_spec[k].start);
+    printf("    SEQ 1 .. 12 against the kick's sequencer: %u hits in 2000 calls, the same frames and gates\n", (unsigned)hits);
+    check("SEQ 1 .. 12, each with the kick's values: the kick's own hits, at the same frames, with the same GATE, in every call (2000 calls)", same && hits > 100u);
+    check("a SEQ at its start: the kick sequencer's values, but HITS 4 (a trig a beat at 1/16)", starts_ok);
+}
+/* an envelope from a SEQ: the ATTACK starts at the hit's frame; GATE OPEN holds for the hit's GATE (kickseq's hold), from the trig; GATE TRIG: the attack, then at once the release */
+static void env_seq_tests(void)
 {
     drone_controls_t c = banked();
-    uint8_t value[DRONE_BANK_NPARAM];
-    uint32_t n, p, lfo = 3, trigs = 0, played = 0;
-    int same = 1, on_steps = 1;
-    env_start(c.env[lfo]);
-    c.bank[lfo][DRONE_BANK_SYNC] = (uint8_t)sync;
-    c.bank[lfo][DRONE_BANK_RATE] = 100;
-    c.bank[lfo][DRONE_BANK_RATIO] = ratio_of(4, 1);
-    c.bank[lfo][DRONE_BANK_STEPS] = 7;
-    c.bank[lfo][DRONE_BANK_TRIGS] = 3;
-    c.bank[lfo][DRONE_BANK_SHIFT] = 2;
-    c.bank[lfo][DRONE_BANK_PAD] = 2;
-    c.bank[lfo][DRONE_BANK_RAND] = 1;
-    c.bank[lfo][DRONE_BANK_PROB] = 70;
-    c.bank[lfo][DRONE_BANK_LOOP] = 3;
-    c.bank[lfo][DRONE_BANK_NAP] = 1;
-    c.bank[lfo][DRONE_BANK_WAKE] = 2;
-    c.bank[lfo][DRONE_BANK_LSHIFT] = 1;
-    c.bank[lfo][DRONE_BANK_PHASE] = 40;
-    for (p = 0; p < sizeof drone_env_seq_param / sizeof drone_env_seq_param[0]; p++)
-        c.env[lfo][drone_env_seq_param[p][0]] = c.bank[lfo][drone_env_seq_param[p][1]];
-    c.tempo = 140;
-    for (p = 0; p < DRONE_BANK_NPARAM; p++)
-        value[p] = c.bank[lfo][p];
+    uint32_t n, e, trigs = 0, released = 0;
+    int at_hit = 1, held = 1, only = 1, trig_only = 1;
+    for (e = 0; e < DRONE_ENVS; e++)
+        env_start(c.env[e]), c.env[e][DRONE_ENV_TRIGGER] = (uint8_t)(DRONE_TRIG_SEQ + e);
+    seqs_start(c.seq[3]);
+    c.seq[3][KICKSEQ_HITS] = 7, c.seq[3][KICKSEQ_GATE] = 40, c.seq[3][KICKSEQ_SWING] = 30, c.seq[3][KICKSEQ_JITTER] = 20;
+    c.env[3][DRONE_ENV_GATE] = DRONE_GATE_OPEN;
+    c.env[4][DRONE_ENV_TRIGGER] = DRONE_TRIG_SEQ + 3u, c.env[4][DRONE_ENV_GATE] = DRONE_GATE_TRIG;
+    c.tempo = 97;
     drone_init(&engine);
     for (n = 0; n < 3000u; n++) {
-        uint32_t step = engine.bank.lfo[lfo].step, loop = engine.bank.lfo[lfo].loop, was = engine.bank.env[lfo].trigs, plays;
+        uint32_t was = engine.bank.env[3].trigs, was_trig = engine.bank.env[4].trigs, stage_was = engine.bank.env[4].stage, hit, hold;
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
-        plays = (!n || engine.bank.lfo[lfo].step != step || engine.bank.lfo[lfo].loop != loop)
-                && drone_bank_plays(lfo, value, engine.bank.lfo[lfo].step, engine.bank.lfo[lfo].loop);
-        same &= engine.bank.env[lfo].seq.step == engine.bank.lfo[lfo].step && engine.bank.env[lfo].seq.loop == engine.bank.lfo[lfo].loop
-                && engine.bank.env[lfo].seq.phase == engine.bank.lfo[lfo].phase;
-        on_steps &= engine.bank.env[lfo].trigs - was == (uint32_t)plays;
-        trigs += engine.bank.env[lfo].trigs - was;
-        played += (uint32_t)plays;
+        hit = engine.bank.seq_at[3], hold = engine.bank.seq_hold[3];
+        only &= engine.bank.env[3].trigs - was == (hit != 0) && engine.bank.env[4].trigs - was_trig == (hit != 0);
+        if (hit) {
+            uint32_t since = DRONE_BLOCK_FRAMES - (hit - 1u);
+            trigs++;
+            at_hit &= engine.bank.env[3].since == since && engine.bank.env[4].since == since && engine.bank.env[3].stage == DRONE_ENV_ATTACK_STAGE;
+            held &= engine.bank.env[3].gate_left == (hold > since ? hold - since : 0u) && hold > 0u;
+            trig_only &= engine.bank.env[4].gate_left == 0u;
+        }
+        if (stage_was == DRONE_ENV_ATTACK_STAGE && engine.bank.env[4].stage != DRONE_ENV_ATTACK_STAGE && !hit) {
+            released++;
+            trig_only &= engine.bank.env[4].stage == DRONE_ENV_RELEASE_STAGE;
+        }
     }
-    printf("    envelope steps, %s: %u trigs on %u steps that play, in 3000 calls\n", what, (unsigned)trigs, (unsigned)played);
-    check("an envelope's sequencer is at the same step, loop and phase as the bank LFO of its number with the same values, every call", same);
-    check("it trigs in each call where that LFO starts a step that plays (its pattern, RAND, PROB, the loop's NAP), and in no other", on_steps && trigs > 30u);
+    printf("    envelopes from SEQ 4: %u trigs, GATE TRIG out of its attack %u times\n", (unsigned)trigs, (unsigned)released);
+    check("an envelope from a SEQ: a trig in each call of a hit and in no other, its ATTACK from the hit's frame", only && at_hit && trigs > 40u);
+    check("GATE OPEN: the gate is the hit's GATE, from the trig", held);
+    check("GATE TRIG: a trig only, the ATTACK then at once the RELEASE", trig_only && released > 30u);
+}
+/* drone_trig_cross on a straight line in a call against the same line frame by frame: RISE and FALL trig at the frame (within one); the gate lets go back past THRESH by the band;
+ * a wave that shakes by 1 % around THRESH trigs once */
+static void trig_cross_case(uint32_t slope, uint32_t crossed, int *ok, uint32_t *events)
+{
+    int32_t before = (int32_t)trig_below(65535) - 32767, now = (int32_t)trig_below(65535) - 32767, thresh = (int32_t)trig_below(65535) - 32767;
+    uint32_t frames = trig_below(3) ? DRONE_BLOCK_FRAMES : 1u + trig_below(DRONE_BLOCK_FRAMES), at = 0, i, want_at = frames, kind;
+    uint8_t state = (uint8_t)crossed;
+    double line = crossed ? (slope ? thresh + DRONE_TRIG_BAND : thresh - DRONE_TRIG_BAND) : thresh;
+    int want;
+    for (i = 0; i < frames && want_at == frames; i++) {     /* the first frame whose end is past the line, the way that counts */
+        double v = before + (double)(now - before) * (i + 1u) / frames;
+        int past = crossed ? (slope ? v > line : v < line) : (slope ? v <= line : v >= line);
+        want_at = past ? i : frames;
+    }
+    want = crossed ? (slope ? now > line : now < line) : (slope ? now <= line : now >= line);
+    kind = drone_trig_cross(before, now, thresh, slope, &state, frames, &at);
+    *ok &= want ? kind == (crossed ? DRONE_CROSS_OFF : DRONE_CROSS_ON) && state == !crossed && (at + 1u >= want_at && at <= want_at + 1u) : kind == DRONE_CROSS_NONE && state == crossed;
+    *events += want;
+}
+static void trig_cross_tests(void)
+{
+    uint32_t k, events = 0, on = 0, off = 0, at;
+    uint8_t state = 0;
+    int ok = 1;
+    int32_t was = -20000;
+    trig_seed = 13579u;
+    for (k = 0; k < 20000u; k++)
+        trig_cross_case(k & 1u, k >> 1 & 1u, &ok, &events);
+    check("an LFO's crossing of THRESH: RISE and FALL trig at the frame where the line goes past it (within one frame of frame by frame), the gate lets go past the band", ok && events > 5000u);
+    for (k = 0; k < 400u; k++) {                /* +-1 % around THRESH (16384): one trig */
+        int32_t now = 16384 + (k & 1u ? -327 : 327);
+        uint32_t kind = drone_trig_cross(was, now, 16384, DRONE_SLOPE_RISE, &state, DRONE_BLOCK_FRAMES, &at);
+        on += kind == DRONE_CROSS_ON, off += kind == DRONE_CROSS_OFF;
+        was = now;
+    }
+    check("the dead band: a wave that shakes by 1 % around THRESH trigs once, and holds its gate", on == 1u && off == 0u && state == 1u);
+    check("and below THRESH less 2 % the gate lets go; up again, a trig", drone_trig_cross(was, 16384 - 700, 16384, DRONE_SLOPE_RISE, &state, 256, &at) == DRONE_CROSS_OFF
+          && drone_trig_cross(16384 - 700, 20000, 16384, DRONE_SLOPE_RISE, &state, 256, &at) == DRONE_CROSS_ON);
+    check("THRESH: 0 is -100 %, 100 is 0 %, 200 is +100 % of a full output", drone_trig_thresh(0) == -32767 && drone_trig_thresh(DRONE_THRESH_ZERO) == 0 && drone_trig_thresh(200) == 32767);
+}
+/* an envelope from an LFO: a trig where the LFO goes up past THRESH, its gate held (OPEN) until it goes back below THRESH by the band; GATE TRIG holds none */
+static void env_lfo_tests(void)
+{
+    drone_controls_t c = banked();
+    uint32_t n, ups = 0, trigs = 0, was_trigs = 0;
+    int held = 1, let_go = 1, picture = 1;
+    bank_start(c.bank[0]);
+    c.bank[0][DRONE_BANK_SHAPE] = DRONE_BANK_TRIANGLE, c.bank[0][DRONE_BANK_RATE] = 80;
+    env_start(c.env[0]);
+    c.env[0][DRONE_ENV_TRIGGER] = DRONE_TRIG_LFO + 0u, c.env[0][DRONE_ENV_THRESH] = 120, c.env[0][DRONE_ENV_ATTACK] = 0, c.env[0][DRONE_ENV_DECAY] = 0;
+    env_start(c.env[1]);
+    c.env[1][DRONE_ENV_TRIGGER] = DRONE_TRIG_LFO + 0u, c.env[1][DRONE_ENV_THRESH] = 120, c.env[1][DRONE_ENV_GATE] = DRONE_GATE_TRIG;
+    drone_init(&engine);
+    for (n = 0; n < 3000u; n++) {
+        int32_t before = engine.bank.lfo[0].out, now;
+        drone_env_ask(&engine.bank.env_view);
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        now = engine.bank.lfo[0].out;
+        ups += before < 6553 && now >= 6553;
+        trigs += engine.bank.env[0].trigs - was_trigs;
+        was_trigs = engine.bank.env[0].trigs;
+        if (now >= 6553)
+            held &= engine.bank.env[0].gate_left == DRONE_ENV_HELD && engine.bank.env[1].gate_left == 0u && (engine.bank.env_view.gate_open & 1u);
+        if (now < 6553 - DRONE_TRIG_BAND)
+            let_go &= engine.bank.env[0].gate_left == 0u && engine.bank.env[0].stage != DRONE_ENV_SUSTAIN_STAGE && engine.bank.env[0].stage != DRONE_ENV_DECAY_STAGE;
+        picture &= engine.bank.env_view.value[0][DRONE_ENV_TRIGGER] == DRONE_TRIG_LFO;
+    }
+    printf("    an envelope from LFO 1 at +20 %%: %u trigs, LFO 1 went up past it %u times\n", (unsigned)trigs, (unsigned)ups);
+    check("an envelope from an LFO: a trig each time the LFO goes up past THRESH", trigs == ups && trigs > 20u && engine.bank.env[1].trigs == trigs);
+    check("GATE OPEN: held while the LFO is past THRESH; let go when it goes back below it by the band. GATE TRIG: no gate", held && let_go && picture);
+}
+/* a bank LFO's TRIGGER (his D2: "Restart its cycle at PHASE and keep running"): at a SEQ's hit its phase is PHASE at the hit's frame, and it runs on at its rate; a synced one keeps the
+ * clock's rate, counted from the trig. No trig: as with no TRIGGER, to the bit */
+static void lfo_trig_tests(void)
+{
+    drone_controls_t c = banked(), plain_c;
+    uint32_t n, s, trigs = 0;
+    int free_ok = 1, synced_ok = 1, rate_kept = 1, none_same = 1, before_same = 1;
+    seqs_start(c.seq[0]);
+    c.seq[0][KICKSEQ_HITS] = 1, c.seq[0][KICKSEQ_STEPS] = 1, c.seq[0][KICKSEQ_DIVISION] = 2;      /* a hit every third of a beat, at any frame of a call */
+    seqs_start(c.seq[1]);
+    c.seq[1][KICKSEQ_HITS] = 0;                 /* never */
+    c.bank[1][DRONE_BANK_RATE] = 77, c.bank[1][DRONE_BANK_PHASE] = 32, c.bank[1][DRONE_BANK_TRIGGER] = DRONE_TRIG_SEQ + 0u;
+    c.bank[2][DRONE_BANK_SYNC] = 1, c.bank[2][DRONE_BANK_RATIO] = 13, c.bank[2][DRONE_BANK_PHASE] = 16, c.bank[2][DRONE_BANK_TRIGGER] = DRONE_TRIG_SEQ + 0u;
+    c.bank[3][DRONE_BANK_RATE] = 90, c.bank[3][DRONE_BANK_TRIGGER] = DRONE_TRIG_SEQ + 1u;
+    c.bank[4][DRONE_BANK_SYNC] = 1, c.bank[4][DRONE_BANK_RATIO] = 15, c.bank[4][DRONE_BANK_TRIGGER] = DRONE_TRIG_SEQ + 1u;
+    c.tempo = 113;
+    plain_c = c;
+    for (s = 1; s <= 4u; s++)
+        plain_c.bank[s][DRONE_BANK_TRIGGER] = DRONE_TRIG_OFF;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (n = 0; n < 2000u; n++) {
+        uint32_t clock_was = engine.bank.clock_phase, phase_was = engine.bank.lfo[2].phase, hit, step, after;
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        render_bent(&twin, &plain_c, twin_out, DRONE_BLOCK_FRAMES);
+        step = engine.bank.clock_phase - clock_was;
+        hit = engine.bank.seq_at[0];
+        none_same &= engine.bank.lfo[3].out == twin.bank.lfo[3].out && engine.bank.lfo[3].phase == twin.bank.lfo[3].phase
+                     && engine.bank.lfo[4].out == twin.bank.lfo[4].out && engine.bank.lfo[4].phase == twin.bank.lfo[4].phase;
+        if (!trigs && !hit)
+            before_same &= engine.bank.lfo[1].phase == twin.bank.lfo[1].phase && engine.bank.lfo[2].phase == twin.bank.lfo[2].phase;
+        if (hit) {
+            after = DRONE_BLOCK_FRAMES - (hit - 1u);
+            trigs++;
+            free_ok &= engine.bank.lfo[1].phase == (32u << 25) + engine.bank.lfo[1].rate_move * after && engine.bank.lfo[1].step == 0u;
+            synced_ok &= apart(engine.bank.lfo[2].phase, (16u << 25) + (uint32_t)((double)step * after / DRONE_BLOCK_FRAMES)) < 4096u;
+        } else if (trigs) {
+            rate_kept &= engine.bank.lfo[2].phase - phase_was == step;
+        }
+    }
+    printf("    LFO TRIGGER from SEQ 1: %u trigs in 2000 calls\n", (unsigned)trigs);
+    check("an LFO's trig: a free LFO at its PHASE at the trig's frame, its first step, then on at its rate", free_ok && trigs > 50u);
+    check("a synced LFO at its PHASE at the trig's frame, then the clock's rate, counted from the trig", synced_ok && rate_kept);
+    check("before its first trig, and with a SEQ that never hits: the LFO as with no TRIGGER, to the bit", before_same && none_same);
+}
+/* an LFO onto itself, and two onto each other: each takes the other's crossing of the call before, so the same settings give the same outputs, with no hang, and the trigs come */
+static void lfo_self_tests(void)
+{
+    drone_controls_t c = banked();
+    uint32_t n, restarts = 0, each_other = 0;
+    int same = 1;
+    c.bank[0][DRONE_BANK_RATE] = 60, c.bank[0][DRONE_BANK_TRIGGER] = DRONE_TRIG_LFO + 0u, c.bank[0][DRONE_BANK_THRESH] = 150;
+    c.bank[1][DRONE_BANK_RATE] = 70, c.bank[1][DRONE_BANK_TRIGGER] = DRONE_TRIG_LFO + 2u, c.bank[1][DRONE_BANK_SLOPE] = DRONE_SLOPE_FALL;
+    c.bank[2][DRONE_BANK_RATE] = 50, c.bank[2][DRONE_BANK_TRIGGER] = DRONE_TRIG_LFO + 1u;
+    drone_init(&engine);
+    drone_init(&twin);
+    for (n = 0; n < 3000u; n++) {
+        uint32_t phase_was = engine.bank.lfo[0].phase, two_was = engine.bank.lfo[1].phase, three_was = engine.bank.lfo[2].phase, l;
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        render_bent(&twin, &c, twin_out, DRONE_BLOCK_FRAMES);
+        for (l = 0; l < 3u; l++)
+            same &= engine.bank.lfo[l].out == twin.bank.lfo[l].out;
+        restarts += engine.bank.lfo[0].phase < phase_was;
+        each_other += (engine.bank.lfo[1].phase < two_was) + (engine.bank.lfo[2].phase < three_was);
+    }
+    printf("    LFO 1 onto itself at +50 %%: %u restarts in 3000 calls; LFO 2 and 3 onto each other: %u\n", (unsigned)restarts, (unsigned)each_other);
+    check("an LFO onto itself, and LFO 2 and 3 onto each other: the same outputs for the same settings, no hang, and the trigs come", same && restarts > 20u && each_other > 20u);
+}
+/* Kevin's ENV 1 of 2026-12-18 (his patch, tests/patch_kevin_2026-12-18_layout28.hex: synced, a step a beat, PHASE 112, GATE 100 %) as store.h converts it (store_test checks it): SEQ 1 at 1/32,
+ * 8 steps, one hit on step 1, GATE 127. At his 120 BPM it trigs where f8260b7's engine did: 1/8 beat after each beat, the first frame of the call where its clock is past k + 1/8 beats
+ * (that engine's step start), within a frame, for 64 beats; its gate lets go 1/16 of a step (3.9 ms) before the next trig, where the old one never let go */
+static void env_his_patch_tests(void)
+{
+    drone_controls_t c = banked();
+    uint32_t n, k = 0, worst = 0, held = 0, frame = 0, trigs = 0;
+    int gate_ends = 1;
+    env_start(c.env[0]);
+    c.env[0][DRONE_ENV_ATTACK] = 4, c.env[0][DRONE_ENV_DECAY] = 60, c.env[0][DRONE_ENV_SUSTAIN] = 40, c.env[0][DRONE_ENV_RELEASE] = 50;
+    seqs_start(c.seq[0]);
+    c.seq[0][KICKSEQ_DIVISION] = 5, c.seq[0][KICKSEQ_STEPS] = 8, c.seq[0][KICKSEQ_HITS] = 1, c.seq[0][KICKSEQ_SHIFT] = 1, c.seq[0][KICKSEQ_GATE] = 127, c.seq[0][KICKSEQ_PROB] = 127;
+    c.tempo = 120;
+    drone_init(&engine);
+    for (n = 0; k < 64u && n < 7000u; n++, frame += DRONE_BLOCK_FRAMES) {
+        uint32_t was = engine.bank.env[0].trigs;
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        if (engine.bank.env[0].trigs != was) {
+            double old_frame = ceil(((double)k * 4294967296.0 + 536870912.0) / (120.0 * 1622.0 + (120 * 133 >> 8)));
+            uint32_t at = frame + DRONE_BLOCK_FRAMES - engine.bank.env[0].since, gap = (uint32_t)fabs((double)at - old_frame);
+            worst = gap > worst ? gap : worst;
+            k++, trigs++;
+        }
+        if (k && engine.bank.env[0].stage == DRONE_ENV_SUSTAIN_STAGE) {     /* held: its gate ends 3.9 ms (172 frames) before the next trig */
+            double next = ceil(((double)k * 4294967296.0 + 536870912.0) / (120.0 * 1622.0 + (120 * 133 >> 8)));
+            double end = (double)frame + DRONE_BLOCK_FRAMES + engine.bank.env[0].gate_left;
+            gate_ends &= next - end > 165.0 && next - end < 180.0;
+            held++;
+        }
+    }
+    printf("    his ENV 1 from SEQ 1: %u trigs in 64 beats, the largest gap to f8260b7's frames %u\n", (unsigned)trigs, (unsigned)worst);
+    check("his ENV 1, converted: a trig 1/8 beat after each beat, at f8260b7's frames within one, for 64 beats; the gate lets go 3.9 ms before each next trig", trigs == 64u && worst <= 1u
+          && gate_ends && held > 1000u);
+}
+/* the CURVEs (his D7: "both, can go from exp to log"). At 64 the envelope of before to the sample: a scripted run of trigs and gates, its levels and stages hashed, as f8260b7's engine
+ * gave them (STRAIGHT_PINNED, from local's straight.c on f8260b7's drone.h). EXP and LOG: each stage from its start to its end exactly, on its frame, never back, and its middle on the
+ * right side of the straight line */
+#define STRAIGHT_PINNED 0xBEF1AE3Du
+static uint32_t straight_hash(void)
+{
+    uint8_t value[DRONE_ENV_NPARAM];
+    drone_env_t env = { .level = 0 };
+    uint32_t k, at, h = 2166136261u;
+    trig_seed = 4242u;
+    env_start(value);
+    value[DRONE_ENV_ATTACK] = value[DRONE_ENV_DECAY] = value[DRONE_ENV_SUSTAIN] = value[DRONE_ENV_RELEASE] = 0;
+    for (k = 0; k < 20000u; k++) {
+        uint32_t frames = trig_below(4) ? 256u : 1u + trig_below(256), trig = trig_below(3) ? DRONE_ENV_NO_TRIG : trig_below(frames);
+        uint32_t gate = trig_below(4) ? trig_below(20000) : trig_below(3) ? 0u : 400000u;
+        if (!trig_below(40)) {
+            value[DRONE_ENV_ATTACK] = (uint8_t)trig_below(80), value[DRONE_ENV_DECAY] = (uint8_t)trig_below(80);
+            value[DRONE_ENV_SUSTAIN] = (uint8_t)trig_below(101), value[DRONE_ENV_RELEASE] = (uint8_t)trig_below(80);
+        }
+        for (at = 0; at < frames; at += 32u) {
+            drone_env_span(&env, value, at, frames - at < 32u ? frames : at + 32u, trig, gate);
+            h = trig_hash(h, &env.level, 4), h = trig_hash(h, &env.stage, 1), h = trig_hash(h, &env.left, 4), h = trig_hash(h, &env.gate_left, 4);
+        }
+    }
+    return h;
+}
+/* a stage frame by frame from a trig at 0 (ATTACK, then DECAY with the gate open, then RELEASE at the gate's end): each frame's level against the straight line from its start */
+static int curve_strong(uint32_t curve)        /* far enough from LIN for its middle to be well off the line */
+{
+    return curve >= 94u || curve <= 34u;
+}
+static void curve_stage_case(uint32_t attack_curve, uint32_t decay_curve, uint32_t release_curve, int *ends, int *never_back, int *sides)
+{
+    uint8_t value[DRONE_ENV_NPARAM];
+    drone_env_t env = { .level = 0 };
+    uint32_t attack, decay, release, n;
+    int32_t was = 0, sustain;
+    env_start(value);
+    value[DRONE_ENV_ATTACK] = 60, value[DRONE_ENV_DECAY] = 66, value[DRONE_ENV_SUSTAIN] = 30, value[DRONE_ENV_RELEASE] = 70;
+    value[DRONE_ENV_ATTACK_CURVE] = (uint8_t)attack_curve, value[DRONE_ENV_DECAY_CURVE] = (uint8_t)decay_curve, value[DRONE_ENV_RELEASE_CURVE] = (uint8_t)release_curve;
+    attack = drone_env_frames[60], decay = drone_env_frames[66], release = drone_env_frames[70], sustain = drone_env_sustain(value);
+    drone_env_trig(&env, value, attack + decay + 100u);
+    for (n = 1; n <= attack + decay + 100u + release; n++) {
+        drone_env_advance(&env, value, 1);
+        if (n <= attack)
+            *never_back &= env.level >= was;
+        else if (n > attack + decay + 100u || n <= attack + decay)
+            *never_back &= env.level <= was;
+        if (n == attack / 2u && curve_strong(attack_curve))     /* the middle: EXP below the line, LOG above, both ways */
+            *sides &= attack_curve > 64u ? env.level < DRONE_ENV_FULL / 2 - DRONE_ENV_FULL / 20 : env.level > DRONE_ENV_FULL / 2 + DRONE_ENV_FULL / 20;
+        if (n == attack + decay / 2u && curve_strong(decay_curve))
+            *sides &= decay_curve > 64u ? env.level < (DRONE_ENV_FULL + sustain) / 2 - DRONE_ENV_FULL / 40 : env.level > (DRONE_ENV_FULL + sustain) / 2 + DRONE_ENV_FULL / 40;
+        if (n == attack + decay + 100u + release / 2u && curve_strong(release_curve))
+            *sides &= release_curve > 64u ? env.level < sustain / 2 - sustain / 20 : env.level > sustain / 2 + sustain / 20;
+        if (n == attack - 1u || n == attack + decay - 1u || n == attack + decay + 100u + release - 1u)     /* one frame before its end, still in it */
+            *ends &= env.stage == (n == attack - 1u ? DRONE_ENV_ATTACK_STAGE : n == attack + decay - 1u ? DRONE_ENV_DECAY_STAGE : DRONE_ENV_RELEASE_STAGE);
+        if (n == attack)
+            *ends &= env.level == DRONE_ENV_FULL && env.stage == DRONE_ENV_DECAY_STAGE;
+        if (n == attack + decay)
+            *ends &= env.level == sustain && env.stage == DRONE_ENV_SUSTAIN_STAGE;
+        if (n == attack + decay + 100u + release)
+            *ends &= env.level == 0 && env.stage == DRONE_ENV_IDLE;
+        was = env.level;
+    }
+}
+static void env_curve_tests(void)
+{
+    static const uint8_t curves[][3] = { { 127, 127, 127 }, { 0, 0, 0 }, { 100, 20, 90 }, { 30, 110, 1 }, { 65, 63, 126 } };
+    uint32_t k, x, hash = straight_hash();
+    int lin = 1, ends = 1, never_back = 1, sides = 1, curve_ok = 1;
+    if (hash != STRAIGHT_PINNED)
+        printf("  straight envelope: 0x%08X\n", hash);
+    check("every CURVE at 64: the straight envelope of f8260b7, to the bit (levels, stages, gates of 20000 scripted calls)", hash == STRAIGHT_PINNED);
+    for (x = 0; x <= 65536u; x++)
+        lin &= drone_env_curve_q15(DRONE_ENV_LIN, 1, x) == x >> 1 && drone_env_curve_q15(DRONE_ENV_LIN, 0, x) == x >> 1;
+    check("LIN: the way along a stage is its time along it", lin);
+    for (k = 0; k < 128u; k++) {
+        uint32_t was_up = 0, was_down = 0;
+        for (x = 0; x <= 65536u; x += 7u) {
+            uint32_t up = drone_env_curve_q15(k, 1, x), down = drone_env_curve_q15(k, 0, x);
+            curve_ok &= up >= was_up && down >= was_down && up <= 32768u && down <= 32768u;
+            was_up = up, was_down = down;
+        }
+        curve_ok &= !drone_env_curve_q15(k, 1, 0) && !drone_env_curve_q15(k, 0, 0) && drone_env_curve_q15(k, 1, 65536) == 32768u && drone_env_curve_q15(k, 0, 65536) == 32768u;
+    }
+    check("every CURVE: 0 at the stage's start, all of it at its end, never back", curve_ok);
+    check("the strongest EXP: e^6 over the stage (a rise at a quarter of its time, 0.9 % of its way)", abs((int)drone_env_curve_q15(127, 1, 16384) - 283) < 8
+          && drone_env_curve_q15(127, 0, 16384) == 32768u - drone_env_curve_q15(0, 0, 49152) && drone_env_curve_q15(0, 1, 16384) == 32768u - drone_env_curve_q15(127, 1, 49152));
+    for (k = 0; k < sizeof curves / sizeof curves[0]; k++)
+        curve_stage_case(curves[k][0], curves[k][1], curves[k][2], &ends, &never_back, &sides);
+    check("an envelope with curves: each stage ends at its level on its frame, not one frame before", ends);
+    check("and never goes back on its way: up in the ATTACK, down in the DECAY and the RELEASE", never_back);
+    check("EXP: the middle below the straight line, up and down (slow then fast up, fast then slow down); LOG above it", sides);
 }
 /* the engine and the twin, `calls` calls each with its own controls: the largest difference of the mixes, left or right */
 static int32_t env_twin_gap;
@@ -4402,13 +4715,13 @@ static void vca_tests(void)
 
     c = cases[0];                               /* knob 0 % and envelope 1 at +100: the voice follows the envelope */
     twin_c = c;
-    env_start(c.env[0]);
-    c.env[0][DRONE_ENV_RATIO] = ratio_of(1, 2);
+    env_start(c.env[0]);                        /* from SEQ 1: a trig every two beats, its gate 0.6 beat */
+    seqs_start(c.seq[0]);
+    c.seq[0][KICKSEQ_DIVISION] = 0, c.seq[0][KICKSEQ_STEPS] = 2, c.seq[0][KICKSEQ_HITS] = 1, c.seq[0][KICKSEQ_GATE] = 10;
     c.env[0][DRONE_ENV_ATTACK] = 20;
     c.env[0][DRONE_ENV_DECAY] = 40;
     c.env[0][DRONE_ENV_SUSTAIN] = 50;
     c.env[0][DRONE_ENV_RELEASE] = 30;
-    c.env[0][DRONE_ENV_GATE] = 30;
     c.tempo = 120;
     c.voice[0].vca_less = DRONE_VCA_TOP;
     cable(c.voice[0].vca_mod, KNOB_FROM_ENV + 0, 100);
@@ -4471,10 +4784,10 @@ static void vca_tests(void)
         uint32_t at;
         was = deep();
         was.voice[0].on = 1;
-        env_start(was.env[2]);
-        was.env[2][DRONE_ENV_SYNC] = 0;
-        was.env[2][DRONE_ENV_RATE] = 0;         /* one trig at the start, a step of a minute: held in the SUSTAIN */
-        was.env[2][DRONE_ENV_GATE] = 100;
+        env_start(was.env[2]);                  /* one trig at the start, from SEQ 3 with a loop of 16 beats: held in the SUSTAIN */
+        was.env[2][DRONE_ENV_TRIGGER] = DRONE_TRIG_SEQ + 2u;
+        seqs_start(was.seq[2]);
+        was.seq[2][KICKSEQ_DIVISION] = 0, was.seq[2][KICKSEQ_HITS] = 1, was.seq[2][KICKSEQ_GATE] = 127;
         was.bank[1][DRONE_BANK_OFFSET] = 200;   /* its output at the top */
         now = was;
         if (k % 3u == 0)
@@ -4574,14 +4887,18 @@ static void vca_tests(void)
     drone_init(&engine);
     drone_init(&twin);
 }
-/* STOP and PLAY: the envelopes start again with the bank, from their first step; in STOP their picture comes from their start */
+/* STOP and PLAY: the envelopes and the SEQs start again with the bank, from their first step; in STOP their picture comes from their start */
 static void env_stop_tests(void)
 {
     drone_controls_t c = banked();
-    uint32_t n, e;
+    uint32_t n, e, p;
     int same = 1;
     for (e = 0; e < DRONE_ENVS; e++)
-        env_start(c.env[e]);
+        for (p = 0; p < DRONE_ENV_NPARAM; p++)
+            c.env[e][p] = (uint8_t)drone_env_start(e, p);
+    for (e = 0; e < DRONE_SEQS; e++)
+        seqs_start(c.seq[e]);
+    c.seq[7][KICKSEQ_HITS] = 9;
     c.env[4][DRONE_ENV_ATTACK] = 90;
     c.env[4][DRONE_ENV_SUSTAIN] = 40;
     drone_init(&engine);
@@ -4591,10 +4908,14 @@ static void env_stop_tests(void)
     for (n = 0; n < 10u; n++)
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
     drone_env_ask(&engine.bank.env_view);
+    drone_seqs_ask(&engine.bank.seq_view);
     render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
     check("STOP: the envelopes' picture is given, their values as the knobs set them, from their start", !engine.bank.env_view.wanted
-          && engine.bank.env_view.value[4][DRONE_ENV_ATTACK] == 90 && engine.bank.env_view.value[4][DRONE_ENV_SUSTAIN] == 40 && engine.bank.env_view.step[4] == 0u
+          && engine.bank.env_view.value[4][DRONE_ENV_ATTACK] == 90 && engine.bank.env_view.value[4][DRONE_ENV_SUSTAIN] == 40
+          && engine.bank.env_view.value[4][DRONE_ENV_TRIGGER] == DRONE_TRIG_SEQ + 4u && !engine.bank.env_view.gate_open
           && engine.bank.env[4].trigs == 0u && engine.bank.env[4].stage == DRONE_ENV_IDLE);
+    check("and the SEQs': on their first step, their values as the knobs set them", !engine.bank.seq_view.wanted && engine.bank.seq_view.count[7] == 0u
+          && engine.bank.seq_view.value[7][KICKSEQ_HITS] == 9u && engine.bank.seq_view.value[3][KICKSEQ_HITS] == DRONE_SEQ_HITS_START);
     c.stopped = 0;
     memset(&twin, 0, sizeof twin);
     drone_init(&twin);
@@ -4603,9 +4924,9 @@ static void env_stop_tests(void)
         render_bent(&twin, &c, twin_out, DRONE_BLOCK_FRAMES);
         for (e = 0; e < DRONE_ENVS; e++)
             same &= env_same(&engine.bank.env[e], &twin.bank.env[e]) && engine.bank.env[e].trigs == twin.bank.env[e].trigs
-                    && engine.bank.env[e].seq.step == twin.bank.env[e].seq.step;
+                    && !memcmp(&engine.bank.seq[e], &twin.bank.seq[e], sizeof engine.bank.seq[e]);
     }
-    check("PLAY: the envelopes from their first step, the first a trig, as a new engine's", same && engine.bank.env[4].trigs >= 1u);
+    check("PLAY: the envelopes and the SEQs from their first step, the first a trig, as a new engine's", same && engine.bank.env[4].trigs >= 1u);
     drone_init(&engine);
     drone_init(&twin);
 }
@@ -4620,7 +4941,7 @@ static void env_cable_law_tests(void)
     int32_t now[KNOB_FROM_END] = { 0 }, value_q8[DRONE_KICK_NKNOB];
     drone_voice_controls_t voice;
     drone_kick_controls_t kick;
-    knob_mod_t mod[DRONE_ENV_NCABLED][KNOB_MODS];
+    knob_mod_t mod[DRONE_ENV_NCABLED > DRONE_BANK_NCABLED ? DRONE_ENV_NCABLED : DRONE_BANK_NCABLED][KNOB_MODS];     /* a bank LFO's cables, then an envelope's */
     uint8_t knob[DRONE_ENV_NPARAM], value[DRONE_ENV_NPARAM > DRONE_BANK_NPARAM ? DRONE_ENV_NPARAM : DRONE_BANK_NPARAM], lfo_knob[DRONE_BANK_NPARAM];
     drone_controls_t c = banked(), lfo_top;
     uint32_t k;
@@ -4672,6 +4993,8 @@ static void env_cable_order_tests(void)
     for (e = 0; e < DRONE_ENVS; e++)
         for (p = 0; p < DRONE_ENV_NPARAM; p++)
             c.env[e][p] = drone_env_spec[p].start;
+    seqs_start(c.seq[0]);                       /* ENV 1 from SEQ 1: a trig every quarter beat, in its RELEASE between two */
+    c.seq[0][KICKSEQ_HITS] = 16;
     c.kick.seq[KICKSEQ_HITS] = 0;
     cable(c.bank_mod[0][DRONE_BANK_TO_LEVEL], KNOB_FROM_ENV, 100);                     /* ENV 1 onto LFO 1's LEVEL */
     cable(c.env_mod[0][DRONE_ENV_SUSTAIN - DRONE_ENV_ATTACK], KNOB_FROM_ENV, 30);      /* onto its own SUSTAIN */
@@ -4689,19 +5012,26 @@ static void env_cable_order_tests(void)
                    == drone_bank_whole(drone_moved_q8(&drone_bank_spec[DRONE_BANK_LEVEL], c.bank[0][DRONE_BANK_LEVEL], env_cabled(was, 100, 100)));
         env_ok &= engine.bank.env_view.value[0][DRONE_ENV_SUSTAIN]
                   == drone_bank_whole(drone_moved_q8(&drone_env_spec[DRONE_ENV_SUSTAIN], c.env[0][DRONE_ENV_SUSTAIN], env_cabled(was, 30, 100)));
-        seq_ok &= engine.kick.seq_view.value[KICKSEQ_HITS] == drone_bank_whole(env_cabled(level, 100, kickseq_spec[KICKSEQ_HITS].top));
+        seq_ok &= engine.kick.seq_view.value[KICKSEQ_HITS] == drone_bank_whole(env_cabled(was, 100, kickseq_spec[KICKSEQ_HITS].top));
         now_ok &= engine.call.knob_now[KNOB_FROM_ENV] == level && engine.call.knob_now[KNOB_FROM_LFO] == engine.bank.lfo[0].out && engine.call.knob_now[0] == 0;
     }
     check("the envelope moves from call to call: the test sees its levels", moved > 300u);
     check("an envelope onto a bank LFO's knob: its level at the end of the call before", bank_ok);
     check("an envelope onto its own knob: its level of the call before, never one this call has moved (no loop in a call)", env_ok);
-    check("an envelope onto the kick's sequencer: its level at the end of this call, as the voices and the kick take it", seq_ok && now_ok);
+    check("an envelope onto the kick's sequencer: its level at the end of the call before (the sequencers run first, as they trig the LFOs and the envelopes)", seq_ok);
+    check("the voices, their designed knobs and the kick take this call's envelope levels and LFO outputs", now_ok);
 }
 static void env_vca_tests(void)
 {
     env_shape_tests();
-    env_steps_case(1, "synced");
-    env_steps_case(0, "free");
+    seq_copy_tests();
+    env_seq_tests();
+    trig_cross_tests();
+    env_lfo_tests();
+    lfo_trig_tests();
+    lfo_self_tests();
+    env_curve_tests();
+    env_his_patch_tests();
     vca_tests();
     env_stop_tests();
 }
@@ -5742,6 +6072,9 @@ static drone_controls_t sides_controls(void)    /* a whole random setting */
     for (l = 0; l < DRONE_ENVS; l++)
         for (k = 0; k < DRONE_ENV_NPARAM; k++)
             c.env[l][k] = (uint8_t)sides_below(128);
+    for (l = 0; l < DRONE_SEQS; l++)            /* the SEQs, which trig the LFOs and the envelopes (their TRIGGERs above, at random) */
+        for (k = 0; k < KICKSEQ_NVALUE; k++)
+            c.seq[l][k] = (uint8_t)sides_below(k == KICKSEQ_HITS ? 6u : 128u);
     sides_cable(&c.bank_mod[0][0][0], 2u, (const uint32_t[]){ DRONE_BANK_LFOS, DRONE_BANK_NCABLED }, KNOB_FROM_LFO, DRONE_BANK_LFOS);
     c.tempo = (uint16_t)(DRONE_TEMPO_LOW + sides_below(DRONE_TEMPO_HIGH - DRONE_TEMPO_LOW + 1u));
     c.master = DRONE_MASTER_MAX;
@@ -5822,9 +6155,11 @@ static void sides_count(const drone_t *d, const drone_controls_t *c, sides_seen_
  * every knob's row of twelve LFO amounts became its three cables (knob.h). The proof that no sound changed: random settings with up to three sources on every knob of every kind (a voice's
  * twenty-eight banked values with their limits, its VCA with LFOs and envelopes, the kick's eight, its sequencer's twelve, the bank's cables onto its own LFOs, the tempo, the envelopes'
  * sixteen), on sides_controls' settings, 400 runs of 16 calls with sides_move: every frame out, every bank output and every envelope's level hash to what 5b26461's engine gave from the same
- * amounts in its rows (CABLES_PINNED: the same code at 5b26461, its cables_set writing the rows) ---- */
+ * amounts in its rows (the pin was 0x28B016CA: the same code at 5b26461, its cables_set writing the rows). Since the triggers (2026-12-18) the settings are of another engine: the
+ * bank LFOs' TRIGGER, THRESH and SLOPE, the envelopes' eleven values (no sequencer: ADSR, curves, TRIGGER, THRESH, SLOPE, GATE) and the SEQs' values are drawn too, the kick's
+ * sequencer reads its cables of the call before, so CABLES_PINNED is this engine's, a pin against a change from here on ---- */
 enum { CABLES_VOICE, CABLES_VCA, CABLES_KICK, CABLES_SEQ, CABLES_BANK, CABLES_TEMPO, CABLES_ENV };
-#define CABLES_PINNED 0x28B016CAu
+#define CABLES_PINNED 0x506E870Fu
 #define CABLES_RUNS 400u
 #define CABLES_CALLS 16u
 static uint32_t cables_seed;
@@ -5928,7 +6263,7 @@ static void cables_tests(void)
     uint32_t hash = cables_runs();
     if (hash != CABLES_PINNED)
         printf("  cables proof: 0x%08X\n", hash);
-    check("three cables in the place of each row of twelve amounts: every frame, bank output and envelope level as 5b26461's engine gave them (400 runs of 16 calls)",
+    check("three cables on every knob of every kind: every frame, bank output and envelope level as pinned (400 runs of 16 calls)",
           hash == CABLES_PINNED);
 }
 
@@ -8194,7 +8529,7 @@ int main(void)
             drone_bank_values(value, knob, (const knob_mod_t (*)[KNOB_MODS])mod, was);
             check("an LFO at its top onto each: the PHASE half its range on, the SLEW to its top and no further, the PAD 4 cells more, the RAND down to none",
                   abs(value[DRONE_BANK_PHASE] - 83) <= 1 && value[DRONE_BANK_SLEW] == 127 && value[DRONE_BANK_PAD] == 6 && value[DRONE_BANK_RAND] == 0
-                  && DRONE_BANK_NCABLED == 16);
+                  && DRONE_BANK_NCABLED == 19);       /* and the three of the TRIGGER (2026-12-18) after them */
         }
         bank = plain();                         /* a voice's cables and routes from the bank, out of their range */
         for (l = 0; l < DRONE_BANK_LFOS; l++)

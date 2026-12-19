@@ -670,26 +670,20 @@ static void source_choose(uint32_t *shown, int held, int env)
     panel_bank_choose(shown, env ? &env_source : &bank_source, held, held && !env ? lfo_select_take() : fm1_enc_take(ENC_SELECT));
 }
 
-/* the ENV page: SELECT shows an envelope, white keys 1 to 4 choose the layer (panel_env_holds), ALGORITHM is its RATE (free) or its RATIO (synced), OCT+ its SYNC, PRESETS holds nothing;
- * OCT- held (`snap`): a knob snaps. The LFO key held or latched, or the ENV key held (`held`; `env`: the ENV key): SELECT chooses the source, an LFO or an envelope, and the encoders are its cables
- * onto the shown envelope's values; ALGORITHM's clicks and OCT+ are dropped. The white keys do not choose a layer while the LFO key or the ENV key itself is down (`key_held`), and do in assign
+/* the ENV page: SELECT shows an envelope, white keys 1 to 3 choose the layer (panel_env_holds), ALGORITHM, OCT+ and PRESETS hold nothing; OCT- held (`snap`): a knob snaps.
+ * The LFO key held or latched, or the ENV key held (`held`; `env`: the ENV key): SELECT chooses the source, an LFO or an envelope, and the encoders are its cables
+ * onto the shown envelope's values. The white keys do not choose a layer while the LFO key or the ENV key itself is down (`key_held`), and do in assign
  * mode, as on the bank's page */
-static void env_controls(int snap, int held, int env, int key_held, int oct_up_pressed, int32_t key_set)
+static void env_controls(int snap, int held, int env, int key_held, int32_t key_set)
 {
-    volatile uint8_t *knob;
     uint32_t i;
     source_choose(&env_shown, held, env);
-    knob = drone_controls.env[env_shown];
     if (!key_held && key_set >= 0) {            /* a new layer: its first value is the one on the value line */
         panel.env_set = (uint8_t)key_set;
-        touched[PANEL_ENV] = (uint8_t)(DRONE_ENV_ATTACK + panel_env_cable((uint32_t)key_set, 0));
-    }
-    if (!held && oct_up_pressed) {
-        knob[DRONE_ENV_SYNC] ^= 1u;
-        touched[PANEL_ENV] = DRONE_ENV_SYNC;
+        touched[PANEL_ENV] = (uint8_t)panel_env_cable((uint32_t)key_set, 0);
     }
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {
-        panel_bank_holds_t holds = panel_env_holds(panel.env_set, i, held, knob[DRONE_ENV_SYNC] != 0);
+        panel_bank_holds_t holds = panel_env_holds(panel.env_set, i, held);
         uint32_t per_click = holds.kind == PANEL_HOLDS_VALUE ? drone_env_spec[holds.which].per_click : PANEL_AMOUNT_STEP;
         int32_t clicks = fm1_enc_take(i);
         if (!clicks || holds.kind == PANEL_HOLDS_NOTHING)
@@ -937,7 +931,9 @@ static void bytes_copy(volatile void *to, const volatile void *from, uint32_t co
 #define STORE_BOTH_WAYS(saved, live) (give ? bytes_copy(live, saved, sizeof(saved)) : bytes_copy(saved, live, sizeof(saved)))
 _Static_assert(sizeof ((store_values_t *)0)->reverb == sizeof drone_controls.reverb && sizeof ((store_values_t *)0)->delay == sizeof drone_controls.delay
                && sizeof ((store_values_t *)0)->comp == sizeof drone_controls.comp && sizeof ((store_values_t *)0)->dis == sizeof drone_controls.dis
-               && sizeof ((store_values_t *)0)->bank == sizeof drone_controls.bank && sizeof ((store_values_t *)0)->bank_mod == sizeof drone_controls.bank_mod
+               && sizeof ((store_values_t *)0)->bank_trig[0] + sizeof ((store_values_t *)0)->bank[0] == sizeof drone_controls.bank[0]
+               && sizeof ((store_values_t *)0)->bank_trig_mod[0] + sizeof ((store_values_t *)0)->bank_mod[0] == sizeof drone_controls.bank_mod[0]
+               && sizeof ((store_values_t *)0)->seq == sizeof drone_controls.seq && sizeof ((store_values_t *)0)->seq_mod == sizeof drone_controls.seq_mod
                && sizeof ((store_values_t *)0)->tempo_mod == sizeof drone_controls.tempo_mod && sizeof ((store_values_t *)0)->play[0] == offsetof(play_voice_t, howl)
                && sizeof ((store_values_t *)0)->play / sizeof ((store_values_t *)0)->play[0] == DRONE_VOICES && sizeof ((store_values_t *)0)->howl[0] == sizeof play_voice[0].howl
                && sizeof ((store_values_t *)0)->howl_fine[0] == sizeof play_voice[0].howl_fine && sizeof ((store_values_t *)0)->design_place[0] == sizeof play_voice[0].design_place
@@ -965,8 +961,10 @@ static void values_move(store_values_t *values, int give)
     STORE_BOTH_WAYS(values->comp, drone_controls.comp);
     STORE_BOTH_WAYS(values->dj, dj_knob);
     STORE_BOTH_WAYS(values->dis, drone_controls.dis);
-    STORE_BOTH_WAYS(values->bank, drone_controls.bank);
-    STORE_BOTH_WAYS(values->bank_mod, drone_controls.bank_mod);
+    if (give)                                   /* layout 28's values and cables, then the TRIGGER's three each (store_bank_save) */
+        store_bank_load(values, drone_controls.bank, drone_controls.bank_mod);
+    else
+        store_bank_save(values, drone_controls.bank, drone_controls.bank_mod);
     STORE_BOTH_WAYS(values->tempo_mod, drone_controls.tempo_mod);
     if (give)                                   /* the record has its own order of places: the map (store_kick_save, store_kick_load) */
         store_kick_load(values, drone_controls.kick.knob, drone_controls.kick.knob_mod);
@@ -980,6 +978,11 @@ static void values_move(store_values_t *values, int give)
     else
         store_envs_save(values, drone_controls.env);
     STORE_BOTH_WAYS(values->env_mod, drone_controls.env_mod);
+    if (give)                                   /* SEQ 1 .. 12: each value as its difference from its start (store_seqs_save) */
+        store_seqs_load(values, drone_controls.seq);
+    else
+        store_seqs_save(values, drone_controls.seq);
+    STORE_BOTH_WAYS(values->seq_mod, drone_controls.seq_mod);
     if (give)                                   /* a struct, not an array: its own size */
         bytes_copy(&kick_channel, &values->kick_mixer, sizeof values->kick_mixer);
     else
@@ -1169,7 +1172,7 @@ static void controls_show(uint32_t now_ms)
     else if (panel.page == PANEL_BANK)
         bank_controls((int)snap, (int)(lfo_down || env_held), (int)env_held, (int)(lfo_key || env_key), octaves != 0, key_set);
     else if (panel.page == PANEL_ENV)
-        env_controls((int)snap, (int)(lfo_down || env_held), (int)env_held, (int)(lfo_key || env_key), octaves != 0, env_set);
+        env_controls((int)snap, (int)(lfo_down || env_held), (int)env_held, (int)(lfo_key || env_key), env_set);
     else if (panel.page == PANEL_SEL)
         sel_controls((int)snap, (int)(lfo_down || env_held), (int)env_held);
     else if (panel.page == PANEL_KICK)
@@ -1663,8 +1666,10 @@ static void app_main(void)
         drone_controls.dis[i / DRONE_DIS_NPARAM][i % DRONE_DIS_NPARAM] = drone_dis_spec[i / DRONE_DIS_NPARAM][i % DRONE_DIS_NPARAM].start;
     for (i = 0; i < DRONE_BANK_LFOS * DRONE_BANK_NPARAM; i++)
         drone_controls.bank[i / DRONE_BANK_NPARAM][i % DRONE_BANK_NPARAM] = drone_bank_spec[i % DRONE_BANK_NPARAM].start;
-    for (i = 0; i < DRONE_ENVS * DRONE_ENV_NPARAM; i++)         /* the envelopes at their start: no voice takes them yet */
-        drone_controls.env[i / DRONE_ENV_NPARAM][i % DRONE_ENV_NPARAM] = drone_env_spec[i % DRONE_ENV_NPARAM].start;
+    for (i = 0; i < DRONE_ENVS * DRONE_ENV_NPARAM; i++)         /* the envelopes at their start, each from the SEQ of its number: no voice takes them yet */
+        drone_controls.env[i / DRONE_ENV_NPARAM][i % DRONE_ENV_NPARAM] = (uint8_t)drone_env_start(i / DRONE_ENV_NPARAM, i % DRONE_ENV_NPARAM);
+    for (i = 0; i < DRONE_SEQS * KICKSEQ_NVALUE; i++)          /* and SEQ 1 .. 12 */
+        drone_controls.seq[i / KICKSEQ_NVALUE][i % KICKSEQ_NVALUE] = (uint8_t)drone_seq_start(i % KICKSEQ_NVALUE);
     drone_controls.tempo = DRONE_TEMPO_START;
     drone_controls.key.mode = 1;                /* C major: the root and the scale are 0 */
     store_load();                               /* what SAVE wrote, over the values at their start */

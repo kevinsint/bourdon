@@ -28,6 +28,12 @@ static const char *const label_short[][2] = {
     { "DECAY",    "DCY"  },
     { "RELEASE",  "REL"  },
     { "SUSTAIN",  "SUS"  },
+    { "ATK CURVE", "ACRV" },                    /* each stage's curve, and the trigger's (2026-12-18, local/specs/env_triggers.md) */
+    { "DCY CURVE", "DCRV" },
+    { "REL CURVE", "RCRV" },
+    { "TRIGGER",  "TRGR" },
+    { "THRESH",   "THRS" },
+    { "SLOPE",    "SLP"  },
 
     /* cut the same way: no common word was found */
     { "BOUNCE",   "BNCE" },

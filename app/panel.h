@@ -75,7 +75,7 @@ typedef struct {
     uint8_t seq_layer;              /* the SEQ page's layer: 0 HITS, BREAK, ROLL, GATE; 1 VARY, PROB, JITTER, SWING; 2 STEPS, SHIFT, CURVE, SPREAD */
     uint8_t before_env;             /* the page the ENV page was opened from: the ENV key goes back to it */
     uint8_t env_used;               /* this press of the ENV key has turned a knob: its release opens no page */
-    uint8_t env_set;                /* the ENV page's layer: PANEL_ENV_ADSR .. PANEL_ENV_MORE */
+    uint8_t env_set;                /* the ENV page's layer: PANEL_ENV_ADSR .. PANEL_ENV_TRIG */
 } panel_t;
 static uint32_t panel_home_page(const panel_t *panel)   /* the page of the one selected: the kick's, or the play page */
 {
@@ -997,8 +997,8 @@ static const uint8_t panel_bank_knob[PANEL_BANK_NSET][4] = {
     [PANEL_BANK_LOOP] = { DRONE_BANK_LOOP, DRONE_BANK_NAP, DRONE_BANK_WAKE, DRONE_BANK_LSHIFT },
     [PANEL_BANK_MORE] = { DRONE_BANK_PHASE, DRONE_BANK_SLEW, DRONE_BANK_PAD, DRONE_BANK_RAND },
 };
-_Static_assert(DRONE_BANK_NCABLED == 4 * PANEL_BANK_NSET && DRONE_BANK_TO_PROB == 4 && DRONE_BANK_TO_LOOP == 8 && DRONE_BANK_TO_PHASE == 12,
-               "a cable onto each value the sets' knobs hold, in the sets' order: each value of the four knobs takes an LFO");
+_Static_assert(DRONE_BANK_TO_TRIGGER == 4 * PANEL_BANK_NSET && DRONE_BANK_TO_PROB == 4 && DRONE_BANK_TO_LOOP == 8 && DRONE_BANK_TO_PHASE == 12,
+               "a cable onto each value the sets' knobs hold, in the sets' order: each value of the four knobs takes an LFO (the TRIGGER's three, after them, have no layer here yet)");
 /* the cable (DRONE_BANK_TO_...) onto the value KNOB n + 1 holds in a set, or DRONE_BANK_NCABLED: none */
 static uint32_t panel_bank_cable(uint32_t set, uint32_t n)
 {
@@ -1090,51 +1090,44 @@ static void panel_bank_apply(volatile drone_controls_t *c, uint32_t lfo, uint32_
         panel_cable_turned(c->tempo_mod, from, steps, snap);
 }
 
-/* ---- the ENV page (Kevin's D27, D28, 2026-12-07) ----
- * SELECT shows one of the twelve envelopes (ENV 1 .. 12). White keys 1 to 4 (lit; the one in hand blinks) choose the layer, a set of the shown envelope's values on the four right encoders:
- *   ADSR   KNOB1 ATTACK, KNOB2 DECAY, KNOB3 SUSTAIN, KNOB4 RELEASE
- *   STEPS  KNOB1 PROB, KNOB2 STEPS, KNOB3 TRIGS, KNOB4 SHIFT
- *   LOOP   KNOB1 LOOP, KNOB2 NAP, KNOB3 WAKE, KNOB4 L SHIFT
- *   MORE   KNOB1 GATE, KNOB2 PHASE, KNOB3 PAD, KNOB4 RAND
- * ALGORITHM is its trig clock in every layer: its RATE free, its RATIO synced (the bank LFOs' 26); OCT+ turns its SYNC on or off, OCT- snaps a knob; PRESETS holds nothing. The LFO key held
- * (or assign mode): SELECT chooses a source LFO, and the four right encoders are its cables onto the values they hold (Kevin's rule: every knob takes an LFO); the ENV key held: the same with a source
- * envelope (an envelope onto its own knobs takes its level of the call before: drone.h's drone_env_run); ALGORITHM's clicks and OCT+ are dropped */
-enum { PANEL_ENV_ADSR, PANEL_ENV_STEPS, PANEL_ENV_LOOP, PANEL_ENV_MORE, PANEL_ENV_NSET };
-_Static_assert(PANEL_ENV_NSET <= PANEL_LAYER_KEYS && DRONE_ENV_NCABLED == 4u * PANEL_ENV_NSET, "a key for each layer, and a cable onto each of its knobs");
-/* each set's four values, KNOB1 to KNOB4: set s, knob n is DRONE_ENV_ATTACK + 4 s + n, and its cable 4 s + n */
-static uint32_t panel_env_cable(uint32_t set, uint32_t n)       /* the cable onto the value KNOB n + 1 holds in a set, or DRONE_ENV_NCABLED: none */
+/* ---- the ENV page (Kevin's D27, D28, 2026-12-07; its sequencer gone, 2026-12-18: the TRIGGER takes its place) ----
+ * SELECT shows one of the twelve envelopes (ENV 1 .. 12). White keys 1 to 3 (lit; the one in hand blinks) choose the layer, a set of the shown envelope's values on the four right encoders:
+ *   ADSR    KNOB1 ATTACK, KNOB2 DECAY, KNOB3 SUSTAIN, KNOB4 RELEASE
+ *   CURVES  KNOB1 ATK CURVE, KNOB2 DCY CURVE, KNOB3 REL CURVE
+ *   TRIG    KNOB1 TRIGGER, KNOB2 THRESH, KNOB3 SLOPE, KNOB4 GATE
+ * ALGORITHM, OCT+ and PRESETS hold nothing; OCT- snaps a knob. The LFO key held (or assign mode): SELECT chooses a source LFO, and the right encoders are its cables onto the values they
+ * hold (Kevin's rule: every knob takes an LFO); the ENV key held: the same with a source envelope (an envelope onto its own knobs takes its level of the call before: drone.h's drone_env_run) */
+enum { PANEL_ENV_ADSR, PANEL_ENV_CURVES, PANEL_ENV_TRIG, PANEL_ENV_NSET };
+static const uint8_t panel_env_knob[PANEL_ENV_NSET][4] = {     /* each set's four values, KNOB1 to KNOB4; DRONE_ENV_NPARAM: none */
+    [PANEL_ENV_ADSR] = { DRONE_ENV_ATTACK, DRONE_ENV_DECAY, DRONE_ENV_SUSTAIN, DRONE_ENV_RELEASE },
+    [PANEL_ENV_CURVES] = { DRONE_ENV_ATTACK_CURVE, DRONE_ENV_DECAY_CURVE, DRONE_ENV_RELEASE_CURVE, DRONE_ENV_NPARAM },
+    [PANEL_ENV_TRIG] = { DRONE_ENV_TRIGGER, DRONE_ENV_THRESH, DRONE_ENV_SLOPE, DRONE_ENV_GATE },
+};
+_Static_assert(PANEL_ENV_NSET <= PANEL_LAYER_KEYS && DRONE_ENV_NCABLED == DRONE_ENV_NPARAM, "a key for each layer, and a cable onto each value: cable k onto value k");
+static uint32_t panel_env_cable(uint32_t set, uint32_t n)       /* the value (and its cable) KNOB n + 1 holds in a set, or DRONE_ENV_NCABLED: none */
 {
-    return set < PANEL_ENV_NSET && n < 4u ? 4u * set + n : DRONE_ENV_NCABLED;
+    return set < PANEL_ENV_NSET && n < 4u ? panel_env_knob[set][n] : DRONE_ENV_NCABLED;
 }
-/* what an encoder holds on the ENV page (as panel_bank_holds): a value of the shown envelope (`which`: DRONE_ENV_...), or the source's cable onto one (`which`: its knob). `held`: the
- * LFO key or the ENV key is down; `sync`: the shown envelope is synced */
-static panel_bank_holds_t panel_env_holds(uint32_t set, uint32_t encoder, int held, int sync)
+/* what an encoder holds on the ENV page (as panel_bank_holds): a value of the shown envelope (`which`: DRONE_ENV_...), or the source's cable onto one (`which`: the same). `held`: the
+ * LFO key or the ENV key is down */
+static panel_bank_holds_t panel_env_holds(uint32_t set, uint32_t encoder, int held)
 {
     panel_bank_holds_t holds = { PANEL_HOLDS_NOTHING, 0 };
     uint32_t n = encoder - PANEL_ENC_VALUES;
     set = set < PANEL_ENV_NSET ? set : PANEL_ENV_ADSR;
-    if (encoder == PANEL_ENC_KIND && !held) {
-        holds.kind = PANEL_HOLDS_VALUE;
-        holds.which = sync ? DRONE_ENV_RATIO : DRONE_ENV_RATE;
-    } else if (encoder >= PANEL_ENC_VALUES && n < 4u) {
+    if (encoder >= PANEL_ENC_VALUES && n < 4u && panel_env_cable(set, n) < DRONE_ENV_NCABLED) {
         holds.kind = held ? PANEL_HOLDS_AMOUNT : PANEL_HOLDS_VALUE;
-        holds.which = (uint8_t)(held ? panel_env_cable(set, n) : DRONE_ENV_ATTACK + panel_env_cable(set, n));
+        holds.which = (uint8_t)panel_env_cable(set, n);
     }
     return holds;
 }
 /* an envelope's value after its knob's steps (its smallest ones, or the clicks as they are for a value of one step a click), or with `snap` after its clicks to the next of its places
- * (param_snapped). The PHASE goes round, as a bank LFO's; TRIGS and WAKE never go below 1 */
+ * (param_snapped) */
 static uint32_t panel_env_turned(uint32_t param, uint32_t value, int32_t steps, int snap)
 {
-    const param_spec_t *spec = &drone_env_spec[param < DRONE_ENV_NPARAM ? param : DRONE_ENV_RATE];
+    const param_spec_t *spec = &drone_env_spec[param < DRONE_ENV_NPARAM ? param : DRONE_ENV_ATTACK];
     param_spec_t by_one = panel_fine(spec);
-    uint32_t turned;
-    if (param == DRONE_ENV_PHASE && !snap) {
-        int32_t phase = ((int32_t)(value & 127u) + steps % 128) % 128;
-        return (uint32_t)(phase < 0 ? phase + 128 : phase);
-    }
-    turned = (uint32_t)(snap ? param_snapped(spec, (int32_t)value, steps) : param_turned(&by_one, (int32_t)value, steps));
-    return !turned && (param == DRONE_ENV_TRIGS || param == DRONE_ENV_WAKE) ? 1u : turned;
+    return (uint32_t)(snap ? param_snapped(spec, (int32_t)value, steps) : param_turned(&by_one, (int32_t)value, steps));
 }
 /* an encoder's clicks on the ENV page onto what it holds (panel_env_holds): envelope `env`'s value, or the cable of `from` (knob.h) onto it. `steps`: the knob's steps, or with `snap` its clicks */
 static void panel_env_apply(volatile drone_controls_t *c, uint32_t env, uint32_t from, panel_bank_holds_t holds, int32_t steps, int snap)

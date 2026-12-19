@@ -150,9 +150,8 @@ typedef struct {                        /* all that the screen shows */
     uint8_t env_value[DRONE_ENV_NPARAM];        /* and as the engine takes them, with what the cables add */
     knob_mod_t env_cables[4][KNOB_MODS];        /* the cables onto the values KNOB1 .. KNOB4 hold in the layer in hand */
     int16_t env_level[DRONE_ENVS];      /* each envelope's level as the engine gave it last, 0 .. 32767 */
-    uint32_t env_since, env_step, env_loop, env_loop_at;        /* the shown one's frames since its trig, its step, its loop and where it is in its loop */
+    uint32_t env_since;                 /* the shown one's frames since its trig */
     uint16_t env_used;                  /* bit e: a cable takes envelope e (panel_env_used) */
-    uint16_t env_synced;                /* bit e: envelope e is synced */
     uint8_t vca_less;                   /* the selected voice's VCA: 100 less its level (play_voice_t's) */
     knob_mod_t vca_mod[KNOB_MODS];      /* and its cables */
 } view_model_t;
@@ -1559,6 +1558,7 @@ static const char *const view_bank_param_name[DRONE_BANK_NPARAM] = {
     [DRONE_BANK_RANGE] = "RANGE", [DRONE_BANK_SYNC] = "SYNC", [DRONE_BANK_PROB] = "PROB", [DRONE_BANK_STEPS] = "STEPS",
     [DRONE_BANK_TRIGS] = "TRIGS", [DRONE_BANK_PAD] = "PAD", [DRONE_BANK_RAND] = "RAND", [DRONE_BANK_SHIFT] = "SHIFT",
     [DRONE_BANK_LOOP] = "LOOP", [DRONE_BANK_NAP] = "NAP", [DRONE_BANK_WAKE] = "WAKE", [DRONE_BANK_LSHIFT] = "L SHIFT",
+    [DRONE_BANK_TRIGGER] = "TRIGGER", [DRONE_BANK_THRESH] = "THRESH", [DRONE_BANK_SLOPE] = "SLOPE",
 };
 
 static uint32_t view_bank_lfo(const view_model_t *m)
@@ -2254,7 +2254,7 @@ static view_row_cell_t view_env_row_cell(const view_model_t *m, uint32_t n)
     c.frame = (uint8_t)(own && m->env_held && n == view_env_source(m) ? VIEW_FRAME_TURQUOISE : n != view_env_shown(m) || (own && m->page != PANEL_ENV) ? VIEW_FRAME_NONE
                         : m->page == PANEL_ENV ? VIEW_FRAME_YELLOW : VIEW_FRAME_TURQUOISE);
     c.used = (uint8_t)(m->env_used >> n & 1u);
-    c.sync = (uint8_t)(m->env_synced >> n & 1u);
+    c.sync = 0;                                 /* an envelope has no clock of its own: its TRIGGER trigs it */
     c.bar = (int8_t)((m->env_level[n] < 0 ? 0 : m->env_level[n]) * VIEW_ROW_BAR / 32767);
     return c;
 }
@@ -2407,34 +2407,38 @@ static void view_bank(const view_model_t *m, const view_model_t *shown, int all)
         view_bank_steps(m, shown, all || strip != was_strip);
 }
 
-/* ---- the ENV page (Kevin's D27 and D28, 2026-12-07; the mock-up local/env_mockups.png) ----
- * As the bank's page: the shown envelope's number in yellow, SYNC or FREE and the tempo at the right, with the beat's square; then its shape, one trig from its start: its ATTACK, DECAY,
- * SUSTAIN (dashed) held to the GATE's end (a lilac tick), and its RELEASE, each segment as long as its time (the gate from its step's length), a dim line at the trig, and the yellow mark where it is
- * now (the frames since its trig, its level now). Then the name and the value turned last; a dial for each value the knobs hold in the layer in hand (ATK DCY SUS REL, PROB STEP TRIG SHFT,
- * LOOP NAP WAKE LSHF, GATE PHAS PAD RAND), with the range the LFOs move it over and twelve marks under it; the bottom row, in the first and the fourth layer: the twelve envelopes, each one's bar
- * following its level; in the second, its pattern; in the third, its loop, as the bank's page draws an LFO's (the same sequencer: view_bank_steps).
+/* ---- the ENV page (Kevin's D27 and D28, 2026-12-07; the mock-up local/env_mockups.png; its sequencer gone, 2026-12-18) ----
+ * As the bank's page: the shown envelope's number in yellow, its TRIGGER and the tempo at the right, with the beat's square; then its shape, one trig from its start: its ATTACK, DECAY,
+ * SUSTAIN (dashed) held to the gate's end (a lilac tick: GATE OPEN, a DECAY's time after it; TRIG, none), and its RELEASE, each segment as long as its time, a dim line at the trig, and the
+ * yellow mark where it is now (the frames since its trig, its level now). Then the name and the value turned last; a dial for each value the knobs hold in the layer in hand (ATK DCY SUS REL,
+ * ACRV DCRV RCRV, TRGR THRS SLP GATE), with the range the LFOs move it over and twelve marks under it; the bottom row: the twelve envelopes, each one's bar following its level.
  * The LFO key held: the top line is the path from the source LFO to the envelope, the dials in turquoise with the source's range, the row of the twelve LFOs with the source framed */
 static const char *const view_env_param_name[DRONE_ENV_NPARAM] = {
-    [DRONE_ENV_RATE] = "RATE", [DRONE_ENV_RATIO] = "RATE", [DRONE_ENV_SYNC] = "SYNC", [DRONE_ENV_ATTACK] = "ATTACK", [DRONE_ENV_DECAY] = "DECAY", [DRONE_ENV_SUSTAIN] = "SUSTAIN",
-    [DRONE_ENV_RELEASE] = "RELEASE", [DRONE_ENV_PROB] = "PROB", [DRONE_ENV_STEPS] = "STEPS", [DRONE_ENV_TRIGS] = "TRIGS", [DRONE_ENV_SHIFT] = "SHIFT", [DRONE_ENV_LOOP] = "LOOP",
-    [DRONE_ENV_NAP] = "NAP", [DRONE_ENV_WAKE] = "WAKE", [DRONE_ENV_LSHIFT] = "L SHIFT", [DRONE_ENV_GATE] = "GATE", [DRONE_ENV_PHASE] = "PHASE", [DRONE_ENV_PAD] = "PAD", [DRONE_ENV_RAND] = "RAND",
+    [DRONE_ENV_ATTACK] = "ATTACK", [DRONE_ENV_DECAY] = "DECAY", [DRONE_ENV_SUSTAIN] = "SUSTAIN", [DRONE_ENV_RELEASE] = "RELEASE", [DRONE_ENV_ATTACK_CURVE] = "ATK CURVE",
+    [DRONE_ENV_DECAY_CURVE] = "DCY CURVE", [DRONE_ENV_RELEASE_CURVE] = "REL CURVE", [DRONE_ENV_TRIGGER] = "TRIGGER", [DRONE_ENV_THRESH] = "THRESH", [DRONE_ENV_SLOPE] = "SLOPE",
+    [DRONE_ENV_GATE] = "GATE",
 };
 static uint32_t view_env_set(const view_model_t *m)
 {
     return m->env_set < PANEL_ENV_NSET ? m->env_set : PANEL_ENV_ADSR;
 }
-static uint32_t view_env_kept(uint32_t param, uint32_t value)  /* an envelope's value as the engine keeps it (drone_env_values): the PHASE goes round, TRIGS and WAKE 1 or more */
+static uint32_t view_env_kept(uint32_t param, uint32_t value)  /* an envelope's value as the engine keeps it (drone_env_values): within its top */
 {
-    if (param == DRONE_ENV_PHASE)
-        return value & 127u;
-    value = value > drone_env_spec[param].top ? drone_env_spec[param].top : value;
-    return !value && (param == DRONE_ENV_TRIGS || param == DRONE_ENV_WAKE) ? 1u : value;
+    return value > drone_env_spec[param % DRONE_ENV_NPARAM].top ? drone_env_spec[param % DRONE_ENV_NPARAM].top : value;
 }
-static int view_env_sync(const view_model_t *m)
+/* a TRIGGER's source as the screen names it: "OFF", "LFO 3", "SEQ 4", "KICK" */
+static void view_trigger_text(char *to, uint32_t source)
 {
-    return view_env_kept(DRONE_ENV_SYNC, m->env_knob[DRONE_ENV_SYNC]) != 0;
+    if (source >= DRONE_TRIG_KICK)
+        view_put(to, "KICK");
+    else if (source >= DRONE_TRIG_SEQ)
+        view_put_number(view_put(to, "SEQ "), source - DRONE_TRIG_SEQ + 1u);
+    else if (source >= DRONE_TRIG_LFO)
+        view_put_number(view_put(to, "LFO "), source - DRONE_TRIG_LFO + 1u);
+    else
+        view_put(to, "OFF");
 }
-/* the envelopes in the model: envelope `env`'s own values (`c`, the controls) and what the engine gave of them (`engine`), each one's level and SYNC, and the cables onto the values the knobs of
+/* the envelopes in the model: envelope `env`'s own values (`c`, the controls) and what the engine gave of them (`engine`), each one's level, and the cables onto the values the knobs of
  * `set` hold. The VCA's (vca_less ..) and env_used are the main loop's */
 static void view_env_take(view_model_t *m, const volatile drone_controls_t *c, const drone_env_view_t *engine, uint32_t env, uint32_t set)
 {
@@ -2442,73 +2446,54 @@ static void view_env_take(view_model_t *m, const volatile drone_controls_t *c, c
     env %= DRONE_ENVS;
     m->env_shown = (uint8_t)env;
     m->env_set = (uint8_t)set;
-    m->env_synced = 0;
-    for (e = 0; e < DRONE_ENVS; e++) {
+    for (e = 0; e < DRONE_ENVS; e++)
         m->env_level[e] = engine->level[e];
-        m->env_synced |= (uint16_t)((c->env[e][DRONE_ENV_SYNC] != 0) << e);
-    }
     for (p = 0; p < DRONE_ENV_NPARAM; p++) {
         m->env_knob[p] = c->env[env][p];
         m->env_value[p] = engine->value[env][p];
     }
     for (n = 0; n < 4u; n++)
         for (e = 0; e < KNOB_MODS; e++) {
-            const volatile knob_mod_t *cable = &c->env_mod[env][panel_env_cable(set < PANEL_ENV_NSET ? set : PANEL_ENV_ADSR, n)][e];
-            m->env_cables[n][e] = (knob_mod_t){ cable->from, cable->amount };
+            uint32_t cable = panel_env_cable(set < PANEL_ENV_NSET ? set : PANEL_ENV_ADSR, n);
+            const volatile knob_mod_t *mod = &c->env_mod[env][cable % DRONE_ENV_NCABLED][e];
+            m->env_cables[n][e] = cable < DRONE_ENV_NCABLED ? (knob_mod_t){ mod->from, mod->amount } : (knob_mod_t){ 0, 0 };
         }
     m->env_since = engine->since[env];
-    m->env_step = engine->step[env];
-    m->env_loop = engine->loop[env];
-    m->env_loop_at = engine->loop_at[env];
-}
-/* a model for the bank's own drawing (its pattern and its loop: view_bank_steps; a rate or a step's text): the shown envelope's sequencer as a bank LFO of its number */
-static void view_env_as_bank(view_model_t *as, const view_model_t *m)
-{
-    uint8_t value[DRONE_ENV_NPARAM];
-    uint32_t p;
-    *as = *m;
-    as->bank_lfo = (uint8_t)view_env_shown(m);
-    as->bank_set = (uint8_t)view_env_set(m);        /* STEPS and LOOP: the bank's own numbers */
-    for (p = 0; p < DRONE_ENV_NPARAM; p++)
-        value[p] = (uint8_t)view_env_kept(p, m->env_value[p]);
-    drone_env_seq(as->bank_value, value);
-    for (p = 0; p < DRONE_ENV_NPARAM; p++)
-        value[p] = (uint8_t)view_env_kept(p, m->env_knob[p]);
-    drone_env_seq(as->bank_knob, value);
-    as->bank_step = m->env_step;
-    as->bank_loop = m->env_loop;
-    as->bank_loop_at = m->env_loop_at;
 }
 static uint32_t view_env_ms(uint32_t knob)      /* a time's knob in ms, to the nearest (drone_env_frames) */
 {
     return (drone_env_frames[knob & 127u] * 1000u + 22059u) / 44118u;
 }
-/* a value of the shown envelope as the value line says it: "12 MS", "1.2 S", "60%", the sequencer's as the bank's page says them */
+/* a value of the shown envelope as the value line says it: "12 MS", "1.2 S", "60%"; a CURVE "LIN", "EXP 50%", "LOG 30%" (the share of its way from LIN to its end); "SEQ 4"; "+40%"; "RISE";
+ * "OPEN". A switch says its name, never a % */
 static void view_env_param_text(char *to, const view_model_t *m, uint32_t param)
 {
-    uint32_t value = view_env_kept(param, m->env_knob[param]);
-    view_model_t as;
-    uint32_t p;
-    if (param == DRONE_ENV_ATTACK || param == DRONE_ENV_DECAY || param == DRONE_ENV_RELEASE) {
+    uint32_t value = view_env_kept(param, m->env_knob[param % DRONE_ENV_NPARAM]);
+    if (param == DRONE_ENV_ATTACK || param == DRONE_ENV_DECAY || param == DRONE_ENV_RELEASE)
         view_time_text(to, view_env_ms(value));
-        return;
-    }
-    if (param == DRONE_ENV_SUSTAIN || param == DRONE_ENV_GATE) {
+    else if (param == DRONE_ENV_SUSTAIN)
         view_put(view_put_number(to, value), "%");
-        return;
-    }
-    view_env_as_bank(&as, m);
-    for (p = 0; p < sizeof drone_env_seq_param / sizeof drone_env_seq_param[0] && drone_env_seq_param[p][0] != param; p++)
-        ;
-    view_bank_param_text(to, &as, p < sizeof drone_env_seq_param / sizeof drone_env_seq_param[0] ? drone_env_seq_param[p][1] : DRONE_BANK_RATE);
+    else if (param == DRONE_ENV_TRIGGER)
+        view_trigger_text(to, value);
+    else if (param == DRONE_ENV_SLOPE)
+        view_put(to, value == DRONE_SLOPE_FALL ? "FALL" : "RISE");
+    else if (param == DRONE_ENV_GATE)
+        view_put(to, value == DRONE_GATE_TRIG ? "TRIG" : "OPEN");
+    else if (param == DRONE_ENV_THRESH)
+        view_put(view_put_number(view_put(to, value < DRONE_THRESH_ZERO ? "-" : "+"), value < DRONE_THRESH_ZERO ? DRONE_THRESH_ZERO - value : value - DRONE_THRESH_ZERO), "%");
+    else if (value == DRONE_ENV_LIN)            /* a CURVE */
+        view_put(to, "LIN");
+    else
+        view_put(view_put_number(view_put(to, value > DRONE_ENV_LIN ? "EXP " : "LOG "), value > DRONE_ENV_LIN ? ((value - DRONE_ENV_LIN) * 100u + 31u) / (127u - DRONE_ENV_LIN)
+                                                                                                             : ((DRONE_ENV_LIN - value) * 100u + 32u) / DRONE_ENV_LIN), "%");
 }
 /* the value line: the name and the value of what was turned last; the LFO key or the ENV key held, the source's amount turned last, "ATTACK +40" (or "ATTACK 3 MAX") */
 static void view_env_value_text(char *to, const view_model_t *m)
 {
-    panel_bank_holds_t holds = panel_env_holds(view_env_set(m), m->amount_touched, 1, 0);
+    panel_bank_holds_t holds = panel_env_holds(view_env_set(m), m->amount_touched, 1);
     *to = 0;
     if (view_held_from(m, 1) && holds.kind == PANEL_HOLDS_AMOUNT)
-        view_cable_text(to, view_env_param_name[DRONE_ENV_ATTACK + holds.which], m->env_cables[(m->amount_touched - PANEL_ENC_VALUES) & 3u], view_held_from(m, 1));
+        view_cable_text(to, view_env_param_name[holds.which % DRONE_ENV_NPARAM], m->env_cables[(m->amount_touched - PANEL_ENC_VALUES) & 3u], view_held_from(m, 1));
     else if (!view_held_from(m, 1) && m->touched < DRONE_ENV_NPARAM)
         view_env_param_text(view_put(view_put(to, view_env_param_name[m->touched]), " "), m, m->touched);
 }
@@ -2520,11 +2505,15 @@ static void view_env_value_line(const view_model_t *m, const view_model_t *shown
     if (all || !view_same(text, was, sizeof text))
         view_text(8, VIEW_BANK_VALUE_Y, 224, 2, text, VIEW_WHITE, 0);
 }
-/* the top line: "ENV 3", FREE or SYNC and the tempo (the beat's square: view_bank_beat); the LFO key or the ENV key held, the path from the source, "LFO 2 > ENV 3", "ENV 1 > ENV 3" */
+/* the top line: "ENV 3", its TRIGGER ("SEQ 3": white, "OFF": lilac) and the tempo (the beat's square: view_bank_beat); the LFO key or the ENV key held, the path from the source, "LFO 2 > ENV 3",
+ * "ENV 1 > ENV 3" */
+static uint32_t view_env_trigger(const view_model_t *m)
+{
+    return view_env_kept(DRONE_ENV_TRIGGER, m->env_knob[DRONE_ENV_TRIGGER]);
+}
 static void view_env_top(const view_model_t *m)
 {
-    char text[12], from[8];
-    int sync = view_env_sync(m);
+    char text[12], from[8], trigger[8];
     view_put_number(view_put(text, "ENV "), view_env_shown(m) + 1u);
     if (view_held_from(m, 1)) {
         uint32_t x;
@@ -2536,13 +2525,14 @@ static void view_env_top(const view_model_t *m)
         return;
     }
     font_draw_text(8, 6, 2, text, VIEW_YELLOW);
-    font_draw_text(232u - font_text_width(sync ? "SYNC" : "FREE", 1), 5, 1, sync ? "SYNC" : "FREE", sync ? VIEW_WHITE : VIEW_LILAC);
+    view_trigger_text(trigger, view_env_trigger(m));
+    font_draw_text(232u - font_text_width(trigger, 1), 5, 1, trigger, view_env_trigger(m) != DRONE_TRIG_OFF ? VIEW_WHITE : VIEW_LILAC);
     view_put(view_put_number(text, view_tempo(m)), " BPM");
     font_draw_text(232u - font_text_width(text, 1), 14, 1, text, VIEW_LILAC);
 }
 static int view_env_top_new(const view_model_t *m, const view_model_t *shown)
 {
-    return view_env_shown(m) != view_env_shown(shown) || view_tempo(m) != view_tempo(shown) || view_env_sync(m) != view_env_sync(shown)
+    return view_env_shown(m) != view_env_shown(shown) || view_tempo(m) != view_tempo(shown) || view_env_trigger(m) != view_env_trigger(shown)
         || view_held_from(m, 1) != view_held_from(shown, 1);
 }
 /* the shape: all it shows, bytes only, so that two compare byte by byte (canvas x of each segment's end, y of the sustain and of the release's start; the mark) */
@@ -2558,15 +2548,13 @@ static int32_t view_env_y(int32_t level_q15)    /* a level, 0 .. 32768, in the c
 static view_env_shape_t view_env_shape_of(const view_model_t *m)
 {
     view_env_shape_t s;
-    uint32_t value[DRONE_ENV_NPARAM], p, step, attack, decay, release, gate, end, total, since, sustain, at_release;
+    uint32_t value[DRONE_ENV_NPARAM], p, attack, decay, release, gate, end, total, since, sustain, at_release;
     for (p = 0; p < DRONE_ENV_NPARAM; p++)
         value[p] = view_env_kept(p, m->env_value[p]);
     attack = drone_env_frames[value[DRONE_ENV_ATTACK]];
     decay = drone_env_frames[value[DRONE_ENV_DECAY]];
     release = drone_env_frames[value[DRONE_ENV_RELEASE]];
-    step = value[DRONE_ENV_SYNC] ? 44118u * 60u / view_tempo(m) * drone_bank_beats[value[DRONE_ENV_RATIO]] / drone_bank_times[value[DRONE_ENV_RATIO]]
-                                 : view_bank_cycle_frames(value[DRONE_ENV_RATE]);
-    gate = step / 100u * value[DRONE_ENV_GATE] + step % 100u * value[DRONE_ENV_GATE] / 100u;
+    gate = value[DRONE_ENV_GATE] == DRONE_GATE_TRIG ? 0u : attack + 2u * decay;      /* a gate's length is its source's: one that holds the SUSTAIN a DECAY's time */
     end = gate > attack ? gate : attack;        /* the release starts here: never before the attack's top */
     sustain = value[DRONE_ENV_SUSTAIN] * 32768u / 100u;
     at_release = end >= attack + decay ? sustain : 32768u - (32768u - sustain) * ((end - attack) >> 4) / ((decay >> 4) | 1u);
@@ -2615,9 +2603,9 @@ static view_env_dial_t view_env_dial(const view_model_t *m, uint32_t n)
     uint32_t cable = panel_env_cable(view_env_set(m), n);
     int held = view_held_from(m, 1) != 0;
     view_moved_t moved = view_moved_cables(m, m->env_cables[n], drone_env_cable_reach[cable % DRONE_ENV_NCABLED], view_held_from(m, 1));
-    d.param = (uint8_t)(DRONE_ENV_ATTACK + cable);
+    d.param = (uint8_t)cable;
     d.bright = (uint8_t)(held ? m->amount_touched == PANEL_ENC_VALUES + n : m->touched == d.param);
-    d.dial = view_dial_of((int32_t)view_env_kept(d.param, m->env_knob[d.param]) * 256, &moved, drone_env_spec[d.param].top, held ? VIEW_TURQUOISE : VIEW_YELLOW);
+    d.dial = view_dial_of((int32_t)view_env_kept(d.param, m->env_knob[d.param % DRONE_ENV_NPARAM]) * 256, &moved, drone_env_spec[d.param % DRONE_ENV_NPARAM].top, held ? VIEW_TURQUOISE : VIEW_YELLOW);
     return d;
 }
 static void view_env_dials(const view_model_t *m, const view_model_t *shown, int all)
@@ -2632,32 +2620,29 @@ static void view_env_dials(const view_model_t *m, const view_model_t *shown, int
             view_cable_marks(n, m->env_cables[n], view_held_from(m, 1));
         if (!all && view_same(&now, &before, sizeof now))
             continue;
+        if (now.param >= DRONE_ENV_NPARAM) {    /* a layer with no value on this knob */
+            view_dial_blank(n);
+            view_dial_name(n, "", 0);
+            continue;
+        }
         view_dial(n, &now.dial);
         view_dial_name(n, view_env_param_name[now.param], now.bright);
     }
 }
 static void view_env(const view_model_t *m, const view_model_t *shown, int all)
 {
-    /* the row of the twelve envelopes in the first and the fourth layers and while the ENV key is held (its source framed); the LFO key held, the twelve LFOs' */
+    /* the row of the twelve envelopes in every layer (the ENV key held: its source framed); the LFO key held, the twelve LFOs' */
     int held = m->lfo_held != 0, was_held = shown->lfo_held != 0;
-    int strip = held || m->env_held || view_env_set(m) == PANEL_ENV_ADSR || view_env_set(m) == PANEL_ENV_MORE;
-    int was_strip = was_held || shown->env_held || view_env_set(shown) == PANEL_ENV_ADSR || view_env_set(shown) == PANEL_ENV_MORE;
-    int row_new = all || strip != was_strip || held != was_held || m->env_held != shown->env_held;
+    int row_new = all || held != was_held || m->env_held != shown->env_held;
     view_env_picture(m, all);
     view_env_value_line(m, shown, all);
     view_env_dials(m, shown, all);
     if (!all && row_new)
         FONT_RECT(0, VIEW_BANK_ROW_Y, 240, VIEW_VOICES_Y - VIEW_BANK_ROW_Y, VIEW_NIGHT);
-    if (strip && held) {
+    if (held)
         view_bank_row(m, shown, VIEW_BANK_ROW_Y, row_new);
-    } else if (strip) {
+    else
         view_env_row(m, shown, VIEW_BANK_ROW_Y, row_new);
-    } else {
-        view_model_t as, as_shown;
-        view_env_as_bank(&as, m);
-        view_env_as_bank(&as_shown, shown);
-        view_bank_steps(&as, &as_shown, row_new);
-    }
 }
 
 /* the bank on the play page. Under each dial, twelve marks: the LFOs with an amount on what its knob holds in the
