@@ -6155,9 +6155,9 @@ static void sides_count(const drone_t *d, const drone_controls_t *c, sides_seen_
  * every knob's row of twelve LFO amounts became its three cables (knob.h). The proof that no sound changed: random settings with up to three sources on every knob of every kind (a voice's
  * twenty-eight banked values with their limits, its VCA with LFOs and envelopes, the kick's eight, its sequencer's twelve, the bank's cables onto its own LFOs, the tempo, the envelopes'
  * sixteen), on sides_controls' settings, 400 runs of 16 calls with sides_move: every frame out, every bank output and every envelope's level hash to what 5b26461's engine gave from the same
- * amounts in its rows (the pin was 0x28B016CA: the same code at 5b26461, its cables_set writing the rows). Since the triggers (2026-12-18) the settings are of another engine: the
- * bank LFOs' TRIGGER, THRESH and SLOPE, the envelopes' eleven values (no sequencer: ADSR, curves, TRIGGER, THRESH, SLOPE, GATE) and the SEQs' values are drawn too, the kick's
- * sequencer reads its cables of the call before, so CABLES_PINNED is this engine's, a pin against a change from here on ---- */
+ * amounts in its rows (the pin was 0x28B016CA: the same code at 5b26461, its cables_set writing the rows; that proof stands at f8260b7). Since the triggers (2026-12-18) it proves that
+ * no more: sides_controls draws each bank LFO's 23 values (its TRIGGER, THRESH and SLOPE at random), each envelope's 11 in the place of 19 (every number after them moves) and the SEQs'
+ * values, and the kick's sequencer's cables (an LFO's or an envelope's) read the call before. CABLES_PINNED is this engine's: a pin against a change from here on ---- */
 enum { CABLES_VOICE, CABLES_VCA, CABLES_KICK, CABLES_SEQ, CABLES_BANK, CABLES_TEMPO, CABLES_ENV };
 #define CABLES_PINNED 0x506E870Fu
 #define CABLES_RUNS 400u
