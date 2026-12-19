@@ -9,7 +9,8 @@
  * LFOs' amounts onto its twelve knobs, in the place of its TRIG: layout 15; a BOW's SOURCE, in the place of the link's kind: layout 16; the BOW is OP5's alone: layout 17, the same bytes as 16, see store_styles_by_rule; the kick has a high-pass and no low-pass: layout 18, the same bytes as 17, see store_kick_from_filter; the kick has both cuts, a knob each, and every place of its record is a knob: layout 19, the same bytes as 18, see store_kick_from_18; a FLOOR's SPEED and GRIT are its MOV and its new GRIT: layout 20, the same bytes as 19, see store_floor_from_before; each style's memory of OP1 to OP4, its knobs, its GAIN and the LFO amounts onto them
  * that it keeps while the voice has another style (style.h: style_memory_t), at the values' end: layout 21; each voice's HOWL, its seven values, after them: layout 22; the fine part of each howl's PITCH, 1/128 semitone, after those: layout 23; each voice's four loop macros, a FLOOR's FBK, PTCH, GRIT and FLD, after
  * those: layout 24; the twelve envelopes' values and the LFOs' amounts onto them, then each voice's VCA, its level and the LFOs' and the envelopes' amounts onto it, after those: layout 25; each voice's designed knobs, its 64 places (design.h), after those, and the loop
- * macros' bytes 0, read no more (a design does what they did): layout 26; each voice's designed knobs' cables, three a knob (knob.h), after those: layout 27). Not in it: the open page, the MASTER
+ * macros' bytes 0, read no more (a design does what they did): layout 26; each voice's designed knobs' cables, three a knob (knob.h), after those: layout 27; the sequencers' new law
+ * (seqlaw.h), the same bytes as 29, see store_values_from_29: layout 30). Not in it: the open page, the MASTER
  * knob (it has its own place).
  * The flash has two slots, the two sectors of the board's autosave area (bsp/docs/FLASH.md). A save goes into the
  * slot that does not hold the newest record, so a save that the power cuts leaves the one before it whole. A record
@@ -82,6 +83,28 @@ static const uint8_t store_env_v28_start[STORE_ENV_V28] = {
     [STORE_V28_RATE] = 40, [STORE_V28_RATIO] = 13, [STORE_V28_SYNC] = 1, [STORE_V28_ATTACK] = 34, [STORE_V28_DECAY] = 73, [STORE_V28_SUSTAIN] = 60, [STORE_V28_RELEASE] = 79,
     [STORE_V28_PROB] = 100, [STORE_V28_TRIGS] = 4, [STORE_V28_WAKE] = 1, [STORE_V28_GATE] = 50,
 };
+/* ---- a sequencer's fifteen values as layouts 15 to 29 had them (the law before seqlaw.h: the kick's sequencer of 2026-12-02, SEQ 1 .. 12 its copies): each record of those layouts
+ * keeps them so, in these places, the kick's as they are and SEQ n's as their difference from these starts (store_seq_v29_start); store_values_from_29 makes them layout 30's ---- */
+enum { STORE_V29_HITS, STORE_V29_BREAK, STORE_V29_ROLL, STORE_V29_GATE, STORE_V29_VARY, STORE_V29_PROB, STORE_V29_JITTER, STORE_V29_SWING,
+       STORE_V29_STEPS, STORE_V29_SHIFT, STORE_V29_CURVE, STORE_V29_SPREAD, STORE_V29_NKNOB,
+       STORE_V29_DIVISION = STORE_V29_NKNOB, STORE_V29_EVERY, STORE_V29_DICE, STORE_V29_NVALUE };
+#define STORE_V29_STEPS_TOP 16u
+#define STORE_V29_DIVISIONS 6u          /* the same six step lengths as LENGTH's (kickseq_per_beat) */
+#define STORE_V29_GATE_STEP 16u         /* its GATE: so many places a step, a straight line */
+/* each value's top, what a click moved it and the kick's start (its sequencer's at power-on) */
+static const param_spec_t store_seq_v29_spec[STORE_V29_NVALUE] = {
+    [STORE_V29_HITS] = { STORE_V29_STEPS_TOP, 1, 0 }, [STORE_V29_BREAK] = { 127, 4, 0 }, [STORE_V29_ROLL] = { 127, 4, 0 }, [STORE_V29_GATE] = { 127, 4, 0 },
+    [STORE_V29_VARY] = { 127, 4, 0 }, [STORE_V29_PROB] = { 127, 4, 127 }, [STORE_V29_JITTER] = { 127, 4, 0 }, [STORE_V29_SWING] = { 127, 4, 0 },
+    [STORE_V29_STEPS] = { STORE_V29_STEPS_TOP, 1, STORE_V29_STEPS_TOP }, [STORE_V29_SHIFT] = { STORE_V29_STEPS_TOP - 1u, 1, 0 },
+    [STORE_V29_CURVE] = { 127, 4, 64 }, [STORE_V29_SPREAD] = { 127, 4, 0 },
+    [STORE_V29_DIVISION] = { STORE_V29_DIVISIONS - 1u, 1, 3 }, [STORE_V29_EVERY] = { 4, 1, 1 }, [STORE_V29_DICE] = { 127, 1, 0 },
+};
+_Static_assert(STORE_V29_NVALUE == KICKSEQ_NVALUE && STORE_V29_NKNOB == KICKSEQ_NKNOB && STORE_V29_DIVISIONS == KICKSEQ_LENGTHS,
+               "the same fifteen bytes and twelve knobs' cables a sequencer, and the same six step lengths");
+static uint32_t store_seq_v29_start(uint32_t k)        /* SEQ n's start of layout 29: the kick's, but HITS 4 and GATE 32 (two steps) */
+{
+    return k == STORE_V29_HITS ? 4u : k == STORE_V29_GATE ? 32u : store_seq_v29_spec[k].start;
+}
 
 /* ---- layouts 13 to 27 (taken by store_values_take, then made a layout 28 set by store_values_from_27) ----
  * a play voice as the record has it: play_voice_t but its howl, which is at the values' end (layout 22), so that the voices of layouts 11 to 21 are as they were, byte for byte; its LFO
@@ -156,7 +179,7 @@ typedef struct {
      * bytes: the values of layout 26 are all before them (STORE_VALUES_V26) */
     knob_mod_t design_mod[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
 } store_values_v27_t;
-#define STORE_LAYOUT 29u                /* a change to store_values_t, or to what one of its values means: the next
+#define STORE_LAYOUT 30u                /* a change to store_values_t, or to what one of its values means: the next
                                          * number, and a record of the old layout is left, or taken by store_values_take */
 /* ---- layout 28 (Kevin's plan of 2026-12-17, step 2: every knob's twelve LFO amounts are its three cables, knob.h), the first part of store_values_t, then layout 29's ----
  * The same values as layout 27, in the same order, each row of twelve amounts (a voice's, a style memory's, the VCA's two, the kick's, its sequencer's, the bank's, the tempo's, the
@@ -552,7 +575,7 @@ static uint32_t store_crc(const void *record, uint32_t size)
 }
 static uint32_t store_size(uint32_t layout)     /* a record's bytes in a layout; 0: a layout not known */
 {
-    return layout == STORE_LAYOUT || layout == 28u || layout == 27u || layout == 26u || layout == 25u || layout == 24u || layout == 23u || layout == 22u || layout == 21u || layout == 20u || layout == 19u || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
+    return layout == STORE_LAYOUT || layout == 29u || layout == 28u || layout == 27u || layout == 26u || layout == 25u || layout == 24u || layout == 23u || layout == 22u || layout == 21u || layout == 20u || layout == 19u || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
 }
 /* `size` bytes of `values` packed into `packed` (of `room` bytes): a byte that is not 0 is itself; a run of 0 bytes is a 0 and its count, 1 .. 255, a run longer than
  * that is cut in pieces of 255. The packed bytes' count, or 0: they do not fit in the room */
@@ -622,11 +645,11 @@ static int store_seal(store_record_t *record, const store_values_t *values, uint
     return 1;
 }
 
-static int store_valid(const store_record_t *record)    /* of this layout or of layout 13 to 28 (its values whole when unpacked), or of layout 1 to 12 */
+static int store_valid(const store_record_t *record)    /* of this layout or of layout 13 to 29 (its values whole when unpacked), or of layout 1 to 12 */
 {
     uint32_t size = store_size(record->layout);
     return record->magic == STORE_MAGIC && size && record->check == store_crc(record, size)
-           && (record->layout != STORE_LAYOUT || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
+           && ((record->layout != STORE_LAYOUT && record->layout != 29u) || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
            && (record->layout != 28u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V28))
            && (record->layout != 27u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V27))
            && (record->layout != 26u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V26))
@@ -953,17 +976,17 @@ static void store_duck_at_start(store_values_t *values)
     for (n = 0; n < DRONE_DUCK_NPARAM; n++)
         values->duck[n] = drone_duck_spec[n].start;
 }
-/* the kick's sequencer of a record of before layout 15, which had none (after all its other values are in): each value at its power-on start, no LFO on any, and
- * HITS 4 (four on the floor) when a bank LFO hit the kick (its TRIG, 1 .. 12), so that a kick that played still plays; HITS 0 (silent) when none did. The byte that
- * held the TRIG is 0 after it, as layout 15 has it */
+/* the kick's sequencer of a record of before layout 15, which had none (after all its other values are in), as layout 15 has it (its places and law: STORE_V29_...;
+ * store_values_from_29 makes it layout 30's): each value at its power-on start, no LFO on any, and HITS 4 (four on the floor) when a bank LFO hit the kick (its TRIG,
+ * 1 .. 12), so that a kick that played still plays; HITS 0 (silent) when none did. The byte that held the TRIG is 0 after it, as layout 15 has it */
 static void store_seq_from_before(store_values_t *values)
 {
     uint32_t n;
-    for (n = 0; n < KICKSEQ_NVALUE; n++)
-        values->kick_seq[n] = kickseq_spec[n].start;
-    for (n = 0; n < KICKSEQ_NKNOB; n++)
+    for (n = 0; n < STORE_V29_NVALUE; n++)
+        values->kick_seq[n] = store_seq_v29_spec[n].start;
+    for (n = 0; n < STORE_V29_NKNOB; n++)
         store_uncabled(values->kick_seq_mod[n]);
-    values->kick_seq[KICKSEQ_HITS] = values->kick_hit_lfo >= 1u && values->kick_hit_lfo <= DRONE_BANK_LFOS ? 4u : 0u;
+    values->kick_seq[STORE_V29_HITS] = values->kick_hit_lfo >= 1u && values->kick_hit_lfo <= DRONE_BANK_LFOS ? 4u : 0u;
     values->kick_hit_lfo = 0;
 }
 /* the link's kind byte of a play voice in a layout before 16: FOLLOW 0, THROUGH 1, FM 2. THROUGH is the only kind that lives on, as a BOW's SOURCE */
@@ -1375,8 +1398,8 @@ static uint32_t store_ratio_of_rate(uint32_t rate, uint32_t tempo)
 static uint32_t store_division_nearest(uint32_t beats, uint32_t per)
 {
     uint32_t d, best = 0, best_far = 0xFFFFFFFFu;
-    for (d = 0; d < KICKSEQ_DIVISIONS; d++) {    /* its loop is 16 / per_beat beats */
-        uint32_t loop = KICKSEQ_STEPS_TOP * per, old = kickseq_per_beat[d] * beats;
+    for (d = 0; d < STORE_V29_DIVISIONS; d++) {  /* its loop is 16 / per_beat beats */
+        uint32_t loop = STORE_V29_STEPS_TOP * per, old = kickseq_per_beat[d] * beats;
         uint32_t far = (loop > old ? loop : old) * 64u / (loop > old ? old : loop);
         if (far < best_far)
             best = d, best_far = far;
@@ -1389,53 +1412,55 @@ static uint32_t store_seq_shift(uint32_t shift, uint32_t phase, uint32_t m, uint
     uint32_t unit = 128u * per, later = shift * m * 128u + steps * unit * 4u - phase * m;      /* in 1/(128 per) of a step, 4 loops on so it is never below 0 */
     return (later + unit / 2u) / unit % steps;
 }
-/* ENV n's sequencer of layout 28 (`old`: its nineteen values as they are, STORE_V28_...) as SEQ n, as close as the kick's law goes; `seq`: its fifteen values. Its step of L beats (synced:
+/* ENV n's sequencer of layout 28 (`old`: its nineteen values as they are, STORE_V28_...) as SEQ n of layout 29, as close as the kick's law of then goes; `seq`: its fifteen values
+ * (STORE_V29_...: store_values_from_29 makes them layout 30's). Its step of L beats (synced:
  * its RATIO; free: the ratio nearest its RATE at `tempo`) is m steps of the finest DIVISION that makes m whole and STEPS m times its STEPS (1 with no pattern) at most 16; with none, STEPS 16
  * at the DIVISION whose loop is nearest its loop. HITS its TRIGS (1 with no pattern), SHIFT (store_seq_shift), GATE its GATE % of a step, PROB its PROB. LOOP, NAP, WAKE, L SHIFT, PAD and
  * RAND go: the kick's law has none of them */
 static void store_seq_of_env(const uint8_t *old, uint32_t tempo, uint8_t *seq)
 {
     uint32_t ratio = old[STORE_V28_SYNC] ? (old[STORE_V28_RATIO] < DRONE_BANK_RATIOS ? old[STORE_V28_RATIO] : DRONE_BANK_RATIOS - 1u) : store_ratio_of_rate(old[STORE_V28_RATE], tempo);
-    uint32_t beats = drone_bank_beats[ratio], times = drone_bank_times[ratio], cells = old[STORE_V28_STEPS] < KICKSEQ_STEPS_TOP ? old[STORE_V28_STEPS] : KICKSEQ_STEPS_TOP;
+    uint32_t beats = drone_bank_beats[ratio], times = drone_bank_times[ratio], cells = old[STORE_V28_STEPS] < STORE_V29_STEPS_TOP ? old[STORE_V28_STEPS] : STORE_V29_STEPS_TOP;
     uint32_t of = cells ? cells : 1u, d, m = 0, per = 1, k, gate = old[STORE_V28_GATE] < 100u ? old[STORE_V28_GATE] : 100u, trigs = old[STORE_V28_TRIGS];
-    for (k = 0; k < KICKSEQ_NVALUE; k++)
-        seq[k] = (uint8_t)kickseq_spec[k].start;
-    for (d = KICKSEQ_DIVISIONS; d-- > 0u && !m;)  /* the finest first: m steps of it a step */
-        if (kickseq_per_beat[d] * beats % times == 0u && kickseq_per_beat[d] * beats / times * of <= KICKSEQ_STEPS_TOP)
-            seq[KICKSEQ_DIVISION] = (uint8_t)d, m = kickseq_per_beat[d] * beats / times;
+    for (k = 0; k < STORE_V29_NVALUE; k++)
+        seq[k] = (uint8_t)store_seq_v29_spec[k].start;
+    for (d = STORE_V29_DIVISIONS; d-- > 0u && !m;)        /* the finest first: m steps of it a step */
+        if (kickseq_per_beat[d] * beats % times == 0u && kickseq_per_beat[d] * beats / times * of <= STORE_V29_STEPS_TOP)
+            seq[STORE_V29_DIVISION] = (uint8_t)d, m = kickseq_per_beat[d] * beats / times;
     if (!m) {                                   /* none fits: 16 steps, m = 16 / its STEPS of them a step */
-        seq[KICKSEQ_DIVISION] = (uint8_t)store_division_nearest(beats * of, times);
-        m = KICKSEQ_STEPS_TOP, per = of;
+        seq[STORE_V29_DIVISION] = (uint8_t)store_division_nearest(beats * of, times);
+        m = STORE_V29_STEPS_TOP, per = of;
     }
-    seq[KICKSEQ_STEPS] = (uint8_t)(m * of / per);
-    seq[KICKSEQ_HITS] = (uint8_t)(!cells ? 1u : !trigs ? 1u : trigs < cells ? trigs : cells);
-    seq[KICKSEQ_SHIFT] = (uint8_t)store_seq_shift(cells ? old[STORE_V28_SHIFT] % cells : 0u, old[STORE_V28_PHASE] & 127u, m, per, seq[KICKSEQ_STEPS]);
-    gate = (gate * m * KICKSEQ_GATE_STEP + 50u * per) / (100u * per);
-    seq[KICKSEQ_GATE] = (uint8_t)(gate < 127u ? gate : 127u);
-    seq[KICKSEQ_PROB] = (uint8_t)(((old[STORE_V28_PROB] < 100u ? old[STORE_V28_PROB] : 100u) * 127u + 50u) / 100u);
+    seq[STORE_V29_STEPS] = (uint8_t)(m * of / per);
+    seq[STORE_V29_HITS] = (uint8_t)(!cells ? 1u : !trigs ? 1u : trigs < cells ? trigs : cells);
+    seq[STORE_V29_SHIFT] = (uint8_t)store_seq_shift(cells ? old[STORE_V28_SHIFT] % cells : 0u, old[STORE_V28_PHASE] & 127u, m, per, seq[STORE_V29_STEPS]);
+    gate = (gate * m * STORE_V29_GATE_STEP + 50u * per) / (100u * per);
+    seq[STORE_V29_GATE] = (uint8_t)(gate < 127u ? gate : 127u);
+    seq[STORE_V29_PROB] = (uint8_t)(((old[STORE_V28_PROB] < 100u ? old[STORE_V28_PROB] : 100u) * 127u + 50u) / 100u);
 }
 /* the cables onto an old sequencer's knobs that SEQ n's knobs of the same meaning take: its PROB, STEPS, TRIGS (HITS), SHIFT and GATE; the others go */
 static const uint8_t store_seq_cable_v28[][2] = {
-    { STORE_V28_PROB, KICKSEQ_PROB }, { STORE_V28_STEPS, KICKSEQ_STEPS }, { STORE_V28_TRIGS, KICKSEQ_HITS }, { STORE_V28_SHIFT, KICKSEQ_SHIFT }, { STORE_V28_GATE, KICKSEQ_GATE },
+    { STORE_V28_PROB, STORE_V29_PROB }, { STORE_V28_STEPS, STORE_V29_STEPS }, { STORE_V28_TRIGS, STORE_V29_HITS }, { STORE_V28_SHIFT, STORE_V29_SHIFT }, { STORE_V28_GATE, STORE_V29_GATE },
 };
 /* a layout 28 set (every older step done) as a layout 29 set: each envelope's ADSR and its cables as they were, its curves LIN, THRESH 0 %, SLOPE RISE, GATE OPEN and its TRIGGER SEQ n
- * (its start: zeros); its sequencer as SEQ n (store_seq_of_env) with the cables of the same meaning; every LFO's TRIGGER OFF, with no cable (zeros). Layout 28's places stay as they were */
+ * (its start: zeros); its sequencer as SEQ n (store_seq_of_env, as layout 29 keeps it: its difference from store_seq_v29_start) with the cables of the same meaning; every LFO's
+ * TRIGGER OFF, with no cable (zeros). Layout 28's places stay as they were */
 static void store_values_from_28(store_values_t *values)
 {
     uint32_t e, k, n;
     for (e = 0; e < DRONE_ENVS; e++) {
-        uint8_t old[STORE_ENV_V28], seq[KICKSEQ_NVALUE];
+        uint8_t old[STORE_ENV_V28], seq[STORE_V29_NVALUE];
         for (k = 0; k < STORE_ENV_V28; k++)
             old[k] = (uint8_t)(values->env_v28[e][k] ^ store_env_v28_start[k]);
         store_seq_of_env(old, values->tempo, seq);
-        for (k = 0; k < KICKSEQ_NVALUE; k++)
-            values->seq[e][k] = (uint8_t)(seq[k] ^ drone_seq_start(k));
+        for (k = 0; k < STORE_V29_NVALUE; k++)
+            values->seq[e][k] = (uint8_t)(seq[k] ^ store_seq_v29_start(k));
         for (k = 0; k < DRONE_ENV_NPARAM; k++) {
             values->env[e][k] = k <= DRONE_ENV_RELEASE ? (uint8_t)(old[STORE_V28_ATTACK + k] ^ drone_env_start(e, k)) : 0u;
             for (n = 0; n < KNOB_MODS; n++)
                 values->env_mod[e][k][n] = k <= DRONE_ENV_RELEASE ? values->env_mod_v28[e][k][n] : (knob_mod_t){ 0, 0 };
         }
-        for (k = 0; k < KICKSEQ_NKNOB; k++)
+        for (k = 0; k < STORE_V29_NKNOB; k++)
             store_uncabled(values->seq_mod[e][k]);
         for (k = 0; k < sizeof store_seq_cable_v28 / sizeof store_seq_cable_v28[0]; k++)
             for (n = 0; n < KNOB_MODS; n++)
@@ -1447,17 +1472,95 @@ static void store_values_from_28(store_values_t *values)
     }
 }
 _Static_assert(DRONE_ENV_ATTACK == 0 && DRONE_ENV_RELEASE == 3 && STORE_V28_RELEASE == STORE_V28_ATTACK + 3, "the ADSR in the same order, from layout 28's ATTACK on");
+
+/* ---- a record of layout 29 or older into layout 30 (store_values_from_29): the sequencers' new law (seqlaw.h; Kevin's D5 and D6 of 2026-12-19: "Remove them for now") ---- */
+/* an old GATE (16 places a step, a straight line) as the place of the same length on the new GATE (1/64 step x 2^((place - 1) / 14)): 0 OFF stays 0, else 1 + round(14 log2(4 old)),
+ * 127 at most (the web demo's gateExp, local/seq_branches/page.html; tests/store_test.c works it out again) */
+static const uint8_t store_gate_v29[128] = {
+    0, 29, 43, 51, 57, 62, 65, 68, 71, 73, 76, 77, 79, 81, 82, 84, 85, 86, 87, 88, 90, 90, 91, 92, 93, 94, 95, 96, 96, 97, 98, 98,
+    99, 100, 100, 101, 101, 102, 102, 103, 104, 104, 104, 105, 105, 106, 106, 107, 107, 108, 108, 108, 109, 109, 110, 110, 110, 111, 111, 111, 112, 112, 112, 113,
+    113, 113, 114, 114, 114, 115, 115, 115, 115, 116, 116, 116, 116, 117, 117, 117, 118, 118, 118, 118, 118, 119, 119, 119, 119, 120, 120, 120, 120, 121, 121, 121,
+    121, 121, 122, 122, 122, 122, 122, 123, 123, 123, 123, 123, 124, 124, 124, 124, 124, 124, 125, 125, 125, 125, 125, 126, 126, 126, 126, 126, 126, 127, 127, 127,
+};
+#define STORE_GRID_16 1u                /* GRID's place of 16 points a loop (seqlaw_grid_count) */
+/* a sequencer of layout 29 (`old`: its fifteen values as they are, STORE_V29_...) as layout 30's (`seq`): STEPS, HITS and the DICE as they were, ROT its SHIFT, LENGTH its DIVISION,
+ * GATE the same length (store_gate_v29); REST 0, CURVE LIN, BRANCHES 1, a flat gate curve (SHAPE FLAT, CYCLES 1, DEPTH 0, PER BAR: each hit has GATE's length), and GRID 16 when
+ * STEPS is 16 (one point a step: LIN puts hit k of h at k / h of the zone, off the steps, and 16 is the only GRID an old STEPS can equal; another STEPS has no GRID). BREAK, ROLL,
+ * VARY, PROB, JITTER, SWING, SPREAD and EVERY go, and the free place is 0. Each old value is first held within its old top */
+static void store_seq_from_29(const uint8_t *old, uint8_t *seq)
+{
+    uint32_t k, was[STORE_V29_NVALUE];
+    for (k = 0; k < STORE_V29_NVALUE; k++)
+        was[k] = old[k] > store_seq_v29_spec[k].top ? store_seq_v29_spec[k].top : old[k];
+    for (k = 0; k < KICKSEQ_NVALUE; k++)
+        seq[k] = 0;
+    seq[KICKSEQ_STEPS] = (uint8_t)was[STORE_V29_STEPS];
+    seq[KICKSEQ_HITS] = (uint8_t)was[STORE_V29_HITS];
+    seq[KICKSEQ_ROT] = (uint8_t)was[STORE_V29_SHIFT];
+    seq[KICKSEQ_CURVE] = (uint8_t)SEQLAW_LIN;
+    seq[KICKSEQ_GRID] = (uint8_t)(was[STORE_V29_STEPS] == STORE_V29_STEPS_TOP ? STORE_GRID_16 : 0u);
+    seq[KICKSEQ_CYCLES] = (uint8_t)kickseq_spec[KICKSEQ_CYCLES].start;
+    seq[KICKSEQ_GATE] = store_gate_v29[was[STORE_V29_GATE]];
+    seq[KICKSEQ_LENGTH] = (uint8_t)was[STORE_V29_DIVISION];
+    seq[KICKSEQ_DICE] = (uint8_t)was[STORE_V29_DICE];
+}
+/* a cable's amount onto a knob whose travel goes from `old_top` steps to `new_top`: so that it moves about as many steps, amount x old_top / new_top, to the nearest (a half away from
+ * 0), and never 0 when it was not */
+static int8_t store_amount_scaled(int32_t amount, uint32_t old_top, uint32_t new_top)
+{
+    uint32_t size = (uint32_t)(amount < 0 ? -amount : amount), scaled = (size * old_top * 2u + new_top) / (2u * new_top);
+    scaled = size && !scaled ? 1u : scaled;
+    return (int8_t)(amount < 0 ? -(int32_t)scaled : (int32_t)scaled);
+}
+/* the cables onto a sequencer's knobs of layout 29 (`mod`, in place) as layout 30's: onto HITS, STEPS, SHIFT (now ROT) and GATE they stay, the counts' amounts scaled to their longer
+ * travels (store_amount_scaled; GATE's as they were, though its law is now by octaves); every other cable goes. All twelve are read before one is written */
+static const uint8_t store_seq_cable_v29[][4] = {     /* the old knob, the new one, the old top, the new top */
+    { STORE_V29_HITS, KICKSEQ_HITS, STORE_V29_STEPS_TOP, KICKSEQ_HITS_TOP }, { STORE_V29_STEPS, KICKSEQ_STEPS, STORE_V29_STEPS_TOP, KICKSEQ_STEPS_TOP },
+    { STORE_V29_SHIFT, KICKSEQ_ROT, STORE_V29_STEPS_TOP - 1u, 127 }, { STORE_V29_GATE, KICKSEQ_GATE, 1, 1 },
+};
+static void store_seq_cables_from_29(knob_mod_t (*mod)[KNOB_MODS])
+{
+    knob_mod_t old[KICKSEQ_NKNOB][KNOB_MODS];
+    uint32_t k, n;
+    store_bytes(old, mod, sizeof old);
+    for (k = 0; k < KICKSEQ_NKNOB; k++)
+        store_uncabled(mod[k]);
+    for (k = 0; k < sizeof store_seq_cable_v29 / sizeof store_seq_cable_v29[0]; k++)
+        for (n = 0; n < KNOB_MODS; n++) {
+            const knob_mod_t *cable = &old[store_seq_cable_v29[k][0]][n];
+            mod[store_seq_cable_v29[k][1]][n] = (knob_mod_t){ cable->from, store_amount_scaled(cable->amount, store_seq_cable_v29[k][2], store_seq_cable_v29[k][3]) };
+        }
+}
+/* a layout 29 set (every older step done) as a layout 30 set: the kick's sequencer (as it is) and SEQ 1 .. 12 (each value as its difference from its start: layout 29's,
+ * store_seq_v29_start, then layout 30's, drone_seq_start) by store_seq_from_29, and the cables onto their knobs by store_seq_cables_from_29 */
+static void store_values_from_29(store_values_t *values)
+{
+    uint8_t old[STORE_V29_NVALUE], seq[KICKSEQ_NVALUE];
+    uint32_t s, k;
+    store_seq_from_29(values->kick_seq, seq);
+    store_bytes(values->kick_seq, seq, sizeof seq);
+    store_seq_cables_from_29(values->kick_seq_mod);
+    for (s = 0; s < DRONE_SEQS; s++) {
+        for (k = 0; k < STORE_V29_NVALUE; k++)
+            old[k] = (uint8_t)(values->seq[s][k] ^ store_seq_v29_start(k));
+        store_seq_from_29(old, seq);
+        for (k = 0; k < KICKSEQ_NVALUE; k++)
+            values->seq[s][k] = (uint8_t)(seq[k] ^ drone_seq_start(k));
+        store_seq_cables_from_29(values->seq_mod[s]);
+    }
+}
 /* the values of a valid record into `room` (not in the record): of this layout unpacked; of layout 27 or older as it has them (store_values_take_27), then made a layout 28 set
  * (store_values_from_27). Then of every one before 16, store_values_from_15; of layouts 12 to 17, the kick's FILTER as HP and LP (store_kick_from_filter), of layout 18 LP open (store_kick_from_18); of
  * every one, a voice's level held within the fader, then store_styles_by_rule (of a layout before 13 with no OP5 of its own: it is a start's); of every one before 20, store_floor_from_before; of every
  * one before 21, store_memories_at_start; of every one before 22, store_howls_at_start; of every one before 23, store_howl_fines_at_start; of every one before 24, store_howl_macros_at_start; of every
- * one before 25, store_envs_at_start; of every one before 26, store_designs_at_start and store_floor_memories_from_25; of every one before 27, store_cables_at_start; of every one, each cable whole
- * (store_cables_taken). The values are `room`'s `values` after it */
+ * one before 25, store_envs_at_start; of every one before 26, store_designs_at_start and store_floor_memories_from_25; of every one before 27, store_cables_at_start; of every one before 29,
+ * store_values_from_28; of every one before 30, store_values_from_29 (layout 29's bytes are this layout's); of every one, each cable whole (store_cables_taken). The values are `room`'s
+ * `values` after it */
 static void store_values_take(const store_record_t *record, store_room_t *room)
 {
     store_values_t *values = &room->values;
     uint32_t v, layout = record->layout;
-    if (layout == STORE_LAYOUT) {
+    if (layout == STORE_LAYOUT || layout == 29u) {      /* layout 29's values are this layout's bytes: what the sequencers' mean changed (store_values_from_29) */
         store_unpack(record->values, sizeof record->values, values, sizeof *values);
     } else if (layout == 28u) {                 /* layout 28's values are the first part of this layout's */
         for (v = STORE_VALUES_V28; v < sizeof *values; v++)
@@ -1479,6 +1582,8 @@ static void store_values_take(const store_record_t *record, store_room_t *room)
     store_values_after_19(layout, values);
     if (layout < 29u)                           /* the envelopes' sequencers as SEQ 1 .. 12 */
         store_values_from_28(values);
+    if (layout < 30u)                           /* the sequencers' new law */
+        store_values_from_29(values);
     store_cables_taken(values);
 }
 

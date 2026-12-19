@@ -31,7 +31,7 @@
  * The LFO key held, on any page that gives LFOs: SELECT turned shows the wave of the LFO it chose on the top line for a second, still.
  *
  * The kick's sequencer's page (the SEQ key) has OP6 in the voice's place, SEQ, the DICE and what ALGORITHM holds; below, the loop that plays now, each hit with its gate,
- * a cell for each step and the step now; four dials, the value line, and the eight loops (the variations tall) when VARY can be above 0: its knob is, or an LFO has an amount onto it; else the band is empty.
+ * a cell for each step and the step now; four dials, the value line, and the branches (the trunk white, the loop now framed) when BRANCHES is above 1; else the band is empty.
  *
  * The ENV page (the ENV key) has the shown envelope's number in the voice's place, its shape (one trig, each segment as long as its time) with the yellow mark where it is, its values on
  * four layers, and the row of the twelve envelopes, its pattern or its loop (view_env). On the play page the VCA is KNOB4 of the seventh layer; the ENV key held, its envelope's amount in turquoise.
@@ -2080,26 +2080,27 @@ static void view_lfo_marks(const int16_t *wave, uint32_t thresh, uint32_t slope,
             view_mark_put(mark, (int32_t)(x * from_fpp / to_fpp), kind == DRONE_CROSS_ON ? VIEW_MARK_TRIG : VIEW_MARK_OFF);
     }
 }
-/* a sequencer's step in frames, at the tempo and its DIVISION */
+/* a sequencer's step in frames, at the tempo and its LENGTH */
 static uint32_t view_seq_step_frames(const uint8_t *value, uint32_t tempo)
 {
-    return 44118u * 60u / tempo / kickseq_per_beat[kickseq_value(value, KICKSEQ_DIVISION)];
+    return 44118u * 60u / tempo / kickseq_per_beat[kickseq_value(value, KICKSEQ_LENGTH)];
 }
-/* where a sequencer's hits fall (kickseq_step_hits, its first loop, repeated) and where each lets go (its GATE; none for a gate of 0: a trig only), a step `step_q8` columns (1/256 of one)
- * wide, the first loop starting at column `x0` and one loop before it; at most one loop a column */
+/* where a sequencer's hits fall (seqlaw_loop: its first loop, repeated) and where each lets go (its gate, seqlaw_gate; none for GATE OFF: a trig only), a step `step_q8` columns (1/256
+ * of one) wide, the first loop starting at column `x0` and one loop before it; at most one loop a column. A time or a gate in 1/65536 of a step, times step_q8: seqlaw_frames (no
+ * product past 32 bits) */
 static void view_seq_marks(const uint8_t *value, uint32_t step_q8, int32_t x0, uint8_t *mark)
 {
-    kickseq_hit_t hit[KICKSEQ_ROLL_TOP];
-    uint32_t steps = kickseq_steps(value), k, n, j;
+    static int32_t t[KICKSEQ_HITS_TOP];
+    uint32_t steps = kickseq_steps(value), n = seqlaw_loop(value, 0u, t), j;
     int32_t loop_q8 = (int32_t)(steps * step_q8), start;
     for (start = x0 * 256 - loop_q8; start < (int32_t)VIEW_TRIG_COLS * 256; start += loop_q8)
-        for (k = 0; k < steps; k++)
-            for (n = kickseq_step_hits(value, k, hit), j = 0; j < n; j++) {
-                int32_t at = start + (int32_t)(k * step_q8) + hit[j].at_q16 / 16 * (int32_t)step_q8 / 4096;
-                view_mark_put(mark, at >= 0 ? at / 256 : -1, VIEW_MARK_TRIG);
-                if (hit[j].gate_q8)
-                    view_mark_put(mark, (at + (int32_t)((hit[j].gate_q8 * step_q8) >> 8)) / 256, VIEW_MARK_OFF);
-            }
+        for (j = 0; j < n; j++) {
+            int32_t at = start + (int32_t)seqlaw_frames((uint32_t)t[j], step_q8);
+            uint32_t gate = seqlaw_gate(value, t[j], 0u);
+            view_mark_put(mark, at >= 0 ? at / 256 : -1, VIEW_MARK_TRIG);
+            if (gate)
+                view_mark_put(mark, (at + (int32_t)seqlaw_frames(gate, step_q8)) / 256, VIEW_MARK_OFF);
+        }
 }
 /* the ADSR as the engine runs it (drone_env_run), a column a step: `value` the envelope's values (kept), `mark` its trigs and where its gate lets go, `hold` its GATE is OPEN (a trig only
  * if 0: the RELEASE follows the ATTACK). The level in each column, 0 .. 32768 of the top. A stage is at least a column long */
@@ -2746,8 +2747,15 @@ static uint32_t view_env_ms(uint32_t knob)      /* a time's knob in ms, to the n
 {
     return (drone_env_frames[knob & 127u] * 1000u + 22059u) / 44118u;
 }
-/* a value of the shown envelope as the value line says it: "12 MS", "1.2 S", "60%"; a CURVE "LIN", "EXP 50%", "LOG 30%" (the share of its way from LIN to its end); "SEQ 4"; "+40%"; "RISE";
- * "OPEN". A switch says its name, never a % */
+/* a CURVE (0 .. 127, LIN at 64), an envelope's stage's or a sequencer's: "LIN", "EXP 50%", "LOG 30%" (the share of its way from LIN to its end) */
+static char *view_curve_text(char *to, uint32_t value)
+{
+    if (value == DRONE_ENV_LIN)
+        return view_put(to, "LIN");
+    return view_put(view_put_number(view_put(to, value > DRONE_ENV_LIN ? "EXP " : "LOG "), value > DRONE_ENV_LIN ? ((value - DRONE_ENV_LIN) * 100u + 31u) / (127u - DRONE_ENV_LIN)
+                                                                                                                : ((DRONE_ENV_LIN - value) * 100u + 32u) / DRONE_ENV_LIN), "%");
+}
+/* a value of the shown envelope as the value line says it: "12 MS", "1.2 S", "60%"; a CURVE (view_curve_text); "SEQ 4"; "+40%"; "RISE"; "OPEN". A switch says its name, never a % */
 static void view_env_param_text(char *to, const view_model_t *m, uint32_t param)
 {
     uint32_t value = view_env_kept(param, m->env_knob[param % DRONE_ENV_NPARAM]);
@@ -2763,11 +2771,8 @@ static void view_env_param_text(char *to, const view_model_t *m, uint32_t param)
         view_put(to, value == DRONE_GATE_TRIG ? "TRIG" : "OPEN");
     else if (param == DRONE_ENV_THRESH)
         view_thresh_text(to, value);
-    else if (value == DRONE_ENV_LIN)            /* a CURVE */
-        view_put(to, "LIN");
-    else
-        view_put(view_put_number(view_put(to, value > DRONE_ENV_LIN ? "EXP " : "LOG "), value > DRONE_ENV_LIN ? ((value - DRONE_ENV_LIN) * 100u + 31u) / (127u - DRONE_ENV_LIN)
-                                                                                                             : ((DRONE_ENV_LIN - value) * 100u + 32u) / DRONE_ENV_LIN), "%");
+    else                                        /* a CURVE */
+        view_curve_text(to, value);
 }
 /* the value line: the name and the value of what was turned last; the LFO key or the ENV key held, the source's amount turned last, "ATTACK +40" (or "ATTACK 3 MAX") */
 static void view_env_value_text(char *to, const view_model_t *m)
@@ -2887,8 +2892,8 @@ static uint32_t view_env_gate_frames(const view_env_pic_t *k)
     uint32_t source = k->value[DRONE_ENV_TRIGGER], held;
     if (k->value[DRONE_ENV_GATE] == DRONE_GATE_TRIG)
         return 0;
-    if (source >= DRONE_TRIG_SEQ)               /* a SEQ's or the kick's: its GATE, in steps, at the tempo (a GATE of 0: a trig only) */
-        return kickseq_frames(kickseq_gate_q8(k->seq), view_seq_step_frames(k->seq, view_pic_tempo(k)));
+    if (source >= DRONE_TRIG_SEQ)               /* a SEQ's or the kick's: GATE's own length, in steps, at the tempo (GATE OFF: a trig only) */
+        return seqlaw_frames(seqlaw_gate_length(k->seq), view_seq_step_frames(k->seq, view_pic_tempo(k)));
     held = panel_trigger_is_lfo(source) ? view_env_lfo_gate(k) : 0u;
     return held ? held : drone_env_frames[k->value[DRONE_ENV_ATTACK] & 127u] + 2u * drone_env_frames[k->value[DRONE_ENV_DECAY] & 127u];
 }
@@ -3944,55 +3949,73 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
 }
 
 /* ---- the kick's sequencer's page (SEQ) ----
- * As the kick's page: OP6 SEQ, the DICE (#1 .. #128) in lilac, and at the right what ALGORITHM holds in the layer in hand (the DIVISION, 1/16; or EVERY: EVERY 4, NEW);
- * the picture; four dials with their names, the layers' squares, the LFOs' marks; the value line; then the eight loops in the place over the voices' boxes. The picture is the loop
- * that plays now, as the engine has its values (with the bank's LFOs) and as kickseq.h makes it: each hit a yellow shape that stays up for its gate and then falls, cut at
- * the next hit (a dark line before it, so that a roll's hits are seen), a step 13 pixels; under it a cell for each step (white: a hit; a dim frame: none; a lilac dot:
- * past STEPS) and the yellow frame on the step now. The eight loops, only when VARY can be above 0 (its knob is, or an LFO has an amount onto it; else the band stays night): a variation tall and white, the others low and dim, the loop now in the yellow frame. The LFO key
- * held: the LFO on the top line, the arcs and marks in turquoise, its amount on the value line, the twelve LFOs in the loops' place */
+ * As the kick's page: OP6 SEQ, the DICE (#1 .. #128) in lilac, and at the right LENGTH (ALGORITHM's, 1/16); the picture; four dials with their names (the second layer's KNOB4
+ * an empty place), the layers' squares, the LFOs' marks; the value line; then the branches in the place over the voices' boxes. The picture is the loop that plays now, as the
+ * engine has its values (with the cables) and as seqlaw.h makes it (its branch): each hit a yellow shape from its time that stays up for its gate (cut at the next hit) and then
+ * falls, a step 13 pixels (16 steps or fewer; more are drawn in the same width); under it a cell for each step (white: a hit in it; a dim frame: none; a lilac dot: past STEPS)
+ * and the yellow frame on the step now. The branches, only when BRANCHES is above 1: the trunk white, the branches lilac, the loop now in the yellow frame. The LFO key held: the
+ * LFO on the top line, the arcs and marks in turquoise, its amount on the value line, the twelve LFOs in the branches' place. Step 3 of local/specs/seq_branches_port.md draws
+ * the page anew (section 6); this is the law's picture as the page of before drew its own */
 static const char *const view_seq_name[KICKSEQ_NKNOB] = {
-    [KICKSEQ_HITS] = "HITS", [KICKSEQ_BREAK] = "BREAK", [KICKSEQ_ROLL] = "ROLL", [KICKSEQ_GATE] = "GATE", [KICKSEQ_VARY] = "VARY", [KICKSEQ_PROB] = "PROB",
-    [KICKSEQ_JITTER] = "JITTER", [KICKSEQ_SWING] = "SWING", [KICKSEQ_STEPS] = "STEPS", [KICKSEQ_SHIFT] = "SHIFT", [KICKSEQ_CURVE] = "CURVE", [KICKSEQ_SPREAD] = "SPREAD",
+    [KICKSEQ_STEPS] = "STEPS", [KICKSEQ_HITS] = "HITS", [KICKSEQ_ROT] = "ROT", [KICKSEQ_REST] = "REST", [KICKSEQ_CURVE] = "CURVE", [KICKSEQ_GRID] = "GRID",
+    [KICKSEQ_BRANCHES] = "BRANCHES", [KICKSEQ_FREE] = "", [KICKSEQ_SHAPE] = "SHAPE", [KICKSEQ_CYCLES] = "CYCLES", [KICKSEQ_GATE] = "GATE", [KICKSEQ_DEPTH] = "DEPTH",
 };
-static const char *const view_seq_division_name[KICKSEQ_DIVISIONS] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
-static const char *const view_seq_every_name[KICKSEQ_EVERIES] = { "EVERY 8", "EVERY 4", "EVERY 2", "EVERY 1", "NEW" };
+static const char *const view_seq_length_name[KICKSEQ_LENGTHS] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
+static const char *const view_seq_shape_name[KICKSEQ_SHAPES] = { "FLAT", "RISE", "HILL", "FALL", "DIP", "SINE", "SQUARE" };
+static const char *const view_seq_cycles_name[KICKSEQ_CYCLES_N] = { "1/4", "1/2", "3/4", "1", "3/2", "2", "3", "4" };
 #define VIEW_SEQ_HIGH 36                /* a hit's shape at its full height */
 static uint32_t view_seq_layer(const view_model_t *m)
 {
     return m->seq_layer < PANEL_SEQ_LAYERS ? m->seq_layer : 0u;
 }
-static const char *view_seq_algorithm(const view_model_t *m)    /* what ALGORITHM holds in the layer in hand, as the top line says it */
+static const char *view_seq_algorithm(const view_model_t *m)    /* what ALGORITHM holds, as the top line says it: LENGTH */
 {
-    return view_seq_layer(m) == 1u ? view_seq_every_name[kickseq_value(m->seq_knob, KICKSEQ_EVERY)]
-                                   : view_seq_division_name[kickseq_value(m->seq_knob, KICKSEQ_DIVISION)];
+    return view_seq_length_name[kickseq_value(m->seq_knob, KICKSEQ_LENGTH)];
 }
-static char *view_seq_tenths(char *to, uint32_t tenths)         /* "1.5" */
+/* `n` / 10^decimals (1 to 3) with its decimals: "2.0", "1.49", "0.031" */
+static char *view_seq_fixed(char *to, uint32_t n, uint32_t decimals)
 {
-    to = view_put_number(to, tenths / 10u);
+    uint32_t unit = decimals >= 3u ? 1000u : decimals == 2u ? 100u : 10u, part = n % unit, d;
+    to = view_put_number(to, n / unit);
     *to++ = '.';
-    return view_put_number(to, tenths % 10u);
+    for (d = unit / 10u; d > 1u && part < d; d /= 10u)  /* the zeros after the point: two at most */
+        *to++ = '0';
+    return view_put_number(to, part);
 }
-static char *view_seq_steps(char *to, uint32_t q8)              /* so many steps (in 1/256 of one), to a tenth: "1.5" */
+/* GATE's length (1/65536 of a step, up to 2^19) as the demo says it: "OFF", "0.031 STEP" (three decimals under a tenth of a step), "1.49 STEPS", to the nearest */
+static char *view_seq_gate_text(char *to, uint32_t gate_q16)
 {
-    return view_seq_tenths(to, (q8 * 10u + 128u) >> 8);
+    if (!gate_q16)
+        return view_put(to, "OFF");
+    if (gate_q16 < 65536u / 10u)
+        to = view_seq_fixed(to, (gate_q16 * 1000u + 32768u) >> 16, 3u);
+    else
+        to = view_seq_fixed(to, (gate_q16 * 100u + 32768u) >> 16, 2u);
+    return view_put(to, gate_q16 > 65536u ? " STEPS" : " STEP");
 }
-/* a time of `q16` steps (1/65536 of one) at the tempo and the DIVISION, as "180MS", or from 10 s up "47.6S" */
-static char *view_seq_time(char *to, const view_model_t *m, uint32_t q16)
+/* SHAPE: "SHAPE SINE" on a preset's place, else "SINE>SQUARE 48%" (the share of the way from one to the next): with the name before it, that one is 250 pixels, past the line's 224 */
+static void view_seq_shape_text(char *to, uint32_t shape)
 {
-    uint32_t per = kickseq_per_beat[kickseq_value(m->seq_knob, KICKSEQ_DIVISION)];
-    uint32_t ms = (uint32_t)(((uint64_t)q16 * 60000u / (view_tempo(m) * per) + 32768u) >> 16);
-    if (ms <= 9999u)
-        return view_put(view_put_number(to, ms), "MS");
-    return view_put(view_seq_tenths(to, (ms + 50u) / 100u), "S");
+    uint32_t k = 0, j;
+    for (j = 0; j + 2u < KICKSEQ_SHAPES; j++)
+        if (shape >= seqlaw_shape_at[j + 1u])
+            k = j + 1u;
+    if (shape == seqlaw_shape_at[k] || shape >= seqlaw_shape_at[KICKSEQ_SHAPES - 1u]) {
+        view_put(view_put(to, "SHAPE "), view_seq_shape_name[shape >= seqlaw_shape_at[KICKSEQ_SHAPES - 1u] ? KICKSEQ_SHAPES - 1u : k]);
+        return;
+    }
+    to = view_put(view_put(view_put(to, view_seq_shape_name[k]), ">"), view_seq_shape_name[k + 1u]);
+    view_percent_text(view_put(to, " "), shape - seqlaw_shape_at[k], (uint32_t)(seqlaw_shape_at[k + 1u] - seqlaw_shape_at[k]));
 }
-/* the value line: what the knob turned last sets, never its place: HITS 4 OF 16, BREAK 55%, GATE 1.5 180MS, JITTER 12MS (the most each way), SWING 58%, STEPS 12,
- * CURVE EVEN, SLOWS 40% or SPEEDS 40%, GATES 0.5-2.0 (SPREAD: the shortest and the longest gate, in steps); ALGORITHM: STEP 1/16, EVERY 4 LOOPS, EVERY LOOP or NEW EACH
- * LOOP; PRESETS: DICE 12. The LFO key held: the knob's name and the current LFO's amount on it, HITS +40 */
+/* the value line: what the knob turned last sets, never its place: STEPS 16, HITS 8 OF 16 (of the steps before the rests), ROT 3, REST 8, CURVE LIN / EXP 57% / LOG 30%, GRID OFF / 128,
+ * BRANCHES 3, SHAPE SINE / SINE>SQUARE 48% (view_seq_shape_text), CYCLES 2 A BAR / 1/4 A LOOP, GATE OFF / 0.031 STEP / 1.49 STEPS, DEPTH X2.0 (the most the curve multiplies the gate by), LENGTH 1/16, DICE 12.
+ * The LFO key held: the knob's name and the current LFO's amount on it, HITS +40 */
 static void view_seq_value_text(char *to, const view_model_t *m)
 {
-    uint32_t encoder = view_held(m) ? m->amount_touched : m->touched, low, high, every;
+    uint32_t encoder = view_held(m) ? m->amount_touched : m->touched;
     int32_t which = view_held(m) ? panel_seq_banked(encoder, (int)view_seq_layer(m)) : panel_seq_knob(encoder, (int)view_seq_layer(m));
     const uint8_t *v = m->seq_knob;
+    uint32_t value = which < 0 ? 0u : kickseq_value(v, (uint32_t)which);
     *to = 0;
     if (which < 0)
         return;
@@ -4000,51 +4023,41 @@ static void view_seq_value_text(char *to, const view_model_t *m)
         view_cable_text(to, view_seq_name[which], m->seq_mod[which], view_held_from(m, 0));
         return;
     }
-    if (which == KICKSEQ_HITS) {
-        view_put_number(view_put(view_put_number(view_put(to, "HITS "), kickseq_value(v, KICKSEQ_HITS)), " OF "), kickseq_steps(v));
-    } else if (which == KICKSEQ_STEPS) {
+    if (which == KICKSEQ_HITS)
+        view_put_number(view_put(view_put_number(view_put(to, "HITS "), value), " OF "), seqlaw_zone(v));
+    else if (which == KICKSEQ_STEPS)
         view_put_number(view_put(to, "STEPS "), kickseq_steps(v));
-    } else if (which == KICKSEQ_SHIFT) {
-        view_put_number(view_put(to, "SHIFT "), kickseq_value(v, KICKSEQ_SHIFT));
-    } else if (which == KICKSEQ_GATE) {
-        to = view_seq_steps(view_put(to, "GATE "), kickseq_gate_q8(v));
-        view_seq_time(view_put(to, " "), m, kickseq_gate_q8(v) << 8);
-    } else if (which == KICKSEQ_JITTER) {
-        view_seq_time(view_put(to, "JITTER "), m, kickseq_jitter_q16(v));
-    } else if (which == KICKSEQ_SWING) {
-        view_put(view_put_number(view_put(to, "SWING "), kickseq_swing_percent(v)), "%");
-    } else if (which == KICKSEQ_CURVE) {
-        uint32_t curve = kickseq_value(v, KICKSEQ_CURVE);
-        if (curve == 64u)
-            view_put(to, "CURVE EVEN");
-        else if (curve < 64u)
-            view_percent_text(view_put(to, "SLOWS "), 64u - curve, 64u);
-        else
-            view_percent_text(view_put(to, "SPEEDS "), curve - 64u, 63u);
-    } else if (which == KICKSEQ_SPREAD) {
-        kickseq_gate_range(v, &low, &high);
-        view_seq_steps(view_put(view_seq_steps(view_put(to, "GATES "), low), "-"), high);
-    } else if (which == KICKSEQ_DIVISION) {
-        view_put(view_put(to, "STEP "), view_seq_division_name[kickseq_value(v, KICKSEQ_DIVISION)]);
-    } else if (which == KICKSEQ_EVERY) {
-        every = kickseq_every[kickseq_value(v, KICKSEQ_EVERY)];
-        if (!every)
-            view_put(to, "NEW EACH LOOP");
-        else if (every == 1u)
-            view_put(to, "EVERY LOOP");
-        else
-            view_put(view_put_number(view_put(to, "EVERY "), every), " LOOPS");
-    } else if (which == KICKSEQ_DICE) {
-        view_put_number(view_put(to, "DICE "), kickseq_value(v, KICKSEQ_DICE) + 1u);
-    } else {                                    /* BREAK, ROLL, VARY, PROB */
-        view_percent_text(view_put(view_put(to, view_seq_name[which]), " "), kickseq_value(v, (uint32_t)which), 127u);
-    }
+    else if (which == KICKSEQ_CURVE)
+        view_curve_text(view_put(to, "CURVE "), value);
+    else if (which == KICKSEQ_GRID && !value)
+        view_put(to, "GRID OFF");
+    else if (which == KICKSEQ_GRID)
+        view_put_number(view_put(to, "GRID "), seqlaw_grid(v));
+    else if (which == KICKSEQ_BRANCHES)
+        view_put_number(view_put(to, "BRANCHES "), seqlaw_branches(v));
+    else if (which == KICKSEQ_SHAPE)
+        view_seq_shape_text(to, value);
+    else if (which == KICKSEQ_CYCLES)
+        view_put(view_put(view_put(to, "CYCLES "), view_seq_cycles_name[value]), kickseq_value(v, KICKSEQ_PER) ? " A LOOP" : " A BAR");
+    else if (which == KICKSEQ_GATE)
+        view_seq_gate_text(view_put(to, "GATE "), seqlaw_gate_length(v));
+    else if (which == KICKSEQ_DEPTH)            /* 2^(2 DEPTH / 127), to a tenth: seqlaw_gate_pow2 is 1024 times it */
+        view_seq_fixed(view_put(to, "DEPTH X"), (seqlaw_gate_pow2((int32_t)(2u * value * 32768u / 127u)) * 10u + 512u) >> 10, 1u);
+    else if (which == KICKSEQ_LENGTH)
+        view_put(view_put(to, "LENGTH "), view_seq_length_name[value]);
+    else if (which == KICKSEQ_DICE)
+        view_put_number(view_put(to, "DICE "), value + 1u);
+    else                                        /* ROT, REST */
+        view_put_number(view_put(view_put(to, view_seq_name[which]), " "), value);
 }
-static view_dial_t view_seq_dial(const view_model_t *m, uint32_t n)
+static view_dial_t view_seq_dial(const view_model_t *m, uint32_t n)     /* a knob's dial; the free one's an empty one */
 {
     int32_t which = panel_seq_knob(PANEL_ENC_VALUES + n, (int)view_seq_layer(m));
-    uint32_t top = kickseq_spec[which].top;
-    view_moved_t moved = view_moved_cables(m, m->seq_mod[which], (int32_t)top, view_held_from(m, 0));
+    uint32_t top = which < 0 ? 1u : kickseq_spec[which].top;
+    view_moved_t moved;
+    if (which < 0)
+        return (view_dial_t){ 0 };
+    moved = view_moved_cables(m, m->seq_mod[which], (int32_t)top, view_held_from(m, 0));
     return view_dial_of((int32_t)kickseq_value(m->seq_knob, (uint32_t)which) * 256, &moved, top, view_held(m) ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
 static uint32_t view_seq_loop(const view_model_t *m)            /* the loop it is in, counted from PLAY */
@@ -4055,93 +4068,72 @@ static int view_seq_picture_new(const view_model_t *m, const view_model_t *shown
 {
     return !view_same(m->seq_value, shown->seq_value, sizeof m->seq_value) || m->seq_count != shown->seq_count;
 }
-/* the loop that plays now: each hit from its time, held at the full height for its gate, then falling by about 0.68 a pixel (five times faster than a step), up to the
- * next hit; the cells and the step now under it */
+/* the loop that plays now (seqlaw_loop, its branch): each hit from its time, held at the full height for its gate (seqlaw_gate), then falling by about 0.68 a pixel, up to the next
+ * hit; the cells and the step now under it. A step is 13 pixels, or 208 / STEPS from 17 steps on (in 1/256 of a pixel) */
 static void view_seq_picture(const view_model_t *m)
 {
-    static int32_t at[KICKSEQ_STEPS_TOP * KICKSEQ_ROLL_TOP], gate[KICKSEQ_STEPS_TOP * KICKSEQ_ROLL_TOP];     /* each hit's pixel and its gate's pixels */
-    kickseq_hit_t hit[KICKSEQ_ROLL_TOP];
-    uint8_t cell[KICKSEQ_STEPS_TOP];
-    uint32_t steps = kickseq_steps(m->seq_value), loop = view_seq_loop(m), hits = 0, k, n, j;
-    int32_t end = (int32_t)steps * VIEW_SEQ_STEP, x;
+    static int32_t t[KICKSEQ_HITS_TOP];
+    const uint8_t *v = m->seq_value;
+    uint32_t steps = kickseq_steps(v), loop = view_seq_loop(m), step_q8 = steps <= 16u ? VIEW_SEQ_STEP * 256u : 208u * 256u / steps, n = seqlaw_loop(v, loop, t), j, k;
+    int32_t end = (int32_t)((steps * step_q8) >> 8), x;
     view_canvas_start(224, 62, 1, VIEW_INK_DIM);
     for (k = 4; k < steps; k += 4)              /* a dim line every four steps */
-        view_canvas_rect(8 + VIEW_SEQ_STEP * (int32_t)k - 1, 4, 1, 38, VIEW_INK_DIM);
-    for (k = 0; k < steps; k++)
-        for (n = kickseq_step_hits(m->seq_value, loop * steps + k, hit), j = 0; j < n; j++, hits++) {
-            int32_t px = (int32_t)k * VIEW_SEQ_STEP + (int32_t)(((int64_t)hit[j].at_q16 * VIEW_SEQ_STEP) >> 16);
-            uint32_t i = hits;
-            for (; i > 0 && at[i - 1u] > px; i--) {     /* in the order of their times: a hit early by JITTER can come before the step before's last */
-                at[i] = at[i - 1u];
-                gate[i] = gate[i - 1u];
-            }
-            at[i] = px < 0 ? 0 : px;
-            gate[i] = (int32_t)((hit[j].gate_q8 * VIEW_SEQ_STEP + 128u) >> 8);
-        }
-    for (j = 0; j < hits; j++) {
-        int32_t to = j + 1u < hits ? at[j + 1u] : end, high = VIEW_SEQ_HIGH << 8;
-        for (x = at[j]; x < to && x < end; x++) {
-            if (x > at[j] + gate[j])           /* the first pixel and the gate's at the full height, then the fall */
+        view_canvas_rect(8 + (int32_t)((k * step_q8) >> 8) - 1, 4, 1, 38, VIEW_INK_DIM);
+    for (j = 0; j < n; j++) {
+        int32_t at = (int32_t)((seqlaw_frames((uint32_t)t[j], step_q8) + 128u) >> 8), to = j + 1u < n ? (int32_t)((seqlaw_frames((uint32_t)t[j + 1u], step_q8) + 128u) >> 8) : end;
+        int32_t gate = (int32_t)((seqlaw_frames(seqlaw_gate(v, t[j], loop), step_q8) + 128u) >> 8), high = VIEW_SEQ_HIGH << 8;
+        for (x = at; x < to && x < end; x++) {
+            if (x > at + gate)                  /* the first pixel and the gate's at the full height, then the fall */
                 high = (high * 174) >> 8;
-            if (x == at[j] && j && x > 0)       /* a dark line before a hit */
+            if (x == at && j && x > 0)          /* a dark line before a hit */
                 continue;
             if (high >= 128)
                 view_canvas_rect(8 + x, 42 - ((high + 128) >> 8), 1, (high + 128) >> 8, VIEW_INK_YELLOW);
         }
     }
-    kickseq_cells(m->seq_value, loop, cell);
-    for (k = 0; k < KICKSEQ_STEPS_TOP; k++) {
-        x = 8 + VIEW_SEQ_STEP * (int32_t)k;
+    for (k = 0, j = 0; k < (steps <= 16u ? 16u : steps); k++) {
+        int32_t w = (int32_t)(step_q8 >> 8) - 3, filled;
+        x = 8 + (int32_t)((k * step_q8) >> 8);
+        w = w < 1 ? 1 : w;
+        while (j < n && ((uint32_t)t[j] + 64u) >> 16 < k)     /* a hit within 1/1000 step before a step is its (the curve's 1/32768 puts hit k of h a hair before k / h) */
+            j++;
+        filled = j < n && ((uint32_t)t[j] + 64u) >> 16 == k;
         if (k == m->seq_count % steps) {        /* the step now: a yellow frame round its cell */
-            view_canvas_rect(x - 1, 45, 14, 14, VIEW_INK_YELLOW);
-            view_canvas_rect(x, 46, 12, 12, VIEW_INK_NIGHT);
+            view_canvas_rect(x - 1, 45, w + 4, 14, VIEW_INK_YELLOW);
+            view_canvas_rect(x, 46, w + 2, 12, VIEW_INK_NIGHT);
         }
         if (k >= steps) {
             view_canvas_rect(x + 5, 52, 2, 2, VIEW_INK_LILAC);
         } else {
-            view_canvas_rect(x + 1, 47, 10, 10, cell[k] ? VIEW_INK_WHITE : VIEW_INK_DIM);
-            view_canvas_rect(x + 2, 48, 8, 8, cell[k] ? VIEW_INK_WHITE : VIEW_INK_NIGHT);
+            view_canvas_rect(x + 1, 47, w, 10, filled ? VIEW_INK_WHITE : VIEW_INK_DIM);
+            if (w > 2)
+                view_canvas_rect(x + 2, 48, w - 2, 8, filled ? VIEW_INK_WHITE : VIEW_INK_NIGHT);
         }
     }
     view_canvas_send(8, 30);
 }
-/* VARY can be above 0: its knob is, or an LFO has an amount onto it (the engine's value moves with the LFO, so it does not say: the row would come and go with it) */
-static int view_seq_can_vary(const view_model_t *m)
-{
-    return m->seq_knob[KICKSEQ_VARY] > 0 || !knob_still(m->seq_mod[KICKSEQ_VARY]);
-}
-/* the eight loops, in the band over the voices' boxes, when VARY can be above 0 (view_seq_can_vary; with none, every loop is the same and the band stays night): a variation
- * (kickseq_varies) tall and white, the others low and dim; the loop now (its place in the eight) in the yellow frame */
+/* the branches, in the band over the voices' boxes, when BRANCHES (as the engine has it, with its cables) is above 1: one cell a loop of the chain, the trunk white, the branches
+ * lilac, the loop now in the yellow frame; with one, the band stays night */
 static void view_seq_loops(const view_model_t *m)
 {
-    uint32_t i, now = view_seq_loop(m) % KICKSEQ_LOOPS;
+    uint32_t i, chain = seqlaw_branches(m->seq_value), now = view_seq_loop(m) % chain;
     FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
-    if (!view_seq_can_vary(m))
+    if (chain < 2u)
         return;
-    for (i = 0; i < KICKSEQ_LOOPS; i++) {
-        uint32_t x = 8u + 28u * i;
-        if (kickseq_varies(m->seq_value, i))
-            FONT_RECT(x + 2u, VIEW_LINKS_Y + 5u, 22, 10, VIEW_WHITE);
-        else
-            FONT_RECT(x + 2u, VIEW_LINKS_Y + 8u, 22, 4, VIEW_DIM);
+    for (i = 0; i < chain; i++) {
+        uint32_t x = 8u + 56u * i;
+        FONT_RECT(x + 2u, VIEW_LINKS_Y + 5u, 50, 10, i ? VIEW_LILAC : VIEW_WHITE);
         if (i == now)
-            view_frame(x, VIEW_LINKS_Y + 3u, 26, 14, 1, VIEW_YELLOW);
+            view_frame(x, VIEW_LINKS_Y + 3u, 54, 14, 1, VIEW_YELLOW);
     }
 }
 static int view_seq_loops_new(const view_model_t *m, const view_model_t *shown)
 {
-    uint32_t i;
-    if (view_seq_can_vary(m) != view_seq_can_vary(shown))
-        return 1;
-    if (!view_seq_can_vary(m))                  /* night before and now: nothing to draw */
-        return 0;
-    for (i = 0; i < KICKSEQ_LOOPS; i++)
-        if (kickseq_varies(m->seq_value, i) != kickseq_varies(shown->seq_value, i))
-            return 1;
-    return view_seq_loop(m) % KICKSEQ_LOOPS != view_seq_loop(shown) % KICKSEQ_LOOPS;
+    uint32_t chain = seqlaw_branches(m->seq_value);
+    return chain != seqlaw_branches(shown->seq_value) || (chain > 1u && view_seq_loop(m) % chain != view_seq_loop(shown) % chain);
 }
 /* the top line of SEQ n (the kick's has its own: OP6's box, SEQ in white, the dice, ALGORITHM's word): "SEQ 4" in yellow, the dice "#12" in lilac, and at the right in small letters what takes it
- * as its TRIGGER, "ENV 2 LFO 5" (the envelopes first), with "+3" for those that do not fit, and under it what ALGORITHM holds, the DIVISION or EVERY */
+ * as its TRIGGER, "ENV 2 LFO 5" (the envelopes first), with "+3" for those that do not fit, and under it what ALGORITHM holds, LENGTH */
 #define VIEW_SEQ_USERS_Y 5u
 static uint32_t view_seq_dice_x(const view_model_t *m)         /* the dice's place after "SEQ 4" */
 {
@@ -4232,9 +4224,14 @@ static void view_seq(const view_model_t *m, const view_model_t *shown, int all)
         int bright = held ? m->amount_touched == PANEL_ENC_VALUES + n : m->touched == PANEL_ENC_VALUES + n;
         int bright_was = view_held(shown) ? shown->amount_touched == PANEL_ENC_VALUES + n : shown->touched == PANEL_ENC_VALUES + n;
         if (amounts_new)
-            view_cable_marks(n, m->seq_mod[which], view_held_from(m, 0));
+            view_cable_marks(n, which < 0 ? 0 : m->seq_mod[which], view_held_from(m, 0));
         if (!held_new && !layer_new && bright == bright_was && view_same(&now, &before, sizeof now))
             continue;
+        if (which < 0) {                        /* the free knob: an empty place */
+            view_dial_blank(n);
+            view_dial_name(n, "", 0);
+            continue;
+        }
         view_dial(n, &now);
         view_dial_name(n, view_seq_name[which], bright);
     }
@@ -4242,7 +4239,7 @@ static void view_seq(const view_model_t *m, const view_model_t *shown, int all)
     view_seq_value_text(was, shown);
     if (all || held_new || !view_same(text, was, sizeof text))
         view_text(8, VIEW_DIAL_VALUE_Y, 224, 2, text, VIEW_WHITE, 0);
-    if (held) {                                 /* the row of the twelve LFOs in the loops' place, or of the twelve envelopes, as on the play page */
+    if (held) {                                 /* the row of the twelve LFOs in the branches' place, or of the twelve envelopes, as on the play page */
         if (held_new)
             FONT_RECT(0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y, VIEW_NIGHT);
         if (envs)

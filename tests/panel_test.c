@@ -1328,13 +1328,15 @@ int main(void)
                                   && panel_cable_amount(cabled.env_mod[9][amount.which], KNOB_FROM_ENV + 2u) == 12 && !panel_cable_amount(cabled.env_mod[9][amount.which], KNOB_FROM_LFO + 3u);
                         }
                     check("the ENV page: every one of its eleven values takes three cables, a fourth is refused", ok && seen == DRONE_ENV_NPARAM);
-                    for (n = 0, ok = 1; n < KICKSEQ_NKNOB; n++) {      /* main.c's seq_controls does this on SEQ n: controls_cable_turned, panel_cable_set */
+                    for (n = 0, ok = 1; n < KICKSEQ_NKNOB; n++) {      /* main.c's seq_controls does this on SEQ n: controls_cable_turned, panel_cable_set (the free knob has no encoder) */
                         volatile knob_mod_t *mod = cabled.seq_mod[7][n];
+                        if (n == KICKSEQ_FREE)
+                            continue;
                         ok &= panel_cable_set(mod, KNOB_FROM_LFO + 2u, 20) && panel_cable_set(mod, KNOB_FROM_ENV + 5u, -20) && panel_cable_set(mod, KNOB_FROM_LFO + 9u, 30)
                               && !panel_cable_set(mod, KNOB_FROM_ENV + 7u, 40) && panel_cable_amount(mod, KNOB_FROM_LFO + 9u) == 30 && !panel_cable_amount(mod, KNOB_FROM_ENV + 7u)
                               && knob_still(cabled.seq_mod[6][n]) && knob_still(cabled.seq_mod[8][n]);
                     }
-                    check("SEQ 8's twelve knobs: three cables each, a fourth refused, SEQ 7 and SEQ 9 untouched", ok);
+                    check("SEQ 8's eleven knobs: three cables each, a fourth refused, SEQ 7 and SEQ 9 untouched", ok);
                 }
                 check("a cable is set with its source before its amount and freed with its amount first: never a half one in use (panel_cable_set)",
                       panel_cable_set(cabled.tempo_mod, KNOB_FROM_ENV + 3u, 0) && cabled.tempo_mod[0].from == 0 && cabled.tempo_mod[0].amount == 0
@@ -1500,9 +1502,9 @@ int main(void)
         used_c.kick.seq_mod[KICKSEQ_HITS][0] = (knob_mod_t){ KNOB_FROM_LFO + 1u, 40 };
         used_c.env_mod[5][3][1] = (knob_mod_t){ KNOB_FROM_ENV + 11u, 40 };
         used_c.kick.seq_mod[KICKSEQ_GATE][1] = (knob_mod_t){ 200, 40 };       /* no source: in use of none */
-        used_c.seq_mod[9][KICKSEQ_SWING][2] = (knob_mod_t){ KNOB_FROM_LFO + 6u, 10 };    /* SEQ 10's knob: it counts too, as the kick's */
+        used_c.seq_mod[9][KICKSEQ_DEPTH][2] = (knob_mod_t){ KNOB_FROM_LFO + 6u, 10 };    /* SEQ 10's knob: it counts too, as the kick's */
         check("a cable on a knob of SEQ 1 to SEQ 12 counts as a knob's: its LFO is in use", panel_bank_used(voices, &used_c) >> 6 & 1u);
-        used_c.seq_mod[9][KICKSEQ_SWING][2] = (knob_mod_t){ 0, 0 };
+        used_c.seq_mod[9][KICKSEQ_DEPTH][2] = (knob_mod_t){ 0, 0 };
         check("step 2: a cable of an envelope on any knob of a voice, the kick's, its sequencer's or an envelope's; an LFO's there too",
               panel_env_used(voices, &used_c) == (1u << 2 | 1u << 9 | 1u << 0 | 1u << 11) && panel_bank_used(voices, &used_c) == (1u << 4 | 1u << 11 | 1u << 7 | 1u << 1));
     }
@@ -1734,8 +1736,8 @@ int main(void)
 
     /* ---- the kick's sequencer (the SEQ key): its page, its three layers, its keys ---- */
     {
-        static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_HITS, KICKSEQ_BREAK, KICKSEQ_ROLL, KICKSEQ_GATE }, { KICKSEQ_VARY, KICKSEQ_PROB, KICKSEQ_JITTER, KICKSEQ_SWING },
-                                                         { KICKSEQ_STEPS, KICKSEQ_SHIFT, KICKSEQ_CURVE, KICKSEQ_SPREAD } };
+        static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_STEPS, KICKSEQ_HITS, KICKSEQ_ROT, KICKSEQ_REST }, { KICKSEQ_CURVE, KICKSEQ_GRID, KICKSEQ_BRANCHES, -1 },
+                                                         { KICKSEQ_SHAPE, KICKSEQ_CYCLES, KICKSEQ_GATE, KICKSEQ_DEPTH } };
         panel_t q = { .page = PANEL_PLAY };
         uint32_t voice = 2, strip = 0, n, e, key, hits = 0, others = 0, ok = 1;
         check("the SEQ button is 11, and its page is named SEQ", PANEL_BTN_SEQ == 11 && !strcmp(panel_page_name[PANEL_SEQ], "SEQ"));
@@ -1784,25 +1786,27 @@ int main(void)
         for (n = 0; n < PANEL_SEQ_LAYERS; n++)
             for (e = 0; e < 4u; e++)
                 ok &= panel_seq_knob(PANEL_ENC_VALUES + e, (int)n) == knob[n][e] && panel_seq_banked(PANEL_ENC_VALUES + e, (int)n) == knob[n][e];
-        check("KNOB1 to KNOB4: HITS, BREAK, ROLL, GATE; VARY, PROB, JITTER, SWING; STEPS, SHIFT, CURVE, SPREAD; with the LFO key, the amounts onto the same", ok);
-        check("ALGORITHM: DIVISION in layers 1 and 3, EVERY in layer 2; PRESETS: the DICE; SELECT: nothing",
-              panel_seq_knob(PANEL_ENC_KIND, 0) == KICKSEQ_DIVISION && panel_seq_knob(PANEL_ENC_KIND, 1) == KICKSEQ_EVERY && panel_seq_knob(PANEL_ENC_KIND, 2) == KICKSEQ_DIVISION
+        check("KNOB1 to KNOB4: STEPS, HITS, ROT, REST; CURVE, GRID, BRANCHES and nothing (KNOB4 free: no value, no cable); SHAPE, CYCLES, GATE, DEPTH; with the LFO key, the amounts onto the same", ok);
+        check("ALGORITHM: LENGTH in every layer; PRESETS: the DICE; SELECT: nothing",
+              panel_seq_knob(PANEL_ENC_KIND, 0) == KICKSEQ_LENGTH && panel_seq_knob(PANEL_ENC_KIND, 1) == KICKSEQ_LENGTH && panel_seq_knob(PANEL_ENC_KIND, 2) == KICKSEQ_LENGTH
               && panel_seq_knob(PANEL_ENC_MOVE, 0) == KICKSEQ_DICE && panel_seq_knob(PANEL_ENC_MOVE, 2) == KICKSEQ_DICE && panel_seq_knob(0, 0) < 0 && panel_seq_knob(0, 1) < 0);
         check("the LFO key held: ALGORITHM, PRESETS and SELECT take no LFO", panel_seq_banked(PANEL_ENC_KIND, 0) < 0 && panel_seq_banked(PANEL_ENC_KIND, 1) < 0
               && panel_seq_banked(PANEL_ENC_MOVE, 0) < 0 && panel_seq_banked(0, 2) < 0);
         for (n = 0, ok = 1; n < KICKSEQ_NVALUE; n++)
-            ok &= panel_seq_by_click(n) == (n == KICKSEQ_HITS || n == KICKSEQ_STEPS || n == KICKSEQ_SHIFT || n == KICKSEQ_DIVISION || n == KICKSEQ_EVERY || n == KICKSEQ_DICE);
-        check("HITS, STEPS, SHIFT, DIVISION, EVERY and the DICE go one a click; the nine others turn as a knob", ok);
-        check("HITS: one a click, 0 to 16, stopping at the ends", panel_seq_clicked(KICKSEQ_HITS, 0, 1) == 1 && panel_seq_clicked(KICKSEQ_HITS, 4, 3) == 7
-              && panel_seq_clicked(KICKSEQ_HITS, 15, 9) == 16 && panel_seq_clicked(KICKSEQ_HITS, 2, -5) == 0);
-        check("STEPS: 1 to 16, never 0; SHIFT 0 to 15", panel_seq_clicked(KICKSEQ_STEPS, 16, 1) == 16 && panel_seq_clicked(KICKSEQ_STEPS, 2, -1) == 1
-              && panel_seq_clicked(KICKSEQ_STEPS, 2, -9) == 1 && panel_seq_clicked(KICKSEQ_STEPS, 12, -1) == 11 && panel_seq_clicked(KICKSEQ_SHIFT, 14, 4) == 15
-              && panel_seq_clicked(KICKSEQ_SHIFT, 1, -4) == 0);
-        check("DIVISION: its six choices, EVERY its five, the DICE 0 to 127, one a click, stopping at the ends", panel_seq_clicked(KICKSEQ_DIVISION, 3, 1) == 4
-              && panel_seq_clicked(KICKSEQ_DIVISION, 3, 9) == KICKSEQ_DIVISIONS - 1u && panel_seq_clicked(KICKSEQ_EVERY, 1, -3) == 0
-              && panel_seq_clicked(KICKSEQ_EVERY, 1, 9) == KICKSEQ_EVERIES - 1u && panel_seq_clicked(KICKSEQ_DICE, 126, 1) == 127
-              && panel_seq_clicked(KICKSEQ_DICE, 127, 1) == 127 && panel_seq_clicked(KICKSEQ_DICE, 0, -1) == 0 && panel_seq_clicked(KICKSEQ_DICE, 11, 3) == 14);
-        check("a value out of its range comes back into it", panel_seq_clicked(KICKSEQ_HITS, 200, 0) == 16 && panel_seq_clicked(KICKSEQ_STEPS, 0, 0) == 1
+            ok &= panel_seq_by_click(n) == (n == KICKSEQ_STEPS || n == KICKSEQ_HITS || n == KICKSEQ_ROT || n == KICKSEQ_REST || n == KICKSEQ_GRID || n == KICKSEQ_BRANCHES
+                                            || n == KICKSEQ_CYCLES || n == KICKSEQ_LENGTH || n == KICKSEQ_PER || n == KICKSEQ_DICE);
+        check("STEPS, HITS, ROT, REST, GRID, BRANCHES, CYCLES, LENGTH, PER and the DICE go one a click; CURVE, SHAPE, GATE and DEPTH turn as a knob", ok);
+        check("HITS: one a click, 0 to 128, stopping at the ends", panel_seq_clicked(KICKSEQ_HITS, 0, 1) == 1 && panel_seq_clicked(KICKSEQ_HITS, 4, 3) == 7
+              && panel_seq_clicked(KICKSEQ_HITS, 127, 9) == 128 && panel_seq_clicked(KICKSEQ_HITS, 2, -5) == 0);
+        check("STEPS: 1 to 128, never 0; ROT and REST 0 to 127", panel_seq_clicked(KICKSEQ_STEPS, 128, 1) == 128 && panel_seq_clicked(KICKSEQ_STEPS, 2, -1) == 1
+              && panel_seq_clicked(KICKSEQ_STEPS, 2, -9) == 1 && panel_seq_clicked(KICKSEQ_STEPS, 12, -1) == 11 && panel_seq_clicked(KICKSEQ_ROT, 124, 4) == 127
+              && panel_seq_clicked(KICKSEQ_ROT, 1, -4) == 0 && panel_seq_clicked(KICKSEQ_REST, 126, 3) == 127);
+        check("LENGTH: its six choices, GRID its twelve, BRANCHES 1 to 4, CYCLES its eight, PER two, the DICE 0 to 127, one a click, stopping at the ends",
+              panel_seq_clicked(KICKSEQ_LENGTH, 3, 1) == 4 && panel_seq_clicked(KICKSEQ_LENGTH, 3, 9) == KICKSEQ_LENGTHS - 1u && panel_seq_clicked(KICKSEQ_GRID, 10, 5) == KICKSEQ_GRIDS - 1u
+              && panel_seq_clicked(KICKSEQ_BRANCHES, 1, 9) == 3u && panel_seq_clicked(KICKSEQ_CYCLES, 3, 9) == KICKSEQ_CYCLES_N - 1u && panel_seq_clicked(KICKSEQ_PER, 0, 3) == 1u
+              && panel_seq_clicked(KICKSEQ_DICE, 126, 1) == 127 && panel_seq_clicked(KICKSEQ_DICE, 127, 1) == 127 && panel_seq_clicked(KICKSEQ_DICE, 0, -1) == 0
+              && panel_seq_clicked(KICKSEQ_DICE, 11, 3) == 14);
+        check("a value out of its range comes back into it", panel_seq_clicked(KICKSEQ_HITS, 200, 0) == 128 && panel_seq_clicked(KICKSEQ_STEPS, 0, 0) == 1
               && panel_seq_clicked(KICKSEQ_DICE, 250, -1) == 126);
         {   /* SELECT on the page (the LFO key not held): the kick's sequencer, then SEQ 1 to SEQ 12, thirteen stops */
             uint32_t at = 0, stops = 1;

@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
 /* app/kickseq.h as it was before its loop was kept from step to step (e9a0703, Kevin's D12 of 2026-12-18: "Yes, fix it now"), every name with kickseq_ref_ / KICKSEQ_REF_:
- * tests/kickseq_test.c runs it beside the kept one, hit for hit. Not the engine's: a frozen copy, the law the kept code must give to the frame */
+ * the law of layouts 15 to 29, which layout 30 (seqlaw.h) replaced. Not the engine's: a frozen copy, which tests/store_test.c reads (the frozen places and starts of layout 29, and Kevin's
+ * patterns' hits old against new) and tests/seqlaw_test.c too (its random numbers, the demo's) */
 #ifndef KICKSEQ_REFERENCE_H
 #define KICKSEQ_REFERENCE_H
 

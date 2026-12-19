@@ -19,7 +19,6 @@ static const char *const label_short[][2] = {
     { "SHAPE",    "SHAP" },
     { "SHIFT",    "SHFT" },
     { "SPEED",    "SPD"  },
-    { "SPREAD",   "SPRD" },
     { "TEMPO",    "BPM"  },
     { "WIDTH",    "WDTH" },
 
@@ -37,12 +36,13 @@ static const char *const label_short[][2] = {
 
     /* cut the same way: no common word was found */
     { "BOUNCE",   "BNCE" },
-    { "BREAK",    "BRK"  },
+    { "BRANCHES", "BRCH" },     /* a sequencer's (2026-12-19, local/specs/seq_branches_mapping.md) */
     { "C.FREQ",   "CFRQ" },     /* the BOW's COMB FREQ */
     { "CURVE",    "CURV" },
+    { "CYCLES",   "CYCL" },     /* a sequencer's gate curve's turns */
+    { "DEPTH",    "DPTH" },     /* and how far it moves the gate */
     { "DETUNE",   "DTUN" },     /* the howl's */
     { "DRIFT",    "DRFT" },
-    { "JITTER",   "JIT"  },
     { "L SHIFT",  "LSHF" },     /* the LFO's loop shift */
     { "OFFSET",   "OFST" },
     { "PHASE",    "PHAS" },
@@ -52,7 +52,6 @@ static const char *const label_short[][2] = {
     { "SCALE",    "SCAL" },
     { "STEPS",    "STEP" },
     { "STRUCT",   "STRC" },
-    { "SWING",    "SWNG" },
     { "TEXTURE",  "TXTR" },
     { "TRIGS",    "TRIG" },
 };

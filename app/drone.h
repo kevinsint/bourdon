@@ -84,7 +84,7 @@
  * a wave folder and a soft limit, which MIX adds over the voice, kept no louder than the voice. The engine has two, which the voices take while their MIX is up (drone_howls_give).
  * After the HOWL each voice has a VCA (drone_vca): its level, with the bank's LFOs and twelve envelopes by amounts (DRONE_VCA_TOP). The envelopes (DRONE_ENVS, drone_env_run) are the
  * whole instrument's, as the bank's LFOs: each one an ADSR with a curve on each stage, that its TRIGGER trigs: a bank LFO going past a THRESH, or a sequencer's hits. The sequencers
- * are SEQ 1 .. 12 (DRONE_SEQS, drone_seqs_run), each a copy of the kick's (kickseq.h) that trigs no sound, and the kick's own. A bank LFO has a TRIGGER too: a trig starts its cycle
+ * are SEQ 1 .. 12 (DRONE_SEQS, drone_seqs_run), each the kick's law (kickseq.h, seqlaw.h) on its own values, that trigs no sound, and the kick's own. A bank LFO has a TRIGGER too: a trig starts its cycle
  * again at its PHASE.
  *
  * After the voices comes the end of the chain. Each voice sends to it from after its fade and before its level, so
@@ -266,7 +266,7 @@ enum { DRONE_TO_SOUND, DRONE_TO_PITCH, DRONE_TO_CUTOFF, DRONE_NTO };    /* where
 #define DRONE_COMP_PIECE 32u            /* the compressor finds its gain this many frames at a time: 0.7 ms */
 #define DRONE_AHEAD DRONE_COMP_PIECE    /* the end's compressor looks this far ahead: the sound goes out this many frames later, when its gain is there (drone_compress) */
 #define DRONE_BANK_LFOS 12u
-#define DRONE_SEQS 12u                  /* SEQ 1 .. 12: each a copy of the kick's sequencer (kickseq.h), which trigs no sound, only what takes it as its TRIGGER */
+#define DRONE_SEQS 12u                  /* SEQ 1 .. 12: each the kick's sequencer's law (kickseq.h) on its own values, which trigs no sound, only what takes it as its TRIGGER */
 /* a trigger (Kevin, 2026-12-18: "Each LFO will accept, and each envelope will accept, a trigger parameter that can be an LFO or a sequencer"): what a bank LFO's or an envelope's TRIGGER
  * takes, one value. OFF none; an LFO where its output goes past THRESH on its SLOPE (drone_trig_cross); a SEQ or the kick's sequencer at each of its hits */
 enum { DRONE_TRIG_OFF, DRONE_TRIG_LFO, DRONE_TRIG_SEQ = DRONE_TRIG_LFO + DRONE_BANK_LFOS, DRONE_TRIG_KICK = DRONE_TRIG_SEQ + DRONE_SEQS, DRONE_TRIG_N };
@@ -596,10 +596,10 @@ static const uint8_t drone_env_cable_reach[DRONE_ENV_NCABLED] = {
     127, 127, 127,                              /* the three CURVEs */
     DRONE_TRIG_N - 1, 200, 1, 1,                /* TRIGGER, THRESH, SLOPE, GATE */
 };
-/* a SEQ's values at a start: the kick's sequencer's (kickseq_spec), but HITS 4: four on the floor at 1/16, a trig a beat, as an envelope had at its start, and GATE 32: two steps of
- * 1/16, half a beat, so that a fresh envelope (TRIGGER its SEQ, GATE OPEN) has a sustain, as it held half a beat before the triggers */
+/* a SEQ's values at a start: the kick's sequencer's (kickseq_spec), but HITS 4: four on the floor at 1/16, a trig a beat, as an envelope had at its start, and GATE 99: two steps of
+ * 1/16 (1/64 step x 2^(98 / 14), seqlaw_gate_length), half a beat, so that a fresh envelope (TRIGGER its SEQ, GATE OPEN) has a sustain, as it held half a beat before the triggers */
 #define DRONE_SEQ_HITS_START 4u
-#define DRONE_SEQ_GATE_START 32u
+#define DRONE_SEQ_GATE_START 99u
 static uint32_t drone_seq_start(uint32_t k)
 {
     return k == KICKSEQ_HITS ? DRONE_SEQ_HITS_START : k == KICKSEQ_GATE ? DRONE_SEQ_GATE_START : kickseq_spec[k].start;
@@ -707,8 +707,8 @@ typedef struct {
 _Static_assert(KNOB_LFOS == DRONE_BANK_LFOS && KNOB_ENVS == DRONE_ENVS, "a cable's sources are the bank's LFOs and the envelopes");
 
 /* the KICK (OP6): not a voice, a drum of its own, kick.h's engine. Its eight knobs, in the order of its page: the engine's three parts' MOD LEVELs (CLICK, BODY,
- * TEXTURE: kick.h's KICK_CLICK ..) and DRIVE, an overdrive; then a high-pass and a low-pass, each with its own resonance (HP, LP, HPQ, LPQ: the DJ filter's two cuts, a knob each). Each takes the bank's LFOs, its whole range each way. Its sequencer hits it (kickseq.h: twelve knobs make its loop,
- * which runs on the bank's clock, and each takes the bank's LFOs as these do), or a hand */
+ * TEXTURE: kick.h's KICK_CLICK ..) and DRIVE, an overdrive; then a high-pass and a low-pass, each with its own resonance (HP, LP, HPQ, LPQ: the DJ filter's two cuts, a knob each). Each takes the bank's LFOs, its whole range each way. Its sequencer hits it (kickseq.h: eleven knobs make its loop and
+ * its gates, which run on the bank's clock, and each takes the bank's LFOs and the envelopes as these do), or a hand */
 enum { DRONE_KICK_CLICK, DRONE_KICK_BODY, DRONE_KICK_TEXTURE, DRONE_KICK_DRIVE, DRONE_KICK_HP, DRONE_KICK_LP, DRONE_KICK_HPQ, DRONE_KICK_LPQ, DRONE_KICK_NKNOB };
 _Static_assert(DRONE_KICK_CLICK == KICK_CLICK && DRONE_KICK_BODY == KICK_BODY && DRONE_KICK_TEXTURE == KICK_TEXTURE, "the first three knobs are the engine's three parts, in its order");
 static const param_spec_t drone_kick_spec[DRONE_KICK_NKNOB] = {
@@ -727,7 +727,7 @@ _Static_assert(DRONE_KICK_QUIET_FRAMES >= KICK_QUIET_FRAMES, "and the engine's o
 typedef struct {
     uint8_t knob[DRONE_KICK_NKNOB];
     knob_mod_t knob_mod[DRONE_KICK_NKNOB][KNOB_MODS];   /* the cables onto each (knob.h: a bank LFO or an envelope, three at most) */
-    uint8_t seq[KICKSEQ_NVALUE];        /* its sequencer's fifteen values (KICKSEQ_HITS .. KICKSEQ_DICE) */
+    uint8_t seq[KICKSEQ_NVALUE];        /* its sequencer's fifteen values (KICKSEQ_STEPS .. KICKSEQ_DICE) */
     knob_mod_t seq_mod[KICKSEQ_NKNOB][KNOB_MODS];       /* the cables onto its twelve knobs */
     uint8_t hits;                       /* the hits by hand, counted on: a new count is a hit at the call's first frame. A count, not a flag: the
                                          * interrupt takes a copy of the controls each call, so a flag set and cleared between two would be missed */
@@ -2680,6 +2680,7 @@ static void drone_reverb_clear(drone_reverb_t *r)    /* no tail left in it */
     r->resting = 0;
 }
 
+_Static_assert(sizeof(drone_bank_t) % 4u == 0u, "the bank is cleared a 32-bit word at a time (drone_init)");
 static void drone_init(drone_t *d)
 {
     uint32_t n, l;
@@ -2718,7 +2719,8 @@ static void drone_init(drone_t *d)
     d->noise.held = 0;
     d->chop = (drone_chop_t){ .seed = 2u };
     d->ring = (drone_ring_t){ .seed = 3u };
-    d->bank = (drone_bank_t){ .clock_phase = 0 };
+    kick_zero_words(&d->bank, sizeof d->bank);  /* in place: `d->bank = (drone_bank_t){ 0 }` builds the bank (9 KB with its thirteen kept loops) on the stack first, and STOP's call runs this
+                                                 * on the audio interrupt's 8 KB (app/app.ld's _sstack) */
     kick_rest(&d->kick.kick);
     d->kick.filter = (drone_dj_t){ .moving = 0 };
     d->kick.top_gain = DRONE_KICK_TOP_ONE;
@@ -4668,8 +4670,8 @@ static void drone_taken_by_gain(drone_voice_t *v, int32_t level_q8, int level_lo
 
 /* ---- the kick (OP6), once a call after the voices: hit, its engine, its high-pass and its low-pass, its DRIVE and its top, then into the mix as a voice ---- */
 /* a sequencer's fifteen values now (`seq`, its knobs: the kick's or a SEQ's): each of the twelve knobs with what its cables add (`mod`; `knob_now`: the sources' outputs of the call before,
- * drone_clock_run's `was`), the whole range each way, within the knob's ends, to the nearest whole value (STEPS 1 or more: a loop has a step); DIVISION, EVERY and the DICE as they are,
- * in their range */
+ * drone_clock_run's `was`), the whole range each way, within the knob's ends, to the nearest whole value (STEPS 1 or more: a loop has a step); LENGTH, PER and the DICE as they are,
+ * in their range. The free knob's top is 0: it stays 0, whatever a cable onto it says (drone_moved_q8 holds it there, knob_cabled_q8 with a reach of 0 adds 0) */
 static void drone_seq_values(const uint8_t *seq, const knob_mod_t (*mod)[KNOB_MODS], const int32_t *knob_now, uint8_t *value)
 {
     uint32_t k;

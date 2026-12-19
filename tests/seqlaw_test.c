@@ -6,7 +6,8 @@
  * frames. Then the copies seqlaw.h keeps (the ENV curve, the DICE's numbers) against the firmware's own. Build it as tests/run_host_tests.sh does. */
 #include <stdio.h>
 #include <string.h>
-#include "drone.h"                      /* drone_env_curve_q15 and kickseq_random: the firmware's own, against seqlaw.h's copies */
+#include "drone.h"                      /* drone_env_curve_q15: the firmware's own, against seqlaw.h's copy */
+#include "kickseq_reference.h"            /* the DICE's numbers of the old law (kickseq_ref_random, frozen): the demo's own, against seqlaw.h's copy */
 #include "seqlaw.h"
 #include "seqlaw_golden.h"
 
@@ -219,8 +220,8 @@ static void copies(void)
     same = 1u;
     for (c = 0u; c < 256u; c++)
         for (x = 0u; x < 8u; x++)
-            for (i = 0u; i < 600u; i += 7u) same &= seqlaw_random(c, x, i) == kickseq_random(c, x, i);
-    check("seqlaw_random is kickseq_random", same);
+            for (i = 0u; i < 600u; i += 7u) same &= seqlaw_random(c, x, i) == kickseq_ref_random(c, x, i);
+    check("seqlaw_random is the old law's kickseq_random (frozen in tests/kickseq_reference.h)", same);
 }
 
 /* FREE holds nothing: no byte there changes a hit or a gate */

@@ -29,7 +29,7 @@
  * Whole numbers only, and no product above 32 bits (app/drone.h's rule: a 64-bit product is wrong on this processor). core.js works in
  * doubles where a product would pass 32 bits; each such place here says how it splits the product, to the same result.
  * It includes neither drone.h nor kickseq.h (kickseq.h takes its values' places from here), so it keeps its own copies of drone.h's curve
- * table and of kickseq.h's random numbers: tests/seqlaw_test.c checks that they are the same. */
+ * table and of the old law's random numbers (kickseq_random, frozen in tests/kickseq_reference.h): tests/seqlaw_test.c checks that they are the same. */
 #ifndef SEQLAW_H
 #define SEQLAW_H
 
@@ -90,7 +90,7 @@ static uint32_t seqlaw_hits(const uint8_t *value)
 static uint32_t seqlaw_grid(const uint8_t *value) { return seqlaw_grid_count[seqlaw_value(value, SEQLAW_GRID)]; }    /* 0: OFF */
 static uint32_t seqlaw_branches(const uint8_t *value) { return seqlaw_value(value, SEQLAW_BRANCHES) + 1u; }
 
-/* every choice "the DICE's": 0 .. 65535, the same for the same three (kickseq.h's kickseq_random, the demo's too). `use` tells what the
+/* every choice "the DICE's": 0 .. 65535, the same for the same three (the old law's kickseq_random, the demo's too). `use` tells what the
  * number is for (the demo's own numbers: who moves first, which way, how far), `i` which one of its kind */
 enum { SEQLAW_USE_ORDER, SEQLAW_USE_WAY, SEQLAW_USE_FAR };
 static uint32_t seqlaw_random(uint32_t dice, uint32_t use, uint32_t i)
@@ -339,7 +339,7 @@ static int32_t seqlaw_shape_q15(const uint8_t *value, uint32_t place)
     way = seqlaw_preset_q15(k + 1u, place) - a;
     return a + ((way * (int32_t)(f >> 8) + ((way * (int32_t)(f & 255u)) >> 8)) >> 8);
 }
-/* 2^(k / 16) in 1/65536, k = 0 .. 16 (kickseq.h's kickseq_pow2_table) */
+/* 2^(k / 16) in 1/65536, k = 0 .. 16 (the old law's kickseq_pow2_table) */
 static const uint32_t seqlaw_pow2_table[17] = { 65536, 68438, 71468, 74632, 77936, 81386, 84990, 88752, 92682, 96785, 101070, 105545,
                                                 110218, 115098, 120194, 125515, 131072 };
 /* 1/64 step times 2^e, in 1/65536 of a step, e in 1/32768 of an octave (-2 .. 11 octaves: the law's): core.js's timesPow2(1024, e). The

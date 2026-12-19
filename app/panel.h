@@ -1297,8 +1297,8 @@ static int panel_kick_hit(uint32_t notes, uint32_t layers)
 /* ---- the kick's sequencer's page (the SEQ key), and SEQ 1 to SEQ 12's ----
  * SELECT (the LFO key not held) chooses the sequencer the page is of: the kick's (PANEL_SEQ_KICK), then SEQ 1 to SEQ 12, thirteen stops that end at both ends. SEQ n is a copy of the kick's:
  * the same three layers, the same knobs and cables on its own values (drone_controls_t's seq, seq_mod); the white keys that are not a layer's hit the kick on both.
- * Three layers, on white keys 1 to 3; KNOB1 to KNOB4 hold: the first HITS, BREAK, ROLL, GATE (and ALGORITHM the DIVISION), the second VARY, PROB, JITTER, SWING
- * (ALGORITHM EVERY), the third STEPS, SHIFT, CURVE, SPREAD (ALGORITHM the DIVISION again); PRESETS the DICE in all. The other white keys hit the kick by hand, as on its
+ * Three layers, on white keys 1 to 3 (Kevin's D5 and D6, 2026-12-19: local/specs/seq_branches_mapping.md); KNOB1 to KNOB4 hold: the first STEPS, HITS, ROT, REST, the second
+ * CURVE, GRID, BRANCHES and nothing (KNOB4 stays free: no value, no cable), the third SHAPE, CYCLES, GATE, DEPTH; ALGORITHM LENGTH and PRESETS the DICE in all. The other white keys hit the kick by hand, as on its
  * page. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the four knobs are its amounts onto what they hold, in the three layers; nothing else
  * moves. EDIT and OCT+ do nothing there */
 #define PANEL_SEQ_LAYERS 3u
@@ -1310,28 +1310,29 @@ static uint32_t panel_seq_select(uint32_t which, int32_t clicks)       /* SELECT
 {
     return (uint32_t)param_turned(&panel_seq_which_spec, (int32_t)(which > DRONE_SEQS ? DRONE_SEQS : which), clicks);
 }
-static int32_t panel_seq_knob(uint32_t encoder, int layer)     /* KICKSEQ_..., or -1: none */
+static int32_t panel_seq_knob(uint32_t encoder, int layer)     /* KICKSEQ_..., or -1: none (the free KNOB4 of the second layer too) */
 {
-    static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_HITS, KICKSEQ_BREAK, KICKSEQ_ROLL, KICKSEQ_GATE }, { KICKSEQ_VARY, KICKSEQ_PROB, KICKSEQ_JITTER, KICKSEQ_SWING },
-                                                     { KICKSEQ_STEPS, KICKSEQ_SHIFT, KICKSEQ_CURVE, KICKSEQ_SPREAD } };
+    static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_STEPS, KICKSEQ_HITS, KICKSEQ_ROT, KICKSEQ_REST }, { KICKSEQ_CURVE, KICKSEQ_GRID, KICKSEQ_BRANCHES, -1 },
+                                                     { KICKSEQ_SHAPE, KICKSEQ_CYCLES, KICKSEQ_GATE, KICKSEQ_DEPTH } };
     uint32_t n = encoder - PANEL_ENC_VALUES;
     layer = layer > 0 && layer < (int)PANEL_SEQ_LAYERS ? layer : 0;
     if (encoder == PANEL_ENC_KIND)
-        return layer == 1 ? KICKSEQ_EVERY : KICKSEQ_DIVISION;
+        return KICKSEQ_LENGTH;
     if (encoder == PANEL_ENC_MOVE)
         return KICKSEQ_DICE;
     return encoder < PANEL_ENC_VALUES || n >= 4u ? -1 : knob[layer][n];
 }
-static int32_t panel_seq_banked(uint32_t encoder, int layer)   /* the LFO key held: the knob an encoder's amount is onto (KICKSEQ_HITS .. KICKSEQ_SPREAD), or -1 */
+static int32_t panel_seq_banked(uint32_t encoder, int layer)   /* the LFO key held: the knob an encoder's amount is onto (KICKSEQ_STEPS .. KICKSEQ_DEPTH), or -1 */
 {
     int32_t knob = panel_seq_knob(encoder, layer);
     return knob < KICKSEQ_NKNOB ? knob : -1;
 }
-/* a value that goes one a click, however fast the knob turns, and stops at its ends: the counts (HITS, STEPS, SHIFT) and the choices (DIVISION, EVERY, the DICE).
- * The nine others turn as a play knob does */
+/* a value that goes one a click, however fast the knob turns, and stops at its ends: the counts (STEPS, HITS, ROT, REST, BRANCHES) and the choices (GRID, CYCLES, LENGTH, PER,
+ * the DICE). CURVE, SHAPE, GATE and DEPTH turn as a play knob does */
 static int panel_seq_by_click(uint32_t which)
 {
-    return which == KICKSEQ_HITS || which == KICKSEQ_STEPS || which == KICKSEQ_SHIFT || which >= KICKSEQ_NKNOB;
+    return which == KICKSEQ_STEPS || which == KICKSEQ_HITS || which == KICKSEQ_ROT || which == KICKSEQ_REST || which == KICKSEQ_GRID || which == KICKSEQ_BRANCHES
+           || which == KICKSEQ_CYCLES || which >= KICKSEQ_NKNOB;
 }
 /* such a value after its clicks, from where it is kept in its range. STEPS stays 1 or more: the engine takes 0 as 1 */
 static uint32_t panel_seq_clicked(uint32_t which, uint32_t value, int32_t clicks)

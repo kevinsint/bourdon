@@ -2,9 +2,11 @@
  * Copyright (C) 2026 Kevin Sint */
 /* The saved values: a record that is whole is taken, a record that is not (erased flash, a changed byte, another
  * layout) is left, and of two the one saved last is the one loaded. */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "store.h"
+#include "kickseq_reference.h"            /* the sequencers' law before layout 30 (frozen): the frozen places and starts, and his patterns' hits old against new */
 
 static int failed;
 static void check(const char *what, int ok)
@@ -74,6 +76,13 @@ static store_values_v27_t capped(const store_values_v27_t *was)     /* the value
     to28(was, &now);
     to27(&now, &back);
     return back;
+}
+static void as_v30_27(store_values_v27_t *values)      /* the kick's sequencer of an older record (layout 15 to 29's law) as a take makes it: store_values_from_29, in layout 27's form */
+{
+    static store_values_t now;
+    to28(values, &now);
+    store_values_from_29(&now);
+    to27(&now, values);
 }
 static void take28(const store_record_t *record, store_values_t *values)       /* store_values_take, in this layout's form */
 {
@@ -239,14 +248,14 @@ static int duck_at_start(const store_values_v27_t *taken)
         ok &= taken->duck[n] == drone_duck_spec[n].start;
     return ok;
 }
-/* the kick's sequencer of values taken from a record of before layout 15: each value at its power-on start (kickseq_spec), no LFO on any, and HITS
- * `hits`: 4 when the kick had a TRIG LFO (1 .. 12), 0 when it had none (OFF, or no kick at all) */
+/* the kick's sequencer of values taken from a record of before layout 15: layout 15's power-on start, no LFO on any, and HITS `hits`: 4 when the kick had a TRIG LFO (1 .. 12), 0
+ * when it had none (OFF, or no kick at all); as layout 30 has it: each value at its start (kickseq_spec), but HITS, and GRID 16 (the old 16 steps, one point a step) */
 static int seq_from_before(const store_values_v27_t *taken, uint32_t hits)
 {
     uint32_t n, l;
-    int ok = taken->kick_seq[KICKSEQ_HITS] == hits && taken->kick_hit_lfo == 0;
+    int ok = taken->kick_seq[KICKSEQ_HITS] == hits && taken->kick_hit_lfo == 0 && taken->kick_seq[KICKSEQ_GRID] == STORE_GRID_16 && seqlaw_grid_count[STORE_GRID_16] == 16u;
     for (n = 0; n < KICKSEQ_NVALUE; n++)
-        ok &= n == KICKSEQ_HITS || taken->kick_seq[n] == kickseq_spec[n].start;
+        ok &= n == KICKSEQ_HITS || n == KICKSEQ_GRID || taken->kick_seq[n] == kickseq_spec[n].start;
     for (n = 0; n < KICKSEQ_NKNOB; n++)
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             ok &= taken->kick_seq_amount[n][l] == 0;
@@ -281,8 +290,8 @@ static void real_values(store_values_v27_t *values)
     values->kick_mixer = mixer_channel_new();
     for (i = 0; i < DRONE_DUCK_NPARAM; i++)
         values->duck[i] = drone_duck_spec[i].start;
-    for (i = 0; i < KICKSEQ_NVALUE; i++)
-        values->kick_seq[i] = kickseq_spec[i].start;
+    for (i = 0; i < STORE_V29_NVALUE; i++)      /* as layout 29 and older keep it: most of the records made from these are of those layouts */
+        values->kick_seq[i] = store_seq_v29_spec[i].start;
     values->muted = 0x1E;
     values->play[0].bank_amount[PLAY_BANKED_TONE][2] = 40;
     values->play[3].bank_amount[PLAY_BANKED_FREQ][0] = -15;
@@ -390,6 +399,67 @@ static int kick_filter_taken_in_three(uint8_t f, int8_t amount, uint8_t hp, int8
            && kick_filter_taken(12, f, amount, hp, hp_amount, lp, lp_amount);
 }
 
+/* Kevin's patch of 2026-12-19 (layout 29, read over serial V from his FM-1): taken as layout 30, each of his thirteen sequencers (the kick's, SEQ 1 .. 12) by the table of store_values_from_29,
+ * and the steps of loop 0's hits by the old law (tests/kickseq_reference.h) against the new (seqlaw_loop): listed, each the same step or one off */
+static void his_patch_29(void)
+{
+    static uint8_t raw[sizeof(store_values_t)];
+    static store_values_t taken;
+    static store_record_t record;
+    static int32_t t[KICKSEQ_HITS_TOP];
+    uint8_t seqs[DRONE_SEQS][KICKSEQ_NVALUE];
+    uint32_t at = 0, q, table = 1, near = 1, same = 0;
+    unsigned byte;
+    char path[1024];
+    FILE *hex;
+    snprintf(path, sizeof path, "%.*s%s", (int)(strlen(__FILE__) - strlen("store_test.c")), __FILE__, "patch_kevin_2026-12-19_layout29.hex");     /* beside this file */
+    hex = fopen(path, "r");
+    check("Kevin's patch of 2026-12-19 (layout 29, read over serial V): the fixture is there", hex != 0);
+    while (hex && at < sizeof raw && fscanf(hex, "%2x", &byte) == 1)
+        raw[at++] = (uint8_t)byte;
+    if (hex)
+        fclose(hex);
+    check("and it is layout 29's values whole: 15758 bytes", at == sizeof raw && sizeof raw == 15758u);
+    memset(&record, 0, sizeof record);
+    record.magic = STORE_MAGIC, record.layout = 29, record.count = 77;
+    check("sealed as layout 29's firmware did: a saved record", store_pack(raw, sizeof raw, record.values, sizeof record.values) > 0u
+          && (record.check = store_crc(&record, sizeof record), store_valid(&record)));
+    take28(&record, &taken);
+    store_seqs_load(&taken, seqs);
+    for (q = 0; q <= DRONE_SEQS; q++) {         /* the kick's first, then SEQ 1 .. 12 */
+        uint8_t old[KICKSEQ_REF_NVALUE];
+        const uint8_t *now = q ? seqs[q - 1u] : taken.kick_seq;
+        kickseq_ref_hit_t hit[KICKSEQ_REF_ROLL_TOP];
+        uint32_t k, n, j, m = 0, steps_old[16], hits_new;
+        char text[200], *to = text;
+        for (k = 0; k < KICKSEQ_REF_NVALUE; k++)
+            old[k] = (uint8_t)(q ? ((const store_values_t *)raw)->seq[q - 1u][k] ^ store_seq_v29_start(k) : ((const store_values_t *)raw)->kick_seq[k]);
+        table &= now[KICKSEQ_STEPS] == old[KICKSEQ_REF_STEPS] && now[KICKSEQ_HITS] == old[KICKSEQ_REF_HITS] && now[KICKSEQ_ROT] == old[KICKSEQ_REF_SHIFT]
+                 && now[KICKSEQ_LENGTH] == old[KICKSEQ_REF_DIVISION] && now[KICKSEQ_DICE] == old[KICKSEQ_REF_DICE] && now[KICKSEQ_GATE] == store_gate_v29[old[KICKSEQ_REF_GATE] & 127u];
+        for (k = 0; k < kickseq_ref_steps(old); k++)
+            for (n = kickseq_ref_step_hits(old, k, hit), j = 0; j < n && m < 16u; j++)
+                steps_old[m++] = k;
+        hits_new = seqlaw_loop(now, 0, t);
+        to += snprintf(to, (size_t)(text + sizeof text - to), q ? "  his SEQ %u: STEPS %u" : "  his KICK%.0u:  STEPS %u", q, now[KICKSEQ_STEPS]);
+        to += snprintf(to, (size_t)(text + sizeof text - to), " HITS %u ROT %u GATE %u (old %u) LENGTH %u; old steps", now[KICKSEQ_HITS], now[KICKSEQ_ROT], now[KICKSEQ_GATE], old[KICKSEQ_REF_GATE],
+                      now[KICKSEQ_LENGTH]);
+        for (k = 0; k < m; k++)
+            to += snprintf(to, (size_t)(text + sizeof text - to), " %u", steps_old[k]);
+        to += snprintf(to, (size_t)(text + sizeof text - to), "; new");
+        for (k = 0; k < hits_new; k++)
+            to += snprintf(to, (size_t)(text + sizeof text - to), " %u.%02u", (unsigned)t[k] >> 16, (((unsigned)t[k] & 65535u) * 100u) >> 16);
+        printf("%s\n", text);
+        near &= hits_new == m;
+        for (k = 0; k < m && k < hits_new; k++) {
+            int32_t off = (int32_t)((uint32_t)t[k] >> 16) - (int32_t)steps_old[k];
+            near &= off >= -1 && off <= 1 && ((uint32_t)t[k] & 65535u) == 0u;      /* on a step (GRID 16, or HITS dividing STEPS) */
+            same += off == 0;
+        }
+    }
+    check("his thirteen sequencers as the table says: STEPS, HITS, ROT its SHIFT, LENGTH its DIVISION, the DICE, GATE the same length", table);
+    check("and loop 0's hits: as many, each on the step it was or one off (listed above)", near && same > 0u);
+}
+
 int main(void)
 {
     store_record_t *record = &slots[0];
@@ -415,13 +485,13 @@ int main(void)
     values_in.muted = 0x12 | 1u << MIXER_KICK;
     values_in.kick_seq[KICKSEQ_HITS] = 5;
     values_in.kick_seq[KICKSEQ_GATE] = 33;
-    values_in.kick_seq[KICKSEQ_SPREAD] = 127;
-    values_in.kick_seq[KICKSEQ_DIVISION] = 2;
-    values_in.kick_seq[KICKSEQ_EVERY] = 4;
+    values_in.kick_seq[KICKSEQ_SHAPE] = 127;
+    values_in.kick_seq[KICKSEQ_LENGTH] = 2;
+    values_in.kick_seq[KICKSEQ_PER] = 1;
     values_in.kick_seq[KICKSEQ_DICE] = 99;
     values_in.kick_seq_amount[KICKSEQ_HITS][0] = 100;
-    values_in.kick_seq_amount[KICKSEQ_SPREAD][11] = -100;
-    values_in.kick_seq_amount[KICKSEQ_SWING][6] = 35;
+    values_in.kick_seq_amount[KICKSEQ_SHAPE][11] = -100;
+    values_in.kick_seq_amount[KICKSEQ_DEPTH][6] = 35;
     values_in.style_memory[0][STYLE_GLASS].knob[PLAY_TONE] = 3;
     values_in.style_memory[3][STYLE_FORMULA].gain = 7;
     values_in.style_memory[2][STYLE_REED].bank_amount[PLAY_BANKED_HP][5] = -9;
@@ -440,15 +510,15 @@ int main(void)
     values_in.design_mod[1][2][0] = (knob_mod_t){ KNOB_FROM_LFO + 4u, -35 };
     values_in.design_mod[4][7][2] = (knob_mod_t){ KNOB_FROM_ENV + 11u, 100 };
     check("a record of this layout is sealed, with the designed knobs' cables", seal28(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 29", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 29u);
+    check("a sealed record is a saved one, with its count, of layout 30", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 30u);
     memset(&values_out, 0x55, sizeof values_out);
     take27(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls, their fine pitch, FLOOR's loop macros, the envelopes and the VCAs", !memcmp(&values_in, &values_out, sizeof values_in)
           && values_out.duck_amount[0] == 127 && values_out.duck_amount[3] == 31 && values_out.duck[DRONE_DUCK_ATTACK] == 99 && values_out.duck[DRONE_DUCK_DEPTH] == 64);
     check("and the kick's sequencer: its fifteen values and the LFOs' amounts onto its twelve knobs", values_out.kick_seq[KICKSEQ_HITS] == 5 && values_out.kick_seq[KICKSEQ_GATE] == 33
-          && values_out.kick_seq[KICKSEQ_SPREAD] == 127 && values_out.kick_seq[KICKSEQ_DIVISION] == 2 && values_out.kick_seq[KICKSEQ_EVERY] == 4
-          && values_out.kick_seq[KICKSEQ_DICE] == 99 && values_out.kick_seq_amount[KICKSEQ_HITS][0] == 100 && values_out.kick_seq_amount[KICKSEQ_SPREAD][11] == -100
-          && values_out.kick_seq_amount[KICKSEQ_SWING][6] == 35);
+          && values_out.kick_seq[KICKSEQ_SHAPE] == 127 && values_out.kick_seq[KICKSEQ_LENGTH] == 2 && values_out.kick_seq[KICKSEQ_PER] == 1
+          && values_out.kick_seq[KICKSEQ_DICE] == 99 && values_out.kick_seq_amount[KICKSEQ_HITS][0] == 100 && values_out.kick_seq_amount[KICKSEQ_SHAPE][11] == -100
+          && values_out.kick_seq_amount[KICKSEQ_DEPTH][6] == 35);
     check("with one saved record, it is the newest", store_newest(slots) == 0);
 
     record->values[5] ^= 1u;
@@ -1093,8 +1163,8 @@ int main(void)
             was.duck[DRONE_DUCK_HOLD] = 77;
             was.tempo = 141;
             was.kick_hit_lfo = trig[t];
-            was.kick_seq[KICKSEQ_GATE] = 99;            /* what layout 14 held in these bytes: nothing (the padding of its values, then none); here set, so that a take that kept them shows */
-            was.kick_seq_amount[KICKSEQ_HITS][2] = 50;
+            was.kick_seq[STORE_V29_GATE] = 99;          /* what layout 14 held in these bytes: nothing (the padding of its values, then none); here set, so that a take that kept them shows */
+            was.kick_seq_amount[STORE_V29_HITS][2] = 50;
             kick_filter_in_the_middle(&was, &expected);
             memset(&old, 0, sizeof old);
             size = store_pack(&was, STORE_VALUES_V14, old.values, sizeof old.values);
@@ -1129,8 +1199,9 @@ int main(void)
         uint32_t v, l, k, others_ok = 1, reset_ok = 1;
         real_values(&was);
         was.tempo = 141;
-        was.kick_seq[KICKSEQ_HITS] = 9;                 /* layout 15 has the sequencer: the take must keep it (it is not a layout before 15) */
-        was.kick_seq_amount[KICKSEQ_SPREAD][4] = -50;
+        was.kick_seq[STORE_V29_HITS] = 9;               /* layout 15 has the sequencer: the take must keep it (it is not a layout before 15), in layout 30's law */
+        was.kick_seq_amount[STORE_V29_HITS][4] = -50;
+        was.kick_seq_amount[STORE_V29_SPREAD][5] = -50;
         was.duck_amount[2] = 44;
         was.play[4].knob[PLAY_STYLE] = STYLE_BOW;       /* OP5: THROUGH, LINK 80, an LFO on LINK, a FEEDBACK of its own and an LFO on it */
         was.play[4].bow_source = STORE_V15_THROUGH;
@@ -1168,7 +1239,8 @@ int main(void)
                 reset_ok &= taken.play[v].bank_amount[PLAY_BANKED_LINK][l] == 0 && taken.play[v].bank_amount[PLAY_BANKED_OWN][l] == 0;
         }
         check("LINK and OWN at their start, and the LFOs on them 0, on every voice", reset_ok && play_knob_spec[PLAY_LINK].start == 0 && play_knob_spec[PLAY_OWN].start == 127);
-        check("the sequencer and the duck of a layout 15 record stay as saved", taken.kick_seq[KICKSEQ_HITS] == 9 && taken.kick_seq_amount[KICKSEQ_SPREAD][4] == -50
+        check("the sequencer and the duck of a layout 15 record stay as saved: HITS 9, the cable onto HITS scaled to its longer travel (-50 x 16 / 128), SPREAD's gone",
+              taken.kick_seq[KICKSEQ_HITS] == 9 && taken.kick_seq_amount[KICKSEQ_HITS][4] == -6 && !taken.kick_seq_amount[KICKSEQ_HITS][5] && !taken.kick_seq_amount[KICKSEQ_SHAPE][5]
               && taken.duck_amount[2] == 44 && taken.tempo == 141);
         for (v = 0; v < DRONE_VOICES; v++)              /* all else of the voices as saved: the style, the frequency, the other knobs and amounts */
             others_ok &= taken.play[v].freq == was.play[v].freq && taken.play[v].knob[PLAY_STYLE] == (v == DRONE_STRING_VOICE ? STYLE_BOW : STYLE_FLOOR)
@@ -1673,6 +1745,7 @@ int main(void)
             memset(expected.play[v].bank_amount[PLAY_BANKED_SPEED], 0, DRONE_BANK_LFOS);
             memset(expected.play[v].bank_amount[PLAY_BANKED_GRIT], 0, DRONE_BANK_LFOS);
         }
+        as_v30_27(&expected);                   /* and its sequencer in layout 30's law */
         for (i = 0; i < 4u; i++) {
             static store_record_t old;
             ok &= seal_old(&old, &saved, 3, layouts[i]);
@@ -1774,8 +1847,9 @@ int main(void)
             was.play[1].knob[PLAY_TONE] = 9;
             was.play[2].bank_amount[PLAY_BANKED_GRIT][4] = -33;
             was.mixer[3].value[MIXER_LEVEL] = 150;
-            was.kick_seq[KICKSEQ_HITS] = 6;
+            was.kick_seq[STORE_V29_HITS] = 6;
             expected = was;
+            as_v30_27(&expected);                       /* its sequencer in layout 30's law */
             memories_used(&was, 4, 2);                  /* what follows the values in these bytes: not the record's, and not taken */
             check("a record of layout 20, 19 or 15 sealed as that firmware did", seal_old(&old, &was, 4, layouts[i]));
             memset(slots, 0xFF, sizeof slots);
@@ -1785,7 +1859,7 @@ int main(void)
             if (layouts[i] == 15u)                      /* layout 15 had the kick's FILTER: the voices and the channels */
                 check("a layout 15 record: every style's memory zero, its voices and their channels as saved", store_valid(&slots[1]) && store_newest(slots) == 1
                       && !memcmp(taken.style_memory, none, sizeof none) && !memcmp(taken.play, expected.play, sizeof taken.play)
-                      && !memcmp(taken.mixer, expected.mixer, sizeof taken.mixer) && taken.kick_seq[KICKSEQ_HITS] == 6);
+                      && !memcmp(taken.mixer, expected.mixer, sizeof taken.mixer) && taken.kick_seq[KICKSEQ_HITS] == 6 && taken.kick_seq[KICKSEQ_STEPS] == 16u);
             else
                 check(layouts[i] == 20u ? "a layout 20 record is a saved one: every style's memory zero, every other value as saved, byte for byte"
                       : "a layout 19 record: the same", store_valid(&slots[1]) && store_newest(slots) == 1 && !memcmp(&taken, &expected, sizeof taken));
@@ -1862,6 +1936,7 @@ int main(void)
             if (layouts[i] == 21u)
                 memories_used(&was, 4, 2);
             expected = was;
+            as_v30_27(&expected);                   /* its sequencer in layout 30's law */
             for (v = 0; v < DRONE_VOICES; v++)  /* what follows the values in these bytes: not the record's, and not taken */
                 for (k = 0; k < DRONE_HOWL_NPARAM; k++)
                     was.howl[v][k] = (uint8_t)(1u + v + k);
@@ -1955,6 +2030,7 @@ int main(void)
         was.play[1].knob[PLAY_TONE] = 9;
         memories_used(&was, 4, 2);
         expected = was;
+        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
         memset(was.howl_fine, 0x6B, sizeof was.howl_fine);
         memset(&old, 0, sizeof old);
         ok = store_pack(&was, STORE_VALUES_V22, old.values, sizeof old.values) > 0;
@@ -2017,6 +2093,7 @@ int main(void)
         was.play[1].knob[PLAY_TONE] = 9;
         memories_used(&was, 4, 2);
         expected = was;
+        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
         memset(was.loop_macro_gone, 0x6B, sizeof was.loop_macro_gone);
         memset(&old, 0, sizeof old);
         ok = store_pack(&was, STORE_VALUES_V23, old.values, sizeof old.values) > 0;
@@ -2106,6 +2183,7 @@ int main(void)
         was.play[1].knob[PLAY_TONE] = 9;
         memories_used(&was, 4, 2);
         expected = was;
+        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
         memset(was.env, 0x6B, (size_t)(sizeof was - offsetof(store_values_v27_t, env)));
         memset(&old, 0, sizeof old);
         ok = store_pack(&was, STORE_VALUES_V24, old.values, sizeof old.values) > 0;
@@ -2183,6 +2261,7 @@ int main(void)
         was.style_memory[1][STYLE_FLOOR].knob[PLAY_TONE] = 5;
         was.style_memory[2][STYLE_FLOOR].knob[PLAY_SPEED] = 10;   /* never left: nothing kept, left as it is */
         expected = was;
+        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
         expected.style_memory[1][STYLE_FLOOR].knob[PLAY_SPEED] = (uint8_t)(was.style_memory[1][STYLE_FLOOR].knob[PLAY_SPEED] ^ PLAY_KNOB_MIDDLE);
         expected.style_memory[1][STYLE_FLOOR].knob[PLAY_GRIT] = PLAY_KNOB_MIDDLE;
         memset(was.design_place, 0x6B, sizeof was.design_place);
@@ -2228,7 +2307,7 @@ int main(void)
     /* ---- the designed knobs' cables (layout 27; knob.h, Kevin 2026-12-17: "A knob is a global function to any parameters ... the lfo and the envelope"): each voice's three cables of each of
      * its 64 knobs at the values' end. A record of layout 26 has the values before them: every cable empty, so no saved patch changes its sound ---- */
     {
-        static store_values_v27_t was, taken;
+        static store_values_v27_t was, taken, expected;
         static store_record_t old;
         static const knob_mod_t no_cable[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
         play_voice_t voice, back;
@@ -2292,7 +2371,9 @@ int main(void)
         memset(&taken, 0x55, sizeof taken);
         take27(&slots[1], &taken);
         ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && !memcmp(taken.design_mod, no_cable, sizeof no_cable);
-        check("a layout 26 record is a saved one: every cable empty, every other value as saved, byte for byte", ok && !memcmp(&taken, &was, STORE_VALUES_V26));
+        expected = was;
+        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
+        check("a layout 26 record is a saved one: every cable empty, every other value as saved, byte for byte", ok && !memcmp(&taken, &expected, STORE_VALUES_V26));
         memset(&old, 0, sizeof old);            /* a layout 26 record whose zeros run past its values' end (into the cables): no saved one */
         for (v = 1, k = 0; k + 255u <= STORE_VALUES_V26; k += 255u, v += 2u)
             old.values[v] = 255u;
@@ -2313,7 +2394,7 @@ int main(void)
      * its knob's cables: three sources or fewer, the same amounts, so the same sound; more, its three largest (each held within -100 .. 100 first; a tie: the lower source, an LFO before an
      * envelope), in the order of the sources. Every other value as it was ---- */
     {
-        static store_values_v27_t was, back;
+        static store_values_v27_t was, back, want;
         static store_values_t taken, expected;
         static store_record_t old;
         uint32_t ok;
@@ -2332,8 +2413,10 @@ int main(void)
         memcpy(&slots[1], &old, sizeof old);
         ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && store_size(27) == sizeof(store_record_t);
         take27(&slots[1], &back);
+        want = was;
+        as_v30_27(&want);                       /* its sequencer in layout 30's law */
         check("a layout 27 record with three amounts or fewer on each knob: a saved one, and every value comes back as it was, each row of amounts as its cables, byte for byte",
-              ok && !memcmp(&back, &was, sizeof was));
+              ok && !memcmp(&back, &want, sizeof was));
         take28(&slots[1], &taken);
         check("and as cables: GRIT's three, in the order of the LFOs; the VCA's LFO and envelope on one knob", taken.play[2].banked_mod[PLAY_BANKED_GRIT][0].from == KNOB_FROM_LFO
               && taken.play[2].banked_mod[PLAY_BANKED_GRIT][0].amount == 7 && taken.play[2].banked_mod[PLAY_BANKED_GRIT][1].from == KNOB_FROM_LFO + 5u
@@ -2349,7 +2432,7 @@ int main(void)
         was.style_memory[1][STYLE_GLASS].bank_amount[PLAY_BANKED_HP][9] = -100, was.style_memory[1][STYLE_GLASS].bank_amount[PLAY_BANKED_HP][10] = 99;
         was.bank_amount[3][DRONE_BANK_TO_LEVEL][2] = 40, was.bank_amount[3][DRONE_BANK_TO_LEVEL][3] = -40, was.bank_amount[3][DRONE_BANK_TO_LEVEL][7] = 40;
         was.bank_amount[3][DRONE_BANK_TO_LEVEL][9] = 40;
-        was.kick_seq_amount[KICKSEQ_GATE][0] = 1, was.kick_seq_amount[KICKSEQ_GATE][1] = 2, was.kick_seq_amount[KICKSEQ_GATE][2] = 3, was.kick_seq_amount[KICKSEQ_GATE][3] = 4;
+        was.kick_seq_amount[STORE_V29_GATE][0] = 1, was.kick_seq_amount[STORE_V29_GATE][1] = 2, was.kick_seq_amount[STORE_V29_GATE][2] = 3, was.kick_seq_amount[STORE_V29_GATE][3] = 4;
         was.vca_bank[3][11] = 50, was.vca_env[3][0] = 50, was.vca_env[3][5] = -60;
         memset(&old, 0, sizeof old);
         ok = store_pack(&was, STORE_VALUES_V27, old.values, sizeof old.values) > 0u;
@@ -2359,6 +2442,7 @@ int main(void)
         take28(&slots[1], &taken);
         to28(&was, &expected);
         store_values_from_28(&expected);        /* and the envelopes' sequencers as SEQs (layout 29: below) */
+        store_values_from_29(&expected);        /* and the sequencers' new law (layout 30: below) */
         ok &= !memcmp(&taken, &expected, sizeof taken);     /* every value but the cut rows as it was (store_values_from_27 is the store's own: below, the cuts themselves) */
         check("a row of five: its three largest, -90, 30 and 90, in the order of the LFOs", ok && taken.play[0].banked_mod[PLAY_BANKED_TONE][0].from == KNOB_FROM_LFO + 4u
               && taken.play[0].banked_mod[PLAY_BANKED_TONE][0].amount == -90 && taken.play[0].banked_mod[PLAY_BANKED_TONE][1].from == KNOB_FROM_LFO + 6u
@@ -2411,20 +2495,23 @@ int main(void)
         store_seqs_load(&taken, seq_back);
         store_envs_load(&taken, env_back);
         store_bank_load(&taken, bank_back, bank_mod_back);
-        check("Kevin's patch: a saved record of layout 28, taken", ok && !memcmp(&taken, old_values, offsetof(store_values_t, env_v28)) && taken.tempo == 120);
+        store_seq_from_29(old_values + offsetof(store_values_t, kick_seq), seq);
+        check("Kevin's patch: a saved record of layout 28, taken (its kick's sequencer in layout 30's law)", ok && !memcmp(&taken, old_values, offsetof(store_values_t, kick_seq))
+              && !memcmp(taken.kick_seq, seq, sizeof seq) && !memcmp(&taken.style_memory, old_values + offsetof(store_values_t, style_memory),
+                                                                       offsetof(store_values_t, env_v28) - offsetof(store_values_t, style_memory)) && taken.tempo == 120);
         check("his ENV 1: its ADSR as it was (ATK 4, DCY 60, SUS 40, REL 50), its curves LIN, its TRIGGER SEQ 1, THRESH 0 %, SLOPE RISE, GATE OPEN",
               env_back[0][DRONE_ENV_ATTACK] == 4 && env_back[0][DRONE_ENV_DECAY] == 60 && env_back[0][DRONE_ENV_SUSTAIN] == 40 && env_back[0][DRONE_ENV_RELEASE] == 50
               && env_back[0][DRONE_ENV_ATTACK_CURVE] == DRONE_ENV_LIN && env_back[0][DRONE_ENV_DECAY_CURVE] == DRONE_ENV_LIN && env_back[0][DRONE_ENV_RELEASE_CURVE] == DRONE_ENV_LIN
               && env_back[0][DRONE_ENV_TRIGGER] == DRONE_TRIG_SEQ && env_back[0][DRONE_ENV_THRESH] == DRONE_THRESH_ZERO && env_back[0][DRONE_ENV_SLOPE] == DRONE_SLOPE_RISE
               && env_back[0][DRONE_ENV_GATE] == DRONE_GATE_OPEN);
-        /* its sequencer (synced, a step a beat, no pattern, PHASE 112: a trig 1/8 of a beat after each beat, GATE 100 %): 1/32, 8 steps a beat, one hit on step 1 */
-        check("his ENV 1's sequencer as SEQ 1: 1/32, STEPS 8, HITS 1, SHIFT 1 (PHASE 112 put its step 7/8 earlier: a trig 1/8 after the beat), GATE 127, PROB 127",
-              seq_back[0][KICKSEQ_DIVISION] == 5 && seq_back[0][KICKSEQ_STEPS] == 8 && seq_back[0][KICKSEQ_HITS] == 1 && seq_back[0][KICKSEQ_SHIFT] == 1
-              && seq_back[0][KICKSEQ_GATE] == 127 && seq_back[0][KICKSEQ_PROB] == 127 && seq_back[0][KICKSEQ_BREAK] == 0 && seq_back[0][KICKSEQ_CURVE] == 64
-              && seq_back[0][KICKSEQ_EVERY] == kickseq_spec[KICKSEQ_EVERY].start && seq_back[0][KICKSEQ_DICE] == 0);
-        for (e = 1; e < DRONE_ENVS; e++)        /* the others at the old start: a trig a beat, GATE 50 % */
-            others &= env_back[e][DRONE_ENV_TRIGGER] == DRONE_TRIG_SEQ + e && env_back[e][DRONE_ENV_ATTACK] == 34 && seq_back[e][KICKSEQ_DIVISION] == 5
-                      && seq_back[e][KICKSEQ_STEPS] == 8 && seq_back[e][KICKSEQ_HITS] == 1 && seq_back[e][KICKSEQ_SHIFT] == 0 && seq_back[e][KICKSEQ_GATE] == 64;
+        /* its sequencer (synced, a step a beat, no pattern, PHASE 112: a trig 1/8 of a beat after each beat, GATE 100 %): 1/32, 8 steps a beat, one hit on step 1; then layout 30's law */
+        check("his ENV 1's sequencer as SEQ 1 (28 to 29 to 30): 1/32, STEPS 8, HITS 1, ROT 1 (PHASE 112 put its step 7/8 earlier: a trig 1/8 after the beat), GATE 127 (8 steps), LIN, no GRID",
+              seq_back[0][KICKSEQ_LENGTH] == 5 && seq_back[0][KICKSEQ_STEPS] == 8 && seq_back[0][KICKSEQ_HITS] == 1 && seq_back[0][KICKSEQ_ROT] == 1
+              && seq_back[0][KICKSEQ_GATE] == 127 && seq_back[0][KICKSEQ_CURVE] == 64 && seq_back[0][KICKSEQ_GRID] == 0 && seq_back[0][KICKSEQ_SHAPE] == 0
+              && seq_back[0][KICKSEQ_CYCLES] == kickseq_spec[KICKSEQ_CYCLES].start && seq_back[0][KICKSEQ_DEPTH] == 0 && seq_back[0][KICKSEQ_DICE] == 0);
+        for (e = 1; e < DRONE_ENVS; e++)        /* the others at the old start: a trig a beat, GATE 50 %: 4 steps of 1/32, 113 */
+            others &= env_back[e][DRONE_ENV_TRIGGER] == DRONE_TRIG_SEQ + e && env_back[e][DRONE_ENV_ATTACK] == 34 && seq_back[e][KICKSEQ_LENGTH] == 5
+                      && seq_back[e][KICKSEQ_STEPS] == 8 && seq_back[e][KICKSEQ_HITS] == 1 && seq_back[e][KICKSEQ_ROT] == 0 && seq_back[e][KICKSEQ_GATE] == 113;
         check("the other envelopes, at the old start: each from its SEQ, a trig on the beat, its GATE half the beat", others);
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             zeros &= bank_back[l][DRONE_BANK_TRIGGER] == DRONE_TRIG_OFF && bank_back[l][DRONE_BANK_THRESH] == DRONE_THRESH_ZERO && !knob_mod_on(&bank_mod_back[l][DRONE_BANK_TO_TRIGGER][0]);
@@ -2437,14 +2524,14 @@ int main(void)
             was_env[k] = store_env_v28_start[k];
         was_env[STORE_V28_RATIO] = 17, was_env[STORE_V28_STEPS] = 4, was_env[STORE_V28_TRIGS] = 3, was_env[STORE_V28_SHIFT] = 1, was_env[STORE_V28_GATE] = 25;    /* 2 a beat */
         store_seq_of_env(was_env, 120, seq);
-        ok = seq[KICKSEQ_DIVISION] == 5 && seq[KICKSEQ_STEPS] == 16 && seq[KICKSEQ_HITS] == 3 && seq[KICKSEQ_SHIFT] == 4 && seq[KICKSEQ_GATE] == 16;
+        ok = seq[STORE_V29_DIVISION] == 5 && seq[STORE_V29_STEPS] == 16 && seq[STORE_V29_HITS] == 3 && seq[STORE_V29_SHIFT] == 4 && seq[STORE_V29_GATE] == 16;
         was_env[STORE_V28_RATIO] = 0, was_env[STORE_V28_PHASE] = 64;   /* a step of 32 beats, 4 cells: no DIVISION has 128 beats of 16 steps or fewer */
         store_seq_of_env(was_env, 120, seq);
-        ok &= seq[KICKSEQ_DIVISION] == 0 && seq[KICKSEQ_STEPS] == 16 && seq[KICKSEQ_HITS] == 3 && seq[KICKSEQ_SHIFT] == 2 && seq[KICKSEQ_GATE] == 16;
+        ok &= seq[STORE_V29_DIVISION] == 0 && seq[STORE_V29_STEPS] == 16 && seq[STORE_V29_HITS] == 3 && seq[STORE_V29_SHIFT] == 2 && seq[STORE_V29_GATE] == 16;
         was_env[STORE_V28_SYNC] = 0, was_env[STORE_V28_STEPS] = 0, was_env[STORE_V28_PHASE] = 0, was_env[STORE_V28_RATE] = 52;     /* free, 52: a step of 3 s, 3 beats at 60 BPM */
         store_seq_of_env(was_env, 60, seq);
-        ok &= seq[KICKSEQ_DIVISION] == 3 && seq[KICKSEQ_STEPS] == 12 && seq[KICKSEQ_HITS] == 1 && seq[KICKSEQ_GATE] == 48 && seq[KICKSEQ_PROB] == 127;
-        check("an old sequencer as a SEQ: the finest DIVISION that fits; with none, 16 steps; a free RATE at the nearest ratio of its tempo", ok);
+        ok &= seq[STORE_V29_DIVISION] == 3 && seq[STORE_V29_STEPS] == 12 && seq[STORE_V29_HITS] == 1 && seq[STORE_V29_GATE] == 48 && seq[STORE_V29_PROB] == 127;
+        check("an old sequencer as a SEQ of layout 29: the finest DIVISION that fits; with none, 16 steps; a free RATE at the nearest ratio of its tempo", ok);
 
         memset(&saved, 0, sizeof saved);        /* the cables of the same meaning go onto the SEQ's knobs, the ADSR's stay on it, the others go */
         saved.env_mod_v28[2][STORE_V28_DECAY - STORE_V28_ATTACK][0] = (knob_mod_t){ KNOB_FROM_LFO + 1u, 40 };
@@ -2453,11 +2540,11 @@ int main(void)
         saved.env_mod_v28[2][STORE_V28_GATE - STORE_V28_ATTACK][2] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 11 };
         saved.tempo = 90;
         store_values_from_28(&saved);
-        for (k = 0, n = 0; k < KICKSEQ_NKNOB; k++)
+        for (k = 0, n = 0; k < STORE_V29_NKNOB; k++)
             n += knob_mod_on(&saved.seq_mod[2][k][0]) + knob_mod_on(&saved.seq_mod[2][k][1]) + knob_mod_on(&saved.seq_mod[2][k][2]);
-        check("an old sequencer's cables: DECAY's on the DECAY, TRIGS' on HITS, GATE's on GATE; PHASE's go", saved.env_mod[2][DRONE_ENV_DECAY][0].from == KNOB_FROM_LFO + 1u
-              && saved.seq_mod[2][KICKSEQ_HITS][1].from == KNOB_FROM_ENV + 4u && saved.seq_mod[2][KICKSEQ_HITS][1].amount == -20
-              && saved.seq_mod[2][KICKSEQ_GATE][2].amount == 11 && n == 2u);
+        check("an old sequencer's cables (layout 29): DECAY's on the DECAY, TRIGS' on HITS, GATE's on GATE; PHASE's go", saved.env_mod[2][DRONE_ENV_DECAY][0].from == KNOB_FROM_LFO + 1u
+              && saved.seq_mod[2][STORE_V29_HITS][1].from == KNOB_FROM_ENV + 4u && saved.seq_mod[2][STORE_V29_HITS][1].amount == -20
+              && saved.seq_mod[2][STORE_V29_GATE][2].amount == 11 && n == 2u);
 
         for (l = 0; l < DRONE_BANK_LFOS; l++)   /* a record of this layout: every new value set, and its cables, comes back byte for byte */
             for (k = 0; k < DRONE_BANK_NPARAM; k++)
@@ -2477,14 +2564,14 @@ int main(void)
         store_envs_save(&now_in, envs);
         store_seqs_save(&now_in, seqs);
         now_in.env_mod[4][DRONE_ENV_TRIGGER][0] = (knob_mod_t){ KNOB_FROM_LFO + 3u, 100 };
-        now_in.seq_mod[9][KICKSEQ_SPREAD][2] = (knob_mod_t){ KNOB_FROM_ENV + 9u, -100 };
+        now_in.seq_mod[9][KICKSEQ_DEPTH][2] = (knob_mod_t){ KNOB_FROM_ENV + 9u, -100 };
         ok = store_seal(&slots[1], &now_in, 50) && store_valid(&slots[1]) && store_newest(slots) == 1;
         memset(&now_out, 0x55, sizeof now_out);
         take28(&slots[1], &now_out);
         store_bank_load(&now_out, bank_back, bank_mod_back);
         store_envs_load(&now_out, env_back);
         store_seqs_load(&now_out, seq_back);
-        check("a record of layout 29: the bank's TRIGGERs, the envelopes, the SEQs and their cables come back byte for byte", ok && !memcmp(&now_in, &now_out, sizeof now_in)
+        check("a record of layout 30: the bank's TRIGGERs, the envelopes, the SEQs and their cables come back byte for byte", ok && !memcmp(&now_in, &now_out, sizeof now_in)
               && !memcmp(bank, bank_back, sizeof bank) && !memcmp(bank_mod, bank_mod_back, sizeof bank_mod) && !memcmp(envs, env_back, sizeof envs) && !memcmp(seqs, seq_back, sizeof seqs));
         for (l = 0; l < DRONE_BANK_LFOS; l++)
             for (k = 0; k < DRONE_BANK_NPARAM; k++)
@@ -2499,6 +2586,121 @@ int main(void)
         for (k = 0; k < sizeof now_in.seq; k++)
             zeros &= !(&now_in.seq[0][0])[k];
         check("at their start, the bank's TRIGGERs and the SEQs are all zeros in the values", zeros);
+    }
+
+    /* ---- layout 30 (Kevin's D5, D6 and D10 of 2026-12-19): the sequencers' new law (seqlaw.h). The same bytes as layout 29, what they mean changed: a record of layout 29 or older has each
+     * sequencer by the old law (its places and starts frozen as STORE_V29_...), made layout 30's by store_values_from_29 ---- */
+    {
+        static const uint8_t v29_place[STORE_V29_NVALUE] = { STORE_V29_HITS, STORE_V29_BREAK, STORE_V29_ROLL, STORE_V29_GATE, STORE_V29_VARY, STORE_V29_PROB, STORE_V29_JITTER,
+                                                             STORE_V29_SWING, STORE_V29_STEPS, STORE_V29_SHIFT, STORE_V29_CURVE, STORE_V29_SPREAD, STORE_V29_DIVISION, STORE_V29_EVERY, STORE_V29_DICE };
+        static const uint8_t ref_place[KICKSEQ_REF_NVALUE] = { KICKSEQ_REF_HITS, KICKSEQ_REF_BREAK, KICKSEQ_REF_ROLL, KICKSEQ_REF_GATE, KICKSEQ_REF_VARY, KICKSEQ_REF_PROB,
+                                                               KICKSEQ_REF_JITTER, KICKSEQ_REF_SWING, KICKSEQ_REF_STEPS, KICKSEQ_REF_SHIFT, KICKSEQ_REF_CURVE, KICKSEQ_REF_SPREAD,
+                                                               KICKSEQ_REF_DIVISION, KICKSEQ_REF_EVERY, KICKSEQ_REF_DICE };
+        static store_values_t now_in, now_out;
+        static store_record_t old;
+        uint8_t was[STORE_V29_NVALUE], seq[KICKSEQ_NVALUE], seq_back[DRONE_SEQS][KICKSEQ_NVALUE];
+        knob_mod_t mod[KICKSEQ_NKNOB][KNOB_MODS];
+        uint32_t k, n, s, frozen = 1, gates = 1, others = 1;
+        int ok;
+        for (k = 0; k < STORE_V29_NVALUE; k++)  /* the frozen places and starts are the old law's own (tests/kickseq_reference.h, frozen at e9a0703) */
+            frozen &= v29_place[k] == ref_place[k] && store_seq_v29_spec[k].top == kickseq_ref_spec[k].top && store_seq_v29_spec[k].per_click == kickseq_ref_spec[k].per_click
+                      && store_seq_v29_spec[k].start == kickseq_ref_spec[k].start
+                      && store_seq_v29_start(k) == (k == KICKSEQ_REF_HITS ? 4u : k == KICKSEQ_REF_GATE ? 32u : kickseq_ref_spec[k].start);
+        check("layout 29's sequencer, frozen: the old law's places, tops and starts (SEQ n: HITS 4, GATE 32)", frozen && STORE_V29_NVALUE == KICKSEQ_REF_NVALUE);
+        for (k = 0; k < 128u; k++)              /* the web demo's gateExp: old > 0 ? min(127, max(1, round(1 + 14 log2(4 old)))) : 0 */
+            gates &= store_gate_v29[k] == (k ? (uint8_t)fmin(127.0, fmax(1.0, floor(1.0 + 14.0 * log2(4.0 * k) + 0.5))) : 0u);
+        check("an old GATE as the new place of the same length: the demo's gateExp, every place; 32 (two steps) is 99, the new start", gates && store_gate_v29[32] == DRONE_SEQ_GATE_START
+              && seqlaw_gate_length(&(uint8_t[KICKSEQ_NVALUE]){ [KICKSEQ_GATE] = 99 }[0]) == 2u * 65536u);
+
+        for (k = 0; k < STORE_V29_NVALUE; k++)  /* the table, value by value */
+            was[k] = (uint8_t)(90u + k);
+        was[STORE_V29_STEPS] = 16, was[STORE_V29_HITS] = 5, was[STORE_V29_SHIFT] = 3, was[STORE_V29_GATE] = 16, was[STORE_V29_DIVISION] = 2, was[STORE_V29_DICE] = 77;
+        store_seq_from_29(was, seq);
+        ok = seq[KICKSEQ_STEPS] == 16 && seq[KICKSEQ_HITS] == 5 && seq[KICKSEQ_ROT] == 3 && seq[KICKSEQ_REST] == 0 && seq[KICKSEQ_CURVE] == 64 && seq[KICKSEQ_GRID] == STORE_GRID_16
+             && seq[KICKSEQ_BRANCHES] == 0 && seq[KICKSEQ_FREE] == 0 && seq[KICKSEQ_SHAPE] == 0 && seq[KICKSEQ_CYCLES] == 3 && seq[KICKSEQ_GATE] == 85 && seq[KICKSEQ_DEPTH] == 0
+             && seq[KICKSEQ_LENGTH] == 2 && seq[KICKSEQ_PER] == 0 && seq[KICKSEQ_DICE] == 77;
+        check("29 to 30: STEPS, HITS, ROT its SHIFT, LENGTH its DIVISION, the DICE; GATE 16 (a step) 85; GRID 16 at STEPS 16; LIN, BRANCHES 1, a flat gate curve; BREAK .. EVERY gone", ok);
+        was[STORE_V29_STEPS] = 12, was[STORE_V29_GATE] = 0, was[STORE_V29_HITS] = 200, was[STORE_V29_SHIFT] = 99, was[STORE_V29_DIVISION] = 9;
+        store_seq_from_29(was, seq);
+        check("STEPS 12: no GRID (16 is the only one an old STEPS can equal); GATE 0 stays OFF; values past their old tops held there", seq[KICKSEQ_STEPS] == 12 && seq[KICKSEQ_GRID] == 0
+              && seq[KICKSEQ_GATE] == 0 && seq[KICKSEQ_HITS] == 16 && seq[KICKSEQ_ROT] == 15 && seq[KICKSEQ_LENGTH] == 5);
+
+        memset(mod, 0, sizeof mod);             /* the cables: HITS, STEPS, SHIFT, GATE stay, the counts scaled to their longer travels, never to 0; the others go */
+        mod[STORE_V29_HITS][0] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 100 }, mod[STORE_V29_HITS][1] = (knob_mod_t){ KNOB_FROM_ENV, -1 }, mod[STORE_V29_HITS][2] = (knob_mod_t){ KNOB_FROM_LFO, 4 };
+        mod[STORE_V29_STEPS][0] = (knob_mod_t){ KNOB_FROM_LFO + 5u, -100 }, mod[STORE_V29_STEPS][2] = (knob_mod_t){ KNOB_FROM_LFO + 6u, 3 };
+        mod[STORE_V29_SHIFT][1] = (knob_mod_t){ KNOB_FROM_ENV + 3u, 100 };
+        mod[STORE_V29_GATE][0] = (knob_mod_t){ KNOB_FROM_LFO + 7u, -37 };
+        mod[STORE_V29_SPREAD][0] = (knob_mod_t){ KNOB_FROM_LFO + 8u, 50 }, mod[STORE_V29_CURVE][1] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 50 }, mod[STORE_V29_DIVISION - 1u][2] = (knob_mod_t){ 3, 9 };
+        store_seq_cables_from_29(mod);
+        ok = mod[KICKSEQ_HITS][0].from == KNOB_FROM_LFO + 2u && mod[KICKSEQ_HITS][0].amount == 13 && mod[KICKSEQ_HITS][1].from == KNOB_FROM_ENV && mod[KICKSEQ_HITS][1].amount == -1
+             && mod[KICKSEQ_HITS][2].amount == 1 && mod[KICKSEQ_STEPS][0].from == KNOB_FROM_LFO + 5u && mod[KICKSEQ_STEPS][0].amount == -13 && mod[KICKSEQ_STEPS][2].amount == 1
+             && mod[KICKSEQ_ROT][1].from == KNOB_FROM_ENV + 3u && mod[KICKSEQ_ROT][1].amount == 12 && mod[KICKSEQ_GATE][0].from == KNOB_FROM_LFO + 7u && mod[KICKSEQ_GATE][0].amount == -37;
+        for (k = 0, n = 0; k < KICKSEQ_NKNOB; k++)
+            for (s = 0; s < KNOB_MODS; s++)
+                n += knob_mod_on(&mod[k][s]);
+        check("29 to 30, the cables: HITS' and STEPS' x 16 / 128 (100 is 13, 4 and 3 are 1, never 0), SHIFT's onto ROT x 15 / 127 (100 is 12), GATE's as they were; SPREAD's, CURVE's, SWING's gone",
+              ok && n == 7u);
+
+        memset(&now_in, 0, sizeof now_in);      /* a record of layout 29: the kick's sequencer as it is, SEQ n as its difference from layout 29's starts */
+        now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
+        for (k = 0; k < STORE_V29_NVALUE; k++)
+            now_in.kick_seq[k] = (uint8_t)store_seq_v29_spec[k].start;
+        now_in.kick_seq[STORE_V29_HITS] = 4, now_in.kick_seq[STORE_V29_GATE] = 24;
+        now_in.seq[3][STORE_V29_HITS] = 7 ^ 4, now_in.seq[3][STORE_V29_STEPS] = 8 ^ 16, now_in.seq[3][STORE_V29_SHIFT] = 2;
+        now_in.seq_mod[3][STORE_V29_STEPS][0] = (knob_mod_t){ KNOB_FROM_LFO + 1u, 40 };
+        memset(&old, 0, sizeof old);
+        ok = store_pack(&now_in, sizeof now_in, old.values, sizeof old.values) > 0u;
+        old.magic = STORE_MAGIC, old.layout = 29, old.count = 9;
+        old.check = store_crc(&old, sizeof old);
+        memset(slots, 0xFF, sizeof slots);
+        memcpy(&slots[0], &old, sizeof old);
+        ok &= store_valid(&slots[0]) && store_newest(slots) == 0 && store_size(29) == sizeof(store_record_t);
+        take28(&slots[0], &now_out);
+        store_seqs_load(&now_out, seq_back);
+        for (s = 0; s < DRONE_SEQS; s++)        /* SEQ n at layout 29's start: layout 30's, but GRID 16 (its 16 steps) */
+            for (k = 0; s != 3u && k < KICKSEQ_NVALUE; k++)
+                others &= seq_back[s][k] == (k == KICKSEQ_GRID ? STORE_GRID_16 : drone_seq_start(k));
+        check("a record of layout 29: a saved one, taken; the SEQs at its start at this layout's start (HITS 4, GATE 99: two steps), but GRID 16", ok && others);
+        check("its kick's sequencer: HITS 4 of 16 at 1/16, GATE 24 (1.5 steps) 93, GRID 16", now_out.kick_seq[KICKSEQ_HITS] == 4 && now_out.kick_seq[KICKSEQ_STEPS] == 16
+              && now_out.kick_seq[KICKSEQ_GATE] == 93 && now_out.kick_seq[KICKSEQ_GRID] == STORE_GRID_16 && now_out.kick_seq[KICKSEQ_LENGTH] == 3 && now_out.kick_seq[KICKSEQ_CURVE] == 64);
+        check("SEQ 4: HITS 7, STEPS 8, ROT 2, GATE 99, no GRID; the cable onto STEPS scaled (40 x 16 / 128 = 5)", seq_back[3][KICKSEQ_HITS] == 7 && seq_back[3][KICKSEQ_STEPS] == 8
+              && seq_back[3][KICKSEQ_ROT] == 2 && seq_back[3][KICKSEQ_GATE] == 99 && seq_back[3][KICKSEQ_GRID] == 0 && now_out.seq_mod[3][KICKSEQ_STEPS][0].from == KNOB_FROM_LFO + 1u
+              && now_out.seq_mod[3][KICKSEQ_STEPS][0].amount == 5);
+        {   /* every old loop with no BREAK, ROLL, VARY, JITTER or SWING (STEPS 1 .. 16, HITS 1 .. STEPS, SHIFT 0): its hit steps by the old law against the new, the cases that move listed */
+            static int32_t t[KICKSEQ_HITS_TOP];
+            uint32_t steps, hits, moved = 0, off_grid = 0, short_of = 0, kept = 1;
+            char text[1600], *to = text;
+            to += snprintf(to, (size_t)(text + sizeof text - to), "  29 to 30, the loops whose hits move one step later (GRID 16, STEPS 16: hit k at round(16 k / h), was floor): HITS");
+            for (steps = 1; steps <= STORE_V29_STEPS_TOP; steps++)
+                for (hits = 1; hits <= steps; hits++) {
+                    uint8_t was29[STORE_V29_NVALUE], now30[KICKSEQ_NVALUE];
+                    kickseq_ref_hit_t hit[KICKSEQ_REF_ROLL_TOP];
+                    uint32_t k, n, j, i = 0, moves = 0;
+                    for (k = 0; k < STORE_V29_NVALUE; k++)
+                        was29[k] = (uint8_t)store_seq_v29_spec[k].start;
+                    was29[STORE_V29_STEPS] = (uint8_t)steps, was29[STORE_V29_HITS] = (uint8_t)hits;
+                    store_seq_from_29(was29, now30);
+                    n = seqlaw_loop(now30, 0, t);
+                    kept &= n == hits;
+                    for (k = 0; k < steps; k++)
+                        for (j = kickseq_ref_step_hits(was29, k, hit); j > 0u && i < n; j--, i++) {
+                            uint32_t step = (uint32_t)t[i] >> 16, part = (uint32_t)t[i] & 65535u;
+                            if (steps == STORE_V29_STEPS_TOP)       /* on the grid: on a step, the old one or the next */
+                                kept &= !part && (step == k || step == k + 1u), moves += step != k;
+                            else {                                  /* LIN off the grid: inside its old step, or a hair before it (the curve's 1/32768: under 0.001 step) */
+                                uint32_t from = k * 65536u, now = (uint32_t)t[i];
+                                kept &= now + 64u >= from && now < from + 65536u;
+                                off_grid += part != 0u && now >= from, short_of += now < from;
+                            }
+                        }
+                    if (moves)
+                        to += snprintf(to, (size_t)(text + sizeof text - to), " %u", hits), moved++;
+                }
+            printf("%s\n  (and of the other STEPS, %u hits fall inside their old step, off the grid: LIN at k / h of the zone; %u a hair before it, under 0.001 step)\n", text, off_grid,
+                   short_of);
+            check("every old loop of STEPS 1 .. 16, HITS 1 .. STEPS: as many hits; STEPS 16 each on its old step or the next, the others inside their old step or under 0.001 step before", kept && moved > 0u);
+        }
+        his_patch_29();
     }
 
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");

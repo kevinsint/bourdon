@@ -14,7 +14,7 @@ typedef enum {
     SERIAL_HIT,         /* whole: one hit of the kick */
     SERIAL_DUCK,        /* whole: *a is 0 for the duck's DEPTH or a voice 1 to 5, *b the value, 0 to 127 */
     SERIAL_PLAY,        /* whole: one press of PLAY/STOP */
-    SERIAL_SEQ,         /* whole: *a is a value of the kick's sequencer, 0 (HITS) to 14 (the DICE), *b its value, 0 to 127 */
+    SERIAL_SEQ,         /* whole: *a is a value of the kick's sequencer, 0 (STEPS) to 14 (the DICE): kickseq.h's places, *b its value, 0 to 127 */
     SERIAL_VALUES,      /* whole: *a is the part of the instrument's values to read, 0 to 255 */
     SERIAL_CORES        /* whole: the render on one core, or again on two (a measure) */
 } serial_kind_t;
