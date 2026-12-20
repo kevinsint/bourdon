@@ -2454,10 +2454,10 @@ static double seq_energy(const drone_controls_t *c, uint32_t from, uint32_t to) 
                 sum += (double)kick_wave(&engine)[i] * kick_wave(&engine)[i];
     return sum;
 }
-/* the sequencer's eleven knobs take up to three cables each (an LFO's or an envelope's); the free knob none */
+/* the sequencer's twelve knobs take up to three cables each (an LFO's or an envelope's), PHASE too */
 static void seq_cables_tests(void)
 {
-    /* each of the eleven knobs takes up to three cables, an LFO's or an envelope's: three at a third of their way each, from 0, at the knob's top; the free knob still 0 */
+    /* each of the twelve knobs takes up to three cables, an LFO's or an envelope's: three at a third of their way each, from 0, at the knob's top */
     drone_kick_controls_t kick;
     uint32_t k;
     int32_t now[KNOB_FROM_END] = { 0 };
@@ -2473,7 +2473,7 @@ static void seq_cables_tests(void)
     drone_kickseq_values(&kick, now, value);
     for (k = 0; k < KICKSEQ_NKNOB; k++)
         ok &= value[k] == kickseq_spec[k].top && knob_mod_on(&kick.seq_mod[k][2]);
-    check("three cables (two LFOs and an envelope) on each of the eleven knobs: each at its top; the free knob 0", ok && value[KICKSEQ_FREE] == 0);
+    check("three cables (two LFOs and an envelope) on each of the twelve knobs, PHASE too: each at its top", ok && value[KICKSEQ_PHASE] == 127);
 }
 /* the hold the kick's body takes from its sequencer and by hand */
 static void kick_hold_tests(void)
@@ -2502,11 +2502,55 @@ static void kick_hold_tests(void)
     }
     check("the kick's body holds its hit's gate cut by the next hit (4 of the 8 steps of GATE 127), by hand GATE's own 8 steps, GATE 0 none", hits_seen == 4u && cut && hand && none);
 }
+/* PHASE turns the gate curve that a hit's hold is read on (Kevin, 2026-12-20): a SINE gate curve of one turn a bar, a hit at the loop's start, GATE 64 and DEPTH 127: the kick holds the
+ * law's gate of its values, GATE's own length at PHASE 0 (the curve's middle), two octaves more (four times) at 32 (90 degrees: the top), two octaves less at 96; a cable on PHASE moves the same
+ * gate as the knob, and holds its sum in 0 .. 127 */
+static void kick_phase_tests(void)
+{
+    static const uint8_t phase_at[3] = { 0, 32, 96 };
+    uint32_t hold[3] = { 0, 0, 0 }, want[3], n, p, ok = 1u;
+    drone_kick_controls_t kick;
+    int32_t now[KNOB_FROM_END] = { 0 };
+    uint8_t value[KICKSEQ_NVALUE], knob_value[KICKSEQ_NVALUE];
+    for (p = 0; p < 3u; p++) {
+        drone_controls_t c = seq_kicked(1);     /* one hit a loop of 16 steps: no next hit cuts the gate */
+        c.kick.seq[KICKSEQ_SHAPE] = 106, c.kick.seq[KICKSEQ_GATE] = 64, c.kick.seq[KICKSEQ_DEPTH] = 127, c.kick.seq[KICKSEQ_PHASE] = phase_at[p];
+        drone_init(&engine);
+        for (n = 0; n < 4u && !hold[p]; n++) {
+            render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+            if (engine.call.kick_hit_at != KICK_NO_HIT)
+                hold[p] = engine.kick.kick.voice.hold;
+        }
+        want[p] = seqlaw_frames(seqlaw_gate(c.kick.seq, 0, 0), engine.kick.seq.frames_a_step);
+        ok &= hold[p] && hold[p] == want[p];
+    }
+    check("the kick holds the law's gate of its values at each PHASE (SINE, one turn a bar, a hit at the loop's start)", ok);
+    check("PHASE 0 the curve's middle (GATE's own length), 32 its top (two octaves longer: four times), 96 its bottom (a quarter)",
+          hold[1] / 4u + 1u >= hold[0] && hold[1] / 4u <= hold[0] + 1u && hold[2] * 4u + 4u >= hold[0] && hold[2] * 4u <= hold[0] + 4u && hold[0] > 0u);
+    memset(&kick, 0, sizeof kick);
+    seq_start(&kick, 1);
+    kick.seq[KICKSEQ_SHAPE] = 106, kick.seq[KICKSEQ_GATE] = 64, kick.seq[KICKSEQ_DEPTH] = 127;
+    cable(kick.seq_mod[KICKSEQ_PHASE], KNOB_FROM_LFO + 1, 25);
+    now[KNOB_FROM_LFO + 1] = 32767;
+    drone_kickseq_values(&kick, now, value);
+    memcpy(knob_value, kick.seq, sizeof knob_value);
+    knob_value[KICKSEQ_PHASE] = 32;
+    check("a cable of 25 at the LFO's top on PHASE 0: 32 (a quarter of its range), and the gate it gives is the knob's at 32, not the gate at 0",
+          value[KICKSEQ_PHASE] == 32 && seqlaw_gate(value, 0, 0) == seqlaw_gate(knob_value, 0, 0) && seqlaw_gate(value, 0, 0) != seqlaw_gate(kick.seq, 0, 0));
+    kick.seq[KICKSEQ_PHASE] = 100;
+    cable(kick.seq_mod[KICKSEQ_PHASE], KNOB_FROM_LFO + 1, 100);
+    drone_kickseq_values(&kick, now, value);
+    ok = value[KICKSEQ_PHASE] == 127;
+    kick.seq[KICKSEQ_PHASE] = 5;
+    cable(kick.seq_mod[KICKSEQ_PHASE], KNOB_FROM_LFO + 1, -100);
+    drone_kickseq_values(&kick, now, value);
+    check("a cable holds PHASE's sum in 0 .. 127, with no turn round it: 100 and a cable up is 127, 5 and a cable down 0", ok && value[KICKSEQ_PHASE] == 0);
+}
 static void kickseq_tests(void)
 {
     drone_controls_t c;
     uint32_t n, k, l;
-    {   /* the eleven knobs with the bank's LFOs through their amounts, the whole range each way, within each knob's ends; the free knob 0; the three choices as they are */
+    {   /* the twelve knobs with the bank's LFOs through their amounts, the whole range each way, within each knob's ends (PHASE's too: it does not go round); the three choices as they are */
         drone_kick_controls_t kick;
         int32_t now[KNOB_FROM_END] = { 0 };
         uint8_t value[KICKSEQ_NVALUE];
@@ -2520,19 +2564,19 @@ static void kickseq_tests(void)
         cable(kick.seq_mod[KICKSEQ_HITS], KNOB_FROM_LFO + 1, 100);
         cable(kick.seq_mod[KICKSEQ_GATE], KNOB_FROM_LFO + 1, -50);
         cable(kick.seq_mod[KICKSEQ_STEPS], KNOB_FROM_LFO + 5, -100);
-        cable(kick.seq_mod[KICKSEQ_FREE], KNOB_FROM_LFO + 1, 100);     /* the free knob: no cable reaches it */
+        cable(kick.seq_mod[KICKSEQ_PHASE], KNOB_FROM_LFO + 1, 100);
         kick.seq[KICKSEQ_GATE] = 64;
-        kick.seq[KICKSEQ_FREE] = 90;
+        kick.seq[KICKSEQ_PHASE] = 90;
         now[KNOB_FROM_LFO + 1] = 32767;
         now[KNOB_FROM_LFO + 5] = 32767;
         drone_kickseq_values(&kick, now, value);
         check("an amount of 100 at the LFO's top: HITS at its top, 128; -50: GATE 64 half its range (63.5) down, to 1", value[KICKSEQ_HITS] == 128 && value[KICKSEQ_GATE] == 1
               && value[KICKSEQ_ROT] == 0 && value[KICKSEQ_CURVE] == 64);
         check("STEPS taken all the way down by an LFO stays 1: the loop has a step", value[KICKSEQ_STEPS] == 1);
-        check("the free knob: 0, whatever its byte and a cable onto it say", value[KICKSEQ_FREE] == 0 && kickseq_spec[KICKSEQ_FREE].top == 0);
+        check("PHASE 90 and a cable at 100 at the LFO's top: held at its top, 127, not round the turn", value[KICKSEQ_PHASE] == 127 && kickseq_spec[KICKSEQ_PHASE].top == 127);
         now[KNOB_FROM_LFO + 1] = 16384;
         drone_kickseq_values(&kick, now, value);
-        check("at half the LFO's height: half the way, to the nearest whole value", value[KICKSEQ_HITS] == 4 + 64 && value[KICKSEQ_GATE] == 64 - 32 && value[KICKSEQ_FREE] == 0);
+        check("at half the LFO's height: half the way, to the nearest whole value", value[KICKSEQ_HITS] == 4 + 64 && value[KICKSEQ_GATE] == 64 - 32 && value[KICKSEQ_PHASE] == 127);
         kick.seq[KICKSEQ_HITS] = 200;
         kick.seq[KICKSEQ_LENGTH] = 50;
         kick.seq[KICKSEQ_PER] = 9;
@@ -6228,9 +6272,10 @@ static void sides_count(const drone_t *d, const drone_controls_t *c, sides_seen_
  * amounts in its rows (the pin was 0x28B016CA: the same code at 5b26461, its cables_set writing the rows; that proof stands at f8260b7). Since the triggers (2026-12-18) it proves that
  * no more: sides_controls draws each bank LFO's 23 values (its TRIGGER, THRESH and SLOPE at random), each envelope's 11 in the place of 19 (every number after them moves) and the SEQs'
  * values, and the kick's sequencer's cables (an LFO's or an envelope's) read the call before. Pinned again with the sequencers' new law (seqlaw.h, layout 30; it was 0x506E870F): the
- * kick's and the SEQs' random values are the new law's now, so their hits and gates are others. CABLES_PINNED is this engine's: a pin against a change from here on ---- */
+ * kick's and the SEQs' random values are the new law's now, so their hits and gates are others. Pinned again with PHASE (2026-12-20; it was 0x02AA16C1, which this engine still gives with PHASE 0 and
+ * no cable onto it, as run once with both forced): the random values and the kick's cables turn the gate curve now. CABLES_PINNED is this engine's: a pin against a change from here on ---- */
 enum { CABLES_VOICE, CABLES_VCA, CABLES_KICK, CABLES_SEQ, CABLES_BANK, CABLES_TEMPO, CABLES_ENV };
-#define CABLES_PINNED 0x02AA16C1u
+#define CABLES_PINNED 0x627BFE13u
 #define CABLES_RUNS 400u
 #define CABLES_CALLS 16u
 static uint32_t cables_seed;
@@ -10498,6 +10543,7 @@ int main(void)
     kickseq_tests();
     seq_cables_tests();
     kick_hold_tests();
+    kick_phase_tests();
     stop_tests();
     bank_kept_tests();
     howl_tests();

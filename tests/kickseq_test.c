@@ -147,7 +147,7 @@ static void values_random(uint8_t *value)
     value[KICKSEQ_REST] = (uint8_t)(below(4u) ? 0u : below(128u));
     value[KICKSEQ_CURVE] = (uint8_t)(below(3u) ? below(128u) : 64u);
     value[KICKSEQ_GATE] = (uint8_t)(below(6u) ? below(128u) : 0u);
-    value[KICKSEQ_FREE] = (uint8_t)below(256u);       /* no law reads it */
+    value[KICKSEQ_PHASE] = (uint8_t)below(256u);      /* the gate curve's turn; the law holds a byte above 127 at 127 */
 }
 
 static void run_four_on_the_floor(void)

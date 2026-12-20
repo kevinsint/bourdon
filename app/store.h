@@ -180,7 +180,10 @@ typedef struct {
     knob_mod_t design_mod[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
 } store_values_v27_t;
 #define STORE_LAYOUT 30u                /* a change to store_values_t, or to what one of its values means: the next
-                                         * number, and a record of the old layout is left, or taken by store_values_take */
+                                         * number, and a record of the old layout is left, or taken by store_values_take.
+                                         * PHASE (the sequencers' byte 7, the gate curve's turn: Kevin, 2026-12-20) does not make a layout: the byte was free, so every layout 30
+                                         * record has 0 there (no knob and no cable could reach it), and PHASE 0 is the curve as it was: each save plays as before. The firmware
+                                         * of before PHASE reads a save with a PHASE and ignores it (the top of that byte there is 0) */
 /* ---- layout 28 (Kevin's plan of 2026-12-17, step 2: every knob's twelve LFO amounts are its three cables, knob.h), the first part of store_values_t, then layout 29's ----
  * The same values as layout 27, in the same order, each row of twelve amounts (a voice's, a style memory's, the VCA's two, the kick's, its sequencer's, the bank's, the tempo's, the
  * envelopes') as its knob's three cables, two bytes each: the source, then the amount. A play voice is play_voice_t up to its howl, byte for byte */
@@ -1486,7 +1489,7 @@ static const uint8_t store_gate_v29[128] = {
 /* a sequencer of layout 29 (`old`: its fifteen values as they are, STORE_V29_...) as layout 30's (`seq`): STEPS, HITS and the DICE as they were, ROT its SHIFT, LENGTH its DIVISION,
  * GATE the same length (store_gate_v29); REST 0, CURVE LIN, BRANCHES 1, a flat gate curve (SHAPE FLAT, CYCLES 1, DEPTH 0, PER BAR: each hit has GATE's length), and GRID 16 when
  * STEPS is 16 (one point a step: LIN puts hit k of h at k / h of the zone, off the steps, and 16 is the only GRID an old STEPS can equal; another STEPS has no GRID). BREAK, ROLL,
- * VARY, PROB, JITTER, SWING, SPREAD and EVERY go, and the free place is 0. Each old value is first held within its old top */
+ * VARY, PROB, JITTER, SWING, SPREAD and EVERY go, and PHASE is 0 (the byte was free: the gate curve as it was). Each old value is first held within its old top */
 static void store_seq_from_29(const uint8_t *old, uint8_t *seq)
 {
     uint32_t k, was[STORE_V29_NVALUE];

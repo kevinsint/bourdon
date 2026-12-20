@@ -2,9 +2,9 @@
  * Copyright (C) 2026 Kevin Sint */
 /* The sequencers' run: the KICK's own and SEQ 1 .. 12 (drone.h), each on the bank's clock with its fifteen values. PLAY starts a sequencer on its first step, and it gives
  * drone.h the frame of each hit and how long it holds (its gate: the kick's body, kick.h's kick_hold; an envelope with GATE OPEN).
- * The law, where a loop's hits fall and how long each one's gate is, is app/seqlaw.h's (the web demo Kevin approved on 2026-12-19, "Sequencer branches" Draft 9): this file
+ * The law, where a loop's hits fall and how long each one's gate is, is app/seqlaw.h's (the web demo Kevin approved on 2026-12-19, "Sequencer branches" Draft 9, and its PHASE, Draft 10): this file
  * plays it. The values' places, tops and starts are the law's (SEQLAW_...), under the names the engine, the store and the pages use:
- *   STEPS HITS ROT REST (layer 1), CURVE GRID BRANCHES and a free place (layer 2), SHAPE CYCLES GATE DEPTH (layer 3): the twelve a knob holds and a cable can move; then
+ *   STEPS HITS ROT REST (layer 1), CURVE GRID BRANCHES PHASE (layer 2), SHAPE CYCLES GATE DEPTH (layer 3): the twelve a knob holds and a cable can move; then
  *   LENGTH (a step's length), PER (the gate curve's turns a BAR or a LOOP) and the DICE.
  * How it plays the law (local/specs/seq_branches_port.md, section 3, and seq_branches_spread.md):
  *   - each sequencer keeps the hits of the loop it plays (seqlaw_loop), and a spare list. A list changes only at a step's entry: the one that plays stays while it is of the
@@ -29,9 +29,9 @@
 #include "seqlaw.h"
 
 enum { KICKSEQ_STEPS = SEQLAW_STEPS, KICKSEQ_HITS = SEQLAW_HITS, KICKSEQ_ROT = SEQLAW_ROT, KICKSEQ_REST = SEQLAW_REST,                /* layer 1 */
-       KICKSEQ_CURVE = SEQLAW_CURVE, KICKSEQ_GRID = SEQLAW_GRID, KICKSEQ_BRANCHES = SEQLAW_BRANCHES, KICKSEQ_FREE = SEQLAW_FREE,    /* layer 2 (FREE: no knob) */
+       KICKSEQ_CURVE = SEQLAW_CURVE, KICKSEQ_GRID = SEQLAW_GRID, KICKSEQ_BRANCHES = SEQLAW_BRANCHES, KICKSEQ_PHASE = SEQLAW_PHASE,    /* layer 2 */
        KICKSEQ_SHAPE = SEQLAW_SHAPE, KICKSEQ_CYCLES = SEQLAW_CYCLES, KICKSEQ_GATE = SEQLAW_GATE, KICKSEQ_DEPTH = SEQLAW_DEPTH,      /* layer 3 */
-       KICKSEQ_NKNOB = SEQLAW_NKNOB,            /* the twelve places a knob holds and a cable can move (FREE's holds nothing) */
+       KICKSEQ_NKNOB = SEQLAW_NKNOB,            /* the twelve places a knob holds and a cable can move */
        KICKSEQ_LENGTH = SEQLAW_LENGTH, KICKSEQ_PER = SEQLAW_PER, KICKSEQ_DICE = SEQLAW_DICE, KICKSEQ_NVALUE = SEQLAW_NVALUE };
 
 #define KICKSEQ_STEPS_TOP SEQLAW_STEPS_TOP

@@ -49,7 +49,7 @@ static void draw(uint32_t k, uint8_t *value, uint32_t *first)
         value[SEQLAW_CURVE] = (uint8_t)(r(k, 7u) % 3u ? r(k, 8u) % 128u : 64u);
         value[SEQLAW_GRID] = (uint8_t)(r(k, 9u) % 12u);
         value[SEQLAW_BRANCHES] = (uint8_t)(r(k, 10u) % 4u);
-        value[SEQLAW_FREE] = (uint8_t)(r(k, 11u) % 256u);
+        value[SEQLAW_PHASE] = (uint8_t)(r(k, 11u) % 256u);
         value[SEQLAW_SHAPE] = (uint8_t)(r(k, 12u) % 128u);
         value[SEQLAW_CYCLES] = (uint8_t)(r(k, 13u) % 8u);
         value[SEQLAW_GATE] = (uint8_t)(r(k, 14u) % 8u ? r(k, 15u) % 128u : 0u);
@@ -66,7 +66,7 @@ static void draw(uint32_t k, uint8_t *value, uint32_t *first)
 static void spec_table(void)
 {
     static const uint8_t want[SEQLAW_NVALUE][3] = {
-        { 128, 1, 16 }, { 128, 1, 0 }, { 127, 1, 0 }, { 127, 1, 0 }, { 127, 4, 64 }, { 11, 1, 0 }, { 3, 1, 0 }, { 0, 0, 0 },
+        { 128, 1, 16 }, { 128, 1, 0 }, { 127, 1, 0 }, { 127, 1, 0 }, { 127, 4, 64 }, { 11, 1, 0 }, { 3, 1, 0 }, { 127, 4, 0 },
         { 127, 4, 0 }, { 7, 1, 3 }, { 127, 4, 0 }, { 127, 4, 0 }, { 5, 1, 3 }, { 1, 1, 0 }, { 127, 1, 0 },
     };
     uint32_t k, same = 1u;
@@ -224,18 +224,49 @@ static void copies(void)
     check("seqlaw_random is the old law's kickseq_random (frozen in tests/kickseq_reference.h)", same);
 }
 
-/* FREE holds nothing: no byte there changes a hit or a gate */
-static void free_is_free(void)
+/* PHASE turns the gate curve and moves no hit (Kevin, 2026-12-20: "add phase to seq gate length waveform"): a click of 1 is 1/128 of a turn further round the curve (512 of 65536), a byte above
+ * 127 is held at 127, and the curve's gates follow it (the goldens hold the exact numbers: this tests what PHASE means) */
+static void phase_turns_the_curve(void)
 {
-    uint8_t value[SEQLAW_NVALUE];
-    uint32_t k, first, same = 1u, hash;
+    uint8_t value[SEQLAW_NVALUE], turned[SEQLAW_NVALUE];
+    int32_t t[SEQLAW_HITS_TOP], t_turned[SEQLAW_HITS_TOP];
+    uint32_t k, first, p, n, i, hits_same = 1u, place_ok = 1u, held = 1u, gate = 0u, gate_32, gate_96;
     for (k = 0u; k < 300u; k++) {
         draw(k, value, &first);
-        hash = loops_hash(value, first);
-        value[SEQLAW_FREE] = (uint8_t)(value[SEQLAW_FREE] + 1u + k % 254u);
-        same &= loops_hash(value, first) == hash;
+        memcpy(turned, value, sizeof turned);
+        turned[SEQLAW_PHASE] = (uint8_t)(value[SEQLAW_PHASE] + 1u + k % 254u);
+        n = seqlaw_loop(value, first, t);
+        hits_same &= n == seqlaw_loop(turned, first, t_turned);
+        for (i = 0u; i < n; i++) hits_same &= t[i] == t_turned[i];
     }
-    check("FREE changes no hit and no gate", same);
+    check("PHASE moves no hit: the same times at any PHASE", hits_same);
+    memset(value, 0, sizeof value);
+    value[SEQLAW_STEPS] = 12;
+    value[SEQLAW_CYCLES] = 5;                   /* 2 turns a bar of 16 steps */
+    for (k = 0u; k < 40u; k++)
+        for (p = 0u; p < 256u; p++) {
+            int32_t at = (int32_t)(k * 98765u);
+            value[SEQLAW_PHASE] = 0;
+            value[SEQLAW_PER] = (uint8_t)(k & 1u);
+            n = seqlaw_place(value, at, k);
+            value[SEQLAW_PHASE] = (uint8_t)p;
+            place_ok &= seqlaw_place(value, at, k) == (n + (p > 127u ? 127u : p) * 512u) % 65536u;
+            held &= seqlaw_place(value, at, k) < 65536u;
+        }
+    check("PHASE p: the curve's place p / 128 of a turn on, round the turn, and a byte above 127 is 127", place_ok && held);
+    memset(value, 0, sizeof value);
+    value[SEQLAW_STEPS] = 16;
+    value[SEQLAW_SHAPE] = 106;                  /* SINE: its middle at the turn's start, its top a quarter turn on, its bottom three quarters */
+    value[SEQLAW_CYCLES] = 3;                   /* 1 turn a bar of 16 steps: a loop of 16 steps is one turn */
+    value[SEQLAW_GATE] = 64;
+    value[SEQLAW_DEPTH] = 127;
+    gate = seqlaw_gate(value, 0, 0);
+    value[SEQLAW_PHASE] = 32;
+    gate_32 = seqlaw_gate(value, 0, 0);
+    value[SEQLAW_PHASE] = 96;
+    gate_96 = seqlaw_gate(value, 0, 0);
+    check("a SINE gate curve at PHASE 0 is at its middle where a hit is at the loop's start, at PHASE 32 (90 degrees) at its top (two octaves longer), at 96 at its bottom",
+          gate_32 > gate && gate > gate_96 && gate_32 / 4u + 4u >= gate && gate_32 / 4u <= gate + 4u && gate_96 * 4u + 4u >= gate && gate_96 * 4u <= gate + 4u);
 }
 
 int main(void)
@@ -248,7 +279,7 @@ int main(void)
     gate_lengths();
     frames();
     copies();
-    free_is_free();
+    phase_turns_the_curve();
     printf("seqlaw_test: %s\n", failed ? "FAIL" : "ok");
     return failed;
 }

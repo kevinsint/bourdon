@@ -186,7 +186,6 @@ static void dials_have_faces(const char *name)
               : page == PANEL_BANK && view_bank_dial(&view_shown, n).dim ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 59)          /* THRESH and SLOPE that nothing uses: dim */
               : page == PANEL_ENV && view_env_dial(&view_shown, n).param >= DRONE_ENV_NPARAM ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT
               : page == PANEL_ENV && view_env_dial(&view_shown, n).dim ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 59)
-              : page == PANEL_SEQ && panel_seq_knob(PANEL_ENC_VALUES + n, (int)view_shown.seq_layer) < 0 ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT     /* the free knob */
               : page == PANEL_PLAY && view_shown.design && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) < 0
               ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT
               : page == PANEL_PLAY && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) == PLAY_POS
@@ -1197,7 +1196,7 @@ static void seq_box_oracle(const view_model_t *m, uint8_t ink[62][224])
         int32_t x = 2 + (int32_t)lround((in_row < 0.0 ? 0.0 : in_row) * 14.0), w = oracle_clamp((int32_t)floor((next - at) * 14.0) - 1, 2, 10);
         oracle_rect(ink, x, (int32_t)(step / 16u) * pitch, w, high, step == now ? VIEW_INK_WHITE : VIEW_INK_YELLOW);
     }
-    if (m->seq_layer == 2u)
+    if (m->seq_layer >= 1u)                     /* layers 2 and 3 */
         oracle_curve(m, ink);
 }
 /* how many of the screen's box's 224 x 62 pixels differ from the oracle's */
@@ -1340,13 +1339,13 @@ static void seq_box_per_bar_test(void)
     differ = memcmp(first, second, sizeof first) != 0;
     check("PER BAR: loop 1 of 12 steps in a bar of 16 draws its curve from where the bar is, not from the start: each as the mock-up's, and not the same", drawn_ok && differ && as_if_drawn_again(&s));
 }
-/* layer 3: the gate curve over the bars */
+/* layers 2 and 3: the gate curve over the bars (layer 2's since PHASE: Kevin's D1 of 2026-12-20, "curve also drawn on layer 2") */
 static void seq_box_curve_tests(const char *directory)
 {
     uint32_t n, drawn_ok;
     view_model_t r;
     view_reset();
-    for (n = 0; n < 3u; n++) {                  /* layers 1 and 2 have no curve; layer 3 has it over the bars, in turquoise */
+    for (n = 0; n < 3u; n++) {                  /* layer 1 has no curve; layers 2 and 3 have it over the bars, in turquoise */
         r = seq_box_model(n, 16, 12, 0, 6);
         seq_box_set(&r, KICKSEQ_GRID, 4);
         seq_box_set(&r, KICKSEQ_SHAPE, 106);
@@ -1354,14 +1353,14 @@ static void seq_box_curve_tests(const char *directory)
         seq_box_set(&r, KICKSEQ_DEPTH, 64);
         view_show(&r);
         drawn_ok = seq_box_wrong(&r) == 0;
-        if (n < 2u) {
-            check("layers 1 and 2: no turquoise in the box", drawn_ok && pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) == 0);
+        if (n < 1u) {
+            check("layer 1: no turquoise in the box", drawn_ok && pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) == 0);
             continue;
         }
-        check("layer 3 (D8, cell F): the gate curve over the bars in turquoise, a sine of one turn a loop at DEPTH 64: a turquoise point in every column, the bars of layer 1 under it",
+        check("layers 2 and 3 (D8, cell F; D1 of PHASE): the gate curve over the bars in turquoise, a sine of one turn a loop at DEPTH 64: a turquoise point in every column, the bars of layer 1 under it",
               drawn_ok && pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) > 224 * 2 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) > 400 && first_column_of(VIEW_TURQUOISE, 8, 30, 1, 62) == 8
               && last_column_of(VIEW_TURQUOISE, 8, 30, 224, 62) == 8 + 223 && as_if_drawn_again(&r));
-        save(directory, "9x_seq_box_layer3");
+        save(directory, n == 1u ? "9x_seq_box_layer2" : "9x_seq_box_layer3");
     }
     r = seq_box_model(2, 64, 24, 0, 22);
     seq_box_set(&r, KICKSEQ_SHAPE, 106);
@@ -1380,11 +1379,11 @@ static void seq_box_curve_tests(const char *directory)
     view_show(&r);
     check("DEPTH 0: the curve is flat, a line across the middle of each row", seq_box_wrong(&r) == 0 && pixels_of(VIEW_TURQUOISE, 8, 30 + 6, 224, 1) == 224);
     seq_box_set(&r, KICKSEQ_DEPTH, 64);
-    r.seq_layer = 1;
+    r.seq_layer = 0;
     view_show(&r);
     r.seq_layer = 2;
     view_show(&r);
-    check("layer 2 to layer 3: the curve comes, as drawn at once", pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) > 0 && seq_box_wrong(&r) == 0 && as_if_drawn_again(&r));
+    check("layer 1 to layer 3: the curve comes, as drawn at once", pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) > 0 && seq_box_wrong(&r) == 0 && as_if_drawn_again(&r));
     r.seq_layer = 0;
     view_show(&r);
     check("... and goes at layer 1", pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) == 0 && as_if_drawn_again(&r));
@@ -1394,11 +1393,45 @@ static void seq_box_curve_tests(const char *directory)
     check("PER LOOP: the curve from the loop's start, as drawn at once", seq_box_wrong(&r) == 0 && as_if_drawn_again(&r));
     seq_box_per_bar_test();
 }
+/* PHASE (Kevin, 2026-12-20): layer 2 draws the curve as layer 3 does, and PHASE turns it: a sine of one turn a loop starts at the middle at PHASE 0 and at its top at PHASE 32 (90 degrees) */
+static void seq_box_phase_tests(const char *directory)
+{
+    static uint16_t at_0[62][224];
+    view_model_t r = seq_box_model(1, 16, 12, 0, 6);
+    uint32_t y, moved = 0;
+    seq_box_set(&r, KICKSEQ_GRID, 4);
+    seq_box_set(&r, KICKSEQ_SHAPE, 106);
+    seq_box_set(&r, KICKSEQ_GATE, 71);
+    seq_box_set(&r, KICKSEQ_DEPTH, 64);
+    view_reset();
+    view_show(&r);
+    for (y = 0; y < 62u; y++)
+        memcpy(at_0[y], &screen[30 + y][8], sizeof at_0[y]);
+    check("layer 2 at PHASE 0: the curve starts at the middle of the row, drawn as the oracle's", seq_box_wrong(&r) == 0 && pixels_of(VIEW_TURQUOISE, 8, 30 + 10, 1, 12) == 0
+          && pixels_of(VIEW_TURQUOISE, 8, 30 + 29, 1, 5) > 0);
+    r.seq_layer = 2;
+    view_show(&r);
+    for (y = 0; y < 62u; y++)
+        moved += memcmp(at_0[y], &screen[30 + y][8], sizeof at_0[y]) != 0;
+    check("layer 3 at PHASE 0 draws the same box as layer 2", moved == 0 && seq_box_wrong(&r) == 0);
+    r.seq_layer = 1;
+    seq_box_set(&r, KICKSEQ_PHASE, 32);
+    view_show(&r);
+    for (y = 0, moved = 0; y < 62u; y++)
+        moved += memcmp(at_0[y], &screen[30 + y][8], sizeof at_0[y]) != 0;
+    check("layer 2 at PHASE 32 (90 degrees): the pixels are not those of PHASE 0, the curve starts at its top, as the oracle's (seqlaw_place), and as if drawn at once",
+          moved > 0 && seq_box_wrong(&r) == 0 && pixels_of(VIEW_TURQUOISE, 8, 30 + 10, 1, 12) > 0 && pixels_of(VIEW_TURQUOISE, 8, 30 + 29, 1, 5) == 0 && as_if_drawn_again(&r));
+    save(directory, "9x_seq_box_layer2_phase32");
+    seq_box_set(&r, KICKSEQ_PHASE, 0);
+    view_show(&r);
+    check("PHASE back to 0: the box of PHASE 0 again, the bit by bit drawing the same as all at once", seq_box_wrong(&r) == 0 && pixels_of(VIEW_TURQUOISE, 8, 30 + 10, 1, 12) == 0 && as_if_drawn_again(&r));
+}
 static void seq_box_tests(const char *directory)
 {
     seq_box_shape_tests();
     seq_box_sweep_tests();
     seq_box_curve_tests(directory);
+    seq_box_phase_tests(directory);
 }
 
 int main(int argc, char **argv)
@@ -2089,8 +2122,7 @@ int main(int argc, char **argv)
         for (k = 0; k < DRONE_KICK_NKNOB; k++)
             name_is_used(view_kick_name[k]);
         for (k = 0; k < KICKSEQ_NKNOB; k++)
-            if (k != KICKSEQ_FREE)              /* the free knob: no dial, no name */
-                name_is_used(view_seq_name[k]);
+            name_is_used(view_seq_name[k]);
         for (k = 0; k < PANEL_SEL_NKNOB; k++)
             name_is_used(view_sel_name[k]);
         for (k = 0; k < DRONE_DISRUPTORS; k++)
@@ -5537,7 +5569,7 @@ int main(int argc, char **argv)
         q.seq_knob[KICKSEQ_GATE] = q.seq_value[KICKSEQ_GATE] = 99;
         q.seq_count = 4;
         view_show(&q);
-        check("GATE 2 steps on layer 1: the bars are the same, the gate shows on layer 3 only", pixels_of(VIEW_WHITE, 8 + 58, 30, 10, 62) == 620 && pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) == 0 && as_if_drawn_again(&q));
+        check("GATE 2 steps on layer 1: the bars are the same, the gate shows on layers 2 and 3 only", pixels_of(VIEW_WHITE, 8 + 58, 30, 10, 62) == 620 && pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) == 0 && as_if_drawn_again(&q));
         q.seq_knob[KICKSEQ_GATE] = q.seq_value[KICKSEQ_GATE] = 0;
         /* the value line: what the knob turned last sets, never its place */
         {
@@ -5547,7 +5579,8 @@ int main(int argc, char **argv)
                 { 1, PANEL_ENC_VALUES, KICKSEQ_CURVE, 64, "CURVE LIN" }, { 1, PANEL_ENC_VALUES, KICKSEQ_CURVE, 100, "CURVE EXP 57%" },
                 { 1, PANEL_ENC_VALUES, KICKSEQ_CURVE, 45, "CURVE LOG 30%" }, { 1, PANEL_ENC_VALUES + 1u, KICKSEQ_GRID, 0, "GRID OFF" },
                 { 1, PANEL_ENC_VALUES + 1u, KICKSEQ_GRID, 7, "GRID 128" }, { 1, PANEL_ENC_VALUES + 2u, KICKSEQ_BRANCHES, 2, "BRANCHES 3" },
-                { 1, PANEL_ENC_VALUES + 3u, KICKSEQ_FREE, 0, "" }, { 2, PANEL_ENC_VALUES, KICKSEQ_SHAPE, 106, "SHAPE SINE" },
+                { 1, PANEL_ENC_VALUES + 3u, KICKSEQ_PHASE, 0, "PHASE 0" }, { 1, PANEL_ENC_VALUES + 3u, KICKSEQ_PHASE, 32, "PHASE 90" },
+                { 1, PANEL_ENC_VALUES + 3u, KICKSEQ_PHASE, 127, "PHASE 357" }, { 2, PANEL_ENC_VALUES, KICKSEQ_SHAPE, 106, "SHAPE SINE" },
                 { 2, PANEL_ENC_VALUES, KICKSEQ_SHAPE, 116, "SINE>SQUARE 48%" }, { 2, PANEL_ENC_VALUES + 1u, KICKSEQ_CYCLES, 5, "CYCLES 2 A BAR" },
                 { 2, PANEL_ENC_VALUES + 2u, KICKSEQ_GATE, 0, "GATE OFF" }, { 2, PANEL_ENC_VALUES + 2u, KICKSEQ_GATE, 15, "GATE 0.031 STEP" },
                 { 2, PANEL_ENC_VALUES + 2u, KICKSEQ_GATE, 93, "GATE 1.49 STEPS" }, { 2, PANEL_ENC_VALUES + 2u, KICKSEQ_GATE, 85, "GATE 1.00 STEP" },
@@ -5567,7 +5600,7 @@ int main(int argc, char **argv)
                     printf("  SEQ value line: \"%s\", wanted \"%s\"\n", text, line[n].text);
                 all &= !strcmp(text, line[n].text);
             }
-            check("each value line (the demo's): STEPS 12, HITS 5 OF 16, ROT 3, REST 8, CURVE LIN / EXP 57% / LOG 30%, GRID OFF / 128, BRANCHES 3, nothing for the free knob, "
+            check("each value line (the demo's): STEPS 12, HITS 5 OF 16, ROT 3, REST 8, CURVE LIN / EXP 57% / LOG 30%, GRID OFF / 128, BRANCHES 3, PHASE 0 / 90 / 357 (degrees), "
                   "SHAPE SINE / SINE>SQUARE 48% (with SHAPE before it, past 224 pixels), CYCLES 2 A BAR, GATE OFF / 0.031 STEP / 1.49 STEPS / 1.00 STEP, DEPTH X1.0 / X2.0 / X4.0, LENGTH 1/16 / 1/8T, DICE 12", all);
             t = q;
             t.seq_layer = 2;
@@ -5594,7 +5627,7 @@ int main(int argc, char **argv)
                     for (k = 0; k < KICKSEQ_NVALUE; k++)
                         t.seq_knob[k] = (uint8_t)(k == KICKSEQ_LENGTH ? value % KICKSEQ_LENGTHS : value);
                     view_seq_value_text(text, &t);
-                    widths &= font_text_width(text, 2) <= 224u && (text[0] || (layer == 1u && n == 3u));      /* the free knob says nothing */
+                    widths &= font_text_width(text, 2) <= 224u && text[0];
                 }
         check("every value line, at any value, tempo and LENGTH, fits its 224 pixels", widths);
         for (n = 0, widths = 1; n < KICKSEQ_LENGTHS; n++)       /* the top line: SEQ at 56, the DICE at 100, LENGTH right-aligned at 232 */

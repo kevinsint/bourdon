@@ -1045,6 +1045,13 @@ static panel_bank_holds_t panel_bank_holds(uint32_t set, uint32_t encoder, int h
     }
     return holds;
 }
+/* a phase, 0 .. 127 (1/128 of a turn: an LFO's PHASE, a sequencer's), after its knob's steps: it goes round the turn at both ends (a byte above 127 is
+ * held at 127 first, as the sequencer's law holds it) */
+static uint32_t panel_phase_round(uint32_t phase, int32_t steps)
+{
+    int32_t turned = ((int32_t)(phase > 127u ? 127u : phase) + steps % 128) % 128;
+    return (uint32_t)(turned < 0 ? turned + 128 : turned);
+}
 /* a bank LFO's value after its knob's steps (its smallest ones: panel_knob_steps, or the clicks as they are for a
  * value of one step a click), or with `snap` after its clicks to the next of its places (param_snapped). The PHASE
  * goes round the cycle, as a phase does. TRIGS and WAKE never go below 1: the engine takes 0 as 1 */
@@ -1054,10 +1061,8 @@ static uint32_t panel_bank_turned(uint32_t param, uint32_t value, int32_t steps,
     param_spec_t by_one = panel_fine(spec);
     uint32_t turned;
     snap = snap && param != DRONE_BANK_TRIGGER && param != DRONE_BANK_SLOPE;     /* a switch goes one stop a click with `snap` too: its places are not its stops */
-    if (param == DRONE_BANK_PHASE && !snap) {
-        int32_t phase = ((int32_t)(value & 127u) + steps % 128) % 128;
-        return (uint32_t)(phase < 0 ? phase + 128 : phase);
-    }
+    if (param == DRONE_BANK_PHASE && !snap)
+        return panel_phase_round(value & 127u, steps);
     turned = (uint32_t)(snap ? param_snapped(spec, (int32_t)value, steps) : param_turned(&by_one, (int32_t)value, steps));
     return !turned && (param == DRONE_BANK_TRIGS || param == DRONE_BANK_WAKE) ? 1u : turned;
 }
@@ -1298,7 +1303,7 @@ static int panel_kick_hit(uint32_t notes, uint32_t layers)
  * SELECT (the LFO key not held) chooses the sequencer the page is of: the kick's (PANEL_SEQ_KICK), then SEQ 1 to SEQ 12, thirteen stops that end at both ends. SEQ n is a copy of the kick's:
  * the same three layers, the same knobs and cables on its own values (drone_controls_t's seq, seq_mod); the white keys that are not a layer's hit the kick on both.
  * Three layers, on white keys 1 to 3 (Kevin's D5 and D6, 2026-12-19: local/specs/seq_branches_mapping.md); KNOB1 to KNOB4 hold: the first STEPS, HITS, ROT, REST, the second
- * CURVE, GRID, BRANCHES and nothing (KNOB4 stays free: no value, no cable), the third SHAPE, CYCLES, GATE, DEPTH; ALGORITHM LENGTH and PRESETS the DICE in all. The other white keys hit the kick by hand, as on its
+ * CURVE, GRID, BRANCHES and PHASE (the gate curve's turn: Kevin, 2026-12-20, "add phase to seq gate length waveform"), the third SHAPE, CYCLES, GATE, DEPTH; ALGORITHM LENGTH and PRESETS the DICE in all. The other white keys hit the kick by hand, as on its
  * page. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the four knobs are its amounts onto what they hold, in the three layers; nothing else
  * moves. EDIT does nothing there; OCT+ switches PER on the third layer (panel_seq_oct_up) */
 #define PANEL_SEQ_LAYERS 3u
@@ -1310,9 +1315,9 @@ static uint32_t panel_seq_select(uint32_t which, int32_t clicks)       /* SELECT
 {
     return (uint32_t)param_turned(&panel_seq_which_spec, (int32_t)(which > DRONE_SEQS ? DRONE_SEQS : which), clicks);
 }
-static int32_t panel_seq_knob(uint32_t encoder, int layer)     /* KICKSEQ_..., or -1: none (the free KNOB4 of the second layer too) */
+static int32_t panel_seq_knob(uint32_t encoder, int layer)     /* KICKSEQ_..., or -1: none */
 {
-    static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_STEPS, KICKSEQ_HITS, KICKSEQ_ROT, KICKSEQ_REST }, { KICKSEQ_CURVE, KICKSEQ_GRID, KICKSEQ_BRANCHES, -1 },
+    static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_STEPS, KICKSEQ_HITS, KICKSEQ_ROT, KICKSEQ_REST }, { KICKSEQ_CURVE, KICKSEQ_GRID, KICKSEQ_BRANCHES, KICKSEQ_PHASE },
                                                      { KICKSEQ_SHAPE, KICKSEQ_CYCLES, KICKSEQ_GATE, KICKSEQ_DEPTH } };
     uint32_t n = encoder - PANEL_ENC_VALUES;
     layer = layer > 0 && layer < (int)PANEL_SEQ_LAYERS ? layer : 0;

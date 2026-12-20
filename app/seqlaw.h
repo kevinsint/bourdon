@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Kevin Sint */
 /* The sequencers' law: where the hits of a loop fall and how long each one's gate is, from the fifteen values of a sequencer. Every function
  * here is a pure function of the values, so the same values always give the same loops, for the engine and for the screen. It is the web
- * demo's law (local/seq_branches/core.js, Draft 9, the one Kevin approved on 2026-12-19) to the unit: tests/seqlaw_test.c proves it against
+ * demo's law (local/seq_branches/core.js, Draft 10, the one Kevin approved: 2026-12-19, and PHASE on 2026-12-20) to the unit: tests/seqlaw_test.c proves it against
  * the demo's own numbers (tests/seqlaw_golden.h, from local/seq_branches/golden.js). A change of the law goes into core.js first, then here.
  * A hit's time `t` is in 1/65536 of a step from the loop's start: the hits are off the steps' grid (Kevin's D2: "Off the grid at LIN").
  *   STEPS     1 .. 128: the loop's length (0 is taken as 1)
@@ -25,6 +25,8 @@
  *             loop start")
  *   GATE      0 .. 127: the gate where the curve is at its middle: 1/64 step at 1, twice as long each 14 places, 8 steps at 127; 0 OFF
  *   DEPTH     0 .. 127: how far the curve moves the gate: GATE's times 2^(-2 .. 2 octaves of DEPTH / 127)
+ *   PHASE     0 .. 127 (Kevin, 2026-12-20: "add phase to seq gate length waveform"): the curve turned PHASE / 128 of a turn on, round the turn; PER BAR and
+ *             PER LOOP both. 0 is the curve as it was before PHASE. It moves no hit
  *   LENGTH    0 .. 5: a step's length, 1/4 1/8 1/8T 1/16 1/16T 1/32 (what a bar is in steps, for PER BAR)
  * Whole numbers only, and no product above 32 bits (app/drone.h's rule: a 64-bit product is wrong on this processor). core.js works in
  * doubles where a product would pass 32 bits; each such place here says how it splits the product, to the same result.
@@ -37,9 +39,9 @@
 #include "params.h"
 
 enum { SEQLAW_STEPS, SEQLAW_HITS, SEQLAW_ROT, SEQLAW_REST,              /* layer 1 */
-       SEQLAW_CURVE, SEQLAW_GRID, SEQLAW_BRANCHES, SEQLAW_FREE,        /* layer 2 (FREE: no knob, the law never reads it) */
+       SEQLAW_CURVE, SEQLAW_GRID, SEQLAW_BRANCHES, SEQLAW_PHASE,       /* layer 2 */
        SEQLAW_SHAPE, SEQLAW_CYCLES, SEQLAW_GATE, SEQLAW_DEPTH,         /* layer 3 */
-       SEQLAW_NKNOB,                                                   /* the twelve places a knob holds (FREE's holds nothing) */
+       SEQLAW_NKNOB,                                                   /* the twelve places a knob holds */
        SEQLAW_LENGTH = SEQLAW_NKNOB, SEQLAW_PER, SEQLAW_DICE, SEQLAW_NVALUE };
 
 #define SEQLAW_STEPS_TOP 128u
@@ -57,7 +59,7 @@ enum { SEQLAW_STEPS, SEQLAW_HITS, SEQLAW_ROT, SEQLAW_REST,              /* layer
 static const param_spec_t seqlaw_spec[SEQLAW_NVALUE] = {
     [SEQLAW_STEPS] = { SEQLAW_STEPS_TOP, 1, 16 }, [SEQLAW_HITS] = { SEQLAW_HITS_TOP, 1, 0 }, [SEQLAW_ROT] = { 127, 1, 0 },
     [SEQLAW_REST] = { 127, 1, 0 }, [SEQLAW_CURVE] = { 127, 4, SEQLAW_LIN }, [SEQLAW_GRID] = { SEQLAW_GRIDS - 1u, 1, 0 },
-    [SEQLAW_BRANCHES] = { SEQLAW_BRANCHES_TOP - 1u, 1, 0 }, [SEQLAW_FREE] = { 0, 0, 0 },
+    [SEQLAW_BRANCHES] = { SEQLAW_BRANCHES_TOP - 1u, 1, 0 }, [SEQLAW_PHASE] = { 127, 4, 0 },
     [SEQLAW_SHAPE] = { 127, 4, 0 }, [SEQLAW_CYCLES] = { SEQLAW_CYCLES_N - 1u, 1, 3 },         /* FLAT; 1 turn */
     [SEQLAW_GATE] = { 127, 4, 0 }, [SEQLAW_DEPTH] = { 127, 4, 0 },
     [SEQLAW_LENGTH] = { SEQLAW_DIVISIONS - 1u, 1, 3 }, [SEQLAW_PER] = { 1, 1, 0 }, [SEQLAW_DICE] = { 127, 1, 0 },  /* 1/16, BAR */
@@ -289,7 +291,8 @@ static uint32_t seqlaw_loop(const uint8_t *value, uint32_t loop, int32_t *t)
 
 /* THE GATE CURVE. Where the curve is at time t (0 or more) of loop `loop`, 0 .. 65535 of a turn. A turn is d / n of a bar (PER BAR) or of
  * the loop (PER LOOP); in 1/65536 of a step m = span x 65536, span = d x the bar's steps (up to 128) or d x STEPS (up to 512). BAR: the loop's
- * start is ((loop % span) (STEPS n % span) % span) 65536, so a long play stays exact; t is taken modulo m first, so t x n stays under 2^27 */
+ * start is ((loop % span) (STEPS n % span) % span) 65536, so a long play stays exact; t is taken modulo m first, so t x n stays under 2^27.
+ * PHASE turns the curve on: 512 of the 65536 a click, `& 65535` takes it round the turn */
 static uint32_t seqlaw_place(const uint8_t *value, int32_t t, uint32_t loop)
 {
     uint32_t cycles = seqlaw_value(value, SEQLAW_CYCLES), n = seqlaw_turn_n[cycles], d = seqlaw_turn_d[cycles], steps = seqlaw_steps(value);
@@ -301,7 +304,7 @@ static uint32_t seqlaw_place(const uint8_t *value, int32_t t, uint32_t loop)
         start = (loop % span) * (steps * n % span) % span * SEQLAW_Q;
     }
     m = span * SEQLAW_Q;
-    return (start + (uint32_t)t % m * n) % m / span;
+    return ((start + (uint32_t)t % m * n) % m / span + seqlaw_value(value, SEQLAW_PHASE) * 512u) & 65535u;
 }
 /* one turn of a sine in 64 parts, -32768 .. 32768 (core.js's SINE_Q15) */
 static const int32_t seqlaw_sine_q15[65] = {

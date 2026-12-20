@@ -1328,15 +1328,13 @@ int main(void)
                                   && panel_cable_amount(cabled.env_mod[9][amount.which], KNOB_FROM_ENV + 2u) == 12 && !panel_cable_amount(cabled.env_mod[9][amount.which], KNOB_FROM_LFO + 3u);
                         }
                     check("the ENV page: every one of its eleven values takes three cables, a fourth is refused", ok && seen == DRONE_ENV_NPARAM);
-                    for (n = 0, ok = 1; n < KICKSEQ_NKNOB; n++) {      /* main.c's seq_controls does this on SEQ n: controls_cable_turned, panel_cable_set (the free knob has no encoder) */
+                    for (n = 0, ok = 1; n < KICKSEQ_NKNOB; n++) {      /* main.c's seq_controls does this on SEQ n: controls_cable_turned, panel_cable_set */
                         volatile knob_mod_t *mod = cabled.seq_mod[7][n];
-                        if (n == KICKSEQ_FREE)
-                            continue;
                         ok &= panel_cable_set(mod, KNOB_FROM_LFO + 2u, 20) && panel_cable_set(mod, KNOB_FROM_ENV + 5u, -20) && panel_cable_set(mod, KNOB_FROM_LFO + 9u, 30)
                               && !panel_cable_set(mod, KNOB_FROM_ENV + 7u, 40) && panel_cable_amount(mod, KNOB_FROM_LFO + 9u) == 30 && !panel_cable_amount(mod, KNOB_FROM_ENV + 7u)
                               && knob_still(cabled.seq_mod[6][n]) && knob_still(cabled.seq_mod[8][n]);
                     }
-                    check("SEQ 8's eleven knobs: three cables each, a fourth refused, SEQ 7 and SEQ 9 untouched", ok);
+                    check("SEQ 8's twelve knobs (PHASE too): three cables each, a fourth refused, SEQ 7 and SEQ 9 untouched", ok);
                 }
                 check("a cable is set with its source before its amount and freed with its amount first: never a half one in use (panel_cable_set)",
                       panel_cable_set(cabled.tempo_mod, KNOB_FROM_ENV + 3u, 0) && cabled.tempo_mod[0].from == 0 && cabled.tempo_mod[0].amount == 0
@@ -1736,7 +1734,7 @@ int main(void)
 
     /* ---- the kick's sequencer (the SEQ key): its page, its three layers, its keys ---- */
     {
-        static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_STEPS, KICKSEQ_HITS, KICKSEQ_ROT, KICKSEQ_REST }, { KICKSEQ_CURVE, KICKSEQ_GRID, KICKSEQ_BRANCHES, -1 },
+        static const int8_t knob[PANEL_SEQ_LAYERS][4] = { { KICKSEQ_STEPS, KICKSEQ_HITS, KICKSEQ_ROT, KICKSEQ_REST }, { KICKSEQ_CURVE, KICKSEQ_GRID, KICKSEQ_BRANCHES, KICKSEQ_PHASE },
                                                          { KICKSEQ_SHAPE, KICKSEQ_CYCLES, KICKSEQ_GATE, KICKSEQ_DEPTH } };
         panel_t q = { .page = PANEL_PLAY };
         uint32_t voice = 2, strip = 0, n, e, key, hits = 0, others = 0, ok = 1;
@@ -1786,7 +1784,7 @@ int main(void)
         for (n = 0; n < PANEL_SEQ_LAYERS; n++)
             for (e = 0; e < 4u; e++)
                 ok &= panel_seq_knob(PANEL_ENC_VALUES + e, (int)n) == knob[n][e] && panel_seq_banked(PANEL_ENC_VALUES + e, (int)n) == knob[n][e];
-        check("KNOB1 to KNOB4: STEPS, HITS, ROT, REST; CURVE, GRID, BRANCHES and nothing (KNOB4 free: no value, no cable); SHAPE, CYCLES, GATE, DEPTH; with the LFO key, the amounts onto the same", ok);
+        check("KNOB1 to KNOB4: STEPS, HITS, ROT, REST; CURVE, GRID, BRANCHES, PHASE (Kevin, 2026-12-20); SHAPE, CYCLES, GATE, DEPTH; with the LFO key, the amounts onto the same", ok);
         check("ALGORITHM: LENGTH in every layer; PRESETS: the DICE; SELECT: nothing",
               panel_seq_knob(PANEL_ENC_KIND, 0) == KICKSEQ_LENGTH && panel_seq_knob(PANEL_ENC_KIND, 1) == KICKSEQ_LENGTH && panel_seq_knob(PANEL_ENC_KIND, 2) == KICKSEQ_LENGTH
               && panel_seq_knob(PANEL_ENC_MOVE, 0) == KICKSEQ_DICE && panel_seq_knob(PANEL_ENC_MOVE, 2) == KICKSEQ_DICE && panel_seq_knob(0, 0) < 0 && panel_seq_knob(0, 1) < 0);
@@ -1796,6 +1794,12 @@ int main(void)
             ok &= panel_seq_by_click(n) == (n == KICKSEQ_STEPS || n == KICKSEQ_HITS || n == KICKSEQ_ROT || n == KICKSEQ_REST || n == KICKSEQ_GRID || n == KICKSEQ_BRANCHES
                                             || n == KICKSEQ_CYCLES || n == KICKSEQ_LENGTH || n == KICKSEQ_PER || n == KICKSEQ_DICE);
         check("STEPS, HITS, ROT, REST, GRID, BRANCHES, CYCLES, LENGTH, PER and the DICE go one a click; CURVE, SHAPE, GATE and DEPTH turn as a knob", ok);
+        check("layer 2's KNOB4 is PHASE: the kick's and SEQ n's both (one table), and with the LFO key held its cables' too", panel_seq_knob(PANEL_ENC_VALUES + 3u, 1) == KICKSEQ_PHASE
+              && panel_seq_banked(PANEL_ENC_VALUES + 3u, 1) == KICKSEQ_PHASE && panel_seq_knob(PANEL_ENC_VALUES + 3u, 0) == KICKSEQ_REST && panel_seq_knob(PANEL_ENC_VALUES + 3u, 2) == KICKSEQ_DEPTH);
+        check("PHASE: round the turn at both ends, a step each (2.8 degrees), as the LFO's PHASE; 0 to 127, a click of 4, 0 at power-on",
+              panel_phase_round(127, 1) == 0 && panel_phase_round(0, -1) == 127 && panel_phase_round(124, 4) == 0 && panel_phase_round(0, -4) == 124 && panel_phase_round(8, 132) == 12
+              && panel_phase_round(8, -100000) < 128 && panel_phase_round(40, 0) == 40 && panel_phase_round(200, 0) == 127 && panel_phase_round(200, 1) == 0 && kickseq_spec[KICKSEQ_PHASE].top == 127 && kickseq_spec[KICKSEQ_PHASE].per_click == 4
+              && kickseq_spec[KICKSEQ_PHASE].start == 0);
         check("HITS: one a click, 0 to 128, stopping at the ends", panel_seq_clicked(KICKSEQ_HITS, 0, 1) == 1 && panel_seq_clicked(KICKSEQ_HITS, 4, 3) == 7
               && panel_seq_clicked(KICKSEQ_HITS, 127, 9) == 128 && panel_seq_clicked(KICKSEQ_HITS, 2, -5) == 0);
         check("STEPS: 1 to 128, never 0; ROT and REST 0 to 127", panel_seq_clicked(KICKSEQ_STEPS, 128, 1) == 128 && panel_seq_clicked(KICKSEQ_STEPS, 2, -1) == 1

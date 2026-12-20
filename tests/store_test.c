@@ -2617,9 +2617,9 @@ int main(void)
         was[STORE_V29_STEPS] = 16, was[STORE_V29_HITS] = 5, was[STORE_V29_SHIFT] = 3, was[STORE_V29_GATE] = 16, was[STORE_V29_DIVISION] = 2, was[STORE_V29_DICE] = 77;
         store_seq_from_29(was, seq);
         ok = seq[KICKSEQ_STEPS] == 16 && seq[KICKSEQ_HITS] == 5 && seq[KICKSEQ_ROT] == 3 && seq[KICKSEQ_REST] == 0 && seq[KICKSEQ_CURVE] == 64 && seq[KICKSEQ_GRID] == STORE_GRID_16
-             && seq[KICKSEQ_BRANCHES] == 0 && seq[KICKSEQ_FREE] == 0 && seq[KICKSEQ_SHAPE] == 0 && seq[KICKSEQ_CYCLES] == 3 && seq[KICKSEQ_GATE] == 85 && seq[KICKSEQ_DEPTH] == 0
+             && seq[KICKSEQ_BRANCHES] == 0 && seq[KICKSEQ_PHASE] == 0 && seq[KICKSEQ_SHAPE] == 0 && seq[KICKSEQ_CYCLES] == 3 && seq[KICKSEQ_GATE] == 85 && seq[KICKSEQ_DEPTH] == 0
              && seq[KICKSEQ_LENGTH] == 2 && seq[KICKSEQ_PER] == 0 && seq[KICKSEQ_DICE] == 77;
-        check("29 to 30: STEPS, HITS, ROT its SHIFT, LENGTH its DIVISION, the DICE; GATE 16 (a step) 85; GRID 16 at STEPS 16; LIN, BRANCHES 1, a flat gate curve; BREAK .. EVERY gone", ok);
+        check("29 to 30: STEPS, HITS, ROT its SHIFT, LENGTH its DIVISION, the DICE; GATE 16 (a step) 85; GRID 16 at STEPS 16; LIN, BRANCHES 1, a flat gate curve, PHASE 0; BREAK .. EVERY gone", ok);
         was[STORE_V29_STEPS] = 12, was[STORE_V29_GATE] = 0, was[STORE_V29_HITS] = 200, was[STORE_V29_SHIFT] = 99, was[STORE_V29_DIVISION] = 9;
         store_seq_from_29(was, seq);
         check("STEPS 12: no GRID (16 is the only one an old STEPS can equal); GATE 0 stays OFF; values past their old tops held there", seq[KICKSEQ_STEPS] == 12 && seq[KICKSEQ_GRID] == 0
@@ -2630,6 +2630,7 @@ int main(void)
         mod[STORE_V29_STEPS][0] = (knob_mod_t){ KNOB_FROM_LFO + 5u, -100 }, mod[STORE_V29_STEPS][2] = (knob_mod_t){ KNOB_FROM_LFO + 6u, 3 };
         mod[STORE_V29_SHIFT][1] = (knob_mod_t){ KNOB_FROM_ENV + 3u, 100 };
         mod[STORE_V29_GATE][0] = (knob_mod_t){ KNOB_FROM_LFO + 7u, -37 };
+        mod[STORE_V29_SWING][1] = (knob_mod_t){ KNOB_FROM_ENV + 1u, 60 };    /* the old SWING's place is PHASE's now: its cable does not come with it */
         mod[STORE_V29_SPREAD][0] = (knob_mod_t){ KNOB_FROM_LFO + 8u, 50 }, mod[STORE_V29_CURVE][1] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 50 }, mod[STORE_V29_DIVISION - 1u][2] = (knob_mod_t){ 3, 9 };
         store_seq_cables_from_29(mod);
         ok = mod[KICKSEQ_HITS][0].from == KNOB_FROM_LFO + 2u && mod[KICKSEQ_HITS][0].amount == 13 && mod[KICKSEQ_HITS][1].from == KNOB_FROM_ENV && mod[KICKSEQ_HITS][1].amount == -1
@@ -2639,7 +2640,7 @@ int main(void)
             for (s = 0; s < KNOB_MODS; s++)
                 n += knob_mod_on(&mod[k][s]);
         check("29 to 30, the cables: HITS' and STEPS' x 16 / 128 (100 is 13, 4 and 3 are 1, never 0), SHIFT's onto ROT x 15 / 127 (100 is 12), GATE's as they were; SPREAD's, CURVE's, SWING's gone",
-              ok && n == 7u);
+              ok && n == 7u && knob_still(mod[KICKSEQ_PHASE]));
 
         memset(&now_in, 0, sizeof now_in);      /* a record of layout 29: the kick's sequencer as it is, SEQ n as its difference from layout 29's starts */
         now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;

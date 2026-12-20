@@ -4672,7 +4672,7 @@ static void drone_taken_by_gain(drone_voice_t *v, int32_t level_q8, int level_lo
 /* ---- the kick (OP6), once a call after the voices: hit, its engine, its high-pass and its low-pass, its DRIVE and its top, then into the mix as a voice ---- */
 /* a sequencer's fifteen values now (`seq`, its knobs: the kick's or a SEQ's): each of the twelve knobs with what its cables add (`mod`; `knob_now`: the sources' outputs of the call before,
  * drone_clock_run's `was`), the whole range each way, within the knob's ends, to the nearest whole value (STEPS 1 or more: a loop has a step); LENGTH, PER and the DICE as they are,
- * in their range. The free knob's top is 0: it stays 0, whatever a cable onto it says (drone_moved_q8 holds it there, knob_cabled_q8 with a reach of 0 adds 0) */
+ * in their range. PHASE (the gate curve's turn) takes its cables as any knob: its sum is held in 0 .. 127, it does not go round as the knob does (drone_moved_q8) */
 static void drone_seq_values(const uint8_t *seq, const knob_mod_t (*mod)[KNOB_MODS], const int32_t *knob_now, uint8_t *value)
 {
     uint32_t k;

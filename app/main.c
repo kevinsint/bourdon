@@ -859,7 +859,7 @@ static void kick_controls(int snap, int held, int env)
  * KNOB1 to KNOB4 hold the layer in hand's values (panel_seq_knob), ALGORITHM LENGTH (every layer), PRESETS
  * the DICE, OCT+ (`oct_up_pressed`) PER on the third layer (panel_seq_oct_up). The counts and the choices go one a click and stop at their ends (panel_seq_by_click, panel_seq_clicked); CURVE,
  * SHAPE, GATE and DEPTH turn as a play knob does, OCT- held
- * (`snap`): they snap. The LFO key held or latched, or the ENV key held (`held`; `env`: the ENV key): SELECT chooses the bank's LFO or the envelope and the four knobs are its cables onto
+ * (`snap`): they snap; PHASE turns the same and goes round the turn at its ends, as an LFO's PHASE (panel_phase_round). The LFO key held or latched, or the ENV key held (`held`; `env`: the ENV key): SELECT chooses the bank's LFO or the envelope and the four knobs are its cables onto
  * what they hold; ALGORITHM's, PRESETS' and OCT+'s presses are dropped */
 static void seq_controls(int snap, int held, int env, int oct_up_pressed)
 {
@@ -887,7 +887,8 @@ static void seq_controls(int snap, int held, int env, int oct_up_pressed)
             continue;
         }
         seq[which] = panel_seq_by_click((uint32_t)which) ? (uint8_t)panel_seq_clicked((uint32_t)which, seq[which], clicks)
-                                                         : knob_turned(i, &kickseq_spec[which], seq[which], clicks, snap);
+                   : which == KICKSEQ_PHASE && !snap ? (uint8_t)panel_phase_round(seq[which], enc_steps(i, clicks, kickseq_spec[which].per_click))
+                                                     : knob_turned(i, &kickseq_spec[which], seq[which], clicks, snap);
         touched[PANEL_SEQ] = (uint8_t)i;
     }
 }
