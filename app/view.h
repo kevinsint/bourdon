@@ -3957,7 +3957,7 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
 /* ---- the kick's sequencer's page (SEQ) (Kevin's D5, D6 and D8, 2026-12-19: local/specs/seq_branches_mapping.md, the mock-up local/seq_mockups.png) ----
  * As the kick's page: OP6 SEQ, the DICE (#1 .. #128) in lilac, and at the right LENGTH (ALGORITHM's, 1/16; on the third layer with PER, 1/16 LOOP); the picture; four dials with their names
  * (the second layer's KNOB4 PHASE: Kevin, 2026-12-20), the layers' squares, the LFOs' marks; the value line; then the branches in the place over the voices' boxes. The picture is the box: the loop
- * that plays now, as the engine has its values (with the cables) and as seqlaw.h makes it (its branch): 16 steps a row of 14 pixels, 1, 2 or 4 rows (a loop is 64 steps at most), a dash under each step (a dot for a
+ * that plays now, as the engine has its values (with the cables) and as seqlaw.h makes it (its branch): 16 steps a row of 14 pixels, always 4 rows (a loop is 64 steps at most: a loop of 16 fills the first, the rows past the loop stay night), a dash under each step (a dot for a
  * rest, white for the step now), and each hit a bar from its time as wide as its gate (view_seq_bars: it stops before the next hit, goes on at the next row, GATE OFF is a thin bar), white on the step now; on every layer the bars stop 1 pixel above the dashes; on the second and third layer the gate curve over the bars in turquoise, a part on each row. The branches,
  * only when BRANCHES is above 1: one cell a loop of the chain, the trunk white, the branches lilac, the loop now in the yellow frame. The LFO key held: the LFO on the top line, the arcs
  * and marks in turquoise, its amount on the value line, the twelve LFOs in the branches' place */
@@ -4077,15 +4077,16 @@ static int view_seq_picture_new(const view_model_t *m, const view_model_t *shown
 {
     return !view_same(m->seq_value, shown->seq_value, sizeof m->seq_value) || m->seq_count != shown->seq_count || view_seq_curved(m) != view_seq_curved(shown);
 }
-/* the box: 16 steps a row of 14 pixels, 1, 2 or 4 rows (STEPS up to 16, 32, 64: a loop is 64 steps at most, Kevin, 2026-12-20) down the 62 pixels. A row is `pitch` high, its bars and its dashes
- * `high` (a step's dash `dash` high at its foot, and the bars stop 1 pixel above it) */
+/* the box: 16 steps a row of 14 pixels, always 4 rows down the 62 pixels, whatever STEPS (Kevin, 2026-12-20: "make the seq height always the same", his D8 "B: four rows"): a loop of 64 steps fills them
+ * and a shorter one the first rows, the rows past the loop stay night. A row is `pitch` high (15, the box's 62 less the last 2), its bars and its dashes `high` (a step's dash `dash` high at its foot,
+ * and the bars, 10 high, stop 1 pixel above it) */
 typedef struct { int32_t rows, pitch, high, dash; } view_seq_box_t;
-static view_seq_box_t view_seq_box(uint32_t steps)
+static view_seq_box_t view_seq_box(void)
 {
     view_seq_box_t box;
-    box.rows = steps <= 16u ? 1 : steps <= 32u ? 2 : 4;
-    box.pitch = 62 / box.rows;
-    box.high = box.pitch - (box.rows == 1 ? 0 : 2);
+    box.rows = 4;
+    box.pitch = 15;
+    box.high = 13;
     box.dash = 2;
     return box;
 }
@@ -4133,11 +4134,11 @@ static void view_seq_bars(const view_seq_box_t *box, const uint8_t *v, const int
         view_seq_bar(box, from, gate && to >= from + 2 ? to : from + 2, step == now ? VIEW_INK_WHITE : VIEW_INK_YELLOW);
     }
 }
-/* the gate curve over the bars (layers 2 and 3, turquoise): on each row its part of the loop, the row's middle at the curve's middle, its reach `high / 2 - 4` pixels (one row) or `- 1`, the curve times
+/* the gate curve over the bars (layers 2 and 3, turquoise): on each row its part of the loop, the row's middle at the curve's middle, its reach `high / 2 - 1` pixels, the curve times
  * DEPTH / 127, a column a pixel joined to the one before it. GATE OFF: none */
 static void view_seq_curve(const view_seq_box_t *box, const uint8_t *v, uint32_t steps, uint32_t loop)
 {
-    int32_t row, x, reach = box->high / 2 - (box->rows == 1 ? 4 : 1), depth = (int32_t)kickseq_value(v, KICKSEQ_DEPTH);
+    int32_t row, x, reach = box->high / 2 - 1, depth = (int32_t)kickseq_value(v, KICKSEQ_DEPTH);
     if (!kickseq_value(v, KICKSEQ_GATE))
         return;
     for (row = 0; row < box->rows; row++) {
@@ -4146,7 +4147,7 @@ static void view_seq_curve(const view_seq_box_t *box, const uint8_t *v, uint32_t
             int32_t at = (int32_t)((uint32_t)row * 16u * SEQLAW_Q + (uint32_t)x * SEQLAW_Q / 14u);
             int32_t high = seqlaw_shape_q15(v, seqlaw_place(v, at, loop)) * depth / 127 * reach;      /* 1/32768 of a pixel, rounded to the nearest, away from 0 at a half */
             int32_t y = row * box->pitch + box->high / 2 - (high + (high < 0 ? -16384 : 16384)) / 32768, from = before < 0 ? y : before;
-            view_canvas_rect(x, y < from ? y : from, 1, (y < from ? from - y : y - from) + (box->rows == 1 ? 2 : 1), VIEW_INK_TURQUOISE);
+            view_canvas_rect(x, y < from ? y : from, 1, (y < from ? from - y : y - from) + 1, VIEW_INK_TURQUOISE);
             before = y;
         }
     }
@@ -4157,7 +4158,7 @@ static void view_seq_picture(const view_model_t *m)
     static int32_t t[KICKSEQ_HITS_TOP];
     const uint8_t *v = m->seq_value;
     uint32_t steps = kickseq_steps(v), loop = view_seq_loop(m), zone = seqlaw_zone(v), n = seqlaw_loop(v, loop, t);
-    view_seq_box_t box = view_seq_box(steps);
+    view_seq_box_t box = view_seq_box();
     view_canvas_start(224, 62, 0, VIEW_INK_NIGHT);
     view_seq_dashes(&box, steps, zone, m->seq_count % steps);
     view_seq_bars(&box, v, t, n, steps, loop, m->seq_count % steps);
