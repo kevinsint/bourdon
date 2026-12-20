@@ -7,7 +7,7 @@
  *   - test commands on the serial port, each answered with the status line (serial_cmd.h): S<voice 1-4><style 0-9 but 6> sets a voice's style as
  *     the play page's STYLE knob does (OP5 is the BOW always, and no other voice is: it does nothing for voice 5 and for style 6, BOW), M<hex><hex> sets the mutes (bit 0 to 4 OP1 to OP5, bit 5 the kick), H hits the kick once, D<0-5><hh> sets a voice's DUCK
  *     (1 to 5) or the duck's DEPTH (0), hh from 00 to 7F, as OCT- with the level's knob and KNOB4 of the DUCK page do, Q<0-E><hh> sets a value of the kick's sequencer
- *     (0 STEPS .. E the DICE, kickseq.h's places, kept in its range; hh to 7F), W<0-C><0-E><hh> a value of any sequencer (0 the kick's, 1 to C SEQ 1 to SEQ 12; hh to FF: STEPS and HITS 128), P is a press of PLAY/STOP, K puts the render on one core, or again on two (the same sound: a measure). V<hh> changes nothing: it gives part hh of the values as SAVE would keep them
+ *     (0 STEPS .. E the DICE, kickseq.h's places, kept in its range; hh to 7F), W<0-C><0-E><hh> a value of any sequencer (0 the kick's, 1 to C SEQ 1 to SEQ 12; hh to FF: a byte above a value's top is kept at it, STEPS and HITS at 64), P is a press of PLAY/STOP, K puts the render on one core, or again on two (the same sound: a measure). V<hh> changes nothing: it gives part hh of the values as SAVE would keep them
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
  *   - a press of the voice's key selects it, on every page (in the end of the chain the mixer opens on its channel); a muted voice rests, except while the BOW (OP5) that is heard takes it as its SOURCE
@@ -857,7 +857,8 @@ static void kick_controls(int snap, int held, int env)
 
 /* the kick's sequencer's page, or SEQ 1 to SEQ 12's (SELECT with the LFO key not held chooses: KICK, SEQ 1 .. SEQ 12, panel_seq_select; the same knobs, on their own values and cables):
  * KNOB1 to KNOB4 hold the layer in hand's values (panel_seq_knob), ALGORITHM LENGTH (every layer), PRESETS
- * the DICE, OCT+ (`oct_up_pressed`) PER on the third layer (panel_seq_oct_up). The counts and the choices go one a click and stop at their ends (panel_seq_by_click, panel_seq_clicked); CURVE,
+ * the DICE, OCT+ (`oct_up_pressed`) PER on the third layer (panel_seq_oct_up). The counts and the choices go one a click and stop at their ends (panel_seq_by_click, panel_seq_clicked); STEPS with OCT- held (`snap`)
+ * goes to the next multiple of 16 (panel_seq_steps_snapped), the other counts do not snap; CURVE,
  * SHAPE, GATE and DEPTH turn as a play knob does, OCT- held
  * (`snap`): they snap; PHASE turns the same and goes round the turn at its ends, as an LFO's PHASE (panel_phase_round). The LFO key held or latched, or the ENV key held (`held`; `env`: the ENV key): SELECT chooses the bank's LFO or the envelope and the four knobs are its cables onto
  * what they hold; ALGORITHM's, PRESETS' and OCT+'s presses are dropped */
@@ -886,7 +887,8 @@ static void seq_controls(int snap, int held, int env, int oct_up_pressed)
             controls_cable_turned(i, seq_mod[which], (env ? KNOB_FROM_ENV : KNOB_FROM_LFO) + *source, clicks, snap);
             continue;
         }
-        seq[which] = panel_seq_by_click((uint32_t)which) ? (uint8_t)panel_seq_clicked((uint32_t)which, seq[which], clicks)
+        seq[which] = which == KICKSEQ_STEPS && snap ? (uint8_t)panel_seq_steps_snapped(seq[which], clicks)
+                   : panel_seq_by_click((uint32_t)which) ? (uint8_t)panel_seq_clicked((uint32_t)which, seq[which], clicks)
                    : which == KICKSEQ_PHASE && !snap ? (uint8_t)panel_phase_round(seq[which], enc_steps(i, clicks, kickseq_spec[which].per_click))
                                                      : knob_turned(i, &kickseq_spec[which], seq[which], clicks, snap);
         touched[PANEL_SEQ] = (uint8_t)i;

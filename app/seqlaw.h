@@ -5,9 +5,9 @@
  * demo's law (local/seq_branches/core.js, Draft 10, the one Kevin approved: 2026-12-19, and PHASE on 2026-12-20) to the unit: tests/seqlaw_test.c proves it against
  * the demo's own numbers (tests/seqlaw_golden.h, from local/seq_branches/golden.js). A change of the law goes into core.js first, then here.
  * A hit's time `t` is in 1/65536 of a step from the loop's start: the hits are off the steps' grid (Kevin's D2: "Off the grid at LIN").
- *   STEPS     1 .. 128: the loop's length (0 is taken as 1)
+ *   STEPS     1 .. 64: the loop's length (0 is taken as 1; Kevin, 2026-12-20: "Limit seq length at 64": a saved value above 64 plays as 64)
  *   REST      0 .. 127: so many blank steps at the loop's end, taken from STEPS (one step always plays). The steps before them are the zone
- *   HITS      0 .. 128, held to the zone: hit k at zone x CURVE(k / HITS)
+ *   HITS      0 .. 64, held to the zone: hit k at zone x CURVE(k / HITS)
  *   CURVE     0 .. 127: where the hits fall, the ENV curves' law (drone_env_curve_q15, rising): 64 LIN, evenly; above it EXP, packed at the
  *             start; below it LOG, packed at the end
  *   ROT       0 .. 127: the hits turned so many whole steps later, inside the zone (the rests stay at the end)
@@ -44,8 +44,8 @@ enum { SEQLAW_STEPS, SEQLAW_HITS, SEQLAW_ROT, SEQLAW_REST,              /* layer
        SEQLAW_NKNOB,                                                   /* the twelve places a knob holds */
        SEQLAW_LENGTH = SEQLAW_NKNOB, SEQLAW_PER, SEQLAW_DICE, SEQLAW_NVALUE };
 
-#define SEQLAW_STEPS_TOP 128u
-#define SEQLAW_HITS_TOP 128u            /* the most hits a loop has: the size of seqlaw_loop's list */
+#define SEQLAW_STEPS_TOP 64u
+#define SEQLAW_HITS_TOP 64u             /* the most hits a loop has: the size of seqlaw_loop's list */
 #define SEQLAW_GRIDS 12u
 #define SEQLAW_BRANCHES_TOP 4u
 #define SEQLAW_SHAPES 7u
@@ -128,7 +128,7 @@ static uint32_t seqlaw_curve_q15(uint32_t curve, uint32_t x_q16)
 }
 
 /* THE GRID. Point n of it, in 1/65536 of a step: n x STEPS x 65536 / GRID (up to 2^31, more than a product may be) as its whole steps and
- * the rest, each part under 2^25 (n x STEPS <= 65536, the rest x 65536 < 2^25) */
+ * the rest, each part under 2^25 (n x STEPS <= 32768, the rest x 65536 < 2^25) */
 static uint32_t seqlaw_point(uint32_t steps, uint32_t grid, uint32_t n)
 {
     uint32_t whole = n * steps / grid, rest = n * steps % grid;
@@ -210,11 +210,13 @@ static uint32_t seqlaw_trunk(const uint8_t *value, int32_t *t)
 }
 
 /* THE BRANCHES. Who moves first: the hits not on the loop's start in the DICE's order, kept as a heap (the smallest on top) of
- * random << 7 | hit, so two hits never tie and a tie of the random numbers goes to the first hit, as core.js's sort */
+ * random << 7 | hit, so two hits never tie and a tie of the random numbers goes to the first hit, as core.js's sort. Each branch has its own
+ * 128 numbers of the DICE's (branch x 128 + hit, here and in seqlaw_move): that is not STEPS' top, and it stays when STEPS stops at 64, so every
+ * saved pattern keeps its branches */
 static void seqlaw_sift(uint32_t *heap, uint32_t n, uint32_t at)
 {
     uint32_t level, child, keep;
-    for (level = 0u; level < 8u; level++) {     /* 128 keys are 7 levels deep */
+    for (level = 0u; level < 8u; level++) {     /* 64 keys are 6 levels deep; 8 turns are more than enough */
         child = 2u * at + 1u;
         if (child >= n)
             return;
@@ -290,7 +292,7 @@ static uint32_t seqlaw_loop(const uint8_t *value, uint32_t loop, int32_t *t)
 }
 
 /* THE GATE CURVE. Where the curve is at time t (0 or more) of loop `loop`, 0 .. 65535 of a turn. A turn is d / n of a bar (PER BAR) or of
- * the loop (PER LOOP); in 1/65536 of a step m = span x 65536, span = d x the bar's steps (up to 128) or d x STEPS (up to 512). BAR: the loop's
+ * the loop (PER LOOP); in 1/65536 of a step m = span x 65536, span = d x the bar's steps (up to 128) or d x STEPS (up to 256). BAR: the loop's
  * start is ((loop % span) (STEPS n % span) % span) 65536, so a long play stays exact; t is taken modulo m first, so t x n stays under 2^27.
  * PHASE turns the curve on: 512 of the 65536 a click, `& 65535` takes it round the turn */
 static uint32_t seqlaw_place(const uint8_t *value, int32_t t, uint32_t loop)

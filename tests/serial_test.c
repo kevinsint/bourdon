@@ -102,7 +102,7 @@ int main(void)
     check("W: a value of a sequencer, the kick's (0) or SEQ 1 to SEQ 12 (1 to C), then the place 0 to E and the value 00 to FF: whole at its last digit; a is the sequencer and the place, b the value",
           feed("W00 ", &a, &b) == SERIAL_CANCEL && feed("W0004", &a, &b) == SERIAL_SEQN && a == 0x00 && b == 0x04 && feed("W12", &a, &b) == SERIAL_WAIT && feed("8", &a, &b) == SERIAL_WAIT
           && feed("0", &a, &b) == SERIAL_SEQN && a == 0x12 && b == 0x80 && feed("WC0E", &a, &b) == SERIAL_WAIT && feed("F", &a, &b) == SERIAL_SEQN && a == 0xC0 && b == 0xEF);
-    check("W: SEQ 12, place E, value FF; SEQ 1, place 0, value 80 (128: STEPS and HITS go to 128, which Q cannot say); lower case",
+    check("W: SEQ 12, place E, value FF; SEQ 1, place 0, value 80 (a byte above Q's 7F); lower case",
           feed("WCEF", &a, &b) == SERIAL_WAIT && feed("F", &a, &b) == SERIAL_SEQN && a == 0xCE && b == 0xFF && feed("W1080", &a, &b) == SERIAL_SEQN
           && a == 0x10 && b == 0x80 && feed("wa", &a, &b) == SERIAL_PLAIN && feed("w", &a, &b) == SERIAL_PLAIN);
     check("W: waiting after its letter, its sequencer, its place and its first value digit", feed("W", &a, &b) == SERIAL_WAIT && feed("4", &a, &b) == SERIAL_WAIT && feed("9", &a, &b) == SERIAL_WAIT

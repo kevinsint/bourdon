@@ -10,13 +10,13 @@
  *   - each sequencer keeps the hits of the loop it plays (seqlaw_loop), and a spare list. A list changes only at a step's entry: the one that plays stays while it is of the
  *     values the loop comes from and of its branch; else the spare takes its place when it is. Loop n (n = the step since PLAY / STEPS, at its first step) plays branch
  *     n % BRANCHES
- *   - the lists' work has a cap a call, for all the sequencers together (kickseq_budget_t, KICKSEQ_CAP): on the FM-1 a list of 128 hits on GRID 512 is about 5 points of
- *     load, and 13 of them in one call (all the loops changing together) made the sound drop out. A worker (kickseq_work), at each call's start, fills the spares within the
+ *   - the lists' work has a cap a call, for all the sequencers together (kickseq_budget_t, KICKSEQ_CAP): on the FM-1 a list of 128 hits on GRID 512 was about 5 points of
+ *     load (measured on 2026-12-19, before STEPS and HITS stopped at 64: a list has 64 at most now), and 13 of them in one call (all the loops changing together) made the sound drop out. A worker (kickseq_work), at each call's start, fills the spares within the
  *     cap: first the next loop's list of a sequencer whose list is right (a steady one: its next list has a deadline, its loop change), then a list a sequencer's next step
  *     needs (a moving one: it is only late), the sequencers in turn. A step's entry that finds no right list works one out if the cap allows, else plays a stale list on,
  *     of the same STEPS and LENGTH only. A sequencer whose values do not move plays the same hits as with no cap, whatever the others do, while its loop lasts as many calls
- *     as the next lists need (13 calls for 13 lists of 128 hits). A value that moves takes effect at the first step's entry after its list is worked out: a moving one
- *     gets a list at least once every 13 calls (measured: at most 12 calls old, with 1 to 12 steady ones at 128 hits beside it, tests/kickseq_cap_test.c), and plays it
+ *     as the next lists need (7 calls for 13 lists of 64 hits). A value that moves takes effect at the first step's entry after its list is worked out: a moving one
+ *     gets a list at least once every 13 calls (measured: at most 6 calls old, with 1 to 12 steady ones at 64 hits beside it, and 12 before STEPS and HITS stopped at 64, tests/kickseq_cap_test.c), and plays it
  *     from its next step's entry
  *   - one hit a call at most, and no queue: a later hit in the same call is dropped (hits closer than a call, 5.8 ms, fuse)
  *   - a hit's hold: its gate (worked out when it plays: the gate curve at its time), cut by the next hit that plays (for the last of a loop, the next loop's first)
@@ -51,7 +51,7 @@ static uint32_t kickseq_value(const uint8_t *value, uint32_t which)     /* a val
 {
     return seqlaw_value(value, which);
 }
-static uint32_t kickseq_steps(const uint8_t *value)     /* the loop's length, 1 .. 128 */
+static uint32_t kickseq_steps(const uint8_t *value)     /* the loop's length, 1 .. 64 */
 {
     return seqlaw_steps(value);
 }
@@ -60,8 +60,8 @@ static uint32_t kickseq_steps(const uint8_t *value)     /* the loop's length, 1 
  * now when these, and its branch, are the same */
 static const uint8_t kickseq_loop_of[] = { KICKSEQ_STEPS, KICKSEQ_HITS, KICKSEQ_ROT, KICKSEQ_REST, KICKSEQ_CURVE, KICKSEQ_GRID, KICKSEQ_DICE };
 #define KICKSEQ_LOOP_OF (sizeof kickseq_loop_of)
-/* the most hits of the lists the sequencers work out in one call, all of them together (seqlaw_hits of each: the hits the law places before GRID fuses some). A list has 128 at
- * most, so the first list of a call always fits: one list of the worst case a call, about 5 points of the FM-1's load */
+/* the most hits of the lists the sequencers work out in one call, all of them together (seqlaw_hits of each: the hits the law places before GRID fuses some). A list has 64 at
+ * most (Kevin, 2026-12-20: STEPS and HITS stop at 64), so the first list of a call always fits, and two lists of the worst case fit in a call: the same work a call as when a list had 128 */
 #define KICKSEQ_CAP 128u
 #ifndef KICKSEQ_LOOP_HOOK
 #define KICKSEQ_LOOP_HOOK(value) ((void)0)     /* tests/kickseq_cap_test.c counts each list worked out, apart from the budget */
@@ -163,7 +163,7 @@ static void kickseq_swap(kickseq_t *seq)        /* the spare plays, and the list
     seq->play = (uint8_t)!seq->play;
     seq->fresh = 0;
 }
-/* the first of a list's hits at `at` (1/65536 of a step from the loop's start) or after: they are in order, so it halves the list, 8 turns at most */
+/* the first of a list's hits at `at` (1/65536 of a step from the loop's start) or after: they are in order, so it halves the list, 7 turns at most */
 static uint32_t kickseq_from(const kickseq_list_t *list, int32_t at)
 {
     uint32_t low = 0, high = list->hits, mid;
@@ -216,7 +216,7 @@ static int32_t kickseq_at(const kickseq_t *seq, uint32_t i, uint32_t from, uint3
 {
     return (int32_t)((seq->start - from) << 16) + seq->list[seq->play].t[i] - (int32_t)from_q16;
 }
-/* the hits of the list that plays before `until` (from the call's start): the call's first plays, the others are passed (dropped). Each turn passes one: 128 turns at most */
+/* the hits of the list that plays before `until` (from the call's start): the call's first plays, the others are passed (dropped). Each turn passes one: 64 turns at most */
 static void kickseq_pass(kickseq_t *seq, uint32_t from, uint32_t from_q16, int32_t until, kickseq_played_t *played)
 {
     const kickseq_list_t *list = &seq->list[seq->play];

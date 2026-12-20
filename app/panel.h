@@ -1346,6 +1346,15 @@ static uint32_t panel_seq_clicked(uint32_t which, uint32_t value, int32_t clicks
     uint32_t to = (uint32_t)param_turned(spec, (int32_t)(value > spec->top ? spec->top : value), clicks);
     return which == KICKSEQ_STEPS && !to ? 1u : to;
 }
+/* STEPS with OCT- held (`snap`; Kevin, 2026-12-20: "Shift (oct-) + step = increment by 16"): each click goes to the next multiple of 16, both ways, as the SEL page's TEMPO goes to the next ten:
+ * 1, 16, 32, 48, 64 (param_snapped_every). It stays in 1 .. 64, and a value above 64 (a saved one) is 64 first. Only STEPS snaps: the other counts keep going one a click */
+static uint32_t panel_seq_steps_snapped(uint32_t steps, int32_t clicks)
+{
+    int32_t to = (int32_t)(steps > KICKSEQ_STEPS_TOP ? KICKSEQ_STEPS_TOP : steps);
+    clicks = clicks > (int32_t)KICKSEQ_STEPS_TOP ? (int32_t)KICKSEQ_STEPS_TOP : clicks < -(int32_t)KICKSEQ_STEPS_TOP ? -(int32_t)KICKSEQ_STEPS_TOP : clicks;
+    to = param_snapped_every(to, clicks, 16);
+    return to < 1 ? 1u : to > (int32_t)KICKSEQ_STEPS_TOP ? KICKSEQ_STEPS_TOP : (uint32_t)to;
+}
 /* OCT+ on the third layer switches PER, BAR or LOOP, as it switches a mixer channel's sends PRE or POST; on the first two layers it does nothing, nor with the LFO or ENV key held
  * (`held`: the knobs are cables then). Gives the encoder whose value line then says it (CYCLES' words end A BAR or A LOOP), or -1: nothing was done */
 #define PANEL_SEQ_PER_LAYER 2

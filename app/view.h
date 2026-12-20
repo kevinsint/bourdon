@@ -3957,8 +3957,8 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
 /* ---- the kick's sequencer's page (SEQ) (Kevin's D5, D6 and D8, 2026-12-19: local/specs/seq_branches_mapping.md, the mock-up local/seq_mockups.png) ----
  * As the kick's page: OP6 SEQ, the DICE (#1 .. #128) in lilac, and at the right LENGTH (ALGORITHM's, 1/16; on the third layer with PER, 1/16 LOOP); the picture; four dials with their names
  * (the second layer's KNOB4 PHASE: Kevin, 2026-12-20), the layers' squares, the LFOs' marks; the value line; then the branches in the place over the voices' boxes. The picture is the box: the loop
- * that plays now, as the engine has its values (with the cables) and as seqlaw.h makes it (its branch): 16 steps a row of 14 pixels, 1, 2, 4 or 8 rows, a dash under each step (a dot for a
- * rest, white for the step now), and each hit a bar from its time, white on the step now; on the second and third layer the gate curve over the bars in turquoise, a part on each row. The branches,
+ * that plays now, as the engine has its values (with the cables) and as seqlaw.h makes it (its branch): 16 steps a row of 14 pixels, 1, 2 or 4 rows (a loop is 64 steps at most), a dash under each step (a dot for a
+ * rest, white for the step now), and each hit a bar from its time as wide as its gate (view_seq_bars: it stops before the next hit, goes on at the next row, GATE OFF is a thin bar), white on the step now; on every layer the bars stop 1 pixel above the dashes; on the second and third layer the gate curve over the bars in turquoise, a part on each row. The branches,
  * only when BRANCHES is above 1: one cell a loop of the chain, the trunk white, the branches lilac, the loop now in the yellow frame. The LFO key held: the LFO on the top line, the arcs
  * and marks in turquoise, its amount on the value line, the twelve LFOs in the branches' place */
 static const char *const view_seq_name[KICKSEQ_NKNOB] = {
@@ -4077,15 +4077,16 @@ static int view_seq_picture_new(const view_model_t *m, const view_model_t *shown
 {
     return !view_same(m->seq_value, shown->seq_value, sizeof m->seq_value) || m->seq_count != shown->seq_count || view_seq_curved(m) != view_seq_curved(shown);
 }
-/* the box: 16 steps a row of 14 pixels, 1, 2, 4 or 8 rows (STEPS up to 16, 32, 64, 128) down the 62 pixels. A row is `pitch` high, its bars `high`, a step's dash `dash` high at its foot */
+/* the box: 16 steps a row of 14 pixels, 1, 2 or 4 rows (STEPS up to 16, 32, 64: a loop is 64 steps at most, Kevin, 2026-12-20) down the 62 pixels. A row is `pitch` high, its bars and its dashes
+ * `high` (a step's dash `dash` high at its foot, and the bars stop 1 pixel above it) */
 typedef struct { int32_t rows, pitch, high, dash; } view_seq_box_t;
 static view_seq_box_t view_seq_box(uint32_t steps)
 {
     view_seq_box_t box;
-    box.rows = steps <= 16u ? 1 : steps <= 32u ? 2 : steps <= 64u ? 4 : 8;
+    box.rows = steps <= 16u ? 1 : steps <= 32u ? 2 : 4;
     box.pitch = 62 / box.rows;
     box.high = box.pitch - (box.rows == 1 ? 0 : 2);
-    box.dash = box.rows == 8 ? 1 : 2;
+    box.dash = 2;
     return box;
 }
 /* a dash for each step (white: the step now), a 2 pixel dot for each rest (a step past the zone) */
@@ -4101,16 +4102,35 @@ static void view_seq_dashes(const view_seq_box_t *box, uint32_t steps, uint32_t 
             view_canvas_rect(x, y, 10, box->dash, ink);
     }
 }
-/* each hit a bar from its exact time (t in 1/65536 of a step), as tall as the row, 10 pixels wide or less when the next hit is closer (a gap of a step is 14 pixels, one of them the space
- * after); white when it is on the step now. The curve puts hit k of h up to 4/65536 of a step before k / h of the zone: that is step k's (t + 64), as it is its row's, from the row's left edge */
-static void view_seq_bars(const view_seq_box_t *box, const int32_t *t, uint32_t n, uint32_t zone, uint32_t now)
+/* a pixel along the rows laid end to end, as one line of 224 pixels a row (16 steps of 14): time t (1/65536 of a step from the loop's start) at 14 pixels a step, rounded. A row's x is 2 + this less its start */
+static int32_t view_seq_px(int32_t t)
+{
+    return (int32_t)(((uint32_t)t * 14u + 32768u) >> 16);
+}
+/* a bar from pixel `from` to `to` along the rows laid end to end, a piece on each row it crosses, going on at x 2 of the next row. The bars stop 1 pixel above the dashes, so the dashes and the
+ * dots stay under a long gate. At most `rows` pieces: the loop's end */
+static void view_seq_bar(const view_seq_box_t *box, int32_t from, int32_t to, uint8_t ink)
+{
+    int32_t row, stop;
+    for (row = from / 224; from < to && row < box->rows; row++) {
+        stop = to < (row + 1) * 224 ? to : (row + 1) * 224;
+        view_canvas_rect(2 + from - row * 224, row * box->pitch, stop - from, box->high - box->dash - 1, ink);
+        from = stop;
+    }
+}
+/* each hit a bar as wide as its gate as it plays (Kevin, 2026-12-20: "the width of the gate icon should reflect the reality"): from the hit's pixel to 1 pixel before the pixel of the end of its gate (the
+ * last pixel is the space after, as a step's dash is 13 of its 14), the end of the gate cut by the next hit's time (the engine cuts the hold at the next hit that plays) and the last hit's by the loop's
+ * end, over the rests. The gate is seqlaw_gate's, the call view_seq_marks makes: GATE OFF (0) is a trig, and a bar is 2 pixels wide at least. White when its hit is on the step now, else yellow, as
+ * before the bars took their gate's width. The curve puts hit k of h up to 4/65536 of a step before k / h of the zone: that is step k's (t + 64) for the white; its pixel (rounded) is the step's, as
+ * 14/65536 of 64 is far under half a pixel */
+static void view_seq_bars(const view_seq_box_t *box, const uint8_t *v, const int32_t *t, uint32_t n, uint32_t steps, uint32_t loop, uint32_t now)
 {
     uint32_t j;
     for (j = 0; j < n; j++) {
-        uint32_t step = ((uint32_t)t[j] + 64u) >> 16, row = step / 16u;
-        int32_t in_row = t[j] - (int32_t)(row * 16u * SEQLAW_Q), next = j + 1u < n ? t[j + 1u] : (int32_t)(zone * SEQLAW_Q), wide = (int32_t)(((uint32_t)(next - t[j]) * 14u) >> 16) - 1;
-        int32_t x = 2 + ((in_row < 0 ? 0 : in_row) * 14 + 32768) / 65536;
-        view_canvas_rect(x, (int32_t)row * box->pitch, wide < 2 ? 2 : wide > 10 ? 10 : wide, box->high, step == now ? VIEW_INK_WHITE : VIEW_INK_YELLOW);
+        uint32_t step = ((uint32_t)t[j] + 64u) >> 16, gate = seqlaw_gate(v, t[j], loop);
+        int32_t cut = j + 1u < n ? t[j + 1u] : (int32_t)(steps * SEQLAW_Q), end = (int32_t)gate < cut - t[j] ? t[j] + (int32_t)gate : cut;
+        int32_t from = view_seq_px(t[j]), to = view_seq_px(end) - 1;
+        view_seq_bar(box, from, gate && to >= from + 2 ? to : from + 2, step == now ? VIEW_INK_WHITE : VIEW_INK_YELLOW);
     }
 }
 /* the gate curve over the bars (layers 2 and 3, turquoise): on each row its part of the loop, the row's middle at the curve's middle, its reach `high / 2 - 4` pixels (one row) or `- 1`, the curve times
@@ -4140,7 +4160,7 @@ static void view_seq_picture(const view_model_t *m)
     view_seq_box_t box = view_seq_box(steps);
     view_canvas_start(224, 62, 0, VIEW_INK_NIGHT);
     view_seq_dashes(&box, steps, zone, m->seq_count % steps);
-    view_seq_bars(&box, t, n, zone, m->seq_count % steps);
+    view_seq_bars(&box, v, t, n, steps, loop, m->seq_count % steps);
     if (view_seq_curved(m))
         view_seq_curve(&box, v, steps, loop);
     view_canvas_send(8, 30);

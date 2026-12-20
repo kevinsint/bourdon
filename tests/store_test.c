@@ -1239,8 +1239,8 @@ int main(void)
                 reset_ok &= taken.play[v].bank_amount[PLAY_BANKED_LINK][l] == 0 && taken.play[v].bank_amount[PLAY_BANKED_OWN][l] == 0;
         }
         check("LINK and OWN at their start, and the LFOs on them 0, on every voice", reset_ok && play_knob_spec[PLAY_LINK].start == 0 && play_knob_spec[PLAY_OWN].start == 127);
-        check("the sequencer and the duck of a layout 15 record stay as saved: HITS 9, the cable onto HITS scaled to its longer travel (-50 x 16 / 128), SPREAD's gone",
-              taken.kick_seq[KICKSEQ_HITS] == 9 && taken.kick_seq_amount[KICKSEQ_HITS][4] == -6 && !taken.kick_seq_amount[KICKSEQ_HITS][5] && !taken.kick_seq_amount[KICKSEQ_SHAPE][5]
+        check("the sequencer and the duck of a layout 15 record stay as saved: HITS 9, the cable onto HITS scaled to its longer travel (-50 x 16 / 64), SPREAD's gone",
+              taken.kick_seq[KICKSEQ_HITS] == 9 && taken.kick_seq_amount[KICKSEQ_HITS][4] == -13 && !taken.kick_seq_amount[KICKSEQ_HITS][5] && !taken.kick_seq_amount[KICKSEQ_SHAPE][5]
               && taken.duck_amount[2] == 44 && taken.tempo == 141);
         for (v = 0; v < DRONE_VOICES; v++)              /* all else of the voices as saved: the style, the frequency, the other knobs and amounts */
             others_ok &= taken.play[v].freq == was.play[v].freq && taken.play[v].knob[PLAY_STYLE] == (v == DRONE_STRING_VOICE ? STYLE_BOW : STYLE_FLOOR)
@@ -2624,6 +2624,15 @@ int main(void)
         store_seq_from_29(was, seq);
         check("STEPS 12: no GRID (16 is the only one an old STEPS can equal); GATE 0 stays OFF; values past their old tops held there", seq[KICKSEQ_STEPS] == 12 && seq[KICKSEQ_GRID] == 0
               && seq[KICKSEQ_GATE] == 0 && seq[KICKSEQ_HITS] == 16 && seq[KICKSEQ_ROT] == 15 && seq[KICKSEQ_LENGTH] == 5);
+        {   /* every value of an old STEPS and HITS comes out inside STEPS and HITS' tops (64 since 2026-12-20: Kevin, "Limit seq length at 64") */
+            uint32_t value, in_range = 1u;
+            for (value = 0; value < 256u; value++) {
+                was[STORE_V29_STEPS] = (uint8_t)value, was[STORE_V29_HITS] = (uint8_t)(255u - value);
+                store_seq_from_29(was, seq);
+                in_range &= seq[KICKSEQ_STEPS] <= kickseq_spec[KICKSEQ_STEPS].top && seq[KICKSEQ_HITS] <= kickseq_spec[KICKSEQ_HITS].top && kickseq_spec[KICKSEQ_STEPS].top == 64u;
+            }
+            check("29 to 30: whatever the old STEPS and HITS, the new are within 64", in_range);
+        }
 
         memset(mod, 0, sizeof mod);             /* the cables: HITS, STEPS, SHIFT, GATE stay, the counts scaled to their longer travels, never to 0; the others go */
         mod[STORE_V29_HITS][0] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 100 }, mod[STORE_V29_HITS][1] = (knob_mod_t){ KNOB_FROM_ENV, -1 }, mod[STORE_V29_HITS][2] = (knob_mod_t){ KNOB_FROM_LFO, 4 };
@@ -2633,13 +2642,13 @@ int main(void)
         mod[STORE_V29_SWING][1] = (knob_mod_t){ KNOB_FROM_ENV + 1u, 60 };    /* the old SWING's place is PHASE's now: its cable does not come with it */
         mod[STORE_V29_SPREAD][0] = (knob_mod_t){ KNOB_FROM_LFO + 8u, 50 }, mod[STORE_V29_CURVE][1] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 50 }, mod[STORE_V29_DIVISION - 1u][2] = (knob_mod_t){ 3, 9 };
         store_seq_cables_from_29(mod);
-        ok = mod[KICKSEQ_HITS][0].from == KNOB_FROM_LFO + 2u && mod[KICKSEQ_HITS][0].amount == 13 && mod[KICKSEQ_HITS][1].from == KNOB_FROM_ENV && mod[KICKSEQ_HITS][1].amount == -1
-             && mod[KICKSEQ_HITS][2].amount == 1 && mod[KICKSEQ_STEPS][0].from == KNOB_FROM_LFO + 5u && mod[KICKSEQ_STEPS][0].amount == -13 && mod[KICKSEQ_STEPS][2].amount == 1
+        ok = mod[KICKSEQ_HITS][0].from == KNOB_FROM_LFO + 2u && mod[KICKSEQ_HITS][0].amount == 25 && mod[KICKSEQ_HITS][1].from == KNOB_FROM_ENV && mod[KICKSEQ_HITS][1].amount == -1
+             && mod[KICKSEQ_HITS][2].amount == 1 && mod[KICKSEQ_STEPS][0].from == KNOB_FROM_LFO + 5u && mod[KICKSEQ_STEPS][0].amount == -25 && mod[KICKSEQ_STEPS][2].amount == 1
              && mod[KICKSEQ_ROT][1].from == KNOB_FROM_ENV + 3u && mod[KICKSEQ_ROT][1].amount == 12 && mod[KICKSEQ_GATE][0].from == KNOB_FROM_LFO + 7u && mod[KICKSEQ_GATE][0].amount == -37;
         for (k = 0, n = 0; k < KICKSEQ_NKNOB; k++)
             for (s = 0; s < KNOB_MODS; s++)
                 n += knob_mod_on(&mod[k][s]);
-        check("29 to 30, the cables: HITS' and STEPS' x 16 / 128 (100 is 13, 4 and 3 are 1, never 0), SHIFT's onto ROT x 15 / 127 (100 is 12), GATE's as they were; SPREAD's, CURVE's, SWING's gone",
+        check("29 to 30, the cables: HITS' and STEPS' x 16 / 64 (100 is 25, 4 and 3 are 1, never 0: the travel is 64 steps since STEPS and HITS stop at 64), SHIFT's onto ROT x 15 / 127 (100 is 12), GATE's as they were; SPREAD's, CURVE's, SWING's gone",
               ok && n == 7u && knob_still(mod[KICKSEQ_PHASE]));
 
         memset(&now_in, 0, sizeof now_in);      /* a record of layout 29: the kick's sequencer as it is, SEQ n as its difference from layout 29's starts */
@@ -2664,9 +2673,9 @@ int main(void)
         check("a record of layout 29: a saved one, taken; the SEQs at its start at this layout's start (HITS 4, GATE 99: two steps), but GRID 16", ok && others);
         check("its kick's sequencer: HITS 4 of 16 at 1/16, GATE 24 (1.5 steps) 93, GRID 16", now_out.kick_seq[KICKSEQ_HITS] == 4 && now_out.kick_seq[KICKSEQ_STEPS] == 16
               && now_out.kick_seq[KICKSEQ_GATE] == 93 && now_out.kick_seq[KICKSEQ_GRID] == STORE_GRID_16 && now_out.kick_seq[KICKSEQ_LENGTH] == 3 && now_out.kick_seq[KICKSEQ_CURVE] == 64);
-        check("SEQ 4: HITS 7, STEPS 8, ROT 2, GATE 99, no GRID; the cable onto STEPS scaled (40 x 16 / 128 = 5)", seq_back[3][KICKSEQ_HITS] == 7 && seq_back[3][KICKSEQ_STEPS] == 8
+        check("SEQ 4: HITS 7, STEPS 8, ROT 2, GATE 99, no GRID; the cable onto STEPS scaled (40 x 16 / 64 = 10)", seq_back[3][KICKSEQ_HITS] == 7 && seq_back[3][KICKSEQ_STEPS] == 8
               && seq_back[3][KICKSEQ_ROT] == 2 && seq_back[3][KICKSEQ_GATE] == 99 && seq_back[3][KICKSEQ_GRID] == 0 && now_out.seq_mod[3][KICKSEQ_STEPS][0].from == KNOB_FROM_LFO + 1u
-              && now_out.seq_mod[3][KICKSEQ_STEPS][0].amount == 5);
+              && now_out.seq_mod[3][KICKSEQ_STEPS][0].amount == 10);
         {   /* every old loop with no BREAK, ROLL, VARY, JITTER or SWING (STEPS 1 .. 16, HITS 1 .. STEPS, SHIFT 0): its hit steps by the old law against the new, the cases that move listed */
             static int32_t t[KICKSEQ_HITS_TOP];
             uint32_t steps, hits, moved = 0, off_grid = 0, short_of = 0, kept = 1;

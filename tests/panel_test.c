@@ -1800,9 +1800,9 @@ int main(void)
               panel_phase_round(127, 1) == 0 && panel_phase_round(0, -1) == 127 && panel_phase_round(124, 4) == 0 && panel_phase_round(0, -4) == 124 && panel_phase_round(8, 132) == 12
               && panel_phase_round(8, -100000) < 128 && panel_phase_round(40, 0) == 40 && panel_phase_round(200, 0) == 127 && panel_phase_round(200, 1) == 0 && kickseq_spec[KICKSEQ_PHASE].top == 127 && kickseq_spec[KICKSEQ_PHASE].per_click == 4
               && kickseq_spec[KICKSEQ_PHASE].start == 0);
-        check("HITS: one a click, 0 to 128, stopping at the ends", panel_seq_clicked(KICKSEQ_HITS, 0, 1) == 1 && panel_seq_clicked(KICKSEQ_HITS, 4, 3) == 7
-              && panel_seq_clicked(KICKSEQ_HITS, 127, 9) == 128 && panel_seq_clicked(KICKSEQ_HITS, 2, -5) == 0);
-        check("STEPS: 1 to 128, never 0; ROT and REST 0 to 127", panel_seq_clicked(KICKSEQ_STEPS, 128, 1) == 128 && panel_seq_clicked(KICKSEQ_STEPS, 2, -1) == 1
+        check("HITS: one a click, 0 to 64, stopping at the ends", panel_seq_clicked(KICKSEQ_HITS, 0, 1) == 1 && panel_seq_clicked(KICKSEQ_HITS, 4, 3) == 7
+              && panel_seq_clicked(KICKSEQ_HITS, 60, 9) == 64 && panel_seq_clicked(KICKSEQ_HITS, 64, 1) == 64 && panel_seq_clicked(KICKSEQ_HITS, 2, -5) == 0);
+        check("STEPS: 1 to 64, never 0; ROT and REST 0 to 127", panel_seq_clicked(KICKSEQ_STEPS, 64, 1) == 64 && panel_seq_clicked(KICKSEQ_STEPS, 60, 9) == 64 && panel_seq_clicked(KICKSEQ_STEPS, 2, -1) == 1
               && panel_seq_clicked(KICKSEQ_STEPS, 2, -9) == 1 && panel_seq_clicked(KICKSEQ_STEPS, 12, -1) == 11 && panel_seq_clicked(KICKSEQ_ROT, 124, 4) == 127
               && panel_seq_clicked(KICKSEQ_ROT, 1, -4) == 0 && panel_seq_clicked(KICKSEQ_REST, 126, 3) == 127);
         check("LENGTH: its six choices, GRID its twelve, BRANCHES 1 to 4, CYCLES its eight, PER two, the DICE 0 to 127, one a click, stopping at the ends",
@@ -1810,8 +1810,21 @@ int main(void)
               && panel_seq_clicked(KICKSEQ_BRANCHES, 1, 9) == 3u && panel_seq_clicked(KICKSEQ_CYCLES, 3, 9) == KICKSEQ_CYCLES_N - 1u && panel_seq_clicked(KICKSEQ_PER, 0, 3) == 1u
               && panel_seq_clicked(KICKSEQ_DICE, 126, 1) == 127 && panel_seq_clicked(KICKSEQ_DICE, 127, 1) == 127 && panel_seq_clicked(KICKSEQ_DICE, 0, -1) == 0
               && panel_seq_clicked(KICKSEQ_DICE, 11, 3) == 14);
-        check("a value out of its range comes back into it", panel_seq_clicked(KICKSEQ_HITS, 200, 0) == 128 && panel_seq_clicked(KICKSEQ_STEPS, 0, 0) == 1
-              && panel_seq_clicked(KICKSEQ_DICE, 250, -1) == 126);
+        check("a value out of its range comes back into it (a saved STEPS or HITS above 64 is 64)", panel_seq_clicked(KICKSEQ_HITS, 200, 0) == 64 && panel_seq_clicked(KICKSEQ_STEPS, 128, 0) == 64
+              && panel_seq_clicked(KICKSEQ_STEPS, 100, -1) == 63 && panel_seq_clicked(KICKSEQ_STEPS, 0, 0) == 1 && panel_seq_clicked(KICKSEQ_DICE, 250, -1) == 126);
+        /* OCT- held and STEPS: each click goes to the next multiple of 16 (param_snapped_every), kept in 1 .. 64, as TEMPO goes to the next ten */
+        check("STEPS with OCT- held: 1, 16, 32, 48, 64 up, and 64 stays", panel_seq_steps_snapped(1, 1) == 16 && panel_seq_steps_snapped(16, 1) == 32 && panel_seq_steps_snapped(32, 1) == 48
+              && panel_seq_steps_snapped(48, 1) == 64 && panel_seq_steps_snapped(64, 1) == 64 && panel_seq_steps_snapped(64, 5) == 64);
+        check("STEPS with OCT- held, down: from 20 to 16, then 1; from 64 to 48 .. 16, 1; and 1 stays", panel_seq_steps_snapped(20, -1) == 16 && panel_seq_steps_snapped(16, -1) == 1
+              && panel_seq_steps_snapped(64, -1) == 48 && panel_seq_steps_snapped(64, -3) == 16 && panel_seq_steps_snapped(64, -4) == 1 && panel_seq_steps_snapped(1, -1) == 1
+              && panel_seq_steps_snapped(1, -7) == 1);
+        check("STEPS with OCT- held, from between two: up to the next, down to the one below, a click each", panel_seq_steps_snapped(17, 1) == 32 && panel_seq_steps_snapped(31, 1) == 32
+              && panel_seq_steps_snapped(8, 3) == 48 && panel_seq_steps_snapped(40, -2) == 16 && panel_seq_steps_snapped(17, -1) == 16 && panel_seq_steps_snapped(33, -1) == 32
+              && panel_seq_steps_snapped(2, 1) == 16 && panel_seq_steps_snapped(15, -1) == 1);
+        check("STEPS with OCT- held: a saved value above 64 is 64 first; no click gives the value; never 0; a huge turn stops at the ends",
+              panel_seq_steps_snapped(100, -1) == 48 && panel_seq_steps_snapped(255, 1) == 64 && panel_seq_steps_snapped(0, 0) == 1 && panel_seq_steps_snapped(40, 0) == 40
+              && panel_seq_steps_snapped(40, 100000) == 64 && panel_seq_steps_snapped(40, -100000) == 1 && panel_seq_steps_snapped(0, 1) == 16);
+        check("STEPS without OCT- held is still one a click", panel_seq_clicked(KICKSEQ_STEPS, 16, 1) == 17 && panel_seq_clicked(KICKSEQ_STEPS, 16, -1) == 15);
         {   /* SELECT on the page (the LFO key not held): the kick's sequencer, then SEQ 1 to SEQ 12, thirteen stops */
             uint32_t at = 0, stops = 1;
             check("SELECT: thirteen stops, KICK then SEQ 1 to SEQ 12; the page starts on the kick's", PANEL_SEQ_STOPS == 13u && PANEL_SEQ_STOPS == DRONE_SEQS + 1u && (panel_t){ 0 }.seq_which == PANEL_SEQ_KICK

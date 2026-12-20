@@ -1137,10 +1137,6 @@ static void trigger_tests(const char *directory)
 
 /* ---- the SEQ page's box (step 3 of local/specs/seq_branches_port.md, the mock-up local/seq_mockups.png, Kevin's D8: F) ----
  * The oracle is the mock-up's own drawing (local/seq_mock.c box(), in doubles: floor, lround) written out again here, the ink of each of the 224 x 62 pixels; the view's is in whole numbers. */
-static int32_t oracle_clamp(int32_t x, int32_t low, int32_t high)
-{
-    return x < low ? low : x > high ? high : x;
-}
 static void oracle_rect(uint8_t ink[62][224], int32_t x, int32_t y, int32_t w, int32_t h, uint8_t colour)
 {
     int32_t i, j;
@@ -1150,10 +1146,10 @@ static void oracle_rect(uint8_t ink[62][224], int32_t x, int32_t y, int32_t w, i
 }
 static void oracle_rows(uint32_t steps, int32_t *rows, int32_t *pitch, int32_t *high, int32_t *dash)
 {
-    *rows = steps <= 16u ? 1 : steps <= 32u ? 2 : steps <= 64u ? 4 : 8;
+    *rows = steps <= 16u ? 1 : steps <= 32u ? 2 : 4;
     *pitch = 62 / *rows;
     *high = *pitch - (*rows == 1 ? 0 : 2);
-    *dash = *rows == 8 ? 1 : 2;
+    *dash = 2;
 }
 static void oracle_curve(const view_model_t *m, uint8_t ink[62][224])      /* the gate curve over the bars, a part on each row (not with GATE OFF) */
 {
@@ -1174,6 +1170,22 @@ static void oracle_curve(const view_model_t *m, uint8_t ink[62][224])      /* th
         }
     }
 }
+/* a hit's bar (Kevin, 2026-12-20: "the width of the gate icon should reflect the reality"), as the spec has it: along the rows laid end to end (a row is 16 steps of 14 pixels, 224), from the hit's pixel
+ * (a hit a hair before a step rounds to the step's pixel) to 1 pixel before the pixel of the end of its gate; the end of its gate is cut by the next hit's time, and the last hit's by the loop's end. At
+ * least 2 pixels wide; GATE OFF: 2. A bar goes on at x 2 of the next row; the bars stop 1 pixel above the dashes. White when its hit is on the step now, as before the bars took their gate's width */
+static void oracle_bar(uint8_t ink[62][224], const uint8_t *v, const int32_t *t, uint32_t j, uint32_t hits, uint32_t loop, uint32_t now)
+{
+    uint32_t steps = kickseq_steps(v), first = ((uint32_t)t[j] + 64u) >> 16, gate = seqlaw_gate(v, t[j], loop);
+    double at = t[j], cut = j + 1u < hits ? t[j + 1u] : steps * 65536.0, end = at + gate < cut ? at + gate : cut;
+    int32_t rows, pitch, high, dash, from = (int32_t)lround(at * 14.0 / 65536.0), to = (int32_t)lround(end * 14.0 / 65536.0) - 1, row;
+    oracle_rows(steps, &rows, &pitch, &high, &dash);
+    to = gate && to >= from + 2 ? to : from + 2;
+    for (row = from / 224; from < to; row++) {
+        int32_t stop = to < (row + 1) * 224 ? to : (row + 1) * 224;
+        oracle_rect(ink, 2 + from - row * 224, row * pitch, stop - from, high - dash - 1, first == now ? VIEW_INK_WHITE : VIEW_INK_YELLOW);
+        from = stop;
+    }
+}
 static void seq_box_oracle(const view_model_t *m, uint8_t ink[62][224])
 {
     static int32_t t[KICKSEQ_HITS_TOP];
@@ -1190,12 +1202,8 @@ static void seq_box_oracle(const view_model_t *m, uint8_t ink[62][224])
         else
             oracle_rect(ink, x, y + high - dash, 10, dash, colour);
     }
-    for (j = 0; j < hits; j++) {
-        uint32_t step = ((uint32_t)t[j] + 64u) >> 16;        /* a hit a hair before a step (the curve's 1/32768) is that step's: the row and the white */
-        double at = t[j] / 65536.0, next = j + 1u < hits ? t[j + 1u] / 65536.0 : (double)zone, in_row = at - (step / 16u) * 16.0;
-        int32_t x = 2 + (int32_t)lround((in_row < 0.0 ? 0.0 : in_row) * 14.0), w = oracle_clamp((int32_t)floor((next - at) * 14.0) - 1, 2, 10);
-        oracle_rect(ink, x, (int32_t)(step / 16u) * pitch, w, high, step == now ? VIEW_INK_WHITE : VIEW_INK_YELLOW);
-    }
+    for (j = 0; j < hits; j++)
+        oracle_bar(ink, v, t, j, hits, loop, now);
     if (m->seq_layer >= 1u)                     /* layers 2 and 3 */
         oracle_curve(m, ink);
 }
@@ -1234,14 +1242,15 @@ static void seq_box_set(view_model_t *q, uint32_t which, uint32_t value)
 /* the shape of the box: rows, dashes, dots, bars */
 static void seq_box_shape_tests(void)
 {
-    static const uint8_t steps_of[4] = { 16, 32, 64, 128 }, pitch_of[4] = { 62, 31, 15, 7 }, high_of[4] = { 62, 29, 13, 5 }, dash_of[4] = { 2, 2, 2, 1 };
+    static const uint8_t steps_of[3] = { 16, 32, 64 }, pitch_of[3] = { 62, 31, 15 }, high_of[3] = { 62, 29, 13 }, dash_of[3] = { 2, 2, 2 };
     uint32_t n, rows_ok = 1;
     view_model_t q = seq_box_model(0, 16, 4, 0, 4);
     view_reset();
     view_show(&q);
-    check("the box, 16 steps and 4 hits (LIN: 0, 4, 8, 12), the fifth step now: one row, the hit of the step now white, the others yellow, each bar 10 wide and the row's 62 tall, no outline",
-          pixels_of(VIEW_WHITE, 8 + 58, 30, 10, 62) == 620 && pixels_of(VIEW_YELLOW, 8 + 2, 30, 10, 62) == 620 && pixels_of(VIEW_YELLOW, 8 + 114, 30, 10, 62) == 620
-          && pixels_of(VIEW_YELLOW, 8 + 170, 30, 10, 62) == 620 && pixels_of(VIEW_NIGHT, 8, 30, 2, 62) == 124 && pixels_of(VIEW_DIM, 8, 30, 224, 60) == 0 && seq_box_wrong(&q) == 0);
+    check("the box, 16 steps and 4 hits (LIN: 0, 4, 8, 12), GATE OFF, the fifth step now: one row, the hit of the step now white, the others yellow, each bar 2 wide (a trig) and 59 tall (the row's 62 less the dashes and 1), the step now's dash white under its bar, no outline",
+          pixels_of(VIEW_WHITE, 8 + 58, 30, 2, 59) == 118 && pixels_of(VIEW_YELLOW, 8 + 2, 30, 2, 59) == 118 && pixels_of(VIEW_YELLOW, 8 + 114, 30, 2, 59) == 118
+          && pixels_of(VIEW_YELLOW, 8 + 170, 30, 2, 59) == 118 && pixels_of(VIEW_WHITE, 8, 30, 224, 62) == 118 + 20 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 3 * 118
+          && pixels_of(VIEW_NIGHT, 8, 30, 2, 62) == 124 && pixels_of(VIEW_DIM, 8, 30, 224, 59) == 0 && seq_box_wrong(&q) == 0);
     check("a dash under each step with no hit: dim, 10 wide and 2 high at the row's foot", pixels_of(VIEW_DIM, 8 + 16, 30 + 60, 10, 2) == 20 && pixels_of(VIEW_DIM, 8 + 16, 30 + 59, 10, 1) == 0
           && pixels_of(VIEW_DIM, 8 + 30, 30 + 60, 10, 2) == 20);
     seq_box_set(&q, KICKSEQ_HITS, 0);
@@ -1254,39 +1263,124 @@ static void seq_box_shape_tests(void)
     check("REST 8 of 16: the eight last steps are dots, 2 by 2 in the middle of the dash's place, the step now (a rest) a white one",
           pixels_of(VIEW_DIM, 8 + 14 * 8 + 6, 30 + 60, 2, 2) == 4 && pixels_of(VIEW_DIM, 8 + 14 * 8 + 2, 30 + 60, 10, 2) == 4 && pixels_of(VIEW_WHITE, 8 + 14 * 10 + 6, 30 + 60, 2, 2) == 4
           && pixels_of(VIEW_DIM, 8 + 14 * 7 + 2, 30 + 60, 10, 2) == 20 && seq_box_wrong(&q) == 0);
-    for (n = 0; n < 4u; n++) {                  /* 1, 2, 4 and 8 rows: the last step of the last row, its dash at the row's foot */
+    for (n = 0; n < 3u; n++) {                  /* 1, 2 and 4 rows: the last step of the last row, its dash at the row's foot */
         view_model_t r = seq_box_model(0, steps_of[n], 0, 0, 0);
         int last_y = (int)(steps_of[n] / 16u - 1u) * pitch_of[n] + high_of[n] - dash_of[n];
         view_show(&r);
         rows_ok &= pixels_of(VIEW_DIM, 8 + 14 * 15 + 2, 30 + last_y, 10, dash_of[n]) == 10 * dash_of[n] && pixels_of(VIEW_WHITE, 8 + 2, 30 + high_of[n] - dash_of[n], 10, dash_of[n]) == 10 * dash_of[n]
                    && pixels_of(VIEW_DIM, 8, 30, 224, 62) == (int)(steps_of[n] - 1u) * 10 * dash_of[n] && seq_box_wrong(&r) == 0;
     }
-    check("STEPS 16, 32, 64, 128: 1, 2, 4 and 8 rows (pitch 62, 31, 15, 7; the dash 1 pixel high at 8 rows, else 2)", rows_ok);
-    q = seq_box_model(0, 128, 1, 0, 0);
-    view_show(&q);
-    check("8 rows: the one hit is a bar the row's height (5), 10 wide, white (the step now), at the top of row 0", pixels_of(VIEW_WHITE, 8 + 2, 30, 10, 5) == 50 && pixels_of(VIEW_WHITE, 8, 30, 224, 62) == 50);
+    check("STEPS 16, 32, 64: 1, 2 and 4 rows (pitch 62, 31, 15; the dash 2 pixels high), and no 8 rows: a loop is 64 steps at most", rows_ok);
     q = seq_box_model(0, 64, 2, 0, 31);
     view_show(&q);
-    check("4 rows: HITS 2 of 64 are on steps 0 and 32: the second is the third row's first bar (row 2, 13 high), the first the first row's",
-          pixels_of(VIEW_YELLOW, 8 + 2, 30 + 30, 10, 13) == 130 && pixels_of(VIEW_YELLOW, 8 + 2, 30, 10, 13) == 130 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 260 && seq_box_wrong(&q) == 0);
+    check("4 rows: HITS 2 of 64 are on steps 0 and 32: the second is the third row's first bar (row 2, 10 high: 15 less the 2 of the gap and 1), the first the first row's",
+          pixels_of(VIEW_YELLOW, 8 + 2, 30 + 30, 2, 10) == 20 && pixels_of(VIEW_YELLOW, 8 + 2, 30, 2, 10) == 20 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 40 && seq_box_wrong(&q) == 0);
     q = seq_box_model(0, 32, 2, 0, 16);
     view_show(&q);
     check("STEPS 32, HITS 2: the second hit is on step 16, the first of row 1, at its left edge and white (it is the step now)",
-          pixels_of(VIEW_WHITE, 8 + 2, 30 + 31, 10, 29) == 290 && pixels_of(VIEW_WHITE, 8, 30, 224, 62) == 290 && seq_box_wrong(&q) == 0);
+          pixels_of(VIEW_WHITE, 8 + 2, 30 + 31, 2, 26) == 52 && pixels_of(VIEW_WHITE, 8, 30, 224, 62) == 52 + 20 && seq_box_wrong(&q) == 0);
+}
+/* a hit alone in a loop (HITS 1 at the loop's start, or ROT steps later) with GATE `gate`, a flat gate (SHAPE 0, DEPTH 0): its bar as the picture draws it, step `now` the step now */
+static view_model_t seq_box_bar_model(uint32_t steps, uint32_t rot, uint32_t gate, uint32_t now)
+{
+    view_model_t q = seq_box_model(0, steps, 1, 0, now);
+    seq_box_set(&q, KICKSEQ_ROT, rot);
+    seq_box_set(&q, KICKSEQ_GATE, gate);
+    return q;
+}
+/* Kevin, 2026-12-20: "the width of the gate icon should reflect the reality". GATE 71 is half a step, 85 one step, 99 two, 113 four, 127 eight (flat: SHAPE 0, DEPTH 0) */
+static void seq_box_bar_tests(const char *directory)
+{
+    view_model_t q = seq_box_bar_model(16, 0, 85, 8);
+    uint32_t n, same = 1u;
+    view_reset();
+    view_show(&q);
+    check("a bar is as wide as its gate: GATE 1 step on a hit alone, 13 pixels (14 a step, the last the space after), 59 tall, from the hit's x of 2",
+          pixels_of(VIEW_YELLOW, 8 + 2, 30, 13, 59) == 13 * 59 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 13 * 59 && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(16, 0, 71, 8);
+    view_show(&q);
+    check("GATE half a step: 6 pixels", pixels_of(VIEW_YELLOW, 8 + 2, 30, 6, 59) == 6 * 59 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 6 * 59 && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(16, 0, 113, 8);
+    view_show(&q);
+    check("GATE 4 steps: 55 pixels", pixels_of(VIEW_YELLOW, 8 + 2, 30, 55, 59) == 55 * 59 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 55 * 59 && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(16, 0, 0, 8);
+    view_show(&q);
+    check("GATE OFF: a thin bar of 2 pixels, a trig", pixels_of(VIEW_YELLOW, 8 + 2, 30, 2, 59) == 2 * 59 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 2 * 59 && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(16, 0, 1, 8);
+    view_show(&q);
+    check("the shortest gate (1/64 step) is 2 pixels too", pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 2 * 59 && seq_box_wrong(&q) == 0);
+    q = seq_box_model(0, 16, 4, 0, 0);
+    seq_box_set(&q, KICKSEQ_GATE, 127);
+    view_show(&q);
+    check("HITS 4 of 16 with a gate of 8 steps: each stops 1 pixel before the next hit's x (55 pixels: 56 to the next), the last at the loop's end (its 55 are at the box's right edge: 54 show)",
+          pixels_of(VIEW_WHITE, 8 + 2, 30, 55, 59) == 55 * 59 && pixels_of(VIEW_YELLOW, 8 + 58, 30, 55, 59) == 55 * 59 && pixels_of(VIEW_YELLOW, 8 + 114, 30, 55, 59) == 55 * 59
+          && pixels_of(VIEW_YELLOW, 8 + 170, 30, 54, 59) == 54 * 59 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == (2 * 55 + 54) * 59 && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(16, 12, 127, 0);
+    view_show(&q);
+    check("the last hit of the loop (step 12, a gate of 8 steps): the bar stops at the loop's end, the box's right edge (54 pixels show of its 55), and goes no further (no piece on a row 2)",
+          pixels_of(VIEW_YELLOW, 8 + 170, 30, 54, 59) == 54 * 59 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 54 * 59 && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(32, 28, 127, 28);
+    view_show(&q);
+    check("STEPS 32, the last hit on step 28, a gate of 8 steps: row 1's last 4 steps (the loop's end), 54 pixels, and nothing on a third row",
+          pixels_of(VIEW_WHITE, 8 + 2 + 14 * 12, 30 + 31, 54, 26) == 54 * 26 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == 0 && pixels_of(VIEW_WHITE, 8, 30, 224, 62) == 54 * 26 + 20 && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(16, 0, 127, 0);
+    seq_box_set(&q, KICKSEQ_REST, 12);
+    view_show(&q);
+    check("the last hit of 4 steps before 12 rests, a gate of 8 steps: over the rests, to the end of its gate (111 pixels), the dots of the rests under it",
+          pixels_of(VIEW_WHITE, 8 + 2, 30, 111, 59) == 111 * 59 && pixels_of(VIEW_DIM, 8 + 14 * 8 + 6, 30 + 60, 2, 2) == 4 && pixels_of(VIEW_DIM, 8 + 14 * 4 + 6, 30 + 60, 2, 2) == 4 && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(32, 14, 113, 20);
+    view_show(&q);
+    check("STEPS 32, a hit on step 14 and a gate of 4 steps: it runs to the end of row 0 (26 pixels in the 224) and goes on at x 2 of row 1 (27 pixels), 26 tall on each (29 less the dashes and 1)",
+          pixels_of(VIEW_YELLOW, 8 + 198, 30, 26, 26) == 26 * 26 && pixels_of(VIEW_YELLOW, 8 + 2, 30 + 31, 27, 26) == 27 * 26 && pixels_of(VIEW_YELLOW, 8, 30, 224, 62) == (26 + 27) * 26
+          && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(64, 62, 127, 62);
+    view_show(&q);
+    check("STEPS 64, a hit on step 62, a gate of 8 steps: row 3's 2 steps and no more (the loop ends; 26 of its 27 pixels show), 10 tall (15 less the 2 of the gap and the dashes and 1), white: its hit is on the step now (62)",
+          pixels_of(VIEW_WHITE, 8 + 2 + 14 * 14, 30 + 45, 26, 10) == 26 * 10 && pixels_of(VIEW_WHITE, 8, 30, 224, 62) == 26 * 10 + 20 && seq_box_wrong(&q) == 0);
+    q = seq_box_bar_model(16, 0, 113, 3);
+    view_show(&q);
+    check("the dashes stay under a long bar: 1 pixel of night between the bar's foot and them, every step's dash at the row's foot, the step now's white (under the bar: the hit is on step 0, the step now 3)",
+          pixels_of(VIEW_NIGHT, 8 + 2, 30 + 59, 55, 1) == 55 && pixels_of(VIEW_YELLOW, 8, 30 + 59, 224, 3) == 0 && pixels_of(VIEW_YELLOW, 8 + 2, 30, 55, 59) == 55 * 59
+          && pixels_of(VIEW_DIM, 8, 30 + 60, 224, 2) == 15 * 20 && pixels_of(VIEW_WHITE, 8, 30 + 60, 224, 2) == 20);
+    for (n = 0; n < 5u; n++) {                  /* white only when its hit is on the step now, as before: a gate of 4 steps on step 0 is white at step 0 alone, yellow at 2 though its gate holds */
+        q = seq_box_bar_model(16, 0, 113, n * 2u);
+        view_show(&q);
+        same &= pixels_of(n == 0u ? VIEW_WHITE : VIEW_YELLOW, 8 + 2, 30, 55, 59) == 55 * 59 && seq_box_wrong(&q) == 0;
+    }
+    check("the bar of a gate of 4 steps on step 0 is white on step 0 alone, yellow on the steps after it", same);
+    q = seq_box_bar_model(16, 0, 85, 1);
+    view_show(&q);
+    same = pixels_of(VIEW_WHITE, 8 + 2, 30, 13, 59) == 0 && pixels_of(VIEW_YELLOW, 8 + 2, 30, 13, 59) == 13 * 59;
+    q.seq_count = 0;
+    view_show(&q);
+    check("a gate of exactly 1 step ends in its own step: white at step 0, not at step 1", same && pixels_of(VIEW_WHITE, 8 + 2, 30, 13, 59) == 13 * 59);
+    q = seq_box_bar_model(16, 0, 71, 8);
+    view_show(&q);
+    check("redrawn bit by bit as drawn all at once", as_if_drawn_again(&q));
+    q = seq_box_bar_model(32, 14, 113, 20);
+    seq_box_set(&q, KICKSEQ_SHAPE, 106);
+    seq_box_set(&q, KICKSEQ_DEPTH, 100);
+    q.seq_layer = 2;
+    view_show(&q);
+    check("layer 3 over the bars: the same bars, the curve in turquoise over them", seq_box_wrong(&q) == 0 && pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) > 224 && as_if_drawn_again(&q));
+    save(directory, "9y_seq_bars_wrap");
 }
 /* the box against the mock-up's, pixel by pixel, over many loops; and the loop of a branch */
 static void seq_box_sweep_tests(void)
 {
-    static const uint8_t rest_of[4] = { 0, 2, 6, 14 }, curve_of[3] = { 64, 100, 20 };
+    static const uint8_t rest_of[4] = { 0, 2, 6, 14 }, curve_of[3] = { 64, 100, 20 }, gate_of[4] = { 0, 71, 113, 127 };
     static int32_t t[KICKSEQ_HITS_TOP], trunk[KICKSEQ_HITS_TOP];
     uint32_t steps, hits, c, h, count, hair = 0, drawn_ok = 1, found = 0, dice, a, b;
     view_model_t r;
     view_reset();
-    for (steps = 1; steps <= 128u; steps = steps < 24u ? steps + 1u : steps * 3u / 2u)
+    for (steps = 1; steps <= 64u; steps = steps < 24u ? steps + 1u : steps * 3u / 2u > 64u && steps < 64u ? 64u : steps * 3u / 2u)
         for (hits = 0; hits <= 40u; hits += hits < 6u ? 1u : 17u)
             for (c = 0; c < 3u; c++) {
                 r = seq_box_model(0, steps, hits, 1, steps / 2u);
                 seq_box_set(&r, KICKSEQ_CURVE, curve_of[c]);
+                seq_box_set(&r, KICKSEQ_GATE, gate_of[(steps + hits + c) % 4u]);      /* OFF, half a step, 4 steps, 10 steps: short, long, past the next hit and the loop's end */
+                seq_box_set(&r, KICKSEQ_SHAPE, c == 1u ? 106 : 0);
+                seq_box_set(&r, KICKSEQ_DEPTH, c == 1u ? 100 : 0);
                 seq_box_set(&r, KICKSEQ_REST, steps > 8u ? rest_of[(steps + hits) % 4u] : 0);
                 view_show(&r);
                 drawn_ok &= seq_box_wrong(&r) == 0;
@@ -1294,7 +1388,7 @@ static void seq_box_sweep_tests(void)
                 for (h = 0; h < count; h++)
                     hair += (uint32_t)t[h] % 65536u > 65536u - 64u;
             }
-    check("the box of every loop length from 1 to 128 steps with 0 to 40 hits, three curves, rests: each of its 224 x 62 pixels is the mock-up's", drawn_ok);
+    check("the box of every loop length from 1 to 64 steps with 0 to 40 hits, three curves, rests, four gates, a flat gate and a sine one: each of its 224 x 62 pixels is the mock-up's", drawn_ok);
     check("those sets have hits a hair before a step (LIN puts hit k of h a few 1/65536 early): their bar is on that step's row and white when it is the step now", hair > 0);
     r = seq_box_model(0, 16, 6, 0, 3);
     seq_box_set(&r, KICKSEQ_BRANCHES, 1);
@@ -1429,6 +1523,7 @@ static void seq_box_phase_tests(const char *directory)
 static void seq_box_tests(const char *directory)
 {
     seq_box_shape_tests();
+    seq_box_bar_tests(directory);
     seq_box_sweep_tests();
     seq_box_curve_tests(directory);
     seq_box_phase_tests(directory);
@@ -5538,9 +5633,9 @@ int main(int argc, char **argv)
               && pixels_of(VIEW_YELLOW, BOX_X(5), 232, BOX_W, 4) == BOX_W * 4);
         for (k = 0; k < 16u; k++) {             /* the box: hits on 0, 4, 8, 12, the bar of the fifth step (the step now) white, the others yellow; a dim dash at the foot of each of the other steps */
             int hit = k % 4u == 0u, x = 8 + 14 * (int)k + 2;
-            hits_drawn &= hit ? pixels_of(k == 4u ? VIEW_WHITE : VIEW_YELLOW, x, 30, 10, 62) == 620 : pixels_of(VIEW_DIM, x, 30 + 60, 10, 2) == 20 && pixels_of(VIEW_YELLOW, x, 30, 10, 62) == 0;
+            hits_drawn &= hit ? pixels_of(k == 4u ? VIEW_WHITE : VIEW_YELLOW, x, 30, 2, 59) == 118 : pixels_of(VIEW_DIM, x, 30 + 60, 10, 2) == 20 && pixels_of(VIEW_YELLOW, x, 30, 10, 59) == 0;
         }
-        check("the picture (the box): a bar 10 wide and the row's height on each hit's step (white on the step now), a dash on the others", hits_drawn && seq_box_wrong(&q) == 0);
+        check("the picture (the box): a bar 2 wide (GATE OFF: a trig) and 59 tall on each hit's step (white on the step now), a dash on the others", hits_drawn && seq_box_wrong(&q) == 0);
         check("BRANCHES 1: every loop is the trunk, so no branch is drawn: the band is night",
               pixels_of(VIEW_NIGHT, 0, VIEW_LINKS_Y, 240, VIEW_VOICES_Y - VIEW_LINKS_Y) == 240 * (int)(VIEW_VOICES_Y - VIEW_LINKS_Y));
         save(directory, "9s_seq");
@@ -5555,13 +5650,13 @@ int main(int argc, char **argv)
         q.seq_count = 5;
         watch();
         view_show(&q);
-        check("the next step: the white goes from the hit of the fifth step to the dash of the sixth, as if drawn at once", draws > 0 && pixels_of(VIEW_YELLOW, 8 + 58, 30, 10, 62) == 620
+        check("the next step: the white goes from the hit of the fifth step to the dash of the sixth, as if drawn at once", draws > 0 && pixels_of(VIEW_YELLOW, 8 + 58, 30, 2, 59) == 118
               && pixels_of(VIEW_WHITE, 8, 30, 224, 62) == 20 && pixels_of(VIEW_WHITE, 8 + 14 * 5 + 2, 30 + 60, 10, 2) == 20 && as_if_drawn_again(&q));
         q.seq_knob[KICKSEQ_STEPS] = q.seq_value[KICKSEQ_STEPS] = 12;
         q.seq_value[KICKSEQ_HITS] = 3;          /* an LFO takes HITS down: the picture is the engine's */
         view_show(&q);
         check("STEPS 12, HITS 3 with an LFO: bars on 0, 4, 8 (LIN puts 4 and 8 a hair before: their steps), nothing past the twelfth step, as drawn at once",
-              pixels_of(VIEW_YELLOW, 8 + 2, 30, 10, 62) == 620 && pixels_of(VIEW_YELLOW, 8 + 58, 30, 10, 62) == 620 && pixels_of(VIEW_YELLOW, 8 + 114, 30, 10, 62) == 620
+              pixels_of(VIEW_YELLOW, 8 + 2, 30, 2, 59) == 118 && pixels_of(VIEW_YELLOW, 8 + 58, 30, 2, 59) == 118 && pixels_of(VIEW_YELLOW, 8 + 114, 30, 2, 59) == 118
               && pixels_of(VIEW_NIGHT, 8 + 14 * 12, 30, 224 - 14 * 12, 62) == (224 - 14 * 12) * 62
               && seq_box_wrong(&q) == 0 && as_if_drawn_again(&q));
         q.seq_knob[KICKSEQ_STEPS] = q.seq_value[KICKSEQ_STEPS] = 16;
@@ -5569,7 +5664,7 @@ int main(int argc, char **argv)
         q.seq_knob[KICKSEQ_GATE] = q.seq_value[KICKSEQ_GATE] = 99;
         q.seq_count = 4;
         view_show(&q);
-        check("GATE 2 steps on layer 1: the bars are the same, the gate shows on layers 2 and 3 only", pixels_of(VIEW_WHITE, 8 + 58, 30, 10, 62) == 620 && pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) == 0 && as_if_drawn_again(&q));
+        check("GATE 2 steps on layer 1: the bars are as wide as the gate (27 pixels), the curve shows on layers 2 and 3 only", pixels_of(VIEW_WHITE, 8 + 58, 30, 27, 59) == 27 * 59 && pixels_of(VIEW_TURQUOISE, 8, 30, 224, 62) == 0 && as_if_drawn_again(&q));
         q.seq_knob[KICKSEQ_GATE] = q.seq_value[KICKSEQ_GATE] = 0;
         /* the value line: what the knob turned last sets, never its place */
         {

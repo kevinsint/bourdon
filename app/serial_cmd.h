@@ -43,7 +43,7 @@ static int32_t serial_hex_digit(char c)
     return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
 }
 
-/* W<n><p><hh>: n 0 to C (the kick's sequencer, SEQ 1 to SEQ 12), p 0 to E (a place of its fifteen values), hh a byte (STEPS and HITS go to 128, which Q's 7F cannot say). A digit past its range,
+/* W<n><p><hh>: n 0 to C (the kick's sequencer, SEQ 1 to SEQ 12), p 0 to E (a place of its fifteen values), hh a byte (STEPS and HITS stop at 64, so Q's 7F says them now; W still takes a whole byte, and a byte above a knob's top is kept at it). A digit past its range,
  * or not a digit, cancels it. `digits` of its four have come */
 static serial_kind_t serial_seq_feed(serial_cmd_t *cmd, char c, uint32_t *a, uint32_t *b)
 {

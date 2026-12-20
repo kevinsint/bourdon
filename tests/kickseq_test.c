@@ -142,8 +142,8 @@ static void values_random(uint8_t *value)
 {
     uint32_t k;
     for (k = 0u; k < KICKSEQ_NVALUE; k++) value[k] = (uint8_t)below(kickseq_spec[k].top + 1u);
-    value[KICKSEQ_STEPS] = (uint8_t)(below(2u) ? 1u + below(32u) : 1u + below(128u));
-    value[KICKSEQ_HITS] = (uint8_t)(below(3u) ? below(17u) : below(129u));
+    value[KICKSEQ_STEPS] = (uint8_t)(below(2u) ? 1u + below(32u) : 1u + below(64u));
+    value[KICKSEQ_HITS] = (uint8_t)(below(3u) ? below(17u) : below(65u));
     value[KICKSEQ_REST] = (uint8_t)(below(4u) ? 0u : below(128u));
     value[KICKSEQ_CURVE] = (uint8_t)(below(3u) ? below(128u) : 64u);
     value[KICKSEQ_GATE] = (uint8_t)(below(6u) ? below(128u) : 0u);
@@ -178,6 +178,39 @@ static void run_four_on_the_floor(void)
     check("a hit a beat, each held GATE's 2 steps (no hit closer cuts it)", hits == 4000u * CALL / 22059u && held);
     check("frames_a_step is a step's frames at the clock's speed", seq.frames_a_step >= 5512u && seq.frames_a_step <= 5516u);
     check("a hit by hand's gate: GATE's own length, no curve", kickseq_gate_frames(&seq, value) == seqlaw_frames(seqlaw_gate_length(value), seq.frames_a_step));
+}
+
+/* STEPS and HITS stop at 64 (Kevin, 2026-12-20: "Limit seq length at 64"): a sequencer saved with 100 of each plays call for call as one with 64 of each, a loop of 64 steps */
+static void run_stop_at_64(void)
+{
+    uint8_t over[KICKSEQ_NVALUE], held[KICKSEQ_NVALUE];
+    static kickseq_t seq_over, seq_held;
+    kickseq_budget_t budget_over, budget_held;
+    bank_clock_t clock;
+    uint32_t hold_over, hold_held, k, hits = 0u, same = 1u;
+    int32_t at_over, at_held;
+    power_on(over);
+    over[KICKSEQ_STEPS] = 100, over[KICKSEQ_HITS] = 100, over[KICKSEQ_CURVE] = 90, over[KICKSEQ_BRANCHES] = 3, over[KICKSEQ_GATE] = 99, over[KICKSEQ_LENGTH] = 5;
+    memcpy(held, over, sizeof held);
+    held[KICKSEQ_STEPS] = 64, held[KICKSEQ_HITS] = 64;
+    check("kickseq_steps holds STEPS at 64", kickseq_steps(over) == 64u && kickseq_steps(held) == 64u && KICKSEQ_STEPS_TOP == 64u);
+    kickseq_rest(&seq_over);
+    kickseq_rest(&seq_held);
+    memset(&budget_over, 0, sizeof budget_over);
+    memset(&budget_held, 0, sizeof budget_held);
+    clock_start(&clock, 140.0);
+    for (k = 0u; k < 6000u; k++) {          /* 1/32 steps at 140 BPM: a loop of 64 steps is 591 calls, so this is 10 loops, BRANCHES 4 */
+        kickseq_t *one_over = &seq_over, *one_held = &seq_held;
+        clock_tick(&clock, CALL);
+        hold_over = hold_held = 0u;
+        kickseq_work(&budget_over, &one_over, over, 1u);
+        at_over = kickseq_run(&seq_over, &budget_over, over, clock.beats, clock.phase, CALL, &hold_over);
+        kickseq_work(&budget_held, &one_held, held, 1u);
+        at_held = kickseq_run(&seq_held, &budget_held, held, clock.beats, clock.phase, CALL, &hold_held);
+        same &= at_over == at_held && hold_over == hold_held;
+        hits += at_held != KICKSEQ_NO_HIT;
+    }
+    check("STEPS 100 and HITS 100 play as 64 and 64: the same hit frames and holds, call for call", same && hits > 500u);
 }
 
 /* random values, tempos and call lengths: every hit's frame and hold as the plain player has them; dense loops drop hits, long gates are cut */
@@ -391,7 +424,7 @@ static void gate_from_count(void)
     }
     check("a hit's gate from its step since PLAY: the law's, PER BAR and PER LOOP, every LENGTH and CYCLES", ok && bars > 5000u);
     for (k = 0u, ok = 1u, bars = 0u; k < 20000u; k++) {          /* PER BAR: a hit's gate is the same at the same step since PLAY, whatever the loop's length */
-        uint32_t since = below(1u << 20), steps = 1u + below(128u), other = 1u + below(128u), part = below(Q);
+        uint32_t since = below(1u << 20), steps = 1u + below(64u), other = 1u + below(64u), part = below(Q);
         uint32_t gate;
         values_random(value);
         value[KICKSEQ_GATE] = (uint8_t)(1u + below(127u)), value[KICKSEQ_PER] = 0, value[KICKSEQ_DEPTH] = 127;
@@ -439,6 +472,7 @@ int main(void)
 {
     printf("sizeof(kickseq_t) %u bytes\n", (unsigned)sizeof(kickseq_t));
     run_four_on_the_floor();
+    run_stop_at_64();
     run_random();
     run_dense();
     branches();

@@ -2570,19 +2570,19 @@ static void kickseq_tests(void)
         now[KNOB_FROM_LFO + 1] = 32767;
         now[KNOB_FROM_LFO + 5] = 32767;
         drone_kickseq_values(&kick, now, value);
-        check("an amount of 100 at the LFO's top: HITS at its top, 128; -50: GATE 64 half its range (63.5) down, to 1", value[KICKSEQ_HITS] == 128 && value[KICKSEQ_GATE] == 1
+        check("an amount of 100 at the LFO's top: HITS at its top, 64; -50: GATE 64 half its range (63.5) down, to 1", value[KICKSEQ_HITS] == 64 && value[KICKSEQ_GATE] == 1
               && value[KICKSEQ_ROT] == 0 && value[KICKSEQ_CURVE] == 64);
         check("STEPS taken all the way down by an LFO stays 1: the loop has a step", value[KICKSEQ_STEPS] == 1);
         check("PHASE 90 and a cable at 100 at the LFO's top: held at its top, 127, not round the turn", value[KICKSEQ_PHASE] == 127 && kickseq_spec[KICKSEQ_PHASE].top == 127);
         now[KNOB_FROM_LFO + 1] = 16384;
         drone_kickseq_values(&kick, now, value);
-        check("at half the LFO's height: half the way, to the nearest whole value", value[KICKSEQ_HITS] == 4 + 64 && value[KICKSEQ_GATE] == 64 - 32 && value[KICKSEQ_PHASE] == 127);
+        check("at half the LFO's height: half the way, to the nearest whole value", value[KICKSEQ_HITS] == 4 + 32 && value[KICKSEQ_GATE] == 64 - 32 && value[KICKSEQ_PHASE] == 127);
         kick.seq[KICKSEQ_HITS] = 200;
         kick.seq[KICKSEQ_LENGTH] = 50;
         kick.seq[KICKSEQ_PER] = 9;
         kick.seq[KICKSEQ_DICE] = 255;
         drone_kickseq_values(&kick, now, value);
-        check("a knob out of its range is kept in it, the choices too", value[KICKSEQ_HITS] == 128 && value[KICKSEQ_LENGTH] == KICKSEQ_LENGTHS - 1u
+        check("a knob out of its range is kept in it, the choices too (a HITS saved above 64 is 64)", value[KICKSEQ_HITS] == 64 && value[KICKSEQ_LENGTH] == KICKSEQ_LENGTHS - 1u
               && value[KICKSEQ_PER] == 1 && value[KICKSEQ_DICE] == 127);
     }
     {   /* four on the floor: from a new engine, a hit at the first frame, then on each beat */
@@ -2626,7 +2626,7 @@ static void kickseq_tests(void)
         printf("kick sequencer: 300 to 600 ms after the hit, GATE 0 %.3g, GATE 113 %.3g\n", plain_gate, held);
         check("GATE 113 (4 steps): more of the body 300 ms after the hit than with GATE 0", held > plain_gate * 2.0);
     }
-    {   /* an LFO onto HITS: a steady one (LEVEL 0, OFFSET at its top: its output all the way up) with an amount of 100 takes HITS 1 to 128, held to the loop's 8 steps of
+    {   /* an LFO onto HITS: a steady one (LEVEL 0, OFFSET at its top: its output all the way up) with an amount of 100 takes HITS 1 to 64, held to the loop's 8 steps of
          * eighths (half a second each: each hit is heard alone) */
         c = seq_kicked(1);
         c.kick.seq[KICKSEQ_STEPS] = 8;
@@ -2656,8 +2656,8 @@ static void kickseq_tests(void)
         drone_kickseq_ask(&engine.kick.seq_view);
         check("asked: the sequencer's view is not there before the next call", engine.kick.seq_view.wanted);
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
-        check("the next call gives it: the step it is in (the 9th sixteenth of 2 s), and HITS with its LFO (4 + 64)", !engine.kick.seq_view.wanted
-              && engine.kick.seq_view.count == engine.kick.seq.count && engine.kick.seq_view.count == 8u && engine.kick.seq_view.value[KICKSEQ_HITS] == 68
+        check("the next call gives it: the step it is in (the 9th sixteenth of 2 s), and HITS with its LFO (4 + 32: an amount of 50 of the 64 hits' travel)", !engine.kick.seq_view.wanted
+              && engine.kick.seq_view.count == engine.kick.seq.count && engine.kick.seq_view.count == 8u && engine.kick.seq_view.value[KICKSEQ_HITS] == 36
               && engine.kick.seq_view.value[KICKSEQ_CURVE] == 64 && engine.kick.seq_view.value[KICKSEQ_STEPS] == 16);
         c.stopped = 1;
         for (n = 0; n < 8u; n++)                /* the fade, two calls of 0, the reset */
@@ -3238,8 +3238,8 @@ static void string_voice_tests(void)
     }
 
     printf("sizeof(drone_t): %u bytes\n", (unsigned)sizeof(drone_t));
-    check("the engine has one string, not one in each voice, two howls (21.8 KB) and two sides' rooms (10 KB each, METAL's call in them), thirteen sequencers each with two lists of 128 hits (the one it plays and its spare): under 252,000 bytes",
-          sizeof(drone_t) < 252000u);
+    check("the engine has one string, not one in each voice, two howls (21.8 KB) and two sides' rooms (10 KB each, METAL's call in them), thirteen sequencers each with two lists of 64 hits (the one it plays and its spare): under 245,000 bytes",
+          sizeof(drone_t) < 245000u);
 }
 
 /* what a bank LFO keeps from a call to the next (its pattern's cells, a free one's move a frame): after a change of each value it comes from,
@@ -6273,9 +6273,11 @@ static void sides_count(const drone_t *d, const drone_controls_t *c, sides_seen_
  * no more: sides_controls draws each bank LFO's 23 values (its TRIGGER, THRESH and SLOPE at random), each envelope's 11 in the place of 19 (every number after them moves) and the SEQs'
  * values, and the kick's sequencer's cables (an LFO's or an envelope's) read the call before. Pinned again with the sequencers' new law (seqlaw.h, layout 30; it was 0x506E870F): the
  * kick's and the SEQs' random values are the new law's now, so their hits and gates are others. Pinned again with PHASE (2026-12-20; it was 0x02AA16C1, which this engine still gives with PHASE 0 and
- * no cable onto it, as run once with both forced): the random values and the kick's cables turn the gate curve now. CABLES_PINNED is this engine's: a pin against a change from here on ---- */
+ * no cable onto it, as run once with both forced): the random values and the kick's cables turn the gate curve now. Pinned again with STEPS and HITS stopping at 64 (2026-12-20; it was
+ * 0x627BFE13): the random values reach 127 and the cables travel 64 steps now, so most random loops are others. Proof that nothing else moved: with STEPS and HITS drawn inside 64 and no cable onto
+ * them, the engine of 3c19aeb and this one both give 0x584FCFD2 (run once, the test's settings changed in a scratch copy). CABLES_PINNED is this engine's: a pin against a change from here on ---- */
 enum { CABLES_VOICE, CABLES_VCA, CABLES_KICK, CABLES_SEQ, CABLES_BANK, CABLES_TEMPO, CABLES_ENV };
-#define CABLES_PINNED 0x627BFE13u
+#define CABLES_PINNED 0x484C8D3Eu
 #define CABLES_RUNS 400u
 #define CABLES_CALLS 16u
 static uint32_t cables_seed;

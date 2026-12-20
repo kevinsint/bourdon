@@ -183,7 +183,10 @@ typedef struct {
                                          * number, and a record of the old layout is left, or taken by store_values_take.
                                          * PHASE (the sequencers' byte 7, the gate curve's turn: Kevin, 2026-12-20) does not make a layout: the byte was free, so every layout 30
                                          * record has 0 there (no knob and no cable could reach it), and PHASE 0 is the curve as it was: each save plays as before. The firmware
-                                         * of before PHASE reads a save with a PHASE and ignores it (the top of that byte there is 0) */
+                                         * of before PHASE reads a save with a PHASE and ignores it (the top of that byte there is 0).
+                                         * STEPS and HITS stop at 64 (Kevin, 2026-12-20: "Limit seq length at 64") and that is no layout either: the bytes are the same, and a saved STEPS or
+                                         * HITS above 64 (saved by an earlier build) is kept as it is and plays as 64 (seqlaw_value holds each value at its top). A layout 29 record's STEPS and
+                                         * HITS were 16 at most: they come out inside it, and the cables onto them are scaled to the 64 steps of the new travel (store_seq_cables_from_29) */
 /* ---- layout 28 (Kevin's plan of 2026-12-17, step 2: every knob's twelve LFO amounts are its three cables, knob.h), the first part of store_values_t, then layout 29's ----
  * The same values as layout 27, in the same order, each row of twelve amounts (a voice's, a style memory's, the VCA's two, the kick's, its sequencer's, the bank's, the tempo's, the
  * envelopes') as its knob's three cables, two bytes each: the source, then the amount. A play voice is play_voice_t up to its howl, byte for byte */

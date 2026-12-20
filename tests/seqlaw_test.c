@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
-/* The new sequencer's law (app/seqlaw.h) on this computer, against the web demo's (local/seq_branches/core.js, Draft 9) to the unit: the
+/* The new sequencer's law (app/seqlaw.h) on this computer, against the web demo's (local/seq_branches/core.js, Draft 10) to the unit: the
  * goldens of tests/seqlaw_golden.h (made by local/seq_branches/golden.js) give every hit's time and gate for loops first .. first + 7 of each
  * full set, one hash a set for thousands more, the gate curve's place, its value and the gate at times that are not hits, GATE's length, and
  * frames. Then the copies seqlaw.h keeps (the ENV curve, the DICE's numbers) against the firmware's own. Build it as tests/run_host_tests.sh does. */
@@ -41,7 +41,7 @@ static void draw(uint32_t k, uint8_t *value, uint32_t *first)
     if (r(k, 0u) % 16u == 0u) {
         for (j = 0u; j < SEQLAW_NVALUE; j++) value[j] = (uint8_t)(r(k, 1u + j) % 256u);
     } else {
-        value[SEQLAW_STEPS] = (uint8_t)(1u + r(k, 1u) % 128u);
+        value[SEQLAW_STEPS] = (uint8_t)(r(k, 23u) % 8u ? 1u + r(k, 1u) % 64u : 65u + r(k, 1u) % 64u);
         value[SEQLAW_REST] = (uint8_t)(r(k, 2u) % 4u ? 0u : r(k, 3u) % 128u);
         zone = value[SEQLAW_STEPS] - (value[SEQLAW_REST] < value[SEQLAW_STEPS] - 1u ? value[SEQLAW_REST] : value[SEQLAW_STEPS] - 1u);
         value[SEQLAW_HITS] = (uint8_t)(r(k, 4u) % 8u ? r(k, 5u) % (zone + 1u) : r(k, 5u) % 129u);
@@ -66,7 +66,7 @@ static void draw(uint32_t k, uint8_t *value, uint32_t *first)
 static void spec_table(void)
 {
     static const uint8_t want[SEQLAW_NVALUE][3] = {
-        { 128, 1, 16 }, { 128, 1, 0 }, { 127, 1, 0 }, { 127, 1, 0 }, { 127, 4, 64 }, { 11, 1, 0 }, { 3, 1, 0 }, { 127, 4, 0 },
+        { 64, 1, 16 }, { 64, 1, 0 }, { 127, 1, 0 }, { 127, 1, 0 }, { 127, 4, 64 }, { 11, 1, 0 }, { 3, 1, 0 }, { 127, 4, 0 },
         { 127, 4, 0 }, { 7, 1, 3 }, { 127, 4, 0 }, { 127, 4, 0 }, { 5, 1, 3 }, { 1, 1, 0 }, { 127, 1, 0 },
     };
     uint32_t k, same = 1u;
@@ -269,6 +269,33 @@ static void phase_turns_the_curve(void)
           gate_32 > gate && gate > gate_96 && gate_32 / 4u + 4u >= gate && gate_32 / 4u <= gate + 4u && gate_96 * 4u + 4u >= gate && gate_96 * 4u <= gate + 4u);
 }
 
+/* STEPS and HITS stop at 64 (Kevin, 2026-12-20: "Limit seq length at 64"): a saved byte above 64 plays as 64, the loops and the gates the same as at 64 (the goldens
+ * hold the demo's numbers: this tests what the stop means) */
+static void steps_and_hits_stop_at_64(void)
+{
+    uint8_t value[SEQLAW_NVALUE], over[SEQLAW_NVALUE];
+    uint32_t k, first, same = 1u, held = 1u;
+    check("STEPS and HITS stop at 64", SEQLAW_STEPS_TOP == 64u && SEQLAW_HITS_TOP == 64u && seqlaw_spec[SEQLAW_STEPS].top == 64u && seqlaw_spec[SEQLAW_HITS].top == 64u);
+    memset(value, 0, sizeof value);
+    value[SEQLAW_STEPS] = 100;
+    value[SEQLAW_HITS] = 100;
+    held &= seqlaw_steps(value) == 64u && seqlaw_value(value, SEQLAW_HITS) == 64u && seqlaw_hits(value) == 64u;
+    value[SEQLAW_STEPS] = 255;
+    value[SEQLAW_HITS] = 255;
+    held &= seqlaw_steps(value) == 64u && seqlaw_hits(value) == 64u;
+    check("STEPS 100 and 255, HITS 100 and 255: held at 64", held);
+    for (k = 0u; k < 600u; k++) {
+        draw(k, value, &first);
+        memcpy(over, value, sizeof over);
+        value[SEQLAW_STEPS] = 64;
+        value[SEQLAW_HITS] = 64;
+        over[SEQLAW_STEPS] = (uint8_t)(65u + k % 191u);
+        over[SEQLAW_HITS] = (uint8_t)(65u + (k * 7u) % 191u);
+        same &= loops_hash(over, first) == loops_hash(value, first);
+    }
+    check("STEPS and HITS above 64: the same loops and gates as at 64 (600 drawn sets)", same);
+}
+
 int main(void)
 {
     spec_table();
@@ -280,6 +307,7 @@ int main(void)
     frames();
     copies();
     phase_turns_the_curve();
+    steps_and_hits_stop_at_64();
     printf("seqlaw_test: %s\n", failed ? "FAIL" : "ok");
     return failed;
 }

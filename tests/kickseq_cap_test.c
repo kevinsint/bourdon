@@ -3,7 +3,7 @@
 /* The sequencers' loop work under one cap a call (app/kickseq.h, local/specs/seq_branches_spread.md), in the engine (drone_render: SEQ 1 .. 12 and the kick's, the glue of
  * app/drone.h): every seqlaw_loop the engine makes is counted here by a hook, apart from the engine's own budget, and no call after the first of a start has lists of more than
  * 128 hits in all. Side by side with 4654538's sequencer (tests/kickseq_4654538.h), fed with the values the engine has in each call (its views), each call's frame and hold
- * for each of the 13 is the same when the values do not move: the worst case, BRANCHES 2 to 4, STEPS 1 to 128, every LENGTH, tempos 20 to 300, Kevin's patch. Values that
+ * for each of the 13 is the same when the values do not move: the worst case, BRANCHES 2 to 4, STEPS 1 to 64, every LENGTH, tempos 20 to 300, Kevin's patch. Values that
  * move take effect within the worker's reach, and a STEPS or LENGTH change while the cap is spent plays no hit of a list of another STEPS or LENGTH. Build it as
  * tests/run_host_tests.sh does. */
 #include <stdio.h>
@@ -64,11 +64,11 @@ static void at_start(drone_controls_t *c, uint32_t bpm)
     c->tempo = (uint16_t)bpm;
     c->master = DRONE_MASTER_MAX;
 }
-/* the worst case of the spec: 128 steps, 128 hits, 1/32, CURVE 7F, GRID 512, BRANCHES `branches`, a gate curve (a sine, GATE 2 steps, DEPTH 64), each its own DICE */
+/* the worst case: 64 steps, 64 hits (the most STEPS and HITS go since 2026-12-20), 1/32, CURVE 7F, GRID 512, BRANCHES `branches`, a gate curve (a sine, GATE 2 steps, DEPTH 64), each its own DICE */
 static void worst(drone_controls_t *c, uint32_t e, uint32_t branches)
 {
     uint8_t *v = seq_of(c, e);
-    v[KICKSEQ_STEPS] = 128, v[KICKSEQ_HITS] = 128, v[KICKSEQ_ROT] = 0, v[KICKSEQ_REST] = 0, v[KICKSEQ_CURVE] = 127, v[KICKSEQ_GRID] = 11;
+    v[KICKSEQ_STEPS] = 64, v[KICKSEQ_HITS] = 64, v[KICKSEQ_ROT] = 0, v[KICKSEQ_REST] = 0, v[KICKSEQ_CURVE] = 127, v[KICKSEQ_GRID] = 11;
     v[KICKSEQ_BRANCHES] = (uint8_t)(branches - 1u), v[KICKSEQ_LENGTH] = 5, v[KICKSEQ_SHAPE] = 106, v[KICKSEQ_GATE] = 99, v[KICKSEQ_DEPTH] = 64, v[KICKSEQ_DICE] = (uint8_t)e;
 }
 
@@ -123,7 +123,7 @@ static void tally_print(const char *name, const tally_t *t)
     printf("  %-52s %6u calls %6u hits %6u held, %u calls differ, most hits worked out in a call %u (%u lists)\n", name, t->calls, t->hits, t->held, t->differ, t->most, t->lists);
 }
 
-/* ---- 1. the cap, and the same hits as 4654538 at the worst case: 13 x 128 hits at 300 BPM, BRANCHES 4, over 4 loops (a loop is 551 calls) ---- */
+/* ---- 1. the cap, and the same hits as 4654538 at the worst case: 13 x 64 hits at 300 BPM, BRANCHES 4, over 8 loops (a loop is 276 calls: the same number of calls as the 4 loops of 128 steps it had) ---- */
 static void worst_case(void)
 {
     static drone_controls_t c;
@@ -134,15 +134,15 @@ static void worst_case(void)
         at_start(&c, 300u);
         for (e = 0; e < SEQS; e++)
             worst(&c, e, branches);
-        run_both(&c, 4u * 551u + 40u, 0, &t);
-        snprintf(name, sizeof name, "13 x 128 hits, GRID 512, BRANCHES %u, 300 BPM:", branches);
+        run_both(&c, 8u * 276u + 40u, 0, &t);
+        snprintf(name, sizeof name, "13 x 64 hits, GRID 512, BRANCHES %u, 300 BPM:", branches);
         tally_print(name, &t);
         check("the worst case: no call after the start works out lists of more than 128 hits", !t.over && t.most > 0u && t.most <= CAP);
-        check("the worst case: each call's frame and hold the same as 4654538's, for the 13, over 4 loops", !t.differ && !t.frames_bad && t.hits > 4000u);
+        check("the worst case: each call's frame and hold the same as 4654538's, for the 13, over 8 loops", !t.differ && !t.frames_bad && t.hits > 4000u);
     }
 }
 
-/* ---- 2. the same hits as 4654538 in a sweep: STEPS 1, 3, 16 or 128 for the 13 (HITS up to STEPS), BRANCHES 1 to 4, PER BAR and LOOP, gates past the loop's end, every LENGTH,
+/* ---- 2. the same hits as 4654538 in a sweep: STEPS 1, 3, 16 or 64 for the 13 (HITS up to STEPS), BRANCHES 1 to 4, PER BAR and LOOP, gates past the loop's end, every LENGTH,
  * tempos 20 to 300 (no slower than a loop in 1800 calls), calls now and then short. Each run lasts 4 loops of full calls (3 and more with the short ones): the spare lists
  * matter at the loop changes ---- */
 static void sweep_values(drone_controls_t *c, uint32_t steps, uint32_t length)
@@ -161,14 +161,14 @@ static void sweep_values(drone_controls_t *c, uint32_t steps, uint32_t length)
 }
 static void sweep(void)
 {
-    static const uint8_t steps_of[] = { 1, 3, 16, 128 };
+    static const uint8_t steps_of[] = { 1, 3, 16, 64 };
     static drone_controls_t c;
     tally_t t = { 0 };
     uint32_t run, bad = 0, e, k, branched = 0, short_runs = 0;
     for (run = 0; run < 48u; run++) {
         uint32_t steps = steps_of[run % 4u], length = run / 4u % KICKSEQ_LENGTHS, slowest, bpm, calls;
         uint32_t differ_before = t.differ;
-        if (steps == 128u)                      /* a loop of 128 steps: fast, so that it changes in the run */
+        if (steps == 64u)                       /* a loop of 64 steps: fast, so that it changes in the run */
             length = 4u + below(2u);
         slowest = (uint32_t)(steps * 60.0 * 44117.6 / 256.0 / kickseq_per_beat[length] / 1800.0) + 1u;     /* a loop in 1800 calls at most */
         slowest = slowest < 20u ? 20u : slowest;
@@ -188,7 +188,7 @@ static void sweep(void)
     tally_print("the sweep (48 runs):", &t);
     printf("  in it, %u loop changes of sequencers with hits and BRANCHES 2 or more; %u runs where none went through 3 loops\n", branched, short_runs);
     check("the sweep: no call after a start works out lists of more than 128 hits", !t.over);
-    check("the sweep: STEPS 1, 3, 16, 128, BRANCHES 1 to 4, PER BAR and LOOP, long gates, every LENGTH, 20 to 300 BPM: the same frames and holds as 4654538", !t.differ
+    check("the sweep: STEPS 1, 3, 16, 64, BRANCHES 1 to 4, PER BAR and LOOP, long gates, every LENGTH, 20 to 300 BPM: the same frames and holds as 4654538", !t.differ
           && !t.frames_bad && t.hits > 20000u && t.held > 10000u && !short_runs);
 }
 
@@ -274,7 +274,7 @@ static void stop_and_play(void)
 }
 
 /* ---- the only case allowed to differ: a short loop behind long lists. 12 at the worst case, and the kick at STEPS 3 with a gate past its loop's end: after each loop change
- * of the 12, their next lists take 12 calls, while the kick's loop (13 calls) changes and its holds want its next loop's first hit. The spec's example, 128 hits on STEPS 2, the
+ * of the 12, their next lists take 12 calls, while the kick's loop (13 calls) changes and its holds want its next loop's first hit. The spec's example, 128 hits on STEPS 2 (the cap's size: a list has 64 at most now), the
  * law does not allow (HITS stays within STEPS), and a short loop's list is small: the worker's turn (the first it refuses goes first in the next call) serves it within two
  * calls, so this case does not differ either. It may: no hit is played twice (a hit's frame within its call), the cap holds ---- */
 static void short_behind_long(void)
@@ -286,8 +286,8 @@ static void short_behind_long(void)
     for (e = 0; e < SEQS; e++)
         worst(&c, e, 4u);
     c.kick.seq[KICKSEQ_STEPS] = 3, c.kick.seq[KICKSEQ_HITS] = 3, c.kick.seq[KICKSEQ_ROT] = 1, c.kick.seq[KICKSEQ_CURVE] = 100, c.kick.seq[KICKSEQ_GATE] = 127;
-    run_both(&c, 3u * 551u, 0, &t);
-    tally_print("12 x 128 hits and a loop of 3 steps (may differ):", &t);
+    run_both(&c, 6u * 276u, 0, &t);
+    tally_print("12 x 64 hits and a loop of 3 steps (may differ):", &t);
     check("a short loop behind long lists: the cap holds in every call, no hit's frame out of its call", !t.over && !t.frames_bad && t.hits > 3000u);
 }
 
@@ -377,7 +377,7 @@ static void moved_while_spent(uint32_t which, uint32_t to, const char *what)
 }
 
 /* a sequencer whose values do not move plays 4654538's hits whatever the others do. All 13 at the worst case (BRANCHES 4, 300 BPM, 1/32), CURVE LIN; the ones in `moving` (bit e) have
- * their CURVE changed in every call, as a cable does. Over 4 loops of 551 calls: every call of every steady one the same as 4654538's; and the oldest the newest list of a moving
+ * their CURVE changed in every call, as a cable does. Over 8 loops of 276 calls: every call of every steady one the same as 4654538's; and the oldest the newest list of a moving
  * one gets (calls since the values it was worked out of), the delay the header of kickseq.h states */
 static uint32_t steady_among_moving(uint32_t moving, const char *what)
 {
@@ -390,7 +390,7 @@ static uint32_t steady_among_moving(uint32_t moving, const char *what)
         seq_of(&c, e)[KICKSEQ_CURVE] = 64;
     }
     start_both();
-    for (k = 0; k < 4u * 551u + 40u; k++) {
+    for (k = 0; k < 8u * 276u + 40u; k++) {
         for (e = 0; e < SEQS; e++)
             if (moving >> e & 1u)
                 seq_of(&c, e)[KICKSEQ_CURVE] = (uint8_t)((k + 9u * e) % 128u);
@@ -428,8 +428,8 @@ static void one_moving(void)
     at_start(&c, 300u);
     for (e = 0; e < SEQS; e++)
         worst(&c, e, 4u);
-    for (e = 1; e < SEQS; e++)                  /* mixed sizes: 16 to 128 steps, as many hits */
-        seq_of(&c, e)[KICKSEQ_STEPS] = seq_of(&c, e)[KICKSEQ_HITS] = (uint8_t)(16u << e % 4u), seq_of(&c, e)[KICKSEQ_CURVE] = 64, seq_of(&c, e)[KICKSEQ_GRID] = 0;
+    for (e = 1; e < SEQS; e++)                  /* mixed sizes: 16 to 64 steps, as many hits */
+        seq_of(&c, e)[KICKSEQ_STEPS] = seq_of(&c, e)[KICKSEQ_HITS] = (uint8_t)(16u << e % 3u), seq_of(&c, e)[KICKSEQ_CURVE] = 64, seq_of(&c, e)[KICKSEQ_GRID] = 0;
     start_both();
     for (k = 0; k < 2000u; k++) {
         c.seq[0][KICKSEQ_CURVE] = (uint8_t)(k % 128u);
@@ -438,7 +438,7 @@ static void one_moving(void)
     for (e = 1; e < SEQS; e++)
         fixed += t.differ_seq[e];
     fixed_hits = t.hits;
-    printf("  one moving (SEQ 1's CURVE each call), 12 fixed (BRANCHES 4, 16 to 128 steps): %u calls of a fixed one differ from 4654538, of %u hits in all; most hits a call %u\n",
+    printf("  one moving (SEQ 1's CURVE each call), 12 fixed (BRANCHES 4, 16 to 64 steps): %u calls of a fixed one differ from 4654538, of %u hits in all; most hits a call %u\n",
            fixed, fixed_hits, t.most);
     check("one moving: the cap holds", !t.over);
 }
