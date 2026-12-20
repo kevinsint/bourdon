@@ -665,7 +665,7 @@ int main(void)
         take27(&slots[0], &taken);
         check("its values are taken as they were, the DJ filter too", taken.tempo == 150 && taken.dj[DRONE_DJ_KNOB_FILTER] == 20
               && taken.dj[DRONE_DJ_KNOB_LOW_RES] == 33 && taken.play[1].knob[PLAY_TONE] == 17);
-        check("the mutes it did not have: all the voices; RING and BRIGHT at their start", taken.muted == (1u << DRONE_VOICES) - 1u && DRONE_VOICES == 5u
+        check("the mutes it did not have: as a first start, voice 1 heard and the others muted; RING and BRIGHT at their start", taken.muted == MIXER_MUTED_FRESH && DRONE_VOICES == 5u
               && taken.play[0].knob[PLAY_RING] == 78 && taken.play[0].knob[PLAY_BRIGHT] == 79);
         old.values.tempo = 151;
         memcpy(&slots[0], &old, STORE_RECORD_V3);
@@ -1498,14 +1498,14 @@ int main(void)
         memcpy(&slots[0], &old, sizeof old);
         memset(&taken, 0, sizeof taken);
         take27(&slots[0], &taken);
-        check("layout 1: all the voices muted", taken.muted == (1u << DRONE_VOICES) - 1u);
+        check("layout 1 (no mutes): as a first start, voice 1 heard", taken.muted == MIXER_MUTED_FRESH);
         memset(slots, 0, sizeof slots);
         slots[0].magic = STORE_MAGIC;
         slots[0].layout = 2;
         slots[0].check = store_crc(&slots[0], STORE_RECORD_V2);
         memset(&taken, 0, sizeof taken);
         take27(&slots[0], &taken);
-        check("layout 2: all the voices muted", taken.muted == (1u << DRONE_VOICES) - 1u);
+        check("layout 2 (no mutes): as a first start, voice 1 heard", taken.muted == MIXER_MUTED_FRESH);
     }
     {   /* a record of this layout keeps the mutes, OP4's and OP5's too */
         static store_values_v27_t taken;
@@ -1530,18 +1530,21 @@ int main(void)
         check("the mutes saved stay when a voice is heard", at.muted == 0x02);
         at.muted = (1u << DRONE_VOICES) - 1u;
         at_start27(&at);
-        check("all the voices muted: voice 1 is heard, the others stay muted", at.muted == ((1u << DRONE_VOICES) - 1u & ~1u));
+        check("all the voices muted: they stay muted, as saved (Kevin, 2026-12-20, his D12: \"Start exactly as saved\")", at.muted == (1u << DRONE_VOICES) - 1u);
         at.muted = 0xFF;
         at_start27(&at);
-        check("the bits above the kick's are no voice: 0xFF is all five voices muted and the kick muted, the others dropped", at.muted == (0x1E | 1u << MIXER_KICK));
+        check("the bits above the kick's are no voice: 0xFF is all five voices muted and the kick muted, the others dropped", at.muted == (0x1F | 1u << MIXER_KICK));
         at.muted = 0xC0 | 0x1E;
         at_start27(&at);
         check("voice 1 heard and the bits above the kick's set: they are dropped", at.muted == 0x1E);
         at.muted = 1u << MIXER_KICK;
         at_start27(&at);
         check("the kick muted and every voice heard: as saved", at.muted == 1u << MIXER_KICK && MIXER_KICK == 5u);
-        check("with nothing saved, the instrument starts with OP1 heard and OP2 to OP5 muted, the kick heard (main.c: mixer_muted_at_start of all the voices)",
-              mixer_muted_at_start(MIXER_ALL_MUTED) == 0x1Eu && MIXER_ALL_MUTED == 0x1Fu);
+        at.muted = 0x1F | 1u << MIXER_KICK;
+        at_start27(&at);
+        check("his case of 2026-12-20: every voice and the kick muted, the start is silent, as saved", at.muted == (0x1F | 1u << MIXER_KICK));
+        check("with nothing saved, the instrument starts with OP1 heard and OP2 to OP5 muted, the kick heard (main.c: MIXER_MUTED_FRESH)",
+              MIXER_MUTED_FRESH == 0x1Eu && MIXER_ALL_MUTED == 0x1Fu);
     }
 
     /* ---- the packing of this layout's values: a zero byte and a count stand for that many zeros, any other byte is itself ---- */

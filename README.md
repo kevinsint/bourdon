@@ -29,7 +29,7 @@ Version V0.42. This is early work. Until V0.33 its name was DR1.
   one core can be a click, or a red screen and a restart. Tell me how it runs on your FM-1, what the load line shows, and if you saw a red screen: write
   an [issue](https://github.com/kevinsint/bourdon/issues).
 - The firmware saves the values only when you press `SAVE`. At power-on it starts with the values saved last, and
-  the same voices muted (one voice is always heard at a start: if all five were muted, `OP1` is not). The DJ filter's
+  the same voices muted, all five too (the start is then silent). The DJ filter's
   `FILTER` knob always starts in its middle (no filter). The save keeps each style's own values of `OP1` to `OP4` too (a save of an older firmware has every other style at its power-on values). A save can be heard: the sound stops for a moment while the flash is written.
 - It is tested on one FM-1 only, with the Puya P25Q80 flash.
 
@@ -211,7 +211,7 @@ under OUT, a pink LIM while that ceiling holds the output (all the sound is pull
 reverb; both in dB below the top) and PAN, and `OCT+` changes its sends from PRE to POST. The mixer shows six channels: OP1 to OP5 are the voices',
 OP6 the kick's. An OP key, `OP6` too, opens the mixer on its channel from any module of the chain; `HOME` then goes to the page of that OP. When `GLO` comes back to the mixer on a channel, it is the selected OP's. An OP key with `OCT-` held mutes its voice, or not, on every page; it then selects nothing. This is the one way to mute a voice.
 The channel and its two sends fade out in about 0.3 s. A muted voice still runs while the BOW that is heard takes it as its SOURCE; every other muted voice rests (it takes no time of the processor), and takes its sound up again from its start when it is unmuted. An OP key's light is always on; while its voice is muted, it goes off for a quarter of a beat, every second beat. On the screen, a muted channel's OP box and its strip's marks are pink. At power-on the voices
-muted are the ones that were muted when you pressed `SAVE` (at the first start, `OP2` to `OP5`; never all five). Any button with no use (`ARP`, `REC`) mutes all five and the kick; `PLAY/STOP`, `SEQ` and `ENV` are not among them. On an effect, the four right knobs are its values. The delay
+muted are the ones that were muted when you pressed `SAVE` (at the first start, `OP2` to `OP5`; all five if you saved them so). Any button with no use (`ARP`, `REC`) mutes all five and the kick; `PLAY/STOP`, `SEQ` and `ENV` are not among them. On an effect, the four right knobs are its values. The delay
 is silent until you turn its LVL up. The delay and the reverb rest (they take almost no time of the processor) when nothing is sent to them and their last echo or tail is over; a send wakes them at once, with no change in the sound. The DJ filter (FILT) is on all the sound, in stereo, before the compressor: a
 low-pass and a high-pass of 24 dB an octave on one knob. `KNOB1` in its middle (OFF, at power-on) is no filter; turned
 left it is the low-pass (LP), down to 100 Hz; turned right it is the high-pass (HP), up to 4 kHz. With `OCT-` held it

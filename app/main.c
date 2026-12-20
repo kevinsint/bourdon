@@ -11,7 +11,7 @@
  *   - the watchdog and the hardware guards; a crash shows a red screen, then restarts
  * and the sound engine (drone.h), five voices, OP1 to OP5, on the first five black keys:
  *   - a press of the voice's key selects it, on every page (in the end of the chain the mixer opens on its channel); a muted voice rests, except while the BOW (OP5) that is heard takes it as its SOURCE
- *   - at a start the voices muted are the ones SAVE kept, and voice 1 is heard if all would be muted (mixer_muted_at_start)
+ *   - at a start the voices muted are the ones SAVE kept, all of them too (mixer_muted_at_start); with nothing saved, voice 1 is heard (MIXER_MUTED_FRESH)
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks while its voice is muted
  *   - ARP and REC mute all the voices and the kick (panel_mutes_all); the other buttons have a use; the MASTER knob is the level
  *   - the ENV key, pressed and let go, opens the ENV page, the twelve envelopes (drone.h: ATK DCY SUS REL, a curve for each stage, and the TRIGGER that trigs them, an LFO or a sequencer), and
@@ -241,7 +241,7 @@ static uint8_t mixer_duck[DRONE_VOICES];        /* and its DUCK, 0 OFF at a star
 /* and each style's memory of OP1 to OP4, a voice's (OP5 is the BOW: none): the values a style keeps while the voice has another (play_style_set). All zeros at a start: no style has values of its own yet, and a first turn to one keeps the values in hand. SAVE keeps them */
 static style_memory_t style_memory[DRONE_STRING_VOICE][STYLE_NSTYLE];
 static uint32_t mixer_selected;                 /* the channel selected on the mixer's page: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
-static uint32_t mixer_muted = MIXER_ALL_MUTED;  /* bit n: voice n's channel is muted, bit MIXER_KICK the kick's. SAVE keeps it; a start has voice 1 heard at least (mixer_muted_at_start) */
+static uint32_t mixer_muted = MIXER_MUTED_FRESH;        /* bit n: voice n's channel is muted, bit MIXER_KICK the kick's. SAVE keeps it, and a start takes it as saved (mixer_muted_at_start); with nothing saved, voice 1 heard */
 static mixer_channel_t kick_channel;            /* the kick's channel in the mixer, its sixth strip (MIXER_KICK); its knobs, its sequencer and their amounts are drone_controls.kick's */
 static uint8_t transport_stopped;               /* PLAY/STOP: not 0 is STOP. A start always plays, and SAVE does not keep it. The mutes are not its: they stay as they were */
 static uint32_t enc_turned_ms[FM1_NENC];        /* when each encoder gave its last click: a fast turn moves a value further */
@@ -1677,7 +1677,6 @@ static void app_main(void)
     update_allowed = flash_id == 0x856014u || flash_id == 0xB36014u;
     if (update_allowed)
         ota_boot_cleanup();                     /* what a stopped update left in the staging area */
-    mixer_muted = mixer_muted_at_start(mixer_muted);    /* a record read below has its own mutes, with the same rule */
     for (v = 0; v < DRONE_VOICES; v++) {        /* each voice starts with its own style, at its own frequency (92, 159, 228, 292 and 360 Hz, no chord): play_voice_start */
         play_voice_start(&play_voice[v], v);
         mixer_channels[v] = mixer_channel_new();

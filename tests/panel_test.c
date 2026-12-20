@@ -836,10 +836,10 @@ int main(void)
             check("KNOB4's value turned over the centre stops there", mixer_turned(knob, 61, 4, 0) == MIXER_PAN_CENTRE
                   && mixer_turned(knob, MIXER_PAN_CENTRE, 1, 1) == 2 * MIXER_PAN_CENTRE);
         }
-        check("the mutes at a start: all the voices muted, voice 1 is heard; the kick's as saved; the other bits are dropped; some heard, as they are",
-              mixer_muted_at_start(MIXER_ALL_MUTED) == (MIXER_ALL_MUTED & ~1u) && mixer_muted_at_start(0xFF) == ((MIXER_ALL_MUTED & ~1u) | MIXER_KICK_MUTED)
+        check("the mutes at a start: exactly as saved, all the voices muted too (Kevin, 2026-12-20, his D12: \"Start exactly as saved\"); the kick's as saved; the other bits are dropped",
+              mixer_muted_at_start(MIXER_ALL_MUTED) == MIXER_ALL_MUTED && mixer_muted_at_start(0xFF) == (MIXER_ALL_MUTED | MIXER_KICK_MUTED)
               && mixer_muted_at_start(0x06) == 0x06 && mixer_muted_at_start(0xC0 | 0x05) == 0x05 && mixer_muted_at_start(0xF8 | 0x05) == (0x1D | MIXER_KICK_MUTED)
-              && MIXER_ALL_MUTED == 0x1Fu
+              && MIXER_ALL_MUTED == 0x1Fu && MIXER_MUTED_FRESH == 0x1Eu
               && mixer_muted_at_start(0) == 0 && mixer_muted_at_start(MIXER_KICK_MUTED) == MIXER_KICK_MUTED);
         check("OCT- held (the duck's key), a channel OP1 to OP5 selected: KNOB1 is its DUCK in place of its LEVEL; KNOB2 to KNOB4 are as before",
               panel_mixer_value(2, PANEL_ENC_VALUES, 1, &voice, &value) && voice == 1 && value == MIXER_DUCK

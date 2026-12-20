@@ -692,7 +692,7 @@ static void store_values_from_before(store_values_v27_t *values)
         values->dj[n] = drone_dj_knob_spec[n].start;
     for (n = 0; n < DRONE_BANK_LFOS; n++)
         values->bank[n][DRONE_BANK_RATIO] = drone_bank_ratio_of_12[values->bank[n][DRONE_BANK_RATIO] < 12u ? values->bank[n][DRONE_BANK_RATIO] : 11u];
-    values->muted = MIXER_ALL_MUTED;
+    values->muted = MIXER_MUTED_FRESH;           /* no mutes in it: as a first start */
 }
 /* a voice of an older layout, from its fields (`knobs` and `amounts` of them: layout 1 had 6 and 8, layouts 2 to 4 have 9 and 11, layout 5 has 11 and 13, layout 6 has 12 and 14, layout 7 has 13 and 15,
  * layouts 8 and 9 have 15 and 17, layout 10 has 20 and 22): the knobs it did not have at their start (the band open, RING, BRIGHT, BOUNCE, STRUCTURE, SYMPA, TUNE, the loop and the
@@ -806,7 +806,7 @@ static void store_values_take_old(const store_record_t *record, store_values_v27
     size = record->layout == 4u ? STORE_VALUES_V4 : record->layout == 3u ? STORE_VALUES_V3 : STORE_VALUES_V2;
     store_take_after_voices(values, from + offsetof(store_values_v4_t, mixer), size - offsetof(store_values_v4_t, mixer));
     if (record->layout == 3u)
-        values->muted = MIXER_ALL_MUTED;
+        values->muted = MIXER_MUTED_FRESH;       /* no mutes in it: as a first start */
     else if (record->layout == 2u)
         store_values_from_before(values);
 }
@@ -1594,7 +1594,7 @@ static void store_values_take(const store_record_t *record, store_room_t *room)
 }
 
 /* what a start takes of the values, after store_values_take: the DJ filter's FILTER in its middle (the filter off; the
- * resonances stay as saved), and not every voice muted (mixer_muted_at_start) */
+ * resonances stay as saved), and the mutes as saved, every voice muted too (mixer_muted_at_start) */
 static void store_values_at_start(store_values_t *values)
 {
     values->dj[DRONE_DJ_KNOB_FILTER] = DRONE_DJ_MIDDLE;

@@ -40,12 +40,13 @@ static mixer_channel_t mixer_channel_new(void)
 #define MIXER_ALL_MUTED ((1u << DRONE_VOICES) - 1u)     /* the mutes' bits: bit n is voice n */
 #define MIXER_KICK 5u                   /* the kick's channel: OP6's, the sixth strip; its mute is bit 5 of the mutes */
 #define MIXER_KICK_MUTED (1u << MIXER_KICK)
-/* the mutes at a start (`saved`: bit n, voice n is muted, bit MIXER_KICK the kick; the other bits are dropped): the FM-1 never starts
- * with every voice muted, so then voice 1 is heard. The kick's mute is as saved: it is a drum, not a voice that holds a sound */
+/* the mutes of a first start, with nothing saved, and of a record of a layout that had no mutes: voice 1 heard, the others muted, the kick heard */
+#define MIXER_MUTED_FRESH (MIXER_ALL_MUTED & ~1u)
+/* the mutes a start takes from a record (`saved`: bit n, voice n is muted, bit MIXER_KICK the kick; the other bits are dropped): exactly as saved, every voice
+ * muted too, so a start can be silent (Kevin, 2026-12-20, his D12: "Start exactly as saved"; until then a start unmuted voice 1 when all five were muted) */
 static uint32_t mixer_muted_at_start(uint32_t saved)
 {
-    uint32_t voices = saved & MIXER_ALL_MUTED;
-    return (voices == MIXER_ALL_MUTED ? voices & ~1u : voices) | (saved & MIXER_KICK_MUTED);
+    return saved & (MIXER_ALL_MUTED | MIXER_KICK_MUTED);
 }
 
 /* a value after its knob's steps (its smallest ones: panel_knob_steps), or with `snap` after its clicks to the next
