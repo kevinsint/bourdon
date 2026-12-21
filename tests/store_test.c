@@ -136,14 +136,15 @@ static void kick_load27(const store_values_v27_t *values, uint8_t *knob, int8_t 
     knob_mod_t mod[DRONE_KICK_NKNOB][KNOB_MODS];
     to28(values, &now);
     store_kick_load(&now, knob, mod);
-    rows_of(&mod[0][0], DRONE_KICK_NKNOB, amount, 0);
+    rows_of(&mod[0][0], STORE_KICK_KNOBS, amount, 0);      /* a row of twelve for each of the eight places: TAIL (the ninth knob) has none in layout 27's form */
 }
 static void kick_save27(store_values_v27_t *values, const uint8_t *knob, const int8_t *amount)
 {
     static store_values_t now;
     knob_mod_t mod[DRONE_KICK_NKNOB][KNOB_MODS];
     uint32_t k;
-    for (k = 0; k < DRONE_KICK_NKNOB; k++)
+    memset(mod, 0, sizeof mod);
+    for (k = 0; k < STORE_KICK_KNOBS; k++)
         knob_mods_of_amounts(mod[k], amount + k * DRONE_BANK_LFOS, 0);
     to28(values, &now);
     store_kick_save(&now, knob, mod);
@@ -285,7 +286,7 @@ static void real_values(store_values_v27_t *values)
         values->bank[i / DRONE_BANK_NPARAM][i % DRONE_BANK_NPARAM] = drone_bank_spec[i % DRONE_BANK_NPARAM].start;
     values->tempo = DRONE_TEMPO_START;
     values->mode = 1;
-    for (i = 0; i < DRONE_KICK_NKNOB; i++)
+    for (i = 0; i < STORE_KICK_KNOBS; i++)
         values->kick[store_kick_place_of(i)] = drone_kick_spec[i].start;
     values->kick_mixer = mixer_channel_new();
     for (i = 0; i < DRONE_DUCK_NPARAM; i++)
@@ -330,13 +331,13 @@ static void kick_filter_in_the_middle(store_values_v27_t *was, store_values_v27_
 static int kick_each_on_own_knob(const store_values_v27_t *taken, const store_values_v27_t *saved)
 {
     uint8_t knob[DRONE_KICK_NKNOB];
-    int8_t amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];
+    int8_t amount[STORE_KICK_KNOBS][DRONE_BANK_LFOS];
     uint32_t k, place;
     int ok = 1;
     memset(knob, 0xAA, sizeof knob);
     memset(amount, 0x55, sizeof amount);
     kick_load27(taken, knob, &amount[0][0]);
-    for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+    for (k = 0; k < STORE_KICK_KNOBS; k++) {
         place = store_kick_place_of(k);
         if (k == DRONE_KICK_HP || k == DRONE_KICK_LP)
             continue;
@@ -403,7 +404,7 @@ static int kick_filter_taken_in_three(uint8_t f, int8_t amount, uint8_t hp, int8
  * and the steps of loop 0's hits by the old law (tests/kickseq_reference.h) against the new (seqlaw_loop): listed, each the same step or one off */
 static void his_patch_29(void)
 {
-    static uint8_t raw[sizeof(store_values_t)];
+    static uint8_t raw[STORE_VALUES_V30];     /* layout 29's values: the 15758 bytes before TAIL */
     static store_values_t taken;
     static store_record_t record;
     static int32_t t[KICKSEQ_HITS_TOP];
@@ -419,7 +420,7 @@ static void his_patch_29(void)
         raw[at++] = (uint8_t)byte;
     if (hex)
         fclose(hex);
-    check("and it is layout 29's values whole: 15758 bytes", at == sizeof raw && sizeof raw == 15758u);
+    check("and it is layout 29's values whole: 15758 bytes", at == sizeof raw && sizeof raw == 15758u && STORE_VALUES_V30 == 15758u);
     memset(&record, 0, sizeof record);
     record.magic = STORE_MAGIC, record.layout = 29, record.count = 77;
     check("sealed as layout 29's firmware did: a saved record", store_pack(raw, sizeof raw, record.values, sizeof record.values) > 0u
@@ -510,7 +511,7 @@ int main(void)
     values_in.design_mod[1][2][0] = (knob_mod_t){ KNOB_FROM_LFO + 4u, -35 };
     values_in.design_mod[4][7][2] = (knob_mod_t){ KNOB_FROM_ENV + 11u, 100 };
     check("a record of this layout is sealed, with the designed knobs' cables", seal28(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 30", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 30u);
+    check("a sealed record is a saved one, with its count, of layout 31", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 31u);
     memset(&values_out, 0x55, sizeof values_out);
     take27(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls, their fine pitch, FLOOR's loop macros, the envelopes and the VCAs", !memcmp(&values_in, &values_out, sizeof values_in)
@@ -1040,7 +1041,7 @@ int main(void)
         memcpy(&slots[0], &old, sizeof old);
         memset(&taken, 0, sizeof taken);
         take27(&slots[0], &taken);
-        for (k = 0; k < DRONE_KICK_NKNOB; k++) {      /* each knob at its start, on its place */
+        for (k = 0; k < STORE_KICK_KNOBS; k++) {      /* each knob at its start, on its place */
             start_ok &= taken.kick[store_kick_place_of(k)] == drone_kick_spec[k].start;
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 start_ok &= !taken.kick_amount[store_kick_place_of(k)][l];
@@ -1644,19 +1645,20 @@ int main(void)
     {
         static store_values_v27_t saved, taken;
         uint8_t knob[DRONE_KICK_NKNOB];
-        int8_t amount[DRONE_KICK_NKNOB][DRONE_BANK_LFOS];
+        int8_t amount[STORE_KICK_KNOBS][DRONE_BANK_LFOS];
         uint32_t k, l, place, map_ok = 1, seen = 0;
         int own_ok = 1;
-        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+        for (k = 0; k < STORE_KICK_KNOBS; k++) {
             map_ok &= store_kick_place_of(k) < STORE_KICK_KNOBS;
             seen |= 1u << store_kick_place_of(k);
         }
         check("the map: eight knobs on the eight places, CLICK, BODY, TEXTURE on 0 to 2, LP on the old rumble's (3), HP on the old FILTER's (4), LPQ on 5, HPQ on 6, DRIVE on 7, each place once",
-              map_ok && seen == 0xFFu && STORE_KICK_KNOBS == 8u && STORE_KICK_RUMBLE_PLACE == 3u && STORE_KICK_FILTER_PLACE == 4u && DRONE_KICK_NKNOB == 8u
+              map_ok && seen == 0xFFu && STORE_KICK_KNOBS == 8u && STORE_KICK_RUMBLE_PLACE == 3u && STORE_KICK_FILTER_PLACE == 4u && DRONE_KICK_NKNOB == STORE_KICK_KNOBS + 1u && DRONE_KICK_TAIL == STORE_KICK_KNOBS
               && store_kick_place_of(DRONE_KICK_CLICK) == 0u && store_kick_place_of(DRONE_KICK_BODY) == 1u && store_kick_place_of(DRONE_KICK_TEXTURE) == 2u
               && store_kick_place_of(DRONE_KICK_LP) == 3u && store_kick_place_of(DRONE_KICK_HP) == 4u && store_kick_place_of(DRONE_KICK_LPQ) == 5u
               && store_kick_place_of(DRONE_KICK_HPQ) == 6u && store_kick_place_of(DRONE_KICK_DRIVE) == 7u);
-        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+        memset(knob, 0, sizeof knob);
+        for (k = 0; k < STORE_KICK_KNOBS; k++) {
             knob[k] = (uint8_t)(20u + store_kick_place_of(k));
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 amount[k][l] = (int8_t)(KICK_LFOS(l) ? 7u * store_kick_place_of(k) + l - 30u : 0u);
@@ -1664,7 +1666,7 @@ int main(void)
         memset(&saved, 0, sizeof saved);                /* a 0x77 fill would not pack into the room */
         saved.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
         kick_save27(&saved, knob, &amount[0][0]);
-        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+        for (k = 0; k < STORE_KICK_KNOBS; k++) {
             place = store_kick_place_of(k);
             own_ok &= saved.kick[place] == knob[k] && !memcmp(saved.kick_amount[place], amount[k], DRONE_BANK_LFOS);
         }
@@ -1712,12 +1714,13 @@ int main(void)
         kick_at_start27(&taken);
         memset(knob, 0xAA, sizeof knob);
         kick_load27(&taken, knob, &amount[0][0]);
-        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+        for (k = 0; k < STORE_KICK_KNOBS; k++) {
             own_ok &= knob[k] == drone_kick_spec[k].start;
             for (l = 0; l < DRONE_BANK_LFOS; l++)
                 own_ok &= !amount[k][l] && !taken.kick_amount[store_kick_place_of(k)][l];
         }
-        check("the kick at its start: the eight knobs at their start (HP 0, LP 127, no resonance), no amount", own_ok && knob[DRONE_KICK_LP] == 127 && knob[DRONE_KICK_HP] == 0);
+        check("the kick at its start: the eight knobs at their start (HP 0, LP 127, no resonance), no amount; TAIL at 100 % (50), no cable", own_ok && knob[DRONE_KICK_LP] == 127 && knob[DRONE_KICK_HP] == 0
+              && knob[DRONE_KICK_TAIL] == 50);
     }
 
     /* ---- a FLOOR's MOV and GRIT (layout 20): until layout 19 their places were its SPEED and its old GRIT. A FLOOR of such a record has both at 0 with no LFO on them; all else is as it was ---- */
@@ -2461,7 +2464,7 @@ int main(void)
               taken.vca_mod[3][0].from == KNOB_FROM_LFO + 11u && taken.vca_mod[3][0].amount == 50 && taken.vca_mod[3][1].from == KNOB_FROM_ENV
               && taken.vca_mod[3][2].from == KNOB_FROM_ENV + 5u && taken.vca_mod[3][2].amount == -60);
         check("layout 28's values are smaller: 13538 bytes, of 23078 (store_values_from_27 makes them in the same RAM); layout 29's 15758, in the same room",
-              STORE_VALUES_V28 == 13538u && sizeof(store_values_t) == 15758u && sizeof(store_values_v27_t) == 23078u && sizeof(store_room_t) == sizeof(store_values_v27_t));
+              STORE_VALUES_V28 == 13538u && STORE_VALUES_V30 == 15758u && sizeof(store_values_v27_t) == 23078u && sizeof(store_room_t) == sizeof(store_values_v27_t));
     }
 
 
@@ -2662,7 +2665,7 @@ int main(void)
         now_in.seq[3][STORE_V29_HITS] = 7 ^ 4, now_in.seq[3][STORE_V29_STEPS] = 8 ^ 16, now_in.seq[3][STORE_V29_SHIFT] = 2;
         now_in.seq_mod[3][STORE_V29_STEPS][0] = (knob_mod_t){ KNOB_FROM_LFO + 1u, 40 };
         memset(&old, 0, sizeof old);
-        ok = store_pack(&now_in, sizeof now_in, old.values, sizeof old.values) > 0u;
+        ok = store_pack(&now_in, STORE_VALUES_V30, old.values, sizeof old.values) > 0u;     /* layout 29's firmware: its 15758 bytes */
         old.magic = STORE_MAGIC, old.layout = 29, old.count = 9;
         old.check = store_crc(&old, sizeof old);
         memset(slots, 0xFF, sizeof slots);
@@ -2714,6 +2717,105 @@ int main(void)
             check("every old loop of STEPS 1 .. 16, HITS 1 .. STEPS: as many hits; STEPS 16 each on its old step or the next, the others inside their old step or under 0.001 step before", kept && moved > 0u);
         }
         his_patch_29();
+    }
+
+    /* ---- layout 31 (Kevin, 2026-12-21: the kick's TAIL, "can i have a knob to set that in the kick voice ?"): two fields after all of layout 30's, so a record of layout 29 or 30 is the
+     * start of one of this layout (STORE_VALUES_V30, 15758 bytes) and ends with TAIL at its start (100 %, 50) and no cable ---- */
+    {
+        static store_values_t now_in, now_out;
+        static store_record_t record;
+        uint8_t knob[DRONE_KICK_NKNOB], back[DRONE_KICK_NKNOB];
+        knob_mod_t mod[DRONE_KICK_NKNOB][KNOB_MODS], mod_back[DRONE_KICK_NKNOB][KNOB_MODS];
+        uint32_t k;
+        int ok;
+        check("layout 31's two fields end the values: TAIL's byte is layout 30's padding byte (the 15758th), its cables follow, and the struct is 15764 bytes in the same room",
+              STORE_VALUES_V30 == 15758u && STORE_LAYOUT == 31u && offsetof(store_values_t, kick_tail) == STORE_VALUES_V30 - 1u && offsetof(store_values_t, kick_tail_mod) == STORE_VALUES_V30
+              && sizeof(store_values_t) == STORE_VALUES_V30 + sizeof now_in.kick_tail_mod && sizeof(store_room_t) == sizeof(store_values_v27_t));
+        check("a record of layout 31 is as long as the others", store_size(31) == sizeof(store_record_t) && store_size(32) == 0u);
+        memset(&now_in, 0, sizeof now_in);      /* a record of this layout: TAIL 12 (12 of 100 steps: 24 %) and its three cables, the kick's other knobs, all as they were */
+        now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
+        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+            knob[k] = (uint8_t)(k == DRONE_KICK_TAIL ? 12u : 30u + k);
+            memset(mod[k], 0, sizeof mod[k]);
+        }
+        mod[DRONE_KICK_TAIL][0] = (knob_mod_t){ KNOB_FROM_LFO + 3u, 40 }, mod[DRONE_KICK_TAIL][1] = (knob_mod_t){ KNOB_FROM_ENV + 7u, -100 }, mod[DRONE_KICK_TAIL][2] = (knob_mod_t){ KNOB_FROM_LFO + 11u, 1 };
+        mod[DRONE_KICK_BODY][1] = (knob_mod_t){ KNOB_FROM_LFO + 5u, 70 };
+        store_kick_save(&now_in, knob, mod);
+        check("a save keeps TAIL as its difference from its start (12 and 50: 62), its cables beside it, and the eight others on their places",
+              now_in.kick_tail == (12u ^ 50u) && !memcmp(now_in.kick_tail_mod, mod[DRONE_KICK_TAIL], sizeof now_in.kick_tail_mod)
+              && now_in.kick[store_kick_place_of(DRONE_KICK_BODY)] == 31u && now_in.kick_mod[store_kick_place_of(DRONE_KICK_BODY)][1].amount == 70);
+        ok = store_seal(&slots[1], &now_in, 60) && store_valid(&slots[1]) && store_newest(slots) == 1 && slots[1].layout == 31u;
+        memset(&now_out, 0x55, sizeof now_out);
+        take28(&slots[1], &now_out);
+        memset(back, 0xAA, sizeof back);
+        memset(mod_back, 0xAA, sizeof mod_back);
+        store_kick_load(&now_out, back, mod_back);
+        check("a layout 31 save and load: TAIL 12 and its three cables come back, the other knobs and cables too, the values byte for byte",
+              ok && !memcmp(&now_in, &now_out, sizeof now_in) && !memcmp(knob, back, sizeof knob) && !memcmp(mod, mod_back, sizeof mod));
+        for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+            knob[k] = drone_kick_spec[k].start;
+            memset(mod[k], 0, sizeof mod[k]);
+        }
+        store_kick_save(&now_in, knob, mod);
+        check("TAIL at its start (50) and no cable: all zeros in the record, as every value at its start", now_in.kick_tail == 0u && knob_still(now_in.kick_tail_mod));
+        now_in.kick_tail = 255u;                /* a flash that is not ours: 255 ^ 50 is past TAIL's top, a cable with an amount past 100, and a second one of the same source */
+        now_in.kick_tail_mod[0] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 120 };
+        now_in.kick_tail_mod[1] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 90 };
+        now_in.kick_tail_mod[2] = (knob_mod_t){ KNOB_FROM_ENV + 1u, -90 };
+        ok = store_seal(&slots[1], &now_in, 61) && store_valid(&slots[1]);
+        take28(&slots[1], &now_out);
+        store_kick_load(&now_out, back, mod_back);
+        check("a TAIL past its top is held at it (100: 200 %); its cables are whole as every knob's: an amount held within -100 .. 100, a second cable of the same source none", ok
+              && back[DRONE_KICK_TAIL] == drone_kick_spec[DRONE_KICK_TAIL].top && mod_back[DRONE_KICK_TAIL][0].from == KNOB_FROM_LFO + 2u && mod_back[DRONE_KICK_TAIL][0].amount == 100
+              && !knob_mod_on(&mod_back[DRONE_KICK_TAIL][1]) && mod_back[DRONE_KICK_TAIL][2].from == KNOB_FROM_ENV + 1u && mod_back[DRONE_KICK_TAIL][2].amount == -90);
+
+        /* a record of layout 30, 29 or 28, or of 27 or older: its bytes end before TAIL's, and a take (into a room that held TAIL 12 and cables) leaves TAIL at 50 with no cable */
+        memset(&now_in, 0, sizeof now_in);
+        now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
+        now_in.tempo = 90;
+        now_in.kick[store_kick_place_of(DRONE_KICK_BODY)] = 77;
+        now_in.kick_mod[store_kick_place_of(DRONE_KICK_BODY)][0] = (knob_mod_t){ KNOB_FROM_LFO + 1u, 25 };
+        now_in.kick_tail = 0xFFu;               /* the byte that was the struct's padding: in the 15758 bytes of a record of layout 30, and not TAIL there (a take makes it 0) */
+        now_in.kick_tail_mod[2] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 33 };     /* after the 15758 bytes: not in a record of layout 30 */
+        for (k = 29; k <= 30u; k++) {
+            memset(&record, 0, sizeof record);
+            record.magic = STORE_MAGIC, record.layout = k, record.count = 70 + k;
+            ok = store_pack(&now_in, STORE_VALUES_V30, record.values, sizeof record.values) > 0u;
+            record.check = store_crc(&record, sizeof record);
+            ok &= store_valid(&record);
+            memset(&now_out, 0x55, sizeof now_out);
+            now_out.kick_tail = 12u ^ 50u, now_out.kick_tail_mod[0] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 33 };
+            take28(&record, &now_out);
+            store_kick_load(&now_out, back, mod_back);
+            check(k == 30u ? "a record of layout 30 (its 15758 bytes): a saved one; TAIL 50 (100 %) and no cable, every other value as it was" : "a record of layout 29: the same",
+                  ok && back[DRONE_KICK_TAIL] == 50u && knob_still(mod_back[DRONE_KICK_TAIL]) && !now_out.kick_tail && knob_still(now_out.kick_tail_mod) && back[DRONE_KICK_BODY] == 77u
+                  && mod_back[DRONE_KICK_BODY][0].amount == 25 && now_out.tempo == 90 && !memcmp(&now_out, &now_in, offsetof(store_values_t, kick_seq)));
+        }
+        memset(&record, 0, sizeof record);
+        record.magic = STORE_MAGIC, record.layout = 28, record.count = 90;
+        ok = store_pack(&now_in, STORE_VALUES_V28, record.values, sizeof record.values) > 0u;
+        record.check = store_crc(&record, sizeof record);
+        ok &= store_valid(&record);
+        now_out.kick_tail = 12u ^ 50u, now_out.kick_tail_mod[0] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 33 };
+        take28(&record, &now_out);
+        store_kick_load(&now_out, back, mod_back);
+        check("a record of layout 28: TAIL 50 and no cable", ok && back[DRONE_KICK_TAIL] == 50u && knob_still(mod_back[DRONE_KICK_TAIL]) && !now_out.kick_tail && knob_still(now_out.kick_tail_mod));
+        {   /* layout 27, and 15 (an older kick: its eight places and no TAIL) */
+            static store_values_v27_t was;
+            real_values(&was);
+            for (k = 27; k >= 15u; k -= 12u) {
+                memset(&record, 0, sizeof record);
+                record.magic = STORE_MAGIC, record.layout = k, record.count = 91;
+                ok = store_pack(&was, k == 27u ? STORE_VALUES_V27 : STORE_VALUES_V20, record.values, sizeof record.values) > 0u;
+                record.check = store_crc(&record, sizeof record);
+                ok &= store_valid(&record);
+                now_out.kick_tail = 12u ^ 50u, now_out.kick_tail_mod[0] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 33 };
+                take28(&record, &now_out);
+                store_kick_load(&now_out, back, mod_back);
+                check(k == 27u ? "a record of layout 27: TAIL 50 and no cable" : "a record of layout 15: TAIL 50 and no cable", ok && back[DRONE_KICK_TAIL] == 50u
+                      && knob_still(mod_back[DRONE_KICK_TAIL]) && !now_out.kick_tail && knob_still(now_out.kick_tail_mod));
+            }
+        }
     }
 
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");

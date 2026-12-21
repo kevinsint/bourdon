@@ -3824,15 +3824,20 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
 /* ---- the kick's page (OP6) ----
  * As the play page: OP6 KICK in the top line, and SEQ at its right in lilac, where its hits are set (the SEQ key); the picture; a dial for each right encoder with its name, the layers' squares
  * at their left, the marks of the LFOs with an amount on each; the value line, the whole width. Layer 1's picture is the kick's scene
- * (view_scene); layer 2's the curve of both cuts, as the DJ filter page draws it. The LFO
+ * (view_scene); layer 2's the curve of both cuts, as the DJ filter page draws it; layer 3's the scene again, and it has a dial for TAIL alone: the three other places are empty
+ * (view_dial_blank: no ring, no name, no marks, as a designed voice's empty knob on the play page). The LFO
  * key held: in turquoise the range the current LFO moves each value over, its amount on the value line, and the row of the twelve LFOs in the place over the voices' boxes */
 static const char *const view_kick_name[DRONE_KICK_NKNOB] = {
     [DRONE_KICK_CLICK] = "CLICK", [DRONE_KICK_BODY] = "BODY", [DRONE_KICK_TEXTURE] = "TEXTURE",
-    [DRONE_KICK_DRIVE] = "DRIVE", [DRONE_KICK_HP] = "HP", [DRONE_KICK_LP] = "LP", [DRONE_KICK_HPQ] = "HPQ", [DRONE_KICK_LPQ] = "LPQ",
+    [DRONE_KICK_DRIVE] = "DRIVE", [DRONE_KICK_HP] = "HP", [DRONE_KICK_LP] = "LP", [DRONE_KICK_HPQ] = "HPQ", [DRONE_KICK_LPQ] = "LPQ", [DRONE_KICK_TAIL] = "TAIL",
 };
 static uint32_t view_kick_layer(const view_model_t *m)
 {
     return m->kick_layer < PANEL_KICK_LAYERS ? m->kick_layer : 0u;
+}
+static int view_kick_curve(const view_model_t *m)       /* the picture is the curve of both cuts: layer 2's; the scene is layer 1's and layer 3's */
+{
+    return view_kick_layer(m) == 1u;
 }
 static uint32_t view_kick_held(const view_model_t *m, uint32_t knob)    /* a knob's value, within its range */
 {
@@ -3845,8 +3850,9 @@ static void view_kick_cuts(const view_model_t *m, uint16_t *dj_cut, uint8_t *dj_
     dj_res[DRONE_DJ_HIGH] = m->kick_knob[DRONE_KICK_HPQ] & 127u;
     dj_res[DRONE_DJ_LOW] = (uint8_t)drone_kick_lpq(m->kick_knob[DRONE_KICK_LPQ] & 127u, view_kick_held(m, DRONE_KICK_LP) * 256, view_kick_held(m, DRONE_KICK_LP) * 256);   /* the engine takes less of LPQ near LP's open end: the curve shows what is heard */
 }
-/* the value line: what the knob turned last sets, "BODY 50%" (kick.h's own percent), "DRIVE 40%", "HP 120 HZ" or "HP OFF", "LP 8 KHZ" or "LP OFF", "HPQ 3DB" and "LPQ 3DB" (the DJ filter's); the LFO
- * key or the ENV key held: that knob's name and the current LFO's or envelope's amount on it, "BODY +65" (view_cable_text) */
+/* the value line: what the knob turned last sets, "BODY 50%" (kick.h's own percent), "DRIVE 40%", "HP 120 HZ" or "HP OFF", "LP 8 KHZ" or "LP OFF", "HPQ 3DB" and "LPQ 3DB" (the DJ filter's), "TAIL 100%"
+ * (a step of it is 2 % of the gate); the LFO key or the ENV key held: that knob's name and the current LFO's or envelope's amount on it, "BODY +65" (view_cable_text). A place with no knob (an empty
+ * place of the third layer, ALGORITHM): an empty line */
 static void view_kick_value_text(char *to, const view_model_t *m)
 {
     int32_t knob = panel_kick_knob(view_held(m) ? m->amount_touched : m->touched, (int)view_kick_layer(m));
@@ -3865,6 +3871,8 @@ static void view_kick_value_text(char *to, const view_model_t *m)
         view_put(view_put_number(view_put(view_put(to, view_kick_name[knob]), " "), kick_mod_percent(m->kick_knob[knob])), "%");
     } else if (knob == DRONE_KICK_DRIVE) {
         view_percent_text(view_put(to, "DRIVE "), m->kick_knob[knob] & 127u, 127u);
+    } else if (knob == DRONE_KICK_TAIL) {
+        view_put(view_put_number(view_put(to, "TAIL "), view_kick_held(m, knob) * 2u), "%");
     } else if (knob == DRONE_KICK_HP) {
         if (dj_cut[DRONE_DJ_HIGH])
             view_hz_unit_text(view_put(to, "HP "), view_place_hz(dj_cut[DRONE_DJ_HIGH]));
@@ -3883,19 +3891,24 @@ static void view_kick_value_text(char *to, const view_model_t *m)
         view_dj_text(to, dj, DRONE_DJ_KNOB_LOW_RES);
     }
 }
-static view_dial_t view_kick_dial(const view_model_t *m, uint32_t n)
+static view_dial_t view_kick_dial(const view_model_t *m, uint32_t n)   /* an empty place (the third layer's last three): all 0 */
 {
-    uint32_t knob = (uint32_t)panel_kick_knob(PANEL_ENC_VALUES + n, (int)view_kick_layer(m)), top = drone_kick_spec[knob].top;
-    view_moved_t moved = view_moved_cables(m, m->kick_mod[knob], (int32_t)top, view_held_from(m, 0));
+    int32_t place = panel_kick_knob(PANEL_ENC_VALUES + n, (int)view_kick_layer(m));
+    uint32_t knob, top;
+    view_moved_t moved;
+    if (place < 0)
+        return (view_dial_t){ 0, 0, 0, 0, 0 };
+    knob = (uint32_t)place, top = drone_kick_spec[knob].top;
+    moved = view_moved_cables(m, m->kick_mod[knob], (int32_t)top, view_held_from(m, 0));
     return view_dial_of((int32_t)view_kick_held(m, knob) * 256, &moved, top, view_held(m) ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
 static int view_kick_picture_new(const view_model_t *m, const view_model_t *shown)
 {
     uint16_t dj_cut[DRONE_DJ_CUTS], cut_was[DRONE_DJ_CUTS];
     uint8_t dj_res[DRONE_DJ_CUTS], res_was[DRONE_DJ_CUTS];
-    if (view_kick_layer(m) != view_kick_layer(shown))
+    if (view_kick_curve(m) != view_kick_curve(shown))
         return 1;
-    if (!view_kick_layer(m))                    /* the scene is still */
+    if (!view_kick_curve(m))                    /* the scene is still */
         return 0;
     view_kick_cuts(m, dj_cut, dj_res);
     view_kick_cuts(shown, cut_was, res_was);
@@ -3905,7 +3918,7 @@ static void view_kick_picture(const view_model_t *m)
 {
     uint16_t dj_cut[DRONE_DJ_CUTS];
     uint8_t dj_res[DRONE_DJ_CUTS];
-    if (!view_kick_layer(m)) {
+    if (!view_kick_curve(m)) {
         view_scene(SCENE_KICK);
         return;
     }
@@ -3926,16 +3939,19 @@ static void view_kick(const view_model_t *m, const view_model_t *shown, int all)
     if (layer_new)
         view_layers(PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS), layer);
     for (n = 0; n < 4u; n++) {
-        uint32_t knob = (uint32_t)panel_kick_knob(PANEL_ENC_VALUES + n, (int)layer);
+        int32_t knob = panel_kick_knob(PANEL_ENC_VALUES + n, (int)layer);       /* -1: an empty place: no dial, no name, no marks */
         view_dial_t now = view_kick_dial(m, n), before = view_kick_dial(shown, n);
-        const char *name = view_kick_name[knob];
+        const char *name = knob < 0 ? "" : view_kick_name[knob];
         int bright = held ? m->amount_touched == PANEL_ENC_VALUES + n : m->touched == PANEL_ENC_VALUES + n;
         int bright_was = view_held(shown) ? shown->amount_touched == PANEL_ENC_VALUES + n : shown->touched == PANEL_ENC_VALUES + n;
         if (amounts_new)
-            view_cable_marks(n, m->kick_mod[knob], view_held_from(m, 0));
+            view_cable_marks(n, knob < 0 ? 0 : m->kick_mod[knob], view_held_from(m, 0));
         if (!held_new && !layer_new && bright == bright_was && view_same(&now, &before, sizeof now))
             continue;
-        view_dial(n, &now);
+        if (knob < 0)
+            view_dial_blank(n);
+        else
+            view_dial(n, &now);
         view_dial_name(n, name, bright);
     }
     view_kick_value_text(text, m);

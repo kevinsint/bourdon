@@ -927,6 +927,11 @@ static void kick_tests(void)
         drone_kick_values(&kick, now, value_q8);
         check("at half the LFO's height: half the way", abs(value_q8[DRONE_KICK_BODY] - (64 * 256 + 127 * 128)) < 256
               && abs(value_q8[DRONE_KICK_CLICK] - (64 * 256 - 127 * 64)) < 256);
+        cable(kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 4, 100);
+        now[KNOB_FROM_LFO + 4] = 32767;
+        drone_kick_values(&kick, now, value_q8);
+        check("TAIL starts at 100 % (50 of its 100 steps), takes the LFOs as the others do, and tops at 200 %", drone_kick_spec[DRONE_KICK_TAIL].top == 100 && drone_kick_spec[DRONE_KICK_TAIL].start == 50
+              && DRONE_KICK_NKNOB == 9 && value_q8[DRONE_KICK_TAIL] == 100 * 256);
     }
     {   /* no hit: silent; a hit by hand: a sound from that call on, and nothing before it */
         c = kicked();
@@ -1075,7 +1080,7 @@ static void kick_tests(void)
         }
         check("later its gain is back at 1: a plain kick is as it was, to the bit", same_all && engine.kick.top_gain == DRONE_KICK_TOP_ONE);
     }
-    {   /* HP between 0 and a few steps and back, as an LFO takes it, under a held body: it comes in and goes out with no jump (it is not there at 0, and cuts at 20 Hz from 0 up) */
+    {   /* HP between 0 and a few steps and back, as an LFO takes it, under a body that its GATE makes long (TAIL 100 %): it comes in and goes out with no jump (it is not there at 0, and cuts at 20 Hz from 0 up) */
         int32_t before = 0, before2 = 0, corner = 0, corner_still[2] = { 0, 0 };
         uint32_t way;
         for (way = 0; way < 3u; way++) {        /* HP still at 0, still at 4, then in and out: no corner sharper than the sound's own */
@@ -1098,7 +1103,7 @@ static void kick_tests(void)
             if (way < 2u)
                 corner_still[way] = corner;
         }
-        printf("kick: HP in and out under a held body: the sharpest corner %d, with HP still %d and %d\n", (int)corner, (int)corner_still[0], (int)corner_still[1]);
+        printf("kick: HP in and out under a long body: the sharpest corner %d, with HP still %d and %d\n", (int)corner, (int)corner_still[0], (int)corner_still[1]);
         check("HP comes in and goes out with no jump", corner > 0 && corner <= (corner_still[0] > corner_still[1] ? corner_still[0] : corner_still[1]) + 16);
     }
     {   /* LP: 127 is none. Lower, it takes the highs and leaves the lows; LPQ makes a peak at the cut, all of it at 5 kHz and lower */
@@ -1131,7 +1136,7 @@ static void kick_tests(void)
             check("LPQ all up: a peak of 22 dB at the cut, 25 over LPQ 0", fabs(20.0 * log10(peak_at[n][1] / peak_at[n][0]) - 25.0) < 1.0);
         }
     }
-    {   /* LP between 127 and lower and back, as an LFO takes it, under a held body: it comes in and goes out with no jump, with and without its resonance */
+    {   /* LP between 127 and lower and back, as an LFO takes it, under a body that its GATE makes long (TAIL 100 %): it comes in and goes out with no jump, with and without its resonance */
         uint32_t way, resonance;
         for (resonance = 0; resonance < 2u; resonance++)
             for (i = 0; i < 2u; i++) {          /* to 126 and to 100 */
@@ -2475,12 +2480,12 @@ static void seq_cables_tests(void)
         ok &= value[k] == kickseq_spec[k].top && knob_mod_on(&kick.seq_mod[k][2]);
     check("three cables (two LFOs and an envelope) on each of the twelve knobs, PHASE too: each at its top", ok && value[KICKSEQ_PHASE] == 127);
 }
-/* the hold the kick's body takes from its sequencer and by hand */
+/* the time the kick's body's DECAY is longer by (kick_longer), which TAIL (100 % at the start: all of the gate) takes from its sequencer's gate and by hand */
 static void kick_hold_tests(void)
 {
     drone_controls_t c;
     uint32_t n;
-    /* the hold the kick's body takes: its gate cut by the next hit that plays (GATE 127 is 8 steps, the next hit of 4 of 16 is 4 steps on); a hit by hand: GATE's own 8 steps;
+    /* the gate the kick's body takes at TAIL 100 %: cut by the next hit that plays (GATE 127 is 8 steps, the next hit of 4 of 16 is 4 steps on); a hit by hand: GATE's own 8 steps;
      * GATE 0: none (a trig) */
     uint32_t hits_seen = 0, cut = 1, hand = 1, none = 1;
     c = seq_kicked(4);                      /* 60 BPM: a hit a beat */
@@ -2489,18 +2494,126 @@ static void kick_hold_tests(void)
     for (n = 0; n < 4u * SECOND / DRONE_BLOCK_FRAMES; n++) {
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
         if (engine.call.kick_hit_at != KICK_NO_HIT)
-            hits_seen++, cut &= engine.kick.kick.voice.hold == seqlaw_frames(4u * 65536u, engine.kick.seq.frames_a_step) && engine.call.kick_hold_frames == engine.kick.kick.voice.hold;
+            hits_seen++, cut &= engine.kick.kick.voice.longer == seqlaw_frames(4u * 65536u, engine.kick.seq.frames_a_step) && engine.call.kick_hold_frames == engine.kick.kick.voice.longer;
     }
     c.kick.hits++;
     render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
-    hand &= engine.call.kick_hit_at == 0 && engine.kick.kick.voice.hold == seqlaw_frames(8u * 65536u, engine.kick.seq.frames_a_step);
+    hand &= engine.call.kick_hit_at == 0 && engine.kick.kick.voice.longer == seqlaw_frames(8u * 65536u, engine.kick.seq.frames_a_step);
     c.kick.seq[KICKSEQ_GATE] = 0;
     for (n = 0; n < 2u * SECOND / DRONE_BLOCK_FRAMES; n++) {
         render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
         if (engine.call.kick_hit_at != KICK_NO_HIT)
-            none &= engine.kick.kick.voice.hold == 0u;
+            none &= engine.kick.kick.voice.longer == 0u;
     }
-    check("the kick's body holds its hit's gate cut by the next hit (4 of the 8 steps of GATE 127), by hand GATE's own 8 steps, GATE 0 none", hits_seen == 4u && cut && hand && none);
+    check("TAIL 100 %: the kick's body's DECAY is longer by its hit's gate cut by the next hit (4 of the 8 steps of GATE 127), by hand GATE's own 8 steps, GATE 0 none", hits_seen == 4u && cut && hand && none);
+}
+/* the first hit of a new engine on `c`: the kick's `longer` that it takes, and the gate it was given (call->kick_hold_frames); 0xFFFFFFFF: no hit in 400 calls */
+static uint32_t tail_first_hit(const drone_controls_t *c, uint32_t *gate)
+{
+    uint32_t n;
+    drone_init(&engine);
+    for (n = 0; n < 400u; n++) {
+        render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
+        if (engine.call.kick_hit_at != KICK_NO_HIT) {
+            *gate = engine.call.kick_hold_frames;
+            return engine.kick.kick.voice.longer;
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+#define TAIL_WAVE_CALLS (SECOND / DRONE_BLOCK_FRAMES)
+/* TAIL: how much of a hit's gate (0 .. 200 %, 100 % at the start) lengthens the body's DECAY (Kevin, 2026-12-21: "use a decay from the trigger, but make it longer if the gate is
+ * longer"). 0: the plain kick, to the bit; the gate itself (the envelopes' GATE OPEN, the sequencer's hold) does not change; a cable takes TAIL at the hit and the note keeps it */
+static void kick_tail_tests(void)
+{
+    static int32_t wave_gate_0[TAIL_WAVE_CALLS][DRONE_BLOCK_FRAMES];
+    drone_controls_t c;
+    uint32_t n, gate = 0, gate_plain = 0, longer, ok;
+    c = seq_kicked(1);
+    c.kick.seq[KICKSEQ_GATE] = 113;
+    c.kick.knob[DRONE_KICK_TAIL] = 0;
+    check("TAIL 0 and a gate: the hit takes no longer DECAY", tail_first_hit(&c, &gate) == 0u && gate > 0u);
+    c.kick.seq[KICKSEQ_GATE] = 0;
+    drone_init(&engine);
+    for (n = 0; n < TAIL_WAVE_CALLS; n++) {
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        memcpy(wave_gate_0[n], kick_wave(&engine), sizeof wave_gate_0[n]);
+    }
+    c.kick.seq[KICKSEQ_GATE] = 113;
+    drone_init(&engine);
+    for (n = 0, ok = 1; n < TAIL_WAVE_CALLS; n++) {
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        ok &= !memcmp(wave_gate_0[n], kick_wave(&engine), sizeof wave_gate_0[n]);
+    }
+    check("TAIL 0: the kick after a hit with GATE 113 is the kick with GATE 0, to the bit (a second of it)", ok);
+    c.kick.knob[DRONE_KICK_TAIL] = 100;
+    longer = tail_first_hit(&c, &gate);
+    check("TAIL 200 %: the DECAY is longer by twice the gate", gate > 0u && longer == 2u * gate);
+    c.kick.knob[DRONE_KICK_TAIL] = 25;
+    longer = tail_first_hit(&c, &gate);
+    check("TAIL 50 %: by half the gate (to a frame)", gate > 1u && longer * 2u <= gate && longer * 2u + 2u >= gate);
+    {   /* the product in 32 bits, as a 64-bit one gives it, from a gate of nothing to the longest (32 steps of 1/4 at 10 BPM: 8.5 million frames) at each TAIL of the knob */
+        static const uint32_t gates[] = { 0, 1, 255, 256, 257, 65535, 65536, 44118, 1u << 20, 8521760u, 8521761u };
+        uint32_t g, t, same = 1;
+        for (g = 0; g < sizeof gates / sizeof gates[0]; g++)
+            for (t = 0; t <= 100u; t++)
+                same &= drone_kick_tail(gates[g], (int32_t)(t * 256u)) == (uint32_t)((uint64_t)gates[g] * (t * 256u / 50u) >> 8);
+        check("drone_kick_tail: gate x TAIL in 32 bits, the same as a 64-bit product, for every TAIL and gates up to 8.5 million frames", same);
+        c = seq_kicked(1);
+        c.tempo = DRONE_TEMPO_LOW;
+        c.kick.seq[KICKSEQ_STEPS] = 32, c.kick.seq[KICKSEQ_LENGTH] = 0, c.kick.knob[DRONE_KICK_TAIL] = 100;
+        c.kick.seq[KICKSEQ_SHAPE] = 106, c.kick.seq[KICKSEQ_GATE] = 127, c.kick.seq[KICKSEQ_DEPTH] = 127, c.kick.seq[KICKSEQ_PHASE] = 32;     /* GATE 127 is 8 steps, the curve at its top four times that */
+        longer = tail_first_hit(&c, &gate);
+        printf("kick TAIL 200 %%: a gate of 32 steps of 1/4 at 10 BPM: %u frames, longer by %u\n", gate, longer);
+        check("a gate of 32 steps of 1/4 at 10 BPM (8.5 million frames) at TAIL 200 %: twice the gate, no overflow", gate > 8000000u && gate < 8700000u && longer == 2u * gate);
+    }
+    {   /* a cable on TAIL: taken at the hit and kept for that note. A steady LFO at its top (LEVEL 0, OFFSET at its top) with an amount of 100: TAIL 100 % more than its knob (0) */
+        uint32_t l, k, hits_seen = 0, kept = 1, next = 0;
+        c = seq_kicked(2);
+        c.kick.seq[KICKSEQ_STEPS] = 8, c.kick.seq[KICKSEQ_LENGTH] = 1, c.kick.seq[KICKSEQ_GATE] = 113;
+        c.kick.knob[DRONE_KICK_TAIL] = 0;
+        for (l = 0; l < DRONE_BANK_LFOS; l++)
+            for (k = 0; k < DRONE_BANK_NPARAM; k++)
+                c.bank[l][k] = drone_bank_spec[k].start;
+        c.bank[0][DRONE_BANK_LEVEL] = 0;
+        c.bank[0][DRONE_BANK_OFFSET] = drone_bank_spec[DRONE_BANK_OFFSET].top;
+        drone_init(&engine);
+        for (n = 0; n < 5u * SECOND / DRONE_BLOCK_FRAMES && hits_seen < 2u; n++) {
+            render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+            if (engine.call.kick_hit_at != KICK_NO_HIT && ++hits_seen == 1u) {
+                kept &= engine.kick.kick.voice.longer == 0u;
+                cable(c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 0, 100);       /* the note that sounds keeps its TAIL */
+            } else if (engine.call.kick_hit_at != KICK_NO_HIT) {
+                next = engine.kick.kick.voice.longer;
+                gate = engine.call.kick_hold_frames;
+            } else {
+                kept &= !hits_seen || engine.kick.kick.voice.longer == 0u;
+            }
+        }
+        check("a cable on TAIL (an LFO at its top, 100): the next hit has TAIL 200 %, the note that sounds keeps its own", hits_seen == 2u && kept && gate > 0u && next <= 2u * gate && next + gate / 100u >= 2u * gate);
+    }
+    {   /* the gate stays the gate: what an envelope with TRIGGER KICK (GATE OPEN) and the sequencer's hold read is the same at TAIL 0 and 200 % */
+        c = seq_kicked(4);
+        c.kick.seq[KICKSEQ_GATE] = 127;
+        c.kick.knob[DRONE_KICK_TAIL] = 0;
+        tail_first_hit(&c, &gate_plain);
+        ok = engine.bank.seq_hold[DRONE_SEQS] == gate_plain;
+        c.kick.knob[DRONE_KICK_TAIL] = 100;
+        tail_first_hit(&c, &gate);
+        check("TAIL moves no gate: the hold an envelope's TRIGGER KICK reads is the same at TAIL 0 and 200 %", gate_plain > 0u && gate == gate_plain && ok && engine.bank.seq_hold[DRONE_SEQS] == gate);
+    }
+    {   /* a hit by hand holds GATE's own length: TAIL's part of it */
+        c = seq_kicked(0);
+        c.kick.seq[KICKSEQ_GATE] = 113;
+        c.kick.knob[DRONE_KICK_TAIL] = 25;
+        drone_init(&engine);
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        c.kick.hits++;
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+        gate = seqlaw_frames(seqlaw_gate_length(c.kick.seq), engine.kick.seq.frames_a_step);
+        check("a hit by hand at TAIL 50 %: half of GATE's own length", engine.call.kick_hit_at == 0 && gate > 1u && engine.call.kick_hold_frames == gate
+              && engine.kick.kick.voice.longer * 2u <= gate && engine.kick.kick.voice.longer * 2u + 2u >= gate);
+    }
 }
 /* PHASE turns the gate curve that a hit's hold is read on (Kevin, 2026-12-20): a SINE gate curve of one turn a bar, a hit at the loop's start, GATE 64 and DEPTH 127: the kick holds the
  * law's gate of its values, GATE's own length at PHASE 0 (the curve's middle), two octaves more (four times) at 32 (90 degrees: the top), two octaves less at 96; a cable on PHASE moves the same
@@ -2519,7 +2632,7 @@ static void kick_phase_tests(void)
         for (n = 0; n < 4u && !hold[p]; n++) {
             render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
             if (engine.call.kick_hit_at != KICK_NO_HIT)
-                hold[p] = engine.kick.kick.voice.hold;
+                hold[p] = engine.kick.kick.voice.longer;
         }
         want[p] = seqlaw_frames(seqlaw_gate(c.kick.seq, 0, 0), engine.kick.seq.frames_a_step);
         ok &= hold[p] && hold[p] == want[p];
@@ -2616,7 +2729,7 @@ static void kickseq_tests(void)
         }
         check("the sequencer's first hit with GATE 0: the kick's own hit at the first frame, to the bit", same_all);
     }
-    {   /* the GATE: the body holds (kick_hold), so 300 ms after the hit there is more of it */
+    {   /* the GATE at TAIL 100 %: the body's DECAY is longer by it (kick_longer), so 300 ms after the hit there is more of it */
         double held, plain_gate;
         c = kicked();
         seq_start(&c.kick, 1);
@@ -6161,7 +6274,7 @@ static drone_controls_t sides_controls(void)    /* a whole random setting */
     memset(&c, 0, sizeof c);
     for (n = 0; n < DRONE_VOICES; n++)
         sides_voice(&c.voice[n], n);
-    for (k = 0; k < DRONE_KICK_NKNOB; k++)
+    for (k = 0; k < DRONE_KICK_TAIL; k++)       /* TAIL stays 0 (the plain kick) and draws nothing: the random stream, and so the pins, are the ones of before it */
         c.kick.knob[k] = (uint8_t)sides_below(128), sides_cable(c.kick.knob_mod[k], 0u, 0, KNOB_FROM_LFO, DRONE_BANK_LFOS);
     for (k = 0; k < KICKSEQ_NVALUE; k++)
         c.kick.seq[k] = (uint8_t)sides_below(128);
@@ -6275,9 +6388,12 @@ static void sides_count(const drone_t *d, const drone_controls_t *c, sides_seen_
  * kick's and the SEQs' random values are the new law's now, so their hits and gates are others. Pinned again with PHASE (2026-12-20; it was 0x02AA16C1, which this engine still gives with PHASE 0 and
  * no cable onto it, as run once with both forced): the random values and the kick's cables turn the gate curve now. Pinned again with STEPS and HITS stopping at 64 (2026-12-20; it was
  * 0x627BFE13): the random values reach 127 and the cables travel 64 steps now, so most random loops are others. Proof that nothing else moved: with STEPS and HITS drawn inside 64 and no cable onto
- * them, the engine of 3c19aeb and this one both give 0x584FCFD2 (run once, the test's settings changed in a scratch copy). CABLES_PINNED is this engine's: a pin against a change from here on ---- */
+ * them, the engine of 3c19aeb and this one both give 0x584FCFD2 (run once, the test's settings changed in a scratch copy). Pinned again with the kick's TAIL (2026-12-21; it was 0x484C8D3E): the
+ * random settings leave TAIL at 0 (no draw for it or its cables: the random stream is the same), which is the plain kick, and the old kick held its body by each hit's gate, so every random gate
+ * that the kick had is another sound now. Proof that nothing else moved: the engine of a15b1d7 with the kick's gate forced to 0 in drone_kick_run (kick_hold(&k->kick, hold * 0u), run once in a
+ * scratch copy) gives this value, 0x1625753C. CABLES_PINNED is this engine's: a pin against a change from here on ---- */
 enum { CABLES_VOICE, CABLES_VCA, CABLES_KICK, CABLES_SEQ, CABLES_BANK, CABLES_TEMPO, CABLES_ENV };
-#define CABLES_PINNED 0x484C8D3Eu
+#define CABLES_PINNED 0x1625753Cu
 #define CABLES_RUNS 400u
 #define CABLES_CALLS 16u
 static uint32_t cables_seed;
@@ -6332,7 +6448,7 @@ static void cables_setting(drone_controls_t *c)
         }
         cables_knob(c, CABLES_VCA, n, 0, DRONE_BANK_LFOS + DRONE_ENVS);
     }
-    for (k = 0; k < DRONE_KICK_NKNOB; k++)
+    for (k = 0; k < DRONE_KICK_TAIL; k++)       /* TAIL has no cable here: its draws would move the stream */
         cables_knob(c, CABLES_KICK, k, 0, DRONE_BANK_LFOS);
     for (k = 0; k < KICKSEQ_NKNOB; k++)
         cables_knob(c, CABLES_SEQ, k, 0, DRONE_BANK_LFOS);
@@ -10545,6 +10661,7 @@ int main(void)
     kickseq_tests();
     seq_cables_tests();
     kick_hold_tests();
+    kick_tail_tests();
     kick_phase_tests();
     stop_tests();
     bank_kept_tests();

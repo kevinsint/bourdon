@@ -832,9 +832,9 @@ static void dis_controls(uint32_t v, uint32_t dis, int snap)
         play_apply(v);
 }
 
-/* the kick's page: in its first layer KNOB1 to KNOB4 its three parts' MOD LEVELs and DRIVE; in its second HP, LP, HPQ and LPQ; OCT- held (`snap`):
+/* the kick's page: in its first layer KNOB1 to KNOB4 its three parts' MOD LEVELs and DRIVE; in its second HP, LP, HPQ and LPQ; in its third TAIL on KNOB1 and nothing on the other three; OCT- held (`snap`):
  * a knob snaps. The LFO key held or latched, or the ENV key held (`held`; `env`: the ENV key): SELECT chooses the bank's LFO or the envelope, the four knobs are
- * its cables onto what they hold (as any amount, 5 a click). ALGORITHM and PRESETS hold nothing: their clicks are taken and dropped. SELECT not held has been taken before
+ * its cables onto what they hold (as any amount, 5 a click). ALGORITHM and PRESETS hold nothing, nor do KNOB2 to KNOB4 of the third layer: their clicks are taken and dropped (they do not change the knob turned last). SELECT not held has been taken before
  * this (controls_show: it chooses the voice or the kick here) */
 static void kick_controls(int snap, int held, int env)
 {
@@ -965,8 +965,8 @@ _Static_assert(sizeof ((store_values_t *)0)->reverb == sizeof drone_controls.rev
                && sizeof ((store_values_t *)0)->howl_fine[0] == sizeof play_voice[0].howl_fine && sizeof ((store_values_t *)0)->design_place[0] == sizeof play_voice[0].design_place
                && sizeof ((store_values_t *)0)->design_mod[0] == sizeof play_voice[0].design_mod
                && sizeof ((store_values_t *)0)->mixer == sizeof mixer_channels && sizeof ((store_values_t *)0)->duck_amount == sizeof mixer_duck && sizeof ((store_values_t *)0)->duck == sizeof drone_controls.duck && sizeof ((store_values_t *)0)->dj == sizeof dj_knob && sizeof ((store_values_t *)0)->muted * 8u > MIXER_KICK
-               && sizeof ((store_values_t *)0)->kick == STORE_KICK_KNOBS && sizeof drone_controls.kick.knob == DRONE_KICK_NKNOB
-               && sizeof drone_controls.kick.knob_mod == sizeof ((store_values_t *)0)->kick_mod
+               && sizeof ((store_values_t *)0)->kick == STORE_KICK_KNOBS && sizeof drone_controls.kick.knob == STORE_KICK_KNOBS + sizeof ((store_values_t *)0)->kick_tail
+               && sizeof drone_controls.kick.knob_mod == sizeof ((store_values_t *)0)->kick_mod + sizeof ((store_values_t *)0)->kick_tail_mod
                && sizeof ((store_values_t *)0)->kick_seq == sizeof drone_controls.kick.seq && sizeof ((store_values_t *)0)->kick_seq_mod == sizeof drone_controls.kick.seq_mod
                && sizeof ((store_values_t *)0)->style_memory == sizeof style_memory && sizeof ((store_values_t *)0)->env == sizeof drone_controls.env && sizeof ((store_values_t *)0)->env_mod == sizeof drone_controls.env_mod
                && sizeof ((store_values_t *)0)->vca_less[0] == sizeof play_voice[0].vca_less && sizeof ((store_values_t *)0)->vca_mod[0] == sizeof play_voice[0].vca_mod,
@@ -1105,7 +1105,7 @@ static void controls_show(uint32_t now_ms)
     uint32_t notes_pressed = fm1_input_note_edges();
     int32_t key_set = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_BANK_NSET));      /* one of white keys 1 to 5 pressed: a layer of the bank's page */
     int32_t key_layer;                                          /* or of the play page: white keys 1 to 3, and 4 and 5 on a BOW voice, 4 on a RUNGLER, METAL or FORMULA; 6 and 7 the howl's */
-    int32_t kick_layer = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS));     /* or of the kick's page: white keys 1 and 2 */
+    int32_t kick_layer = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS));     /* or of the kick's page: white keys 1 to 3 */
     int32_t seq_layer = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS));       /* or of its sequencer's: white keys 1 to 3 */
     int32_t env_set = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_ENV_NSET));           /* or of the ENV page: white keys 1 to 3 */
     int play_kind;                                              /* the selected voice's kind (panel_play_kind): what layers it has */

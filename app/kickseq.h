@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
 /* The sequencers' run: the KICK's own and SEQ 1 .. 12 (drone.h), each on the bank's clock with its fifteen values. PLAY starts a sequencer on its first step, and it gives
- * drone.h the frame of each hit and how long it holds (its gate: the kick's body, kick.h's kick_hold; an envelope with GATE OPEN).
+ * drone.h the frame of each hit and how long it holds (its gate: the kick's TAIL takes its part of it to lengthen its body's DECAY, kick.h's kick_longer; an envelope with GATE OPEN holds as long).
  * The law, where a loop's hits fall and how long each one's gate is, is app/seqlaw.h's (the web demo Kevin approved on 2026-12-19, "Sequencer branches" Draft 9, and its PHASE, Draft 10): this file
  * plays it. The values' places, tops and starts are the law's (SEQLAW_...), under the names the engine, the store and the pages use:
  *   STEPS HITS ROT REST (layer 1), CURVE GRID BRANCHES PHASE (layer 2), SHAPE CYCLES GATE DEPTH (layer 3): the twelve a knob holds and a cable can move; then
@@ -21,7 +21,7 @@
  *   - one hit a call at most, and no queue: a later hit in the same call is dropped (hits closer than a call, 5.8 ms, fuse)
  *   - a hit's hold: its gate (worked out when it plays: the gate curve at its time), cut by the next hit that plays (for the last of a loop, the next loop's first)
  *   - the gate curve PER BAR runs from PLAY: its place comes from the steps since PLAY, so it does not jump when STEPS changes
- * A hit by hand (the kick's) holds GATE's own length (seqlaw_gate_length, no curve). */
+ * A hit by hand (the kick's) has GATE's own length for its gate (seqlaw_gate_length, no curve). */
 #ifndef KICKSEQ_H
 #define KICKSEQ_H
 

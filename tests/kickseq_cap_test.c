@@ -196,7 +196,7 @@ static void sweep(void)
  * bank's LFOs and the envelopes that move them, the tempo and its cable. The voices are left out: they take the sequencers' hits, they give them nothing */
 static void his_controls(drone_controls_t *c)
 {
-    static uint8_t raw[sizeof(store_values_t)];
+    static uint8_t raw[STORE_VALUES_V30];     /* layout 29's values, 15758 bytes: the record's TAIL, after them, is 0 */
     static store_record_t record;
     static store_room_t room;
     store_values_t *v = &room.values;

@@ -71,7 +71,7 @@ typedef struct {
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
     uint8_t kick;                   /* the kick is selected (OP6): its page is the one HOME, GLO and FX go back to. The voices' pages still act on the voice
                                      * selected last */
-    uint8_t kick_layer;             /* the kick's page's layer: 0 CLICK, BODY, TEXTURE, DRIVE; 1 HP, LP, HPQ, LPQ */
+    uint8_t kick_layer;             /* the kick's page's layer: 0 CLICK, BODY, TEXTURE, DRIVE; 1 HP, LP, HPQ, LPQ; 2 TAIL (and three empty places) */
     uint8_t seq_layer;              /* the SEQ page's layer: 0 HITS, BREAK, ROLL, GATE; 1 VARY, PROB, JITTER, SWING; 2 STEPS, SHIFT, CURVE, SPREAD */
     uint8_t seq_which;              /* the SEQ page's sequencer, SELECT's stop: PANEL_SEQ_KICK (the kick's) or 1 .. 12, SEQ n */
     uint8_t before_env;             /* the page the ENV page was opened from: the ENV key goes back to it */
@@ -1275,15 +1275,16 @@ static uint32_t panel_env_used(const play_voice_t voice[DRONE_VOICES], const vol
 }
 
 /* ---- the kick's page (OP6) ----
- * Two layers, on white keys 1 and 2: the first KNOB1 to KNOB4 the three parts' MOD LEVELs, CLICK, BODY, TEXTURE, and DRIVE; the second HP (a high-pass, 0 none, 127 at 20 kHz), LP (a low-pass, 127 none, 0 at 20 Hz), HPQ and LPQ (their resonances): the knobs are in the order of the DRONE_KICK_ enum, a layer's four after the other's. ALGORITHM holds nothing (it held the TRIG, the bank's LFO that hit it, until the SEQ page). The
- * other white keys hit it by hand. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the knobs that hold a value are its amounts onto it, in both
+ * Three layers, on white keys 1 to 3: the first KNOB1 to KNOB4 the three parts' MOD LEVELs, CLICK, BODY, TEXTURE, and DRIVE; the second HP (a high-pass, 0 none, 127 at 20 kHz), LP (a low-pass, 127 none, 0 at 20 Hz), HPQ and LPQ (their resonances); the third TAIL (how much of a hit's gate lengthens the body's DECAY: 0 to 200 %; Kevin, 2026-12-21, his D2: "Third layer, white key 3") on KNOB1, and nothing on KNOB2 to KNOB4: the knobs are in the order of the DRONE_KICK_ enum, a layer's four after the other's. ALGORITHM holds nothing (it held the TRIG, the bank's LFO that hit it, until the SEQ page). The
+ * other white keys hit it by hand. The LFO key held (or assign mode): SELECT chooses the bank's LFO and the knobs that hold a value are its amounts onto it, in the three
  * layers. EDIT does nothing there, PRESETS holds nothing */
-#define PANEL_KICK_LAYERS 2u
-_Static_assert(DRONE_KICK_NKNOB == 4u * PANEL_KICK_LAYERS, "four knobs a layer, in the order of the enum");
-static int32_t panel_kick_knob(uint32_t encoder, int layer)    /* DRONE_KICK_..., or -1: none (ALGORITHM, PRESETS) */
+#define PANEL_KICK_LAYERS 3u
+_Static_assert(DRONE_KICK_NKNOB > 4u * (PANEL_KICK_LAYERS - 1u) && DRONE_KICK_NKNOB <= 4u * PANEL_KICK_LAYERS && DRONE_KICK_TAIL == 4u * (PANEL_KICK_LAYERS - 1u),
+               "four knobs a layer, in the order of the enum, the last layer holding what is left (TAIL, first on it)");
+static int32_t panel_kick_knob(uint32_t encoder, int layer)    /* DRONE_KICK_..., or -1: none (ALGORITHM, PRESETS, the empty places of the last layer) */
 {
-    uint32_t n = encoder - PANEL_ENC_VALUES;
-    return encoder < PANEL_ENC_VALUES || n >= 4u ? -1 : (int32_t)((layer > 0 ? 1u : 0u) * 4u + n);
+    uint32_t n = encoder - PANEL_ENC_VALUES, knob = (layer > 0 ? (uint32_t)layer : 0u) * 4u + n;
+    return encoder < PANEL_ENC_VALUES || n >= 4u || knob >= DRONE_KICK_NKNOB ? -1 : (int32_t)knob;
 }
 static int32_t panel_kick_banked(uint32_t encoder, int layer)  /* the LFO key held: the value an encoder's amount is onto (DRONE_KICK_...), or -1 */
 {

@@ -428,11 +428,12 @@ static void glide(void)
     printf("glide: the largest step beyond the cases that do not move: %u (room %d)\n", most, GLIDE_ROOM);
 }
 
-/* a hit on a kick that sounds makes no step: what the kick gave is held and fades in 2 ms under the new hit. `hits` frames, each with a GATE to
- * the next, so that the body is up when the next one lands. No step bigger than a hit's from rest, and the fade's slope */
+/* a hit on a kick that sounds makes no step: what the kick gave is held and fades in 2 ms under the new hit. `hits` frames, each but the last with a
+ * DECAY 100000 frames longer (kick_longer), so that the body is up when the next one lands. No step bigger than a hit's from rest, and the fade's slope */
 #define OVER_FROM 4000u
 #define OVER_ROOM 100u        /* the 88 frames of the fade, and some more */
-#define OVER_SLOPE 373        /* what the fade itself moves in a frame: a full scale in 88 */
+#define OVER_SLOPE 400        /* what moves beside the new hit in a frame: the fade itself, a full scale in 88 (373), and the texture that still rings from the hit before (up to 394 in all, with the
+                               * engine of a15b1d7 too: 2615 against 2221 with a gate of 2000 frames; with TEXTURE 0 it is 150) */
 static void play_hits(const int32_t mod[KICK_PARTS], const uint32_t *hits, uint32_t count, int32_t *out, uint32_t frames)
 {
     static kick_t kick;
@@ -442,7 +443,7 @@ static void play_hits(const int32_t mod[KICK_PARTS], const uint32_t *hits, uint3
         uint32_t n = frames - at > 256u ? 256u : frames - at;
         int32_t hit = KICK_NO_HIT;
         if (next < count && hits[next] == at) {
-            kick_hold(&kick, next + 1u < count ? hits[next + 1u] - at : 0u);
+            kick_longer(&kick, next + 1u < count ? 100000u : 0u);
             hit = 0;
             next++;
         }
@@ -488,7 +489,7 @@ static void held_is_gone(void)
     for (way = 0u; way < 2u; way++) {      /* a hit held over another one, to 10 frames into its fade, then hushed: the next hit is a first hit, to the sample */
         kick_rest(&kick);
         kick_rest(&twin);
-        kick_hold(&kick, 100000u);
+        kick_longer(&kick, 100000u);
         for (call = 0u; call < 8u; call++) {
             kick_render(&kick, full, call ? KICK_NO_HIT : 0, out, 256u);
             kick_render(&twin, full, KICK_NO_HIT, twin_out, 256u);
@@ -515,11 +516,12 @@ static void held_is_gone(void)
             check("kick_rest: nothing of it is left", !memcmp(&kick, &twin, sizeof kick));
         }
     }
-    kick_rest(&kick);      /* the 2 ms: 88 frames of the fade, over in the 89th. The new voice ends at its first frame (its life wraps), so the fade plays alone */
-    kick_hold(&kick, 100000u);
+    kick_rest(&kick);      /* the 2 ms: 88 frames of the fade, over in the 89th. The new voice is stopped after its first frame, so the fade plays alone */
+    kick_longer(&kick, 100000u);
     for (call = 0u; call < 8u; call++) kick_render(&kick, full, call ? KICK_NO_HIT : 0, out, 256u);
-    kick_hold(&kick, 0u - kick.life);
-    kick_render(&kick, full, 0, out, 88u);
+    kick_render(&kick, full, 0, out, 1u);
+    kick.voice.on = 0u;
+    kick_render(&kick, full, KICK_NO_HIT, out, 87u);
     check("the new voice has ended, and the value before it still fades at 88 frames: the kick plays", !kick.voice.on && kick.held_fade > 0 && kick_playing(&kick));
     kick_render(&kick, full, KICK_NO_HIT, out, 1u);
     check("at 89 frames, 2 ms, it is gone: nothing plays", !kick.held_fade && !kick_playing(&kick));
@@ -662,66 +664,97 @@ static void mod_percent(void)
     check("kick_mod_percent past 127 is 100", kick_mod_percent(200u) == 100u);
 }
 
-/* the GATE (kick_hold): the body holds, then falls as with no gate, so much later; for one hit only */
-#define GATE_FRAMES 5000u
-#define GATE_WINDOW 441u        /* 10 ms */
-#define GATE_ROOM 24000u
-static int32_t gate_wave[GATE_ROOM], gate_plain[GATE_ROOM];
-static void gate_hit(kick_t *kick, const int32_t mod[KICK_PARTS], uint32_t hold, int32_t *out, uint32_t frames)
+/* the body's DECAY made longer by a hit's gate (kick_longer; Kevin, 2026-12-21: "use a decay from the trigger, but make it longer if the gate is longer, so the kick doesn't
+ * sound sustained"): it falls from the hit, never flat, it is over LONGER frames later, and for one hit only */
+#define LONGER_FRAMES 11025u        /* 250 ms */
+static void longer_hit(kick_t *kick, const int32_t mod[KICK_PARTS], uint32_t longer, int32_t *out)      /* from rest, the hit's first call */
 {
-    uint32_t at = 0u;
     kick_rest(kick);
-    if (hold) kick_hold(kick, hold);
-    while (at < frames) {
-        uint32_t n = frames - at > 256u ? 256u : frames - at;
-        kick_render(kick, mod, at == 0u ? 0 : KICK_NO_HIT, out + at, n);
-        at += n;
-    }
+    kick_longer(kick, longer);
+    kick_render(kick, mod, 0, out, 256u);
 }
-static double window_db(const int32_t *w, uint32_t from)
+static void longer_falls(void)
 {
-    return db_of(mean_square(w, from, from + GATE_WINDOW));
+    static const int32_t body_at[3] = { 40 * 256, 64 * 256, KICK_MOD_TOP };
+    static const uint32_t more[4] = { 0u, 2205u, LONGER_FRAMES, 100000u };
+    static kick_t kick;
+    int32_t out[256];
+    uint32_t b, m, falls = 1u, more_of_it = 1u, over = 1u;
+    for (b = 0u; b < 3u; b++) {
+        int32_t mod[KICK_PARTS] = { 0, body_at[b], 0 }, shorter = 0;
+        for (m = 0u; m < 4u; m++) {
+            uint32_t decay, attack, at = 256u;
+            int32_t level;
+            longer_hit(&kick, mod, more[m], out);
+            decay = (80u << 24) / kick.decay16, attack = (16u << 24) / kick.attack16 + 256u;      /* the plain DECAY and the ATTACK, in frames */
+            level = 0x7FFFFFFF;
+            for (; at < decay + more[m]; at += 256u) {
+                kick_render(&kick, mod, KICK_NO_HIT, out, 256u);
+                if (at > attack && kick.voice.level >= 256) falls &= kick.voice.level < level;      /* after the ATTACK, each call lower than the one before */
+                level = kick.voice.level;
+                if (at <= decay && decay < at + 256u) {      /* where the plain DECAY is over: the longer it is, the more there is of it */
+                    more_of_it &= level > shorter;
+                    shorter = level;
+                }
+            }
+            over &= kick.voice.u_decay > (5u << 24) - (1u << 22) && kick.voice.u_decay < (5u << 24) + (1u << 22);      /* 5 time constants (-43 dB) at DECAY + LONGER */
+        }
+    }
+    check("the body falls from the hit at every length: after its ATTACK each call is lower than the one before, never flat", falls);
+    check("the longer it is, the more body there is where the plain DECAY is over", more_of_it);
+    check("the DECAY is over (5 time constants) at its own time and the frames it is longer by, at BODY 40, 64 and 127", over);
 }
-static void gate(void)
+/* a voice that ends is silent by then, whatever its length: no step at its end */
+static void longer_ends(void)
+{
+    static const uint32_t more[4] = { 0u, 1u, 3000u, 100000u };
+    static const int32_t body_at[2] = { 64 * 256, KICK_MOD_TOP };
+    static kick_t kick;
+    int32_t out[256];
+    uint32_t b, m, silent = 1u, on = 1u, off = 1u;
+    for (b = 0u; b < 2u; b++)
+        for (m = 0u; m < 4u; m++) {
+            int32_t mod[KICK_PARTS] = { 0, body_at[b], 0 };
+            uint32_t life, n;
+            longer_hit(&kick, mod, more[m], out);
+            life = kick.life + 3u * more[m];
+            for (n = 256u; n < life - 1u; n += 256u) kick_render(&kick, mod, KICK_NO_HIT, out, life - 1u - n > 256u ? 256u : life - 1u - n);
+            on &= kick.voice.on == 1u;
+            silent &= kick.voice.level < 256 && !kick.last_b;
+            kick_render(&kick, mod, KICK_NO_HIT, out, 2u);
+            off &= kick.voice.on == 0u;
+        }
+    check("the voice lives three times the frames it is longer by more than a plain one, then ends", on && off);
+    check("and its body is silent before its end: no step there", silent);
+}
+static void longer(void)
 {
     static kick_t kick, twin;
     int32_t body[KICK_PARTS] = { 0, 64 * 256, 0 }, full[KICK_PARTS] = { KICK_MOD_TOP, KICK_MOD_TOP, KICK_MOD_TOP };
     static int32_t out[256], twin_out[256];
-    uint32_t x[2] = { 1000u, 3000u }, k, n, call, life;
+    uint32_t call, n;
     int32_t top = 0;
-    gate_hit(&kick, body, 0u, gate_plain, GATE_ROOM);
-    gate_hit(&kick, body, GATE_FRAMES, gate_wave, GATE_ROOM);
-    for (k = 0u; k < 2u; k++) {
-        double held = window_db(gate_wave, GATE_FRAMES + x[k]), plain = window_db(gate_plain, x[k]);
-        char what[120];
-        snprintf(what, sizeof what, "a hold of 5000 frames: the body's level at 5000 + %u is the plain hit's at %u within 1.5 dB (%.2f, %.2f)", (unsigned)x[k], (unsigned)x[k], held, plain);
-        check(what, fabs(held - plain) < 1.5);
-    }
-    check("a hold of 5000 frames: the level stays up at 4000 frames, past where the plain hit has fallen", window_db(gate_wave, 4000u) > window_db(gate_plain, 4000u) + 6.0);
-    kick_rest(&kick);      /* the hold is for one hit only: the second hit's voice is a plain hit's, to the byte, and the hold is spent */
-    kick_hold(&kick, GATE_FRAMES);
+    longer_falls();
+    longer_ends();
+    kick_rest(&kick);      /* for one hit only: the second hit's voice is a plain hit's, to the byte */
+    kick_longer(&kick, 5000u);
     kick_render(&kick, body, 0, out, 256u);
-    check("a hit takes the hold: none is left for the next", kick.hold_next == 0u);
+    check("a hit takes the frames: none are left for the next", kick.longer_next == 0u);
     kick_render(&kick, body, 0, out, 256u);
     kick_rest(&twin);
     kick_render(&twin, body, 0, twin_out, 256u);
     kick_render(&twin, body, 0, twin_out, 256u);
-    check("a second hit with no kick_hold is a plain hit's voice, to the byte", memcmp(&kick.voice, &twin.voice, sizeof kick.voice) == 0);
-    kick_rest(&kick);      /* the voice's life: on at life + hold - 1 frames, off a little after */
-    kick_hold(&kick, 3000u);
-    kick_render(&kick, body, 0, out, 256u);
-    life = kick.life + 3000u;
-    for (n = 256u; n < life - 1u; n += 256u) kick_render(&kick, body, KICK_NO_HIT, out, life - 1u - n > 256u ? 256u : life - 1u - n);
-    check("the voice is still on at life + hold - 1 frames", kick.voice.on == 1u);
-    kick_render(&kick, body, KICK_NO_HIT, out, 2u);
-    check("the voice has ended at life + hold + 1 frames", kick.voice.on == 0u);
+    check("a second hit with no kick_longer is a plain hit's voice, to the byte", memcmp(&kick.voice, &twin.voice, sizeof kick.voice) == 0);
+    check("BODY moved in the note: its new DECAY, longer by the same frames", (longer_hit(&kick, body, 5000u, out), kick_render(&kick, full, KICK_NO_HIT, out, 256u),
+          kick.voice.decay16 == (80u << 24) / ((80u << 24) / kick.decay16 + 5000u)));
+    check("the longest there is (32 steps of 1/4 at 10 BPM, twice: 17 million frames) still falls", kick_decay16_of(kick.decay16, 17000000u) > 0u);
     kick_rest(&kick);      /* never past 16 bits */
-    kick_hold(&kick, 100000u);
+    kick_longer(&kick, 100000u);
     for (call = 0u; call < 400u; call++) {
         kick_render(&kick, full, call == 0u ? 0 : KICK_NO_HIT, out, 256u);
         for (n = 0u; n < 256u; n++) top = out[n] > top ? out[n] : -out[n] > top ? -out[n] : top;
     }
-    check("a hold of 100000 frames at every MOD LEVEL 127: never past 32767", top <= 32767);
+    check("a DECAY 100000 frames longer at every MOD LEVEL 127: never past 32767", top <= 32767);
 }
 
 int main(void)
@@ -738,7 +771,7 @@ int main(void)
     hit_over_hit();
     held_is_gone();
     mod_percent();
-    gate();
+    longer();
     rest();
     pinned();
     printf("kick_test: %s\n", failed ? "FAIL" : "ok");

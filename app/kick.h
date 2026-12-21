@@ -46,7 +46,8 @@ enum { KICK_CLICK, KICK_BODY, KICK_TEXTURE, KICK_PARTS };
 
 typedef struct {
     uint32_t on, n;                         /* it sounds; frames since its hit */
-    uint32_t hold;                          /* the GATE: frames the body's decay waits, from kick_hold */
+    uint32_t longer;                        /* so many frames the body's DECAY is longer by, from kick_longer */
+    uint32_t decay16;                       /* and its rate with them, a block (kick_decay16_of) */
     uint32_t phase, step;                   /* the body's sine */
     uint32_t click_phase, click_step;       /* the click's sine */
     int32_t step_move, click_step_move;     /* each step's move a frame, to the block's end */
@@ -84,7 +85,7 @@ typedef struct {
     int32_t texture_gate, tex1, tex2, texture_damp[4], low1, low2, high1, high2;
     int32_t texture_line[KICK_TEXTURE_ROOM], pass_line[KICK_PASS_ROOM];
     uint32_t fresh;                           /* 1 from rest: the first call takes its values with no glide */
-    uint32_t hold_next;                       /* the GATE of the next hit, in frames (kick_hold) */
+    uint32_t longer_next;                     /* the next hit's `longer` (kick_longer) */
     uint32_t take_ticks;                      /* the time of kick_take in the last call, when KICK_STAGE_NOW is defined (drone.h reads it) */
 } kick_t;
 
@@ -251,13 +252,26 @@ static void kick_voice_values(const kick_t *kick, const kick_voice_t *v, int32_t
     *gate = open * 256;
 }
 
+/* the body's DECAY rate a block when its time is `longer` frames longer: at `decay16` the DECAY is over (u = 5, KICK_DECAY_OVER) after KICK_DECAY_OVER / decay16 frames. 0: the rate as
+ * it is, to the bit. Two divides, once a call and once a hit; a time and `longer` (17 million frames at most: drone.h) are far under 2^32 */
+#define KICK_DECAY_OVER (5u * KICK_U_ONE * KICK_BLOCK)
+static uint32_t kick_decay16_of(uint32_t decay16, uint32_t longer)
+{
+    return longer ? KICK_DECAY_OVER / (KICK_DECAY_OVER / decay16 + longer) : decay16;
+}
+/* a voice's life: its last frame. The body's life has 3 DECAYs in it (kick_body_life), so it is longer by 3 times the frames, and the body is silent by its end */
+static uint32_t kick_voice_life(const kick_t *kick)
+{
+    return kick->life + 3u * kick->voice.longer;
+}
+
 /* on by one block: the phases run, and each value moves a frame toward the block's end */
 static void kick_voice_ahead(const kick_t *kick, kick_voice_t *v)
 {
     int32_t level, click, noise, gate;
     uint32_t step, click_step;
     v->u_pitch = kick_run(v->u_pitch, kick->depth16);
-    if (v->n >= v->hold) v->u_decay = kick_run(v->u_decay, kick->decay16);      /* the GATE: the body holds first */
+    v->u_decay = kick_run(v->u_decay, v->decay16);
     v->u_attack = kick_run(v->u_attack, kick->attack16);
     v->u_sweep = kick_run(v->u_sweep, kick->sweep16);
     v->u_click_attack = kick_run(v->u_click_attack, kick->click_attack16);
@@ -291,8 +305,9 @@ static void kick_hit(kick_t *kick)
     kick->held_fade = kick->held_b || kick->held_c ? KICK_ONE : 0;
     kick_zero_words(v, sizeof *v);
     v->on = 1u;
-    v->hold = kick->hold_next;      /* the GATE is this hit's only */
-    kick->hold_next = 0u;
+    v->longer = kick->longer_next;      /* this hit's only */
+    v->decay16 = kick_decay16_of(kick->decay16, v->longer);
+    kick->longer_next = 0u;
     v->phase = KICK_BODY_PHASE;
     v->seed = 22222u;
     v->grain_seed = 77777u;
@@ -362,6 +377,7 @@ static void kick_take(kick_t *kick, const int32_t mod_q8[KICK_PARTS], uint32_t f
     kick->body_snap = kick_at(kick_body_snap, s[KICK_BODY]);
     kick->depth16 = kick_at_u(kick_body_depth_rate, s[KICK_BODY]) * KICK_BLOCK;
     kick->decay16 = kick_at_u(kick_body_decay_rate, s[KICK_BODY]) * KICK_BLOCK;
+    if (kick->voice.on) kick->voice.decay16 = kick_decay16_of(kick->decay16, kick->voice.longer);
     kick->attack16 = kick_at_u(kick_body_attack_rate, s[KICK_BODY]) * KICK_BLOCK;
     kick_rows(s[KICK_BODY], &kick->body_row, &kick->body_row_part);
     /* the click */
@@ -491,13 +507,12 @@ static void kick_glides_end(kick_t *kick)
     kick_glide_end(&kick->texture_low);
 }
 
-/* The GATE: the next hit's body holds for `frames` frames before its DECAY runs: its level stays where its ATTACK and the first block of
- * its DECAY leave it, then it falls with its own DECAY, as with no gate but so much later; its pitch, the click and the texture's gate run
- * as ever, and the voice lives so much longer. It is the next hit's only: a hit takes it, and the one after has none unless it is set
- * again. 0, and after kick_rest: the kick with no gate, to the sample */
-static void kick_hold(kick_t *kick, uint32_t frames)
+/* The next hit's body has a DECAY `frames` frames longer: it falls from the hit as ever, never flat, and is over so much later (Kevin, 2026-12-21: "use a decay from the trigger, but
+ * make it longer if the gate is longer, so the kick doesn't sound sustained"; until then a gate held the body up before its DECAY). Its ATTACK, its pitch, the click and the texture's
+ * gate run as ever. It is the next hit's only: a hit takes it, and the one after has none unless it is set again. 0, and after kick_rest: the plain kick, to the sample */
+static void kick_longer(kick_t *kick, uint32_t frames)
 {
-    kick->hold_next = frames;
+    kick->longer_next = frames;
 }
 
 /* a value that moves by `move` a frame, for `frames` frames that do not read it: where it lands, the same bits as the adds one by
@@ -532,7 +547,7 @@ static KICK_IN_LOOP void kick_frames_of(kick_t *kick, int32_t *out, uint32_t m, 
 {
     kick_voice_t *v = &kick->voice;
     const uint32_t on = v->on, click = sounding && on && (v->click | v->click_move) != 0, noise = sounding && on && (v->noise_level | v->noise_move) != 0;
-    const uint32_t ends = v->n + m > kick->life + v->hold;      /* with its last frame */
+    const uint32_t ends = v->n + m > kick_voice_life(kick);      /* with its last frame */
     int32_t c_of[KICK_BLOCK];
     uint32_t j;
     if (on) {
@@ -640,7 +655,7 @@ static KICK_APART void kick_frames(kick_t *kick, int32_t *out, uint32_t m)
 static uint32_t kick_run_ahead(kick_t *kick, uint32_t most)
 {
     kick_voice_t *v = &kick->voice;
-    uint32_t in_block = v->on ? v->n & (KICK_BLOCK - 1u) : 0u, m = KICK_BLOCK - in_block, last = kick->life + v->hold;
+    uint32_t in_block = v->on ? v->n & (KICK_BLOCK - 1u) : 0u, m = KICK_BLOCK - in_block, last = kick_voice_life(kick);
     m = m < most ? m : most;
     if (!v->on) return m;
     if (v->n && !in_block) kick_voice_ahead(kick, v);

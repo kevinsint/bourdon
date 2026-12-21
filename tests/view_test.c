@@ -186,6 +186,7 @@ static void dials_have_faces(const char *name)
               : page == PANEL_BANK && view_bank_dial(&view_shown, n).dim ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 59)          /* THRESH and SLOPE that nothing uses: dim */
               : page == PANEL_ENV && view_env_dial(&view_shown, n).param >= DRONE_ENV_NPARAM ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT
               : page == PANEL_ENV && view_env_dial(&view_shown, n).dim ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 59)
+              : page == PANEL_KICK && panel_kick_knob(PANEL_ENC_VALUES + n, (int)view_kick_layer(&view_shown)) < 0 ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT      /* the kick's third layer: its last three places */
               : page == PANEL_PLAY && view_shown.design && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) < 0
               ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT
               : page == PANEL_PLAY && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) == PLAY_POS
@@ -5623,6 +5624,80 @@ int main(int argc, char **argv)
         view_show(&k);
         view_kick_value_text(text, &k);
         check("the LFO key held, an encoder that holds no value (ALGORITHM's amount): nothing to show, a blank line", same(text, "") && as_if_drawn_again(&k));
+    }
+
+    {   /* the kick's third layer (Kevin, 2026-12-21, his D2: "Third layer, white key 3"): TAIL on KNOB1, the three other places empty as a designed voice's empty knob (no ring, no name, no marks) */
+        view_model_t k = plain();
+        uint32_t n, blank = VIEW_DIAL_SIZE * (VIEW_DIAL_ROWS + FONT_TALL_H + 7);
+        int blank_ok = 1;
+        k.page = PANEL_KICK;
+        k.selected = PANEL_KICK_OP;
+        k.voices_heard = 7 | 1u << MIXER_KICK;
+        k.kick_layer = 2;
+        for (n = 0; n < DRONE_KICK_NKNOB; n++)
+            k.kick_knob[n] = drone_kick_spec[n].start;
+        cable(k.kick_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 6, 65);
+        cable(k.kick_mod[DRONE_KICK_CLICK], KNOB_FROM_LFO + 1, 20);      /* layer 1's marks: none of them may stay on this layer */
+        k.touched = PANEL_ENC_VALUES;
+        view_reset();
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("layer 3: TAIL 100% on the value line at the start, its dial at the middle of its travel, its name in white", same(text, "TAIL 100%") && near(knob_line(0), 96)
+              && pixels_of(VIEW_WHITE, 10, 150, 52, 14) == (int)tall_pixels("TAIL") && as_if_drawn_again(&k));
+        for (n = 1; n < 4u; n++)
+            blank_ok &= pixels_of(VIEW_NIGHT, VIEW_DIAL_X(n) - VIEW_DIAL_HALF, VIEW_DIAL_Y - VIEW_DIAL_HALF, VIEW_DIAL_SIZE, VIEW_DIAL_ROWS + FONT_TALL_H + 7) == (int)blank
+                        && screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT;
+        check("its KNOB2, KNOB3 and KNOB4 draw nothing: no ring, no name, no marks", blank_ok);
+        check("TAIL's own marks (LFO 7: 65) are under its dial, and only there", pixels_of(VIEW_LILAC, VIEW_DIAL_X(0) - 23 + 24, VIEW_MARKS_Y - 5, 3, 5) == 15
+              && pixels_of(VIEW_NIGHT, VIEW_DIAL_X(0) - 23, VIEW_MARKS_Y - 5, 47, 5) < 47 * 5);
+        check("its picture is the kick's scene, as layer 1's; its square is the third, in hand", scene_shown(SCENE_KICK)
+              && pixels_of(VIEW_YELLOW, VIEW_LAYER_X, VIEW_LAYER_Y + 16, 5, 5) == 25 && pixels_of(VIEW_LILAC, VIEW_LAYER_X, VIEW_LAYER_Y, 5, 5) == 16
+              && pixels_of(VIEW_LILAC, VIEW_LAYER_X, VIEW_LAYER_Y + 8, 5, 5) == 16 && pixels_of(VIEW_YELLOW, VIEW_LAYER_X, VIEW_LAYER_Y + 24, 5, 5) == 0);
+        save(directory, "9m_kick_layer3");
+        watch();
+        view_show(&k);
+        check("layer 3 shown again with nothing new: nothing is drawn", draws == 0);
+        k.kick_knob[DRONE_KICK_TAIL] = 0;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("TAIL at 0: TAIL 0%, its dial at its start", same(text, "TAIL 0%") && near(knob_line(0), 0) && as_if_drawn_again(&k));
+        k.kick_knob[DRONE_KICK_TAIL] = 100;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("TAIL at its top: TAIL 200%, its dial at its end", same(text, "TAIL 200%") && near(knob_line(0), 192) && as_if_drawn_again(&k));
+        k.kick_knob[DRONE_KICK_TAIL] = 50;
+        k.lfo_held = 1;
+        k.bank_lfo = 6;
+        k.amount_touched = PANEL_ENC_VALUES;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("the LFO key held, TAIL's amount: TAIL +65 on the line", same(text, "TAIL +65") && knob_line(0) != -1 && as_if_drawn_again(&k));
+        k.amount_touched = PANEL_ENC_VALUES + 2u;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("... and an empty place's amount turned: the line is empty", same(text, "") && as_if_drawn_again(&k));
+        k.lfo_held = 0;
+        k.touched = PANEL_ENC_VALUES + 3u;
+        view_show(&k);
+        view_kick_value_text(text, &k);
+        check("with no key, the knob turned last an empty one of this layer: the line is empty", same(text, "") && as_if_drawn_again(&k));
+        k.touched = PANEL_ENC_VALUES;
+        k.kick_layer = 0;
+        view_show(&k);
+        check("back on layer 1: CLICK's dial, its name and its marks are there again, as if all drawn at once", knob_line(0) != -1 && knob_line(3) != -1 && as_if_drawn_again(&k)
+              && scene_shown(SCENE_KICK) && pixels_of(VIEW_LILAC, 178, 150, 52, 14) > 20 && pixels_of(VIEW_NIGHT, VIEW_DIAL_X(0) - 23, VIEW_MARKS_Y - 5, 47, 5) < 47 * 5);
+        k.kick_layer = 2;
+        view_show(&k);
+        k.kick_layer = 1;
+        view_show(&k);
+        check("layer 3 to layer 2: the cuts' curve, HP, LP, HPQ and LPQ with their dials and names, as if all drawn at once", !scene_shown(SCENE_KICK) && knob_line(3) != -1
+              && pixels_of(VIEW_LILAC, 178, 150, 52, 14) > 20 && as_if_drawn_again(&k));
+        k.kick_layer = 2;
+        view_show(&k);
+        check("layer 2 to layer 3 and back: the scene again, TAIL and the blank places", scene_shown(SCENE_KICK) && screen[VIEW_DIAL_Y][VIEW_DIAL_X(1)] == VIEW_NIGHT && as_if_drawn_again(&k));
+        k.kick_layer = 0;
+        view_show(&k);
+        check("layer 1 to 3 to 2 to 1: the same as all drawn at once", as_if_drawn_again(&k) && knob_line(3) != -1);
     }
 
     {   /* the kick's sequencer's page (SEQ): the loop that plays, its knobs, the branches */

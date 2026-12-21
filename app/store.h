@@ -56,10 +56,10 @@
 #define STORE_KICK_KNOBS 8u             /* the places the record keeps for the kick's knobs and amounts: a knob each */
 #define STORE_KICK_FILTER_PLACE 4u      /* layouts 12 to 17's FILTER, 0 .. 128, the middle 64: the high-pass HP's place since layout 18 */
 #define STORE_KICK_RUMBLE_PLACE 3u      /* layouts 12 to 17's rumble: the low-pass LP's place since layout 19 */
-_Static_assert(STORE_KICK_KNOBS == DRONE_KICK_NKNOB, "a place for each of the kick's knobs");
-/* a place of the record and a knob of the kick (DRONE_KICK_..): CLICK, BODY and TEXTURE keep places 0 to 2, DRIVE place 7, HP the old FILTER's (4), LP the old rumble's (3),
+_Static_assert(STORE_KICK_KNOBS == DRONE_KICK_TAIL && DRONE_KICK_NKNOB == STORE_KICK_KNOBS + 1u, "a place for each of the kick's knobs but TAIL (the ninth, layout 31), which has a field of its own");
+/* a place of the record and a knob of the kick (DRONE_KICK_..), TAIL apart (kick_tail's field): CLICK, BODY and TEXTURE keep places 0 to 2, DRIVE place 7, HP the old FILTER's (4), LP the old rumble's (3),
  * HPQ and LPQ the places they had (6 and 5) */
-static const int8_t store_kick_place[DRONE_KICK_NKNOB] = {
+static const int8_t store_kick_place[STORE_KICK_KNOBS] = {
     [DRONE_KICK_CLICK] = 0, [DRONE_KICK_BODY] = 1, [DRONE_KICK_TEXTURE] = 2, [DRONE_KICK_DRIVE] = 7,
     [DRONE_KICK_HP] = STORE_KICK_FILTER_PLACE, [DRONE_KICK_LP] = STORE_KICK_RUMBLE_PLACE, [DRONE_KICK_HPQ] = 6, [DRONE_KICK_LPQ] = 5,
 };
@@ -179,8 +179,10 @@ typedef struct {
      * bytes: the values of layout 26 are all before them (STORE_VALUES_V26) */
     knob_mod_t design_mod[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
 } store_values_v27_t;
-#define STORE_LAYOUT 30u                /* a change to store_values_t, or to what one of its values means: the next
+#define STORE_LAYOUT 31u                /* a change to store_values_t, or to what one of its values means: the next
                                          * number, and a record of the old layout is left, or taken by store_values_take.
+                                         * The kick's TAIL (Kevin, 2026-12-21) is layout 31: two new fields at the values' end (kick_tail and its three cables). A layout 30 (or 29) save has none, and loads with TAIL
+                                         * at its start, 100 % of the gate (50), no cable. A firmware of before TAIL does not read a layout 31 save: it is no record there (store_size).
                                          * PHASE (the sequencers' byte 7, the gate curve's turn: Kevin, 2026-12-20) does not make a layout: the byte was free, so every layout 30
                                          * record has 0 there (no knob and no cable could reach it), and PHASE 0 is the curve as it was: each save plays as before. The firmware
                                          * of before PHASE reads a save with a PHASE and ignores it (the top of that byte there is 0).
@@ -245,7 +247,15 @@ typedef struct {
     knob_mod_t env_mod[DRONE_ENVS][DRONE_ENV_NCABLED][KNOB_MODS];
     uint8_t seq[DRONE_SEQS][KICKSEQ_NVALUE];
     knob_mod_t seq_mod[DRONE_SEQS][KICKSEQ_NKNOB][KNOB_MODS];
+    /* layout 31 (Kevin, 2026-12-21: the kick's TAIL), after all of layout 30's, so that a record of layout 29 or 30 is the start of one of this layout (STORE_VALUES_V30): the kick's TAIL as its
+     * difference from its start (the value XOR drone_kick_spec's start, 50: at its start it is 0, as the SEQs' and the envelopes' values) and its three cables */
+    uint8_t kick_tail;
+    knob_mod_t kick_tail_mod[KNOB_MODS];
 } store_values_t;
+/* layouts 29 and 30's values: all of these before TAIL's cables (layout 30 has the bytes of layout 29: what the sequencers' mean changed), with the one byte of padding their struct had at its
+ * end (its size was even, for TEMPO): TAIL's byte now. 15758 bytes; store_values_first sets TAIL to its start and every byte after them to 0 */
+#define STORE_VALUES_V30 offsetof(store_values_t, kick_tail_mod)
+_Static_assert(STORE_VALUES_V30 == 15758u && offsetof(store_values_t, kick_tail) == STORE_VALUES_V30 - 1u, "layout 30's record is the 15758 bytes it was written with, its last byte (padding) TAIL's now");
 /* layout 28's values: all of these before layout 29's, with the one byte of padding its struct had at its end (its size was even, for TEMPO) */
 #define STORE_VALUES_V28 ((offsetof(store_values_t, bank_trig) + 1u) & ~1u)
 /* layout 13's values: all of these before the duck, with the one byte of padding the struct had at its end (its size was even, for TEMPO): it is the duck's first byte now,
@@ -581,7 +591,7 @@ static uint32_t store_crc(const void *record, uint32_t size)
 }
 static uint32_t store_size(uint32_t layout)     /* a record's bytes in a layout; 0: a layout not known */
 {
-    return layout == STORE_LAYOUT || layout == 29u || layout == 28u || layout == 27u || layout == 26u || layout == 25u || layout == 24u || layout == 23u || layout == 22u || layout == 21u || layout == 20u || layout == 19u || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
+    return layout == STORE_LAYOUT || layout == 30u || layout == 29u || layout == 28u || layout == 27u || layout == 26u || layout == 25u || layout == 24u || layout == 23u || layout == 22u || layout == 21u || layout == 20u || layout == 19u || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
 }
 /* `size` bytes of `values` packed into `packed` (of `room` bytes): a byte that is not 0 is itself; a run of 0 bytes is a 0 and its count, 1 .. 255, a run longer than
  * that is cut in pieces of 255. The packed bytes' count, or 0: they do not fit in the room */
@@ -651,11 +661,12 @@ static int store_seal(store_record_t *record, const store_values_t *values, uint
     return 1;
 }
 
-static int store_valid(const store_record_t *record)    /* of this layout or of layout 13 to 29 (its values whole when unpacked), or of layout 1 to 12 */
+static int store_valid(const store_record_t *record)    /* of this layout or of layout 13 to 30 (its values whole when unpacked), or of layout 1 to 12 */
 {
     uint32_t size = store_size(record->layout);
     return record->magic == STORE_MAGIC && size && record->check == store_crc(record, size)
-           && ((record->layout != STORE_LAYOUT && record->layout != 29u) || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
+           && (record->layout != STORE_LAYOUT || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
+           && ((record->layout != 30u && record->layout != 29u) || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V30))
            && (record->layout != 28u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V28))
            && (record->layout != 27u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V27))
            && (record->layout != 26u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V26))
@@ -847,34 +858,44 @@ static void store_kick_from_filter(store_values_t *values)
 static void store_kick_at_start(store_values_t *values)
 {
     uint32_t k;
-    for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+    for (k = 0; k < STORE_KICK_KNOBS; k++) {
         values->kick[store_kick_place_of(k)] = drone_kick_spec[k].start;
         store_uncabled(values->kick_mod[store_kick_place_of(k)]);
     }
+    values->kick_tail = 0;                      /* TAIL at its start (a difference from it: 0), no cable */
+    store_uncabled(values->kick_tail_mod);
     values->kick_hit_lfo = 0;
     values->kick_mixer = mixer_channel_new();
     values->muted &= ~MIXER_KICK_MUTED;
 }
 /* the kick's knobs and their cables between the record and the instrument (`knob`: DRONE_KICK_NKNOB bytes, `mod`: that many knobs' three cables; the instrument's are volatile):
- * a save puts each on its place, a load takes each place's onto its knob */
+ * a save puts each on its place, and TAIL, the last, as its difference from its start (kick_tail); a load takes each place's onto its knob, TAIL held within its top (a flash that is not ours) */
 static void store_kick_save(store_values_t *values, const volatile uint8_t *knob, const volatile knob_mod_t (*mod)[KNOB_MODS])
 {
     uint32_t k, n;
-    for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+    for (k = 0; k < STORE_KICK_KNOBS; k++) {
         values->kick[store_kick_place_of(k)] = knob[k];
         for (n = 0; n < KNOB_MODS; n++)
             values->kick_mod[store_kick_place_of(k)][n] = (knob_mod_t){ mod[k][n].from, mod[k][n].amount };
     }
+    values->kick_tail = (uint8_t)(knob[DRONE_KICK_TAIL] ^ drone_kick_spec[DRONE_KICK_TAIL].start);
+    for (n = 0; n < KNOB_MODS; n++)
+        values->kick_tail_mod[n] = (knob_mod_t){ mod[DRONE_KICK_TAIL][n].from, mod[DRONE_KICK_TAIL][n].amount };
 }
 static void store_kick_load(const store_values_t *values, volatile uint8_t *knob, volatile knob_mod_t (*mod)[KNOB_MODS])
 {
-    uint32_t k, n;
-    for (k = 0; k < DRONE_KICK_NKNOB; k++) {
+    uint32_t k, n, tail = values->kick_tail ^ drone_kick_spec[DRONE_KICK_TAIL].start;
+    for (k = 0; k < STORE_KICK_KNOBS; k++) {
         knob[k] = values->kick[store_kick_place_of(k)];
         for (n = 0; n < KNOB_MODS; n++) {
             mod[k][n].from = values->kick_mod[store_kick_place_of(k)][n].from;
             mod[k][n].amount = values->kick_mod[store_kick_place_of(k)][n].amount;
         }
+    }
+    knob[DRONE_KICK_TAIL] = (uint8_t)(tail > drone_kick_spec[DRONE_KICK_TAIL].top ? drone_kick_spec[DRONE_KICK_TAIL].top : tail);
+    for (n = 0; n < KNOB_MODS; n++) {
+        mod[DRONE_KICK_TAIL][n].from = values->kick_tail_mod[n].from;
+        mod[DRONE_KICK_TAIL][n].amount = values->kick_tail_mod[n].amount;
     }
 }
 /* a voice between the record and the instrument: a save puts all of it but its howl as it is (store_play_t), and its howl, each value as its difference from its start (so a howl at its start
@@ -1345,6 +1366,7 @@ static void store_cables_taken(store_values_t *values)
     store_knobs_taken(values->kick_seq_mod, KICKSEQ_NKNOB);
     store_knobs_taken(values->env_mod[0], DRONE_ENVS * DRONE_ENV_NCABLED);
     store_knobs_taken(values->seq_mod[0], DRONE_SEQS * KICKSEQ_NKNOB);
+    store_knobs_taken(&values->kick_tail_mod, 1u);
 }
 /* what a record of before layout 16 did not have, after store_values_from_27 (each a layout 15 set, every older step done before it): of layouts 1 to 13 the duck at its start, of layouts 1 to 11
  * the kick at its start, of layouts 1 to 12 store_voices_from_before, of layouts 1 to 14 the sequencer (store_seq_from_before), and of all of them store_link_to_source */
@@ -1555,6 +1577,16 @@ static void store_values_from_29(store_values_t *values)
         store_seq_cables_from_29(values->seq_mod[s]);
     }
 }
+/* the first `size` bytes of a record's values (those of an older layout that this layout's are the start of) unpacked, and every byte after them 0: what the layouts since have, at its start (a
+ * room that held other values before has none of them left). TAIL's byte is the old struct's padding, which a record of layout 30 has in its last byte: it is 0 as the rest of TAIL (50, no cable) */
+static void store_values_first(const store_record_t *record, store_values_t *values, uint32_t size)
+{
+    uint32_t n;
+    for (n = size; n < sizeof *values; n++)
+        ((uint8_t *)values)[n] = 0;
+    store_unpack(record->values, sizeof record->values, values, size);
+    values->kick_tail = 0;
+}
 /* the values of a valid record into `room` (not in the record): of this layout unpacked; of layout 27 or older as it has them (store_values_take_27), then made a layout 28 set
  * (store_values_from_27). Then of every one before 16, store_values_from_15; of layouts 12 to 17, the kick's FILTER as HP and LP (store_kick_from_filter), of layout 18 LP open (store_kick_from_18); of
  * every one, a voice's level held within the fader, then store_styles_by_rule (of a layout before 13 with no OP5 of its own: it is a start's); of every one before 20, store_floor_from_before; of every
@@ -1566,12 +1598,12 @@ static void store_values_take(const store_record_t *record, store_room_t *room)
 {
     store_values_t *values = &room->values;
     uint32_t v, layout = record->layout;
-    if (layout == STORE_LAYOUT || layout == 29u) {      /* layout 29's values are this layout's bytes: what the sequencers' mean changed (store_values_from_29) */
+    if (layout == STORE_LAYOUT) {
         store_unpack(record->values, sizeof record->values, values, sizeof *values);
+    } else if (layout == 30u || layout == 29u) {        /* layout 29's and 30's values are the first part of this layout's (what the sequencers' mean changed in 30: store_values_from_29) */
+        store_values_first(record, values, STORE_VALUES_V30);
     } else if (layout == 28u) {                 /* layout 28's values are the first part of this layout's */
-        for (v = STORE_VALUES_V28; v < sizeof *values; v++)
-            ((uint8_t *)values)[v] = 0;
-        store_unpack(record->values, sizeof record->values, values, STORE_VALUES_V28);
+        store_values_first(record, values, STORE_VALUES_V28);
     } else {
         store_values_take_27(record, &room->before);
         store_values_from_27(room);

@@ -1505,6 +1505,14 @@ int main(void)
         used_c.seq_mod[9][KICKSEQ_DEPTH][2] = (knob_mod_t){ 0, 0 };
         check("step 2: a cable of an envelope on any knob of a voice, the kick's, its sequencer's or an envelope's; an LFO's there too",
               panel_env_used(voices, &used_c) == (1u << 2 | 1u << 9 | 1u << 0 | 1u << 11) && panel_bank_used(voices, &used_c) == (1u << 4 | 1u << 11 | 1u << 7 | 1u << 1));
+        check("a cable on TAIL (the kick's ninth knob): taken, three of them with a fourth refused ('3 MAX'), and freed when its amount goes to 0",
+              knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 8u, 30) && knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_ENV + 3u, -30)
+              && knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 9u, 10) && !knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 10u, 10)
+              && (panel_bank_used(voices, &used_c) >> 8 & 3u) == 3u && (panel_env_used(voices, &used_c) >> 3 & 1u) == 1u && !(panel_bank_used(voices, &used_c) >> 10 & 1u));
+        check("... and when freed the LFO is in use no more",
+              knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 8u, 0) && knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_ENV + 3u, 0)
+              && knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 9u, 0) && !(panel_bank_used(voices, &used_c) >> 8 & 3u) && !(panel_env_used(voices, &used_c) >> 3 & 1u)
+              && panel_env_used(voices, &used_c) == (1u << 2 | 1u << 9 | 1u << 0 | 1u << 11));
     }
 
     check("the mixer has six channels", PANEL_CHANNELS == 6u);
@@ -1698,38 +1706,48 @@ int main(void)
         k.kick = 0;
         panel_home_key(&k);
         check("HOME with a voice selected: the play page", k.page == PANEL_PLAY);
-        check("the kick's page has two layers, on white keys 1 and 2", PANEL_KICK_LAYERS == 2u && panel_layer_of_keys(1u << 2, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == 1
-              && panel_layer_of_keys(1u << 0, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == 0 && panel_layer_of_keys(1u << 4, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == -1);
+        check("the kick's page has three layers, on white keys 1 to 3 (key 4 is TAIL's)", PANEL_KICK_LAYERS == 3u && panel_layer_of_keys(1u << 2, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == 1
+              && panel_layer_of_keys(1u << 0, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == 0 && panel_layer_of_keys(1u << 4, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == 2
+              && panel_layer_of_keys(1u << 6, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)) == -1);
         for (key = 0; key < 27u; key++) {       /* white: F G A B C D E, from F at key 0: 0, 2, 4, 6, 7, 9, 11 of each 12 */
-            uint32_t hitter = (0xAD5u >> (key % 12u) & 1u) && key != 0 && key != 2;
+            uint32_t hitter = (0xAD5u >> (key % 12u) & 1u) && key != 0 && key != 2 && key != 4;
             hits += hitter && panel_kick_hit(1u << key, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS));
             others += !hitter && panel_kick_hit(1u << key, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS));
         }
-        check("on the kick's page, the fourteen white keys that are not the layers' hit it; the layers' keys and the black keys do not",
-              hits == 14u && !others && !panel_kick_hit(0, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)));
+        check("on the kick's page, the thirteen white keys that are not the layers' hit it; the layers' keys (key 4 no longer hits) and the black keys do not",
+              hits == 13u && !others && !panel_kick_hit(0, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS)));
         check("layer 1: CLICK, BODY, TEXTURE, DRIVE on KNOB1 to KNOB4; ALGORITHM holds nothing (it held the TRIG: the SEQ page hits the kick now)",
               panel_kick_knob(PANEL_ENC_VALUES, 0) == DRONE_KICK_CLICK && panel_kick_knob(PANEL_ENC_VALUES + 1u, 0) == DRONE_KICK_BODY
               && panel_kick_knob(PANEL_ENC_VALUES + 2u, 0) == DRONE_KICK_TEXTURE && panel_kick_knob(PANEL_ENC_VALUES + 3u, 0) == DRONE_KICK_DRIVE
               && panel_kick_knob(PANEL_ENC_KIND, 0) < 0);
-        check("layer 2: HP, LP, HPQ, LPQ on KNOB1 to KNOB4; ALGORITHM holds nothing; SELECT and PRESETS hold nothing in either",
+        check("layer 2: HP, LP, HPQ, LPQ on KNOB1 to KNOB4; ALGORITHM holds nothing; SELECT and PRESETS hold nothing in any layer",
               panel_kick_knob(PANEL_ENC_VALUES, 1) == DRONE_KICK_HP && panel_kick_knob(PANEL_ENC_VALUES + 1u, 1) == DRONE_KICK_LP
               && panel_kick_knob(PANEL_ENC_VALUES + 2u, 1) == DRONE_KICK_HPQ && panel_kick_knob(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_LPQ
-              && panel_kick_knob(PANEL_ENC_KIND, 1) < 0 && panel_kick_knob(0, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 1) < 0);
-        check("a knob is its layer times four and its place: the eight of the enum, each on one encoder",
-              DRONE_KICK_NKNOB == 8u && DRONE_KICK_DRIVE == 3 && DRONE_KICK_HP == 4);
-        for (n = 0, key = 1; n < 2u; n++) {
+              && panel_kick_knob(PANEL_ENC_KIND, 1) < 0 && panel_kick_knob(0, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 0) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 1) < 0
+              && panel_kick_knob(PANEL_ENC_KIND, 2) < 0 && panel_kick_knob(0, 2) < 0 && panel_kick_knob(PANEL_ENC_MOVE, 2) < 0);
+        check("layer 3: TAIL on KNOB1, nothing on KNOB2, KNOB3 and KNOB4 (-1: their clicks are taken and dropped)",
+              panel_kick_knob(PANEL_ENC_VALUES, 2) == DRONE_KICK_TAIL && panel_kick_knob(PANEL_ENC_VALUES + 1u, 2) == -1 && panel_kick_knob(PANEL_ENC_VALUES + 2u, 2) == -1
+              && panel_kick_knob(PANEL_ENC_VALUES + 3u, 2) == -1);
+        check("a knob is its layer times four and its place: the nine of the enum, each on one encoder, TAIL the ninth",
+              DRONE_KICK_NKNOB == 9u && DRONE_KICK_DRIVE == 3 && DRONE_KICK_HP == 4 && DRONE_KICK_TAIL == 8);
+        for (n = 0, key = 1; n < 3u; n++) {
             uint32_t e;
             for (e = PANEL_ENC_VALUES; e < PANEL_ENC_VALUES + 4u; e++)
-                key &= panel_kick_banked(e, (int)n) == panel_kick_knob(e, (int)n) && panel_kick_banked(e, (int)n) == (int32_t)(4u * n + e - PANEL_ENC_VALUES);
+                key &= panel_kick_banked(e, (int)n) == panel_kick_knob(e, (int)n) && (n < 2u ? panel_kick_banked(e, (int)n) == (int32_t)(4u * n + e - PANEL_ENC_VALUES)
+                                                                                           : panel_kick_banked(e, (int)n) == (e == PANEL_ENC_VALUES ? (int32_t)DRONE_KICK_TAIL : -1));
             key &= panel_kick_banked(PANEL_ENC_KIND, (int)n) < 0 && panel_kick_banked(0, (int)n) < 0 && panel_kick_banked(PANEL_ENC_MOVE, (int)n) < 0;
         }
-        check("the LFO key held: each knob in each layer is its LFO's amount onto its value, all eight; ALGORITHM and the left encoders hold nothing, held or not", key
+        check("the LFO key held: each knob in each layer is its LFO's amount onto its value, all nine; ALGORITHM, the left encoders and layer 3's three empty places hold nothing, held or not", key
               && panel_kick_banked(PANEL_ENC_VALUES + 3u, 0) == DRONE_KICK_DRIVE && panel_kick_banked(PANEL_ENC_VALUES + 1u, 1) == DRONE_KICK_LP
               && panel_kick_banked(PANEL_ENC_VALUES + 3u, 1) == DRONE_KICK_LPQ);
         check("HP turns as any play knob, 0 to 127 from 0; LP the same from 127 (open): both ordinary specs, no padlock",
               drone_kick_spec[DRONE_KICK_HP].top == 127u && drone_kick_spec[DRONE_KICK_HP].start == 0u
               && drone_kick_spec[DRONE_KICK_LP].top == 127u && drone_kick_spec[DRONE_KICK_LP].start == 127u
               && drone_kick_spec[DRONE_KICK_HPQ].start == 0u && drone_kick_spec[DRONE_KICK_LPQ].start == 0u);
+        check("TAIL: 0 to 100 in steps of 2 % (4 a click), 100 % at power-on; OCT- snaps it to 0, 50 and 100 (the quarters of its travel, as any knob: param_snapped)",
+              drone_kick_spec[DRONE_KICK_TAIL].top == 100u && drone_kick_spec[DRONE_KICK_TAIL].start == 50u && drone_kick_spec[DRONE_KICK_TAIL].per_click == 4u
+              && param_snapped(&drone_kick_spec[DRONE_KICK_TAIL], 10, -1) == 0 && param_snapped(&drone_kick_spec[DRONE_KICK_TAIL], 60, -1) == 50
+              && param_snapped(&drone_kick_spec[DRONE_KICK_TAIL], 0, 1) == 50 && param_snapped(&drone_kick_spec[DRONE_KICK_TAIL], 60, 1) == 100);
     }
 
     /* ---- the kick's sequencer (the SEQ key): its page, its three layers, its keys ---- */

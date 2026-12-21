@@ -547,7 +547,7 @@ static const uint8_t drone_bank_ratio_of_12[12] = { 0, 2, 4, 7, 8, 9, 13, 17, 18
  * Kevin, 2026-12-18: "I no longer want an integrated sequencer inside the envelopes. The envelopes will be triggered either by LFOs or by sequencers". TRIGGER (DRONE_TRIG_...): OFF; a bank
  * LFO, where its output goes past THRESH on its SLOPE between the call before and this call (drone_trig_cross, at the frame between the two); a SEQ (SEQ 1 .. 12, DRONE_SEQS) or the
  * kick's sequencer, at each of its hits. GATE (his D3): OPEN, the gate stays open while the source holds it (an LFO: until it goes back past THRESH, by DRONE_TRIG_BAND; a sequencer:
- * its hit's GATE, as the kick's body holds); TRIG, a trig only (the ATTACK, then the RELEASE). OFF trigs nothing, and an envelope that was running goes on to its end. A trig starts the
+ * its hit's GATE, the same as the kick takes for its TAIL: the gate itself is the same at any TAIL); TRIG, a trig only (the ATTACK, then the RELEASE). OFF trigs nothing, and an envelope that was running goes on to its end. A trig starts the
  * ATTACK from where the level is (no jump), then:
  *   ATTACK   from that level to the top, in the ATTACK's time (from 0 the whole time; a retrig higher up the same time, on a gentler slope)
  *   DECAY    from the top to the SUSTAIN level, in the DECAY's time
@@ -706,10 +706,12 @@ typedef struct {
 } drone_knobs_t;
 _Static_assert(KNOB_LFOS == DRONE_BANK_LFOS && KNOB_ENVS == DRONE_ENVS, "a cable's sources are the bank's LFOs and the envelopes");
 
-/* the KICK (OP6): not a voice, a drum of its own, kick.h's engine. Its eight knobs, in the order of its page: the engine's three parts' MOD LEVELs (CLICK, BODY,
- * TEXTURE: kick.h's KICK_CLICK ..) and DRIVE, an overdrive; then a high-pass and a low-pass, each with its own resonance (HP, LP, HPQ, LPQ: the DJ filter's two cuts, a knob each). Each takes the bank's LFOs, its whole range each way. Its sequencer hits it (kickseq.h: eleven knobs make its loop and
- * its gates, which run on the bank's clock, and each takes the bank's LFOs and the envelopes as these do), or a hand */
-enum { DRONE_KICK_CLICK, DRONE_KICK_BODY, DRONE_KICK_TEXTURE, DRONE_KICK_DRIVE, DRONE_KICK_HP, DRONE_KICK_LP, DRONE_KICK_HPQ, DRONE_KICK_LPQ, DRONE_KICK_NKNOB };
+/* the KICK (OP6): not a voice, a drum of its own, kick.h's engine. Its nine knobs, in the order of its page: the engine's three parts' MOD LEVELs (CLICK, BODY,
+ * TEXTURE: kick.h's KICK_CLICK ..) and DRIVE, an overdrive; then a high-pass and a low-pass, each with its own resonance (HP, LP, HPQ, LPQ: the DJ filter's two cuts, a knob each); then TAIL (Kevin,
+ * 2026-12-21: "even if the gate can be longer, use a decay from the trigger, but make it longer if the gate is longer, so the kick doesn't sound sustained"): how much of a hit's gate is added to the
+ * time of the body's DECAY (kick.h's kick_longer), 0 to 200 % in steps of 2 %, 100 % at power-on. Each takes the bank's LFOs and the envelopes, its whole range each way. Its sequencer hits it
+ * (kickseq.h: eleven knobs make its loop and its gates, which run on the bank's clock, and each takes the bank's LFOs and the envelopes as these do), or a hand */
+enum { DRONE_KICK_CLICK, DRONE_KICK_BODY, DRONE_KICK_TEXTURE, DRONE_KICK_DRIVE, DRONE_KICK_HP, DRONE_KICK_LP, DRONE_KICK_HPQ, DRONE_KICK_LPQ, DRONE_KICK_TAIL, DRONE_KICK_NKNOB };
 _Static_assert(DRONE_KICK_CLICK == KICK_CLICK && DRONE_KICK_BODY == KICK_BODY && DRONE_KICK_TEXTURE == KICK_TEXTURE, "the first three knobs are the engine's three parts, in its order");
 static const param_spec_t drone_kick_spec[DRONE_KICK_NKNOB] = {
     [DRONE_KICK_CLICK] = { 127, 4, 64 }, [DRONE_KICK_BODY] = { 127, 4, 64 }, [DRONE_KICK_TEXTURE] = { 127, 4, 64 },
@@ -717,6 +719,7 @@ static const param_spec_t drone_kick_spec[DRONE_KICK_NKNOB] = {
     [DRONE_KICK_HP] = { 127, 4, 0 },                                        /* its high-pass: 0 none, 127 at 20 kHz (20 Hz * 1000^(value / 127)) */
     [DRONE_KICK_LP] = { 127, 4, 127 },                                      /* its low-pass, by the same law: 127 none, 0 at 20 Hz */
     [DRONE_KICK_HPQ] = { 127, 4, 0 }, [DRONE_KICK_LPQ] = { 127, 4, 0 },     /* each one's resonance, as the DJ filter's HPQ and LPQ */
+    [DRONE_KICK_TAIL] = { 100, 4, 50 },                                     /* a step is 2 % of the gate; 50: all of it, 100 %. 0: the plain kick */
 };
 /* the engine's silence that lets the kick rest: 0.75 s, for its high-pass and its low-pass, whose states a rest clears. With much resonance at 20 Hz they ring on for up to
  * 0.5 s after the engine's end; then only their rounding is left (36 of 32767 at most of one, 60 of the two), which never goes, so its silence can not be waited for */
@@ -1073,7 +1076,7 @@ typedef struct {                        /* what drone_play_start gives the sides
     uint32_t from;                      /* the voice that the BOW takes, or DRONE_VOICES */
     uint32_t taken_voice;               /* the same, when some of it can come in: the BOW runs and its FEEDBACK is open */
     int32_t kick_hit_at;                /* the frame of the kick's hit in this call, or KICK_NO_HIT */
-    uint32_t kick_hold_frames;          /* and its GATE */
+    uint32_t kick_hold_frames;          /* and its GATE: the length of the hold, whatever the kick's TAIL */
     drone_howl_t *voice_howl[DRONE_VOICES];     /* each voice's howl in this call, or 0 (drone_howls_give) */
     const drone_voice_controls_t *voice[DRONE_VOICES];  /* each voice's controls in this call: the controls' own, or its knobs moved (drone_t's `knobbed`, drone_knobs_run) */
 } drone_call_t;
@@ -4690,7 +4693,7 @@ static void drone_kickseq_ask(drone_kickseq_view_t *view)       /* the main loop
 {
     view->wanted = 1;
 }
-/* its eight values now, in 1/256 of a step: each knob with what its cables add (`knob_now`, this call's), the whole range each way, within the knob's ends */
+/* its nine values now, in 1/256 of a step: each knob with what its cables add (`knob_now`, this call's), the whole range each way, within the knob's ends */
 static void drone_kick_values(const drone_kick_controls_t *c, const int32_t *knob_now, int32_t *value_q8)
 {
     uint32_t k;
@@ -4833,7 +4836,15 @@ static uint32_t drone_kick_quiet(uint32_t quiet, const int32_t *wave, uint32_t f
     n = n < frames ? n : quiet + frames;
     return n < DRONE_KICK_QUIET_FRAMES ? n : DRONE_KICK_QUIET_FRAMES;
 }
-/* the kick for a call: a hit (drone_kick_hit) at its frame, its body held for `hold` frames (kick_hold, its GATE); its engine with its three MOD LEVELs, its high-pass and its low-pass, its DRIVE and its top (drone_kick_top), then drone_out by its channel: its own mute's fade is a voice's
+/* the frames that TAIL lengthens a hit's body DECAY by, of its GATE `hold` frames. `tail_q8` is TAIL in 1/256 of a step, 0 .. 100 steps (25600); / 50 of it is the part of the gate in 1/256, 0 .. 512, 256 at
+ * 100 % (the gate itself), 512 at 200 %. 32 bits only (a 64-bit product is wrong on this processor), and a gate is up to 8.5 million frames (32 steps of 1/4 at 10 BPM), so the gate's top
+ * 24 bits and its low byte are multiplied apart: the product / 256 to the frame, rounded down. 0: no frame, the plain kick, to the sample */
+static uint32_t drone_kick_tail(uint32_t hold, int32_t tail_q8)
+{
+    uint32_t part = (uint32_t)tail_q8 / 50u;
+    return (hold >> 8) * part + (((hold & 255u) * part) >> 8);
+}
+/* the kick for a call: a hit (drone_kick_hit) at its frame, its body's DECAY longer by TAIL's part of `hold` frames, its GATE (kick_longer, drone_kick_tail); its engine with its three MOD LEVELs, its high-pass and its low-pass, its DRIVE and its top (drone_kick_top), then drone_out by its channel: its own mute's fade is a voice's
  * at the start (it has no FADE), into its side's sums (`side`, drone_play_side). Its side's source_wave holds the kick's sound after the call (d->call.kick_side): its voices are done with it.
  * It rests, and costs little (kick_idle, the filter's and the channel's glides), when nothing needs it: muted, once its mute's fade is at 0 (a
  * muted kick from rest starts there); its hits are then dropped, not kept for later, and do not draw. Or silent: no hit in the call, no voice
@@ -4866,8 +4877,8 @@ static void drone_kick_run(drone_t *d, drone_side_t *side, const drone_kick_cont
         kick_idle(&k->kick, value_q8, wave, frames);
     } else {
         k->resting = 0;
-        if (hit_at != KICK_NO_HIT)              /* each hit that plays takes its own GATE: a dropped one leaves none for the next */
-            kick_hold(&k->kick, hold);
+        if (hit_at != KICK_NO_HIT)              /* each hit that plays takes its own GATE and the TAIL of this call, and keeps them for that note (a cable on TAIL that moves in the note changes the next hit, not this one): a dropped hit leaves none for the next */
+            kick_longer(&k->kick, drone_kick_tail(hold, value_q8[DRONE_KICK_TAIL]));
         kick_render(&k->kick, value_q8, hit_at, wave, frames);
     }
     DRONE_PART_LAP(d, DRONE_PART_KICK_ENGINE, *stage_last);
