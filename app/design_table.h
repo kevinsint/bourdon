@@ -132,7 +132,65 @@ static const design_t design_1 = {
     .target = design_1_target, .targets = 7, .link = design_1_link, .links = 7,
 };
 
+/* style 2 */
+static const design_target_t design_2_target[] = {
+    { (uint16_t)offsetof(drone_voice_controls_t, band_high_less), DESIGN_U8_LESS, DESIGN_ADD, 0, 127, 0, 0 },    /* HIGH */
+    { (uint16_t)offsetof(drone_voice_controls_t, band_low), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* LOW */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[1].param[1]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 90 },    /* Resonance */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[0].kind), DESIGN_U8, DESIGN_ADD, 0, 2, 0, 2 },    /* VCO 1 Wave */
+    { (uint16_t)offsetof(drone_voice_controls_t, lfo[0][0]), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 50 },    /* LFO 1 Cycle */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[0].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 1 to VCO 1 Pitch */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[1].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 1 to Cutoff */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[1].amount[1][0]), DESIGN_S8, DESIGN_ADD, -100, 100, 0, 0 },    /* LFO 1 to Resonance */
+    { (uint16_t)offsetof(drone_voice_controls_t, fb[3]), DESIGN_FB_TIME, DESIGN_ADD, 0, 4095, 0, 0 },    /* Feedback Time */
+    { (uint16_t)offsetof(drone_voice_controls_t, fb_cutoff), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 100 },    /* Feedback Cutoff */
+    { (uint16_t)offsetof(drone_voice_controls_t, fb_resonance), DESIGN_U8, DESIGN_ADD, 0, 127, 0, 0 },    /* Feedback Resonance */
+    { (uint16_t)offsetof(drone_voice_controls_t, fb_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 },    /* Feedback Polarity */
+    { (uint16_t)offsetof(drone_voice_controls_t, fb[2]), DESIGN_U8, DESIGN_ADD, 1, 127, 77, 50 },    /* Feedback Level */
+    { (uint16_t)offsetof(drone_voice_controls_t, block[2].amount[0][0]), DESIGN_S8, DESIGN_ADD, -100, 100, -1, 0 },    /* LFO 1 to Level */
+    { (uint16_t)offsetof(drone_voice_controls_t, fb_filter), DESIGN_U8, DESIGN_ADD, 0, 4, 4, 0 },    /* Feedback Filter */
+};
+static const design_link_t design_2_link[] = {
+    { 1, 0, DESIGN_EARLY, -82, 0 },    /* HIGH */
+    { 1, 1, DESIGN_LATE, 0, 90 },    /* LOW */
+    { 2, 2, DESIGN_EVEN, -90, 37 },    /* Resonance */
+    { 3, 3, DESIGN_EVEN, -2, 0 },    /* VCO 1 Wave */
+    { 4, 4, DESIGN_EVEN, 26, 77 },    /* LFO 1 Cycle */
+    { 5, 5, DESIGN_EVEN, -100, 100 },    /* LFO 1 to VCO 1 Pitch */
+    { 6, 6, DESIGN_EVEN, -100, 100 },    /* LFO 1 to Cutoff */
+    { 7, 7, DESIGN_EVEN, -100, 100 },    /* LFO 1 to Resonance */
+    { 8, 8, DESIGN_EVEN, -256, 3839 },    /* Feedback Time */
+    { 9, 9, DESIGN_EVEN, -100, 27 },    /* Feedback Cutoff */
+    { 10, 10, DESIGN_EVEN, 0, 127 },    /* Feedback Resonance */
+    { 11, 11, DESIGN_EVEN, 0, 1 },    /* Feedback Polarity */
+};
+static const design_t design_2 = {
+    .key_name = { "OSC", "LFO", "FBK", "", "", "", "", "", "", "", "", "", "", "", "", "" },
+    .knob_name = {
+        "FRQ", "LP", "RES", "SHP",
+        "FRQ", "", "", "",
+        "TIME", "LP", "RES", "POL",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+        "", "", "", "",
+    },
+    .designed = 0x0000000000000fffull, .switched = 0x0000000000000808ull,
+    .freq_slot = 0, .freq_left = 1976, .freq_right = 13722,
+    .target = design_2_target, .targets = 15, .link = design_2_link, .links = 12,
+};
+
 static const design_t *const design_of_style[DESIGN_STYLES] = {
     [0] = &design_0,
     [1] = &design_1,
+    [2] = &design_2,
 };

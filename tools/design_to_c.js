@@ -16,7 +16,8 @@ const KEYS = 16, KNOBS = 4, MOST_LINKS = 255, KEY_CHARS = 16, KNOB_CHARS = 8;
 const FIXED_FIRST = 7, FIXED_LAST = 9;     // buttons 8 to 10: on the FM-1 every voice's GAIN, filter (the band) and VCA, the same on all (Kevin, 2026-12-08; app/panel.h's PANEL_PLAY_FIXED)
 const CURVES = { even: 'DESIGN_EVEN', late: 'DESIGN_LATE', early: 'DESIGN_EARLY' };
 const MODES = { add: 'DESIGN_ADD', strongest: 'DESIGN_STRONGEST', average: 'DESIGN_AVERAGE' };
-const KINDS = { U8: 'DESIGN_U8', S8: 'DESIGN_S8', LEVEL: 'DESIGN_LEVEL', HOWL_PITCH: 'DESIGN_HOWL_PITCH', U8_LESS: 'DESIGN_U8_LESS', OSC_PITCH: 'DESIGN_OSC_PITCH', OSC_FINE: 'DESIGN_OSC_FINE' };
+const KINDS = { U8: 'DESIGN_U8', S8: 'DESIGN_S8', LEVEL: 'DESIGN_LEVEL', HOWL_PITCH: 'DESIGN_HOWL_PITCH', U8_LESS: 'DESIGN_U8_LESS', OSC_PITCH: 'DESIGN_OSC_PITCH', OSC_FINE: 'DESIGN_OSC_FINE',
+  FB_TIME: 'DESIGN_FB_TIME' };
 
 class Refused extends Error {}
 const refuse = (where, what) => { throw new Refused(`${where}: ${what}`); };
@@ -50,19 +51,26 @@ const crafted = voice => entries(voice.rest) > 0 || (Array.isArray(voice.layers)
 
 // the voices that Macro Craft has and the FM-1 does not: a test of the page, left out of the table with a note (Kevin's D2, 2026-12-09), so that the other voices of the file still go to the FM-1
 const PAGE_ONLY = { 10: 'FLOOR2' };
-// a saved export -> its voices: [{ style, rest, together, layers }]. Format 2: the one voice. Format 3: the live voice, then each voice of the shelf
+// a saved export -> its voices: [{ style, rest, together, layers }]. Format 2: the one voice. Formats 3 to 5: the live voice, then each voice of the shelf. Format 5 has GLASS's cable as the FM-1 has
+// it (Kevin, 2026-12-21: its Feedback Time in 1/16 frame, its Feedback Filter); a file of before has GLASS's in another form, which Macro Craft converts when it opens it: a crafted GLASS of such a
+// file is refused
+const GLASS = 2, FORMATS = [2, 3, 4, 5];
 function voicesOf(file, saved) {
   const design = saved && saved.design;
   if (!saved || saved.app !== 'Macro Craft') refuse(file, `app is ${JSON.stringify(saved && saved.app)}, not "Macro Craft"`);
   if (!design || typeof design !== 'object') refuse(file, 'it has no design');
-  if (design.v !== 2 && design.v !== 3) refuse(file, `its design is of format ${design.v}: open it in Macro Craft and export it again (format 2 or 3)`);
+  if (!FORMATS.includes(design.v)) refuse(file, `its design is of format ${design.v}: open it in Macro Craft and export it again (format 2 to 5)`);
   const restOf = style => design.rest && design.rest[style];
   const live = { style: design.style, rest: restOf(design.style), together: design.together, layers: design.layers };
-  if (design.v === 2) return [live];
+  const old = voice => {
+    if (design.v < 5 && voice.style === GLASS) refuse(`${file}: style ${GLASS}`, `a GLASS of format ${design.v} has its cable in another form: open it in Macro Craft and export it again (format 5)`);
+    return voice;
+  };
+  if (design.v === 2) return [crafted(live) ? old(live) : live];
   const shelf = design.shelf && typeof design.shelf === 'object' ? design.shelf : {};
   if (String(design.style) in shelf) refuse(`${file}: style ${design.style}`, 'it is the live voice and it is on the shelf too');
   return [live, ...Object.entries(shelf).map(([style, set]) => ({ style: Number(style), rest: restOf(style), together: set && set.together, layers: set && set.layers }))]
-    .filter(crafted).filter(voice => {
+    .filter(crafted).map(old).filter(voice => {
       if (!(voice.style in PAGE_ONLY)) return true;
       console.warn(`design_to_c: ${file}: ${PAGE_ONLY[voice.style]} (style ${voice.style}) is a test voice of Macro Craft alone: it is left out, the FM-1 does not have it`);
       return false;
@@ -71,7 +79,7 @@ function voicesOf(file, saved) {
 
 // a file -> its designs, one for each voice (a format 2 file: its voice as it is; a format 3 file: each crafted voice). A refusal of a voice of a format 3 file names its style
 function convert(file, saved, params) {
-  const many = saved && saved.design && saved.design.v === 3;
+  const many = saved && saved.design && saved.design.v >= 3;
   return voicesOf(file, saved).map(voice => convertVoice(many ? `${file}: style ${voice.style}` : file, voice, params));
 }
 

@@ -29,9 +29,11 @@ enum { DESIGN_U8,                       /* a byte, low .. high */
        DESIGN_LEVEL,                    /* the GAIN (param[DRONE_LEVEL]), as U8, and a GAIN that is 0 (OFF) stays 0 */
        DESIGN_HOWL_PITCH,               /* the howl's PITCH in 1/128 semitone, 0 .. DRONE_HOWL_PITCH_TOP: howl[DRONE_HOWL_PITCH] (whole semitones) and howl_fine (the part of one); `at` is howl[DRONE_HOWL_PITCH]'s */
        DESIGN_U8_LESS,                  /* a byte that is `high` less the value Macro Craft moves (the high cut's band_high_less is 127 less the knob): the move is the knob's, not the byte's */
-       DESIGN_OSC_PITCH, DESIGN_OSC_FINE };   /* an oscillator's pitch and fine tuning, the two bytes from `at` (style_patch makes them from the voice's FREQ, and the style's own offset of the oscillator: the pair is one
+       DESIGN_OSC_PITCH, DESIGN_OSC_FINE,    /* an oscillator's pitch and fine tuning, the two bytes from `at` (style_patch makes them from the voice's FREQ, and the style's own offset of the oscillator: the pair is one
                                          * number, 128 * pitch + fine, held to 0 .. 127 * 128 + 127). A move of the style's own Pitch (in semitones: 128 steps each) or Detune (1 step) is added to that
                                          * number. Their `low` and `high` hold the MOVE (the value's range less its rest), as the controls' bytes are not the style's own values */
+       DESIGN_FB_TIME };                /* GLASS's feedback cable's TIME in 1/16 frame, 0 .. DRONE_FB_TIME_TOP (Kevin, 2026-12-21): fb[DRONE_FB_TIME] (`at`, its whole frames) and fb_fine (the
+                                         * 1/16 above them), as one number, 16 * whole + fine, held to low .. high, as the howl's PITCH and howl_fine */
 _Static_assert(DRONE_VCO_FINE == DRONE_VCO_PITCH + 1, "an oscillator's fine tuning is the byte after its pitch");
 enum { DESIGN_ADD, DESIGN_STRONGEST, DESIGN_AVERAGE };  /* Together: Macro Craft's Add Up, Strongest Wins (the move furthest from 0; a tie keeps the first), Average. Its Last Turned Wins: refused by the converter */
 enum { DESIGN_EVEN, DESIGN_LATE, DESIGN_EARLY };        /* a link's curve over the knob's place x, 0 .. 1: x, x^2, 1 - (1 - x)^2 */
@@ -194,6 +196,13 @@ static void design_apply_howl_pitch(const design_target_t *target, int32_t move,
     *whole = (uint8_t)(pitch / 128);
     controls->howl_fine = (uint8_t)(pitch % 128);
 }
+static void design_apply_fb_time(const design_target_t *target, int32_t move, drone_voice_controls_t *controls)
+{
+    uint8_t *whole = (uint8_t *)controls + target->at;
+    int32_t time = design_held(*whole * (int32_t)DRONE_FB_FINE + (controls->fb_fine & (DRONE_FB_FINE - 1u)) + move, target->low, target->high);
+    *whole = (uint8_t)(time / (int32_t)DRONE_FB_FINE);
+    controls->fb_fine = (uint8_t)(time % (int32_t)DRONE_FB_FINE);
+}
 static void design_apply_oscillator(const design_target_t *target, int32_t move, drone_voice_controls_t *controls)
 {
     uint8_t *pitch = (uint8_t *)controls + target->at;
@@ -212,6 +221,8 @@ static void design_apply_target(const design_t *design, uint32_t n, const uint16
     int32_t move = design_target_move(design, n, at, freq_at), now;
     if (target->kind == DESIGN_HOWL_PITCH)
         design_apply_howl_pitch(target, move, controls);
+    else if (target->kind == DESIGN_FB_TIME)
+        design_apply_fb_time(target, move, controls);
     else if (target->kind == DESIGN_OSC_PITCH || target->kind == DESIGN_OSC_FINE)
         design_apply_oscillator(target, move, controls);
     else if (target->kind == DESIGN_U8_LESS)
@@ -269,12 +280,13 @@ static void design_apply_moved(const design_t *design, const uint8_t *place, con
 }
 
 /* ---- what the engine applies again each call (Kevin's D7, 2026-12-17: "Cut it now"): the values a cabled knob's links reach, not the whole design ---- */
-/* the bytes of the controls a target writes (its `at`; an oscillator's pair the next one too, the howl's PITCH howl_fine): their count, 1 or 2 */
+/* the bytes of the controls a target writes (its `at`; an oscillator's pair the next one too, the howl's PITCH howl_fine, the cable's TIME fb_fine): their count, 1 or 2 */
 static uint32_t design_target_bytes(const design_target_t *target, uint32_t byte[2])
 {
     byte[0] = target->at;
-    byte[1] = target->kind == DESIGN_HOWL_PITCH ? (uint32_t)offsetof(drone_voice_controls_t, howl_fine) : target->at + 1u;
-    return target->kind == DESIGN_HOWL_PITCH || target->kind == DESIGN_OSC_PITCH || target->kind == DESIGN_OSC_FINE ? 2u : 1u;
+    byte[1] = target->kind == DESIGN_HOWL_PITCH ? (uint32_t)offsetof(drone_voice_controls_t, howl_fine) : target->kind == DESIGN_FB_TIME ? (uint32_t)offsetof(drone_voice_controls_t, fb_fine)
+            : target->at + 1u;
+    return target->kind == DESIGN_HOWL_PITCH || target->kind == DESIGN_OSC_PITCH || target->kind == DESIGN_OSC_FINE || target->kind == DESIGN_FB_TIME ? 2u : 1u;
 }
 static int design_targets_share(const design_target_t *a, const design_target_t *b)      /* the two write a byte in common */
 {

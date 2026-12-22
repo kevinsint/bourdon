@@ -393,7 +393,7 @@ int main(void)
               && panel_layer_of_keys(1u << 9, PANEL_LAYERS_FIRST(PANEL_BANK_NSET)) < 0
               && panel_layer_lights(PANEL_LAYERS_FIRST(PANEL_BANK_NSET), 0, 0) == (1u << 0 | 1u << 2 | 1u << 4 | 1u << 6 | 1u << 7));
         check("a REED has no loop (Kevin, 2026-12-15): white keys 1, 2 and 8 to 10 alone; keys 3 and 4 do nothing, and a voice that becomes a REED with one of them open shows the first",
-              panel_play_kind(STYLE_REED) == PANEL_PLAY_NO_LOOP && panel_play_kind(STYLE_FLOOR) == 0 && panel_play_kind(STYLE_GLASS) == 0
+              panel_play_kind(STYLE_REED) == PANEL_PLAY_NO_LOOP && panel_play_kind(STYLE_FLOOR) == 0 && panel_play_kind(STYLE_GROWL) == 0
               && panel_play_layers(PANEL_PLAY_NO_LOOP) == (0x03u | 0x380u) && panel_layer_of_keys(1u << 4, panel_play_layers(PANEL_PLAY_NO_LOOP)) < 0
               && panel_layer_of_keys(1u << 6, panel_play_layers(PANEL_PLAY_NO_LOOP)) < 0 && panel_play_layer_in(2, PANEL_PLAY_NO_LOOP) == 0 && panel_play_layer_in(3, PANEL_PLAY_NO_LOOP) == 0
               && panel_play_layer_in(8, PANEL_PLAY_NO_LOOP) == 8);
@@ -401,6 +401,61 @@ int main(void)
               panel_play_layer_in(3, 0) == 3 && panel_play_layer_in(3, PANEL_PLAY_BOW) == 3 && panel_play_layer_in(5, PANEL_PLAY_SOURCE) == 5 && panel_play_layer_in(6, PANEL_PLAY_SOURCE) == 0
               && panel_play_layer_in(4, 0) == 0 && panel_play_layer_in(2, PANEL_PLAY_SOURCE) == 0 && panel_play_layer_in(6, PANEL_PLAY_BOW) == 6
               && panel_play_layer_in(8, 0) == 8 && panel_play_layer_in(9, PANEL_PLAY_SOURCE) == 9 && panel_play_layer_in(10, PANEL_PLAY_BOW) == 0 && panel_play_layer_in(1, 0) == 1);
+        {   /* GLASS (Kevin, 2026-12-21): no HOWL, and its feedback cable's knobs on white keys 3 and 4, where the howl's two keys were: TIME, FILTER, CUTOFF, RESONANCE on key 3 (FILTER since
+             * Macro Craft's Draft 49: "let me set the feedback filter form wasp, to latter"), POLARITY on KNOB1 of key 4, its three other knobs empty */
+            static const int32_t want[2][4] = { { DRONE_FB_KNOB_TIME, DRONE_FB_KNOB_FILTER, DRONE_FB_KNOB_CUTOFF, DRONE_FB_KNOB_RESONANCE }, { DRONE_FB_KNOB_POLARITY, -1, -1, -1 } };
+            const int glass = panel_play_kind(STYLE_GLASS);
+            uint32_t n, layer, codes = 1, keys = 1, banked = 1, others = 1;
+            for (n = 0; n < DRONE_FB_NKNOB; n++)
+                codes &= panel_play_fb(PANEL_PLAY_FB + (int32_t)n) == (int32_t)n && panel_play_design(PANEL_PLAY_FB + (int32_t)n) < 0 && panel_play_howl(PANEL_PLAY_FB + (int32_t)n) < 0
+                         && PANEL_PLAY_FB + (int32_t)n != PANEL_PLAY_VCA;
+            check("the cable's five have codes of their own, past the designed knobs, one for each", codes && PANEL_PLAY_FB == PANEL_PLAY_DESIGN + (int32_t)DESIGN_SLOTS
+                  && panel_play_fb(PANEL_PLAY_FB - 1) < 0 && panel_play_fb(PANEL_PLAY_FB + (int32_t)DRONE_FB_NKNOB) < 0 && panel_play_fb(PLAY_TONE) < 0);
+            check("a GLASS is its own kind: no loop, and the cable's knobs", glass == (PANEL_PLAY_NO_LOOP | PANEL_PLAY_CABLE) && panel_play_kind(STYLE_REED) == PANEL_PLAY_NO_LOOP
+                  && panel_play_kind(STYLE_GROWL) == 0 && panel_play_kind(STYLE_FLOOR) == 0);
+            check("its layers: white keys 1 to 4, and 8 to 10 (notes 0, 2, 4, 6, 12, 14, 16)",
+                  panel_play_layers(glass) == (0x0Fu | 0x380u) && panel_layer_of_keys(1u << 4, panel_play_layers(glass)) == 2 && panel_layer_of_keys(1u << 6, panel_play_layers(glass)) == 3
+                  && panel_layer_of_keys(1u << 7, panel_play_layers(glass)) < 0 && panel_voice_layers(glass, 0) == panel_play_layers(glass));
+            for (layer = 0; layer < 2u; layer++)
+                for (n = 0; n < 4u; n++) {
+                    int32_t code = want[layer][n] < 0 ? -1 : PANEL_PLAY_FB + want[layer][n];
+                    keys &= panel_play_knob(PANEL_ENC_VALUES + n, PANEL_PLAY_CABLE_LAYER + (int)layer, glass) == code
+                            && panel_voice_knob(PANEL_ENC_VALUES + n, PANEL_PLAY_CABLE_LAYER + (int)layer, glass, 0) == code;
+                    banked &= panel_banked(PANEL_ENC_VALUES + n, PANEL_PLAY_CABLE_LAYER + (int)layer, glass) < 0 && panel_voice_banked(PANEL_ENC_VALUES + n, PANEL_PLAY_CABLE_LAYER + (int)layer, glass, 0) < 0;
+                }
+            for (n = 0; n < 4u; n++)
+                for (layer = 0; layer < PANEL_PLAY_KEYS; layer++)       /* no other kind has them anywhere */
+                    others &= panel_play_fb(panel_play_knob(PANEL_ENC_VALUES + n, (int)layer, 0)) < 0 && panel_play_fb(panel_play_knob(PANEL_ENC_VALUES + n, (int)layer, PANEL_PLAY_BOW)) < 0
+                              && panel_play_fb(panel_play_knob(PANEL_ENC_VALUES + n, (int)layer, PANEL_PLAY_SOURCE)) < 0
+                              && panel_play_fb(panel_play_knob(PANEL_ENC_VALUES + n, (int)layer, PANEL_PLAY_NO_LOOP)) < 0
+                              && (layer == PANEL_PLAY_CABLE_LAYER || layer == PANEL_PLAY_CABLE_LAYER + 1u || panel_play_fb(panel_play_knob(PANEL_ENC_VALUES + n, (int)layer, glass)) < 0);
+            check("white key 3 on a GLASS: TIME, FILTER, CUTOFF, RESONANCE; white key 4: POLARITY and three empty knobs; ALGORITHM its STYLE, PRESETS the FREQ's amount", keys
+                  && PANEL_PLAY_CABLE_LAYER == 2 && panel_play_knob(PANEL_ENC_KIND, PANEL_PLAY_CABLE_LAYER, glass) == PLAY_STYLE && panel_play_knob(PANEL_ENC_KIND, 3, glass) == PLAY_STYLE
+                  && panel_banked(PANEL_ENC_MOVE, PANEL_PLAY_CABLE_LAYER, glass) == PLAY_BANKED_FREQ && panel_banked(PANEL_ENC_KIND, PANEL_PLAY_CABLE_LAYER, glass) == PLAY_BANKED_STYLE);
+            check("their cables are the voice's own (fb_mod), not a PLAY_BANKED_ place, as the VCA's", banked);
+            check("no other style has them, on any key", others);
+            check("FILTER: a list, a click a stop whatever the click's size, OFF to WASP and no further", panel_fb_filter_turned(0, 1) == 1 && panel_fb_filter_turned(1, 1) == 2
+                  && panel_fb_filter_turned(2, -1) == 1 && panel_fb_filter_turned(4, 1) == 4 && panel_fb_filter_turned(0, -1) == 0 && panel_fb_filter_turned(1, 2) == 3
+                  && panel_fb_filter_turned(9, 0) == 4 && panel_fb_filter_turned(3, 0) == 3);
+            check("a voice on white key 3 whose style changes: from GLASS to GROWL it is the howl's first layer, to REED the first; from GROWL's howl to GLASS the cable's",
+                  panel_voice_layer_in(2, panel_play_kind(STYLE_GROWL), 0) == 2 && panel_voice_layer_in(2, panel_play_kind(STYLE_REED), 0) == 0
+                  && panel_voice_layer_in(2, glass, 0) == 2 && panel_voice_layer_in(3, glass, 0) == 3 && panel_voice_layer_in(4, glass, 0) == 0 && panel_play_layer_in(9, glass) == 9);
+            check("TIME turns as FREQ does: a fine step a click slow, the speed's steps fast, 1/16 frame each",
+                  panel_fb_time_turned(256, 1, 1, 0) == 257 && panel_fb_time_turned(256, -1, -1, 0) == 255 && panel_fb_time_turned(256, 2, 64, 0) == 320
+                  && panel_fb_time_turned(256, 1, 256, 0) == 512);
+            check("OCT- held: to the next whole frame that way, then a frame a click", panel_fb_time_turned(260, 1, 1, 1) == 272 && panel_fb_time_turned(260, -1, -1, 1) == 256
+                  && panel_fb_time_turned(256, 2, 2, 1) == 288 && panel_fb_time_turned(256, -1, -1, 1) == 240 && panel_fb_time_turned(256, 0, 0, 1) == 256);
+            check("TIME stops at 0 (0.36 ms) and 4095 (6.1 ms), every way", panel_fb_time_turned(5, -3, -40, 0) == 0 && panel_fb_time_turned(4090, 3, 40, 0) == DRONE_FB_TIME_TOP
+                  && panel_fb_time_turned(3, -1, -1, 1) == 0 && panel_fb_time_turned(4090, 1, 1, 1) == DRONE_FB_TIME_TOP && panel_fb_time_turned(4095, 1, 1, 1) == DRONE_FB_TIME_TOP
+                  && panel_fb_time_turned(4095, -1, -1, 1) == 4080 && panel_fb_time_turned(60000, 0, 0, 0) == DRONE_FB_TIME_TOP && DRONE_FB_TIME_TOP == 4095u);
+            check("POLARITY: a click right is - INVERTED, a click left +, whatever the click's size; none, as it was",
+                  panel_fb_polarity_turned(0, 1) == 1 && panel_fb_polarity_turned(0, 9) == 1 && panel_fb_polarity_turned(1, 1) == 1 && panel_fb_polarity_turned(1, -1) == 0
+                  && panel_fb_polarity_turned(1, -7) == 0 && panel_fb_polarity_turned(0, -1) == 0 && panel_fb_polarity_turned(1, 0) == 1 && panel_fb_polarity_turned(0, 0) == 0);
+            check("CUTOFF and RESONANCE turn as the howl's (4 a click) and stop at 0 and 127; CUTOFF starts at 100 (2 kHz, heard with a FILTER)",
+                  drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF].per_click == drone_howl_spec[DRONE_HOWL_CUTOFF].per_click && drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF].top == 127
+                  && drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF].start == 100 && drone_fb_knob_spec[DRONE_FB_KNOB_RESONANCE].per_click == drone_howl_spec[DRONE_HOWL_RESONANCE].per_click
+                  && param_turned(&drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF], 125, 3) == 127 && param_turned(&drone_fb_knob_spec[DRONE_FB_KNOB_RESONANCE], 2, -3) == 0);
+        }
         {   /* the loop (the howl): on each kind its two layers; no LFO amount onto them; ALGORITHM is still the STYLE (a BOW's SOURCE) and PRESETS the FREQ's amount */
             uint32_t n, codes = 1;
             for (n = 0; n < DRONE_HOWL_NPARAM; n++)
@@ -506,6 +561,41 @@ int main(void)
                 for (click = 1; click <= 64; click++)
                     ends &= panel_switch_turned(floor, 6, 127, -click) == 0 && panel_switch_turned(floor, 7, 0, click) == 127;
                 check("Kevin's FLOOR has two switches, POL and MODE, and no other knob is one; a click left is place 0, a click right 127, whatever its size", only && ends);
+            }
+            {   /* Kevin's GLASS (2026-12-21, tools/designs/glass.json): white key 1 "OSC" FRQ (the voice's FREQ), LP, RES, SHP; key 2 "LFO" FRQ and three knobs with no name; key 3 "FBK" TIME, LP,
+                 * RES, POL; 8 to 10 as on every voice, and no other key: key 4, which holds a GLASS's POLARITY when it has no design, is no layer. The LFO key or the ENV key held, each designed knob
+                 * is its own cables' (its FREQ knob the FREQ's amounts): three a knob, a fourth refused, their LFOs and envelopes in use. SHP and POL are its switches */
+                const design_t *glass = style_design(STYLE_GLASS);
+                const int kind = panel_play_kind(STYLE_GLASS);
+                play_voice_t voice;
+                uint32_t key, slot, knobs = glass != 0, banked = glass != 0, cables = glass != 0, switches = glass != 0;
+                play_voice_start(&voice, 2);
+                voice.knob[PLAY_STYLE] = STYLE_GLASS;
+                for (key = 0; key < 3u && glass; key++)
+                    for (n = 0; n < 4u; n++) {
+                        int32_t code = panel_voice_banked(PANEL_ENC_VALUES + n, (int)key, kind, glass);
+                        slot = key * 4u + n;
+                        knobs &= panel_voice_knob(PANEL_ENC_VALUES + n, (int)key, kind, glass) == (slot ? D + (int32_t)slot : PANEL_PLAY_FREQ);
+                        banked &= code == (slot ? PANEL_BANKED_DESIGN + (int32_t)slot : PLAY_BANKED_FREQ);
+                        if (slot && panel_banked_design(code) == (int32_t)slot)
+                            cables &= knob_mod_set(voice.design_mod[slot], KNOB_FROM_LFO + 3u, 20) && knob_mod_set(voice.design_mod[slot], KNOB_FROM_ENV + 7u, -60)
+                                      && knob_mod_set(voice.design_mod[slot], KNOB_FROM_LFO + 5u, 100) && !knob_mod_set(voice.design_mod[slot], KNOB_FROM_LFO + 6u, 50)
+                                      && !knob_mod_set(voice.design_mod[slot], KNOB_FROM_ENV + 1u, 50);
+                    }
+                for (slot = 0; slot < DESIGN_SLOTS && glass; slot++)
+                    switches &= design_is_switch(glass, slot) == (slot == 3u || slot == 11u);
+                check("Kevin's GLASS: white key 1 FREQ and three designed knobs, key 2 four, key 3 four; 8 the GAIN, 9 the band, 10 the VCA; no other key (key 4 is no layer, the layer in hand goes to key 1)",
+                      knobs && glass && panel_voice_layers(kind, glass) == (1u << 0 | 1u << 1 | 1u << 2 | PANEL_PLAY_FIXED) && panel_voice_layer_in(3, kind, glass) == 0
+                      && panel_voice_layer_in(2, kind, glass) == 2 && panel_voice_knob(PANEL_ENC_VALUES, 3, kind, glass) < 0
+                      && panel_voice_knob(PANEL_ENC_VALUES, PANEL_PLAY_BAND_LAYER, kind, glass) == PLAY_HP && panel_voice_knob(PANEL_ENC_VALUES + 3u, PANEL_PLAY_VCA_LAYER, kind, glass) == PANEL_PLAY_VCA
+                      && panel_voice_knob(PANEL_ENC_VALUES + 2u, PANEL_PLAY_GAIN_LAYER, kind, glass) == PANEL_PLAY_GAIN && !strcmp(glass->key_name[0], "OSC") && !strcmp(glass->key_name[1], "LFO")
+                      && !strcmp(glass->key_name[2], "FBK") && !glass->key_name[3][0]);
+                check("... the LFO key held: each designed knob is its own cables' (PANEL_BANKED_DESIGN + its slot), its FREQ knob the FREQ's amounts", banked);
+                check("... each of its eleven knobs takes three cables, LFOs and envelopes mixed, a fourth refused ('3 MAX'); the voice's cables in use, its LFOs 3 and 5 and its envelope 7, and moved by the engine",
+                      cables && (play_voice_sources(&voice) >> KNOB_FROM_LFO & ((1u << DRONE_BANK_LFOS) - 1u)) == (1u << 3 | 1u << 5)
+                      && (play_voice_sources(&voice) >> KNOB_FROM_ENV & ((1u << DRONE_ENVS) - 1u)) == 1u << 7
+                      && play_voice_cabled(&voice));
+                check("... its switches: SHP (the wave) and POL, no other knob", switches);
             }
             {   /* the FREQ knob of a design stays within its range, freq_left .. freq_right, as Macro Craft's knob does (Kevin's D19, 2026-12-08) */
                 static const design_t ranged = { .designed = 1ull, .freq_slot = 0, .freq_left = 435, .freq_right = 8832 };
@@ -1489,10 +1579,10 @@ int main(void)
         voices[2].banked_mod[PLAY_BANKED_FREQ][1] = (knob_mod_t){ KNOB_FROM_LFO + 11u, 30 };
         voices[2].banked_mod[PLAY_BANKED_TONE][2] = (knob_mod_t){ KNOB_FROM_LFO + 4u, 1 };
         check("an LFO is in use when any voice has an amount of it, on anything", panel_bank_used(voices, &used_c) == (1u << 4 | 1u << 11));
-        voices[0].knob[PLAY_STYLE] = STYLE_FLOOR, voices[3].knob[PLAY_STYLE] = STYLE_GLASS;
+        voices[0].knob[PLAY_STYLE] = STYLE_FLOOR, voices[3].knob[PLAY_STYLE] = STYLE_GROWL;
         voices[0].design_mod[2][1] = (knob_mod_t){ KNOB_FROM_LFO + 7u, 20 }, voices[0].design_mod[3][0] = (knob_mod_t){ KNOB_FROM_ENV + 2u, -20 };
         voices[0].design_mod[0][0] = (knob_mod_t){ KNOB_FROM_LFO + 8u, 20 };     /* FLOOR's FREQ knob: no cable there */
-        voices[3].design_mod[2][0] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 20 }, voices[3].design_mod[2][1] = (knob_mod_t){ KNOB_FROM_ENV + 5u, 20 };      /* GLASS has no design: not heard */
+        voices[3].design_mod[2][0] = (knob_mod_t){ KNOB_FROM_LFO + 9u, 20 }, voices[3].design_mod[2][1] = (knob_mod_t){ KNOB_FROM_ENV + 5u, 20 };      /* GROWL has no design: not heard */
         check("and a designed knob's cable of an LFO, on a voice whose style has that knob", panel_bank_used(voices, &used_c) == (1u << 4 | 1u << 11 | 1u << 7));
         check("an envelope is in use when a voice has an amount of it onto its VCA or a cable of it on a designed knob", panel_env_used(voices, &used_c) == 1u << 2);
         voices[4].banked_mod[PLAY_BANKED_GAIN][0] = (knob_mod_t){ KNOB_FROM_ENV + 9u, 40 };
@@ -1505,6 +1595,32 @@ int main(void)
         used_c.seq_mod[9][KICKSEQ_DEPTH][2] = (knob_mod_t){ 0, 0 };
         check("step 2: a cable of an envelope on any knob of a voice, the kick's, its sequencer's or an envelope's; an LFO's there too",
               panel_env_used(voices, &used_c) == (1u << 2 | 1u << 9 | 1u << 0 | 1u << 11) && panel_bank_used(voices, &used_c) == (1u << 4 | 1u << 11 | 1u << 7 | 1u << 1));
+        {   /* the cables onto GLASS's cable's five (the voice's fb_mod): three a knob, LFOs and envelopes mixed, a fourth refused; their sources in use; EDIT's RESET LFO and SET VOICE */
+            play_voice_t glass_voices[DRONE_VOICES];
+            style_memory_t memory[STYLE_NSTYLE];
+            uint32_t v, k, ok = 1, seed = 5;
+            memset(memory, 0, sizeof memory);
+            for (v = 0; v < DRONE_VOICES; v++)
+                play_voice_start(&glass_voices[v], v);
+            for (k = 0; k < DRONE_FB_NKNOB; k++)
+                ok &= knob_mod_set(glass_voices[2].fb_mod[k], KNOB_FROM_LFO + 3u, 20) && knob_mod_set(glass_voices[2].fb_mod[k], KNOB_FROM_ENV + 7u, -60)
+                      && knob_mod_set(glass_voices[2].fb_mod[k], KNOB_FROM_LFO + 5u, 100) && !knob_mod_set(glass_voices[2].fb_mod[k], KNOB_FROM_LFO + 6u, 50)
+                      && !knob_mod_set(glass_voices[2].fb_mod[k], KNOB_FROM_ENV + 1u, 50);
+            check("each of the cable's five takes three cables, LFOs and envelopes mixed; a fourth is refused ('3 MAX')", ok);
+            check("their LFOs and envelopes are in use", (panel_bank_used(glass_voices, &used_c) >> 3 & 1u) && (panel_bank_used(glass_voices, &used_c) >> 5 & 1u)
+                  && !(panel_bank_used(glass_voices, &used_c) >> 6 & 1u) && (panel_env_used(glass_voices, &used_c) >> 7 & 1u));
+            glass_voices[2].fb_time = 1000, glass_voices[2].fb_filter = 4, glass_voices[2].fb_cutoff = 30, glass_voices[2].fb_resonance = 50, glass_voices[2].fb_polarity = 1;
+            panel_edit_do(&glass_voices[2], 32, memory, PANEL_EDIT_RESET_LFO, &seed);
+            for (k = 0, ok = 1; k < DRONE_FB_NKNOB; k++)
+                ok &= !knob_mod_amount(glass_voices[2].fb_mod[k], KNOB_FROM_LFO + 3u) && !knob_mod_amount(glass_voices[2].fb_mod[k], KNOB_FROM_LFO + 5u)
+                      && knob_mod_amount(glass_voices[2].fb_mod[k], KNOB_FROM_ENV + 7u) == -60;
+            check("EDIT, RESET LFO: the LFOs' cables onto the four go, the envelopes' stay, the values stay", ok && glass_voices[2].fb_time == 1000 && glass_voices[2].fb_polarity == 1);
+            panel_edit_do(&glass_voices[2], 32, memory, PANEL_EDIT_SET_VOICE, &seed);
+            for (k = 0, ok = 1; k < DRONE_FB_NKNOB; k++)
+                ok &= knob_uncabled(glass_voices[2].fb_mod[k]);
+            check("EDIT, SET VOICE: the cable's knobs at their start (TIME 256, FILTER OFF, CUTOFF 100, RESONANCE 0, +), no cable", ok && glass_voices[2].fb_time == 256 && glass_voices[2].fb_cutoff == 100 && !glass_voices[2].fb_filter
+                  && glass_voices[2].fb_resonance == 0 && glass_voices[2].fb_polarity == 0);
+        }
         check("a cable on TAIL (the kick's ninth knob): taken, three of them with a fourth refused ('3 MAX'), and freed when its amount goes to 0",
               knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 8u, 30) && knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_ENV + 3u, -30)
               && knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 9u, 10) && !knob_mod_set(used_c.kick.knob_mod[DRONE_KICK_TAIL], KNOB_FROM_LFO + 10u, 10)

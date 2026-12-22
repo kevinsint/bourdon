@@ -459,6 +459,123 @@ static void his_patch_29(void)
     }
     check("his thirteen sequencers as the table says: STEPS, HITS, ROT its SHIFT, LENGTH its DIVISION, the DICE, GATE the same length", table);
     check("and loop 0's hits: as many, each on the step it was or one off (listed above)", near && same > 0u);
+    {   /* layout 32 (2026-12-21): his patch loads with each voice's feedback cable's five at their start and no cable, his GLASS's cable as it was */
+        play_voice_t voice, start;
+        uint32_t v, ok = 1;
+        for (v = 0; v < DRONE_VOICES; v++) {
+            play_voice_start(&start, v);
+            memset(&voice, 0x33, sizeof voice);
+            store_voice_load(&taken, v, &voice);
+            ok &= voice.fb_time == start.fb_time && voice.fb_filter == start.fb_filter && voice.fb_cutoff == start.fb_cutoff && voice.fb_resonance == start.fb_resonance && voice.fb_polarity == start.fb_polarity
+                  && !memcmp(voice.fb_mod, start.fb_mod, sizeof voice.fb_mod);
+        }
+        check("his patch of 2026-12-19 (layout 29): every voice's cable's five at their start, no cable", ok);
+    }
+}
+
+/* ---- layout 32 (Kevin, 2026-12-21: GLASS's feedback cable, "keep add a phase adjuster to the loop, so i can fine tune it. and the filter and the polarity"): each voice's cable's TIME,
+ * CUTOFF, RESONANCE and POLARITY as their differences from their start, and their cables, after all of layout 31's values (STORE_VALUES_V31, 15764 bytes): a record of layout 31 or older loads
+ * with the four at their start and no cable, its TAIL as it was saved ---- */
+static void fb_voice_set(play_voice_t *play, uint32_t v)      /* voice v's cable's five away from their start, each voice its own, with cables of LFOs and envelopes */
+{
+    uint32_t k;
+    play_voice_start(play, v);
+    play->fb_time = (uint16_t)(100u + 777u * v), play->fb_cutoff = (uint8_t)(10u + 20u * v), play->fb_resonance = (uint8_t)(5u + 30u * v), play->fb_polarity = (uint8_t)(v & 1u);
+    play->fb_filter = (uint8_t)(v % (DRONE_NFILTER + 1u));
+    for (k = 0; k < DRONE_FB_NKNOB; k++) {
+        play->fb_mod[k][0] = (knob_mod_t){ (uint8_t)(KNOB_FROM_LFO + (k + v) % DRONE_BANK_LFOS), (int8_t)(10u * v + k + 1u) };
+        play->fb_mod[k][2] = (knob_mod_t){ (uint8_t)(KNOB_FROM_ENV + (k * 3u + v) % DRONE_ENVS), (int8_t)-(int32_t)(20u + k + v) };
+    }
+}
+static int fb_same(const play_voice_t *a, const play_voice_t *b)        /* the two voices' cable's five and their cables are the same */
+{
+    return a->fb_time == b->fb_time && a->fb_filter == b->fb_filter && a->fb_cutoff == b->fb_cutoff && a->fb_resonance == b->fb_resonance && a->fb_polarity == b->fb_polarity && !memcmp(a->fb_mod, b->fb_mod, sizeof a->fb_mod);
+}
+static void layout_32_tests(void)
+{
+    static store_values_t now_in, now_out;
+    static store_record_t slots[STORE_SLOTS];
+    play_voice_t voice[DRONE_VOICES], back, start;
+    uint32_t v, ok = 1;
+    check("layout 32's fields end the values, after layout 31's 15764 bytes; a record of layout 31 and of 32 is as long as the others, 33 is none; the room is the same",
+          STORE_LAYOUT == 32u && STORE_VALUES_V31 == 15764u && offsetof(store_values_t, fb_time) == STORE_VALUES_V31 && store_size(31) == sizeof(store_record_t)
+          && store_size(32) == sizeof(store_record_t) && store_size(33) == 0u && sizeof(store_room_t) == sizeof(store_values_v27_t));
+    memset(&now_in, 0, sizeof now_in);
+    now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
+    play_voice_start(&start, 2);
+    store_voice_save(&now_in, 2, &start);
+    check("the five at their start and no cable: all zeros in the record", !now_in.fb_time[2] && !now_in.fb_filter[2] && !now_in.fb_cutoff[2] && !now_in.fb_resonance[2] && !now_in.fb_polarity[2]
+          && knob_uncabled(now_in.fb_mod[2][0]) && knob_uncabled(now_in.fb_mod[2][3]));
+    for (v = 0; v < DRONE_VOICES; v++) {
+        fb_voice_set(&voice[v], v);
+        store_voice_save(&now_in, v, &voice[v]);
+    }
+    check("a save keeps each as its difference from its start (TIME XOR 256, CUTOFF XOR 127, RESONANCE, POLARITY) and the cables as they are",
+          now_in.fb_time[3] == ((100u + 777u * 3u) ^ 256u) && now_in.fb_cutoff[3] == ((10u + 60u) ^ 100u) && now_in.fb_resonance[3] == 95u && now_in.fb_polarity[3] == 1u && now_in.fb_filter[3] == 3u
+          && !memcmp(now_in.fb_mod[3], voice[3].fb_mod, sizeof voice[3].fb_mod));
+    memset(slots, 0xFF, sizeof slots);
+    ok = store_seal(&slots[1], &now_in, 80) && store_valid(&slots[1]) && store_newest(slots) == 1 && slots[1].layout == 32u;
+    memset(&now_out, 0x55, sizeof now_out);
+    take28(&slots[1], &now_out);
+    ok &= !memcmp(&now_in, &now_out, sizeof now_in);
+    for (v = 0; v < DRONE_VOICES; v++) {
+        play_voice_start(&back, (v + 1u) % DRONE_VOICES);
+        store_voice_load(&now_out, v, &back);
+        ok &= fb_same(&back, &voice[v]);
+    }
+    check("a save and load of layout 32: every voice's four and their cables come back, the values byte for byte", ok);
+    now_in.fb_time[1] = 0xFFFFu, now_in.fb_cutoff[1] = 0xFFu, now_in.fb_resonance[1] = 0xFFu, now_in.fb_polarity[1] = 0xFFu, now_in.fb_filter[1] = 0xFFu;     /* a flash that is not ours */
+    now_in.fb_mod[1][2][0] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 120 }, now_in.fb_mod[1][2][1] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 90 };
+    ok = store_seal(&slots[1], &now_in, 81) && store_valid(&slots[1]);
+    take28(&slots[1], &now_out);
+    store_voice_load(&now_out, 1, &back);
+    check("each held within its top: TIME 4095, CUTOFF 127, RESONANCE 127, POLARITY 1, FILTER WASP; the cables whole as every knob's (an amount within 100, one cable of a source)",
+          ok && back.fb_time == DRONE_FB_TIME_TOP && back.fb_cutoff == 127u && back.fb_resonance == 127u && back.fb_polarity == 1u && back.fb_filter == DRONE_FB_FILTER_OF(DRONE_WASP)
+          && back.fb_mod[2][0].amount == 100
+          && !knob_mod_on(&back.fb_mod[2][1]));
+    store_voices_swap(&now_out, 0, 4);
+    store_voice_load(&now_out, 0, &back);
+    ok = fb_same(&back, &voice[4]);
+    store_voice_load(&now_out, 4, &back);
+    check("a swap of two voices swaps their four and their cables", ok && fb_same(&back, &voice[0]));
+}
+/* a record of layout 31 (its 15764 bytes) or 30, into a room that held other values: the four at their start, no cable; TAIL as the record has it (layout 31) */
+static void layout_31_to_32_tests(void)
+{
+    static store_values_t now_in, now_out;
+    static store_record_t record;
+    play_voice_t voice[DRONE_VOICES], back, start;
+    uint32_t v, k, ok = 1, layout;
+    memset(&now_in, 0, sizeof now_in);
+    now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
+    for (v = 0; v < DRONE_VOICES; v++) {
+        fb_voice_set(&voice[v], v);
+        store_voice_save(&now_in, v, &voice[v]);
+    }
+    now_in.kick_tail = 12u ^ 50u, now_in.kick_tail_mod[1] = (knob_mod_t){ KNOB_FROM_LFO + 4u, 44 };
+    for (layout = 31u, ok = 1; layout >= 30u; layout--) {
+        memset(&record, 0, sizeof record);
+        record.magic = STORE_MAGIC, record.layout = layout, record.count = 90;
+        ok &= store_pack(&now_in, layout == 31u ? STORE_VALUES_V31 : STORE_VALUES_V30, record.values, sizeof record.values) > 0u;
+        record.check = store_crc(&record, sizeof record);
+        ok &= store_valid(&record);
+        now_out = now_in;                       /* the room held this layout's values */
+        take28(&record, &now_out);
+        for (v = 0; v < DRONE_VOICES; v++) {
+            play_voice_start(&start, v);
+            fb_voice_set(&back, v);
+            store_voice_load(&now_out, v, &back);
+            ok &= fb_same(&back, &start);
+        }
+        if (layout == 31u)
+            check("a record of layout 31: every voice's four at their start and no cable; its TAIL and TAIL's cables as it saved them", ok && now_out.kick_tail == (12u ^ 50u)
+                  && now_out.kick_tail_mod[1].amount == 44 && !memcmp(&now_out, &now_in, offsetof(store_values_t, kick_seq)));
+        else
+            check("a record of layout 30: the four at their start too", ok);
+    }
+    for (k = 0, ok = 1; k < DRONE_VOICES; k++)
+        ok &= !now_out.fb_time[k] && !now_out.fb_filter[k] && !now_out.fb_cutoff[k] && !now_out.fb_resonance[k] && !now_out.fb_polarity[k];
+    check("and their bytes in the values are zeros", ok);
 }
 
 int main(void)
@@ -511,7 +628,7 @@ int main(void)
     values_in.design_mod[1][2][0] = (knob_mod_t){ KNOB_FROM_LFO + 4u, -35 };
     values_in.design_mod[4][7][2] = (knob_mod_t){ KNOB_FROM_ENV + 11u, 100 };
     check("a record of this layout is sealed, with the designed knobs' cables", seal28(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 31", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 31u);
+    check("a sealed record is a saved one, with its count, of layout 32", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 32u);
     memset(&values_out, 0x55, sizeof values_out);
     take27(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls, their fine pitch, FLOOR's loop macros, the envelopes and the VCAs", !memcmp(&values_in, &values_out, sizeof values_in)
@@ -2728,10 +2845,10 @@ int main(void)
         knob_mod_t mod[DRONE_KICK_NKNOB][KNOB_MODS], mod_back[DRONE_KICK_NKNOB][KNOB_MODS];
         uint32_t k;
         int ok;
-        check("layout 31's two fields end the values: TAIL's byte is layout 30's padding byte (the 15758th), its cables follow, and the struct is 15764 bytes in the same room",
-              STORE_VALUES_V30 == 15758u && STORE_LAYOUT == 31u && offsetof(store_values_t, kick_tail) == STORE_VALUES_V30 - 1u && offsetof(store_values_t, kick_tail_mod) == STORE_VALUES_V30
-              && sizeof(store_values_t) == STORE_VALUES_V30 + sizeof now_in.kick_tail_mod && sizeof(store_room_t) == sizeof(store_values_v27_t));
-        check("a record of layout 31 is as long as the others", store_size(31) == sizeof(store_record_t) && store_size(32) == 0u);
+        check("layout 31's two fields end its values: TAIL's byte is layout 30's padding byte (the 15758th), its cables follow, 15764 bytes (layout 32's follow them) in the same room",
+              STORE_VALUES_V30 == 15758u && offsetof(store_values_t, kick_tail) == STORE_VALUES_V30 - 1u && offsetof(store_values_t, kick_tail_mod) == STORE_VALUES_V30
+              && STORE_VALUES_V31 == STORE_VALUES_V30 + sizeof now_in.kick_tail_mod && sizeof(store_room_t) == sizeof(store_values_v27_t));
+        check("a record of layout 31 is as long as the others", store_size(31) == sizeof(store_record_t));
         memset(&now_in, 0, sizeof now_in);      /* a record of this layout: TAIL 12 (12 of 100 steps: 24 %) and its three cables, the kick's other knobs, all as they were */
         now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
         for (k = 0; k < DRONE_KICK_NKNOB; k++) {
@@ -2744,13 +2861,13 @@ int main(void)
         check("a save keeps TAIL as its difference from its start (12 and 50: 62), its cables beside it, and the eight others on their places",
               now_in.kick_tail == (12u ^ 50u) && !memcmp(now_in.kick_tail_mod, mod[DRONE_KICK_TAIL], sizeof now_in.kick_tail_mod)
               && now_in.kick[store_kick_place_of(DRONE_KICK_BODY)] == 31u && now_in.kick_mod[store_kick_place_of(DRONE_KICK_BODY)][1].amount == 70);
-        ok = store_seal(&slots[1], &now_in, 60) && store_valid(&slots[1]) && store_newest(slots) == 1 && slots[1].layout == 31u;
+        ok = store_seal(&slots[1], &now_in, 60) && store_valid(&slots[1]) && store_newest(slots) == 1 && slots[1].layout == STORE_LAYOUT;
         memset(&now_out, 0x55, sizeof now_out);
         take28(&slots[1], &now_out);
         memset(back, 0xAA, sizeof back);
         memset(mod_back, 0xAA, sizeof mod_back);
         store_kick_load(&now_out, back, mod_back);
-        check("a layout 31 save and load: TAIL 12 and its three cables come back, the other knobs and cables too, the values byte for byte",
+        check("a save and load of this layout: TAIL 12 and its three cables come back, the other knobs and cables too, the values byte for byte",
               ok && !memcmp(&now_in, &now_out, sizeof now_in) && !memcmp(knob, back, sizeof knob) && !memcmp(mod, mod_back, sizeof mod));
         for (k = 0; k < DRONE_KICK_NKNOB; k++) {
             knob[k] = drone_kick_spec[k].start;
@@ -2818,6 +2935,8 @@ int main(void)
         }
     }
 
+    layout_32_tests();
+    layout_31_to_32_tests();
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");
     return failed;
 }

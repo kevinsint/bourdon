@@ -187,8 +187,12 @@ static void dials_have_faces(const char *name)
               : page == PANEL_ENV && view_env_dial(&view_shown, n).param >= DRONE_ENV_NPARAM ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT
               : page == PANEL_ENV && view_env_dial(&view_shown, n).dim ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 59)
               : page == PANEL_KICK && panel_kick_knob(PANEL_ENC_VALUES + n, (int)view_kick_layer(&view_shown)) < 0 ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT      /* the kick's third layer: its last three places */
-              : page == PANEL_PLAY && view_shown.design && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) < 0
-              ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT
+              : page == PANEL_PLAY && (view_shown.design || (panel_play_kind(view_shown.style) & PANEL_PLAY_CABLE && view_shown.layer == PANEL_PLAY_CABLE_LAYER + 1))
+                && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) < 0
+              ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == VIEW_NIGHT            /* a design's empty place, GLASS's white key 4's three */
+              : page == PANEL_PLAY && panel_play_fb(panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design)) >= 0
+                && view_fb_idle(&view_shown, (uint32_t)panel_play_fb(panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design)))
+              ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 59)    /* GLASS's CUTOFF and RESONANCE with FILTER OFF: dim */
               : page == PANEL_PLAY && panel_voice_knob(PANEL_ENC_VALUES + n, view_shown.layer, panel_play_kind(view_shown.style), view_shown.design) == PLAY_POS
                 && !drone_band_pass(view_shown.knob[PLAY_HP], view_shown.knob[PLAY_LP]) ? screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 59)    /* POSITION with no band-pass: dim */
               : screen[VIEW_DIAL_Y][VIEW_DIAL_X(n)] == knob_scaled(n, 205);
@@ -2280,7 +2284,7 @@ int main(int argc, char **argv)
     check("a frequency between two notes has no name", !view_freq_note_text(text, 69u * 128u + 1u) && !view_freq_note_text(text, 69u * 128u - 1u));
     m = plain();
     m.page = PANEL_PLAY;
-    m.style = STYLE_GLASS;
+    m.style = STYLE_GROWL;                      /* a style of white keys 1 and 2 and its loop's two (a GLASS until 2026-12-21: its third key is its cable's now) */
     m.freq = 43u * 128u;
     m.touched = PANEL_ENC_VALUES;
     view_reset();
@@ -2461,6 +2465,28 @@ int main(int argc, char **argv)
         view_show(&styled);
         check("and in the third, with its wide value line", pixels_of(VIEW_WHITE, 8, 174, 120, 14) > 60 && as_if_drawn_again(&styled));
         view_show(&m);
+    }
+    {   /* Kevin's GLASS (2026-12-21, tools/designs/glass.json), as the FM-1 draws it: white key 1 FREQ (his "FRQ" is the design's FREQ knob, the voice's FREQ, named FREQ on every voice), LP, RES,
+         * SHP; white key 2 FRQ and three knobs with no name, their dials drawn; white key 3 TIME, LP, RES, POL; the squares of keys 1 to 3 and 8 to 10, none of key 4 */
+        static const char *const names[3][4] = { { "FREQ", "LP", "RES", "SHP" }, { "FRQ", "", "", "" }, { "TIME", "LP", "RES", "POL" } };
+        view_model_t g = m;
+        uint32_t key, n, ok = style_design(STYLE_GLASS) != 0;
+        g.page = PANEL_PLAY;
+        g.style = STYLE_GLASS;
+        g.knob[PLAY_STYLE] = STYLE_GLASS;
+        g.design = style_design(STYLE_GLASS);
+        g.touched = PANEL_ENC_KIND;             /* ALGORITHM: no dial is the one turned last */
+        for (key = 0; key < 3u && ok; key++) {
+            g.layer = key;
+            view_reset();
+            view_show(&g);
+            for (n = 0; n < 4u; n++)
+                ok &= pixels_of(VIEW_LILAC, 10 + 56 * (int)n, 150, 52, 14) == (int)tall_pixels(names[key][n]) && knob_line(n) >= 0;
+            ok &= squares_are(1u << 0 | 1u << 1 | 1u << 2 | PANEL_PLAY_FIXED, key) && as_if_drawn_again(&g);
+            if (key == 2u)
+                save(directory, "9c1_play_glass_designed_key3");
+        }
+        check("Kevin's GLASS on the screen: key 1 FREQ, LP, RES, SHP; key 2 FRQ and three dials with no name; key 3 TIME, LP, RES, POL; squares of keys 1 to 3 and 8 to 10", ok);
     }
     {   /* a designed voice (Kevin, 2026-12-07): its design's keys and knobs alone, each knob by its design's name, its place in percent; the VCA on white key 7 (his D5) */
         static const uint8_t place[3] = { 0, 64, 127 };
@@ -2678,6 +2704,39 @@ int main(int argc, char **argv)
                 check("a knob on three values says each value's name, within the line: SYNC OFF, SYNC RATIO, SYNC HARD; SAW, SQUARE, TRIANGLE", ok_says);
                 check("and its dial is on the value's stop: left, middle, right", ok_dials);
             }
+            {   /* a designed GLASS's Feedback Polarity (Macro Craft, 2026-12-21): its switch says + and - INVERTED, as white key 3's POLARITY */
+                static const design_target_t fb_target[] = { { (uint16_t)offsetof(drone_voice_controls_t, fb_invert), DESIGN_U8, DESIGN_ADD, 0, 1, 0, 0 } };
+                static const design_link_t fb_link[] = { { 4, 0, DESIGN_EVEN, 0, 1 } };
+                static const design_t polarity = { .key_name = { [0] = "SOUND", [1] = "FEEDBACK" }, .knob_name = VIEW_TEST_NAMES, .designed = 0x10ull, .switched = 0x10ull, .freq_slot = DESIGN_NO_SLOT,
+                                                   .target = fb_target, .targets = 1, .link = fb_link, .links = 1 };
+                s.design = &polarity;
+                memset(s.design_place, 0, sizeof s.design_place);
+                s.touched = PANEL_ENC_VALUES;
+                view_show(&s);
+                view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
+                ok = same(text, "+");
+                s.design_place[4] = 127;
+                view_show(&s);
+                view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
+                check("a designed GLASS's Feedback Polarity says + and - INVERTED", ok && same(text, "- INVERTED"));
+            }
+            {   /* and its Feedback Filter, a switch of five values: each its name */
+                static const design_target_t filter_target[] = { { (uint16_t)offsetof(drone_voice_controls_t, fb_filter), DESIGN_U8, DESIGN_ADD, 0, 4, 0, 0 } };
+                static const design_link_t filter_link[] = { { 4, 0, DESIGN_EVEN, 0, 4 } };
+                static const design_t filters = { .key_name = { [0] = "SOUND", [1] = "FEEDBACK" }, .knob_name = VIEW_TEST_NAMES, .designed = 0x10ull, .switched = 0x10ull, .freq_slot = DESIGN_NO_SLOT,
+                                                  .target = filter_target, .targets = 1, .link = filter_link, .links = 1 };
+                static const char *const want[5] = { "FILTER OFF", "LADDER", "MS-20", "POLIVOKS", "WASP" };
+                uint32_t i;
+                s.design = &filters;
+                for (i = 0, ok = 1; i < 5u; i++) {
+                    memset(s.design_place, 0, sizeof s.design_place);
+                    s.design_place[4] = (uint8_t)design_stepped(&filters, 4, 0, (int32_t)i);
+                    view_show(&s);
+                    view_play_value_text(text, &s, panel_voice_knob(s.touched, s.layer, 0, s.design));
+                    ok &= same(text, want[i]) && font_text_width(want[i], 2) <= VIEW_DIAL_VALUE_W;
+                }
+                check("a designed GLASS's Feedback Filter says FILTER OFF, LADDER, MS-20, POLIVOKS, WASP", ok);
+            }
         }
         d.layer = PANEL_PLAY_BAND_LAYER;        /* white key 3: the band, as on every voice (Kevin, 2026-12-08) */
         d.touched = PANEL_ENC_VALUES;
@@ -2861,7 +2920,7 @@ int main(int argc, char **argv)
         view_show(&bow);
         check("an LFO on BRIGHT: its marks under the dial, and its range on the dial", pixels_of(VIEW_LILAC, 125 + 2 * 4, 166, 3, 5) > 5 && !no_arc(2) && as_if_drawn_again(&bow));
         (void)lfo_amount;
-        bow.style = STYLE_GLASS;
+        bow.style = STYLE_GROWL;
         view_show(&bow);
         check("the voice's style changes to another one: its third key is its loop (Kevin's D15), KNOB3 the loop's FEEDBACK, with no LFO marks",
               panel_play_knob(PANEL_ENC_VALUES + 2u, 2, 0) == PANEL_PLAY_HOWL + DRONE_HOWL_FEEDBACK && knob_line(2) >= 0 && pixels_of(VIEW_LILAC, 125 + 2 * 4, 166, 3, 5) == 0
@@ -2962,14 +3021,14 @@ int main(int argc, char **argv)
             bow.layer = 0;
             view_show(&bow);
             check("a BOW in the first layer: its squares, the third, fourth and fifth lilac frames", squares_are(panel_play_layers(PANEL_PLAY_BOW), 0) && as_if_drawn_again(&bow));
-            bow.style = STYLE_GLASS;             /* it stops being a BOW: three squares, and the places of the fourth and fifth are cleared */
+            bow.style = STYLE_GROWL;             /* it stops being a BOW: three squares, and the places of the fourth and fifth are cleared */
             view_show(&bow);
             check("the style changes to another one: its squares, the places of the third, fourth and fifth cleared (nothing there, as if drawn from the start)",
                   squares_are(panel_play_layers(0), 0) && as_if_drawn_again(&bow));
             bow.style = STYLE_BOW;
             bow.layer = 3;
             view_show(&bow);
-            bow.style = STYLE_GLASS;             /* from the fourth layer: main.c has the first in hand when the style changes, the page shows it at once */
+            bow.style = STYLE_GROWL;             /* from the fourth layer: main.c has the first in hand when the style changes, the page shows it at once */
             bow.layer = 0;
             view_show(&bow);
             check("a voice on the fourth layer that stops being a BOW: the first layer, its squares, no STRUCT dial", squares_are(panel_play_layers(0), 0) && knob_line(0) >= 0 && pixels_of(VIEW_WHITE, 8, 150, 52, 14) > 20 && as_if_drawn_again(&bow));
@@ -3193,7 +3252,7 @@ int main(int argc, char **argv)
                 view_show(&src);
                 check("the LFO key held in the fourth layer: the amount line, in turquoise the range", pixels_of(VIEW_WHITE, 8, 174, 224, 14) > 30 && as_if_drawn_again(&src));
                 src.lfo_held = 0;
-                src.style = STYLE_GLASS;
+                src.style = STYLE_GROWL;
                 src.layer = 0;
                 view_show(&src);
                 check("from the fourth layer to a style of three: its squares, the fourth place cleared", squares_are(panel_play_layers(0), 0) && as_if_drawn_again(&src));
@@ -3859,9 +3918,133 @@ int main(int argc, char **argv)
         view_show(&m);
     }
     check("the play page with any values: nothing drawn outside the screen", !outside);
-    {   /* the howl's two layers, on a GLASS, a METAL and a BOW (a designed voice and a REED have none): the dials' words, each value's text on the value line, and the MIX line when the two
+    {   /* GLASS's feedback cable (Kevin, 2026-12-21, and after Macro Craft's Draft 49: "let me set the feedback filter form wasp, to latter"): white key 3, its dials TIME, FILT, CUT, RES; white key
+         * 4, POL and three blank places; the value line of each (the real time in ms, the filter's name, the cutoff in hertz, the resonance in percent, the polarity's name); with FILTER OFF
+         * CUTOFF and RESONANCE dim, "CUTOFF OFF", "RESONANCE OFF"; the cable's marks; the amount line with the LFO key held; the picture GLASS's scene */
+        static const struct { uint32_t knob; uint32_t value; const char *text; } line[] = {
+            { DRONE_FB_KNOB_TIME, 256, "TIME 0.73 MS" }, { DRONE_FB_KNOB_TIME, 0, "TIME 0.36 MS" }, { DRONE_FB_KNOB_TIME, 4095, "TIME 6.164 MS" },
+            { DRONE_FB_KNOB_TIME, 257, "TIME 0.727 MS" }, { DRONE_FB_KNOB_TIME, 272, "TIME 0.75 MS" }, { DRONE_FB_KNOB_TIME, 4080, "TIME 6.14 MS" },
+            { DRONE_FB_KNOB_FILTER, 0, "FILTER OFF" }, { DRONE_FB_KNOB_FILTER, 1, "FILTER LADDER" }, { DRONE_FB_KNOB_FILTER, 2, "FILTER MS-20" },
+            { DRONE_FB_KNOB_FILTER, 3, "FILTER POLIVOKS" }, { DRONE_FB_KNOB_FILTER, 4, "FILTER WASP" },
+            { DRONE_FB_KNOB_CUTOFF, 127, "CUTOFF 7.1 KHZ" }, { DRONE_FB_KNOB_CUTOFF, 100, "CUTOFF 2.0 KHZ" }, { DRONE_FB_KNOB_CUTOFF, 0, "CUTOFF 20 HZ" },
+            { DRONE_FB_KNOB_CUTOFF, 126, "CUTOFF 6.8 KHZ" }, { DRONE_FB_KNOB_RESONANCE, 0, "RESONANCE 0%" }, { DRONE_FB_KNOB_RESONANCE, 127, "RESONANCE 100%" },
+            { DRONE_FB_KNOB_POLARITY, 0, "+" }, { DRONE_FB_KNOB_POLARITY, 1, "- INVERTED" },
+        };
+        static const char *const word[4] = { "TIME", "FILT", "CUT", "RES" };
+        view_model_t g = plain();
+        const int glass = panel_play_kind(STYLE_GLASS);
+        uint32_t n, k, words = 1, lines = 1, fit = 1;
+        g.page = PANEL_PLAY;
+        g.selected = 2;
+        g.style = STYLE_GLASS;
+        g.knob[PLAY_STYLE] = STYLE_GLASS;
+        g.mixer[2][MIXER_LEVEL] = DRONE_FADER_UNITY;
+        g.fb_time = 256, g.fb_cutoff = 100, g.fb_filter = DRONE_FB_FILTER_OF(DRONE_WASP);
+        g.layer = PANEL_PLAY_CABLE_LAYER;
+        g.touched = PANEL_ENC_VALUES;
+        view_reset();
+        view_show(&g);
+        for (n = 0; n < 4u; n++)
+            words &= pixels_of(n ? VIEW_LILAC : VIEW_WHITE, VIEW_DIAL_X(n) - 26, 150, 52, 14) == (int)tall_pixels(word[n])
+                     && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, g.layer, glass), glass, STYLE_GLASS, 0)), word[n]) && knob_line(n) >= 0;
+        check("GLASS's white key 3: TIME, FILT, CUT and RES under the four dials", words && as_if_drawn_again(&g));
+        check("its squares: white keys 1 to 4 and 8 to 10, the third in hand", squares_are(0x0Fu | PANEL_PLAY_FIXED, PANEL_PLAY_CABLE_LAYER));
+        check("TIME at 256 (16 frames of 255.94): its dial a sixteenth of the way; FILTER WASP, the list's end: its dial at its top; CUTOFF at 100", near(knob_line(0), 16 * VIEW_DIAL_STEPS / 256)
+              && knob_line(1) == (int)VIEW_DIAL_STEPS && near(knob_line(2), 100 * VIEW_DIAL_STEPS / 127) && knob_line(3) == 0);
+        save(directory, "9q0_play_glass_cable");
+        for (k = 0; k < sizeof line / sizeof line[0]; k++) {
+            uint8_t *value = line[k].knob == DRONE_FB_KNOB_CUTOFF ? &g.fb_cutoff : line[k].knob == DRONE_FB_KNOB_RESONANCE ? &g.fb_resonance
+                           : line[k].knob == DRONE_FB_KNOB_FILTER ? &g.fb_filter : &g.fb_polarity;
+            if (line[k].knob == DRONE_FB_KNOB_TIME)
+                g.fb_time = (uint16_t)line[k].value;
+            else
+                *value = (uint8_t)line[k].value;
+            view_play_value_text(text, &g, PANEL_PLAY_FB + (int32_t)line[k].knob);
+            if (!same(text, line[k].text))
+                printf("  the cable's line: \"%s\", want \"%s\"\n", text, line[k].text);
+            lines &= same(text, line[k].text);
+            fit &= font_text_width(text, 2) <= 224u;
+            g.fb_filter = DRONE_FB_FILTER_OF(DRONE_WASP);
+        }
+        check("each value's line: TIME in ms (two decimals on a whole frame, three between), FILTER its name, CUTOFF in hertz, RESONANCE in percent, + or - INVERTED", lines && fit);
+        for (k = 0, fit = 1; k <= DRONE_FB_TIME_TOP; k++) {        /* every place of TIME: a line that fits, and two places a step apart never the same line */
+            char before[24];
+            g.fb_time = (uint16_t)k;
+            view_play_value_text(text, &g, PANEL_PLAY_FB + DRONE_FB_KNOB_TIME);
+            fit &= font_text_width(text, 2) <= 224u && !strncmp(text, "TIME ", 5) && (!k || !same(text, before));
+            memcpy(before, text, sizeof before);
+        }
+        check("all 4096 places of TIME: a line that fits, each a line of its own", fit);
+        g.fb_time = 256, g.fb_cutoff = 100, g.fb_resonance = 0, g.fb_polarity = 0;
+        g.touched = PANEL_ENC_VALUES + 2;
+        view_show(&g);
+        view_play_value_text(text, &g, panel_play_knob(g.touched, g.layer, glass));
+        check("with a FILTER, CUTOFF is its hertz, its dial and its name lit", same(text, "CUTOFF 2.0 KHZ") && pixels_of(VIEW_WHITE, VIEW_DIAL_X(2) - 26, 150, 52, 14) == (int)tall_pixels("CUT")
+              && as_if_drawn_again(&g));
+        g.fb_filter = DRONE_FB_FILTER_OFF;      /* FILTER OFF: CUTOFF and RESONANCE do nothing, as POSITION with no band-pass: dim, no line, "OFF"; their values are kept */
+        watch();
+        view_show(&g);
+        view_play_value_text(text, &g, panel_play_knob(g.touched, g.layer, glass));
+        check("FILTER OFF: CUTOFF OFF, its dial and RES's dim with no line, their names dim", same(text, "CUTOFF OFF") && draws > 0 && knob_line(2) == -1 && knob_line(3) == -1
+              && pixels_of(VIEW_DIM, VIEW_DIAL_X(2) - 26, 150, 52, 14) == (int)tall_pixels("CUT") && pixels_of(VIEW_DIM, VIEW_DIAL_X(3) - 26, 150, 52, 14) == (int)tall_pixels("RES")
+              && g.fb_cutoff == 100 && as_if_drawn_again(&g));
+        view_play_value_text(text, &g, PANEL_PLAY_FB + DRONE_FB_KNOB_RESONANCE);
+        check("and RESONANCE OFF", same(text, "RESONANCE OFF"));
+        save(directory, "9q1_play_glass_cable_off");
+        g.fb_filter = DRONE_FB_FILTER_OF(DRONE_LADDER);
+        g.touched = PANEL_ENC_VALUES + 1;
+        watch();
+        view_show(&g);
+        view_play_value_text(text, &g, panel_play_knob(g.touched, g.layer, glass));
+        check("FILTER turned to LADDER: its line, its dial on its stop, CUTOFF and RES lit again", same(text, "FILTER LADDER") && draws > 0 && near(knob_line(1), VIEW_DIAL_STEPS / 4)
+              && knob_line(2) >= 0 && as_if_drawn_again(&g));
+        cable(g.fb_mod[DRONE_FB_KNOB_TIME], KNOB_FROM_LFO + 2, 65);
+        cable(g.fb_mod[DRONE_FB_KNOB_RESONANCE], KNOB_FROM_LFO + 7, -30);
+        g.bank_lfo = 2;
+        g.bank_low[2] = -32767, g.bank_high[2] = 32767;
+        g.bank_used = 1u << 2 | 1u << 7;
+        view_show(&g);
+        check("a cable onto TIME: its mark under TIME's dial, and its range on it; RES's mark under its own", pixels_of(VIEW_LILAC, VIEW_DIAL_X(0) - 23 + 2 * 4, VIEW_MARKS_Y - 5, 3, 5) > 5
+              && !no_arc(0) && pixels_of(VIEW_LILAC, VIEW_DIAL_X(3) - 23 + 7 * 4, VIEW_MARKS_Y - 5, 3, 5) > 5 && no_arc(1) && as_if_drawn_again(&g));
+        g.lfo_held = 1;
+        g.amount_touched = PANEL_ENC_VALUES;
+        view_show(&g);
+        view_amount_line_text(text, &g);
+        check("the LFO key held: TIME +65 on the value line, TIME's dial in turquoise", same(text, "TIME +65") && pixels_of(VIEW_TURQUOISE, VIEW_DIAL_X(0) - 25, VIEW_DIAL_Y - 25, 51, 51) > 20
+              && as_if_drawn_again(&g));
+        g.amount_touched = PANEL_ENC_VALUES + 3;
+        g.bank_lfo = 7;
+        view_show(&g);
+        view_amount_line_text(text, &g);
+        check("and RESONANCE -30 for LFO 8 on KNOB4", same(text, "RESONANCE -30") && as_if_drawn_again(&g));
+        cable(g.fb_mod[DRONE_FB_KNOB_RESONANCE], KNOB_FROM_LFO + 4, 10);
+        cable(g.fb_mod[DRONE_FB_KNOB_RESONANCE], KNOB_FROM_ENV + 1, 10);
+        g.bank_lfo = 9;                         /* a fourth source on a knob that has its three cables */
+        view_show(&g);
+        view_amount_line_text(text, &g);
+        check("a fourth source on RESONANCE: RESONANCE 3 MAX, as every knob", same(text, "RESONANCE " KNOB_FULL_TEXT) && as_if_drawn_again(&g));
+        g.amount_touched = PANEL_ENC_VALUES + 1;
+        view_show(&g);
+        view_amount_line_text(text, &g);
+        check("FILTER takes cables too: FILTER +0 for LFO 10", same(text, "FILTER +0") && as_if_drawn_again(&g));
+        g.bank_lfo = 7;
+        save(directory, "9q2_play_glass_cable_lfo");
+        g.lfo_held = 0;
+        g.layer = PANEL_PLAY_CABLE_LAYER + 1;   /* white key 4: POLARITY on KNOB1, three blank places */
+        g.touched = PANEL_ENC_VALUES;
+        g.fb_polarity = 1;
+        watch();
+        view_show(&g);
+        view_play_value_text(text, &g, panel_play_knob(g.touched, g.layer, glass));
+        check("white key 4: POL under KNOB1, its dial at its end, - INVERTED; the three other places blank (no ring, no name)", same(text, "- INVERTED") && knob_line(0) == (int)VIEW_DIAL_STEPS
+              && pixels_of(VIEW_WHITE, VIEW_DIAL_X(0) - 26, 150, 52, 14) == (int)tall_pixels("POL") && screen[VIEW_DIAL_Y][VIEW_DIAL_X(1)] == VIEW_NIGHT
+              && pixels_of(VIEW_LILAC, VIEW_DIAL_X(1) - 26, 108, 52, 70) == 0 && pixels_of(VIEW_LILAC, VIEW_DIAL_X(3) - 26, 108, 52, 70) == 0
+              && pixels_of(VIEW_YELLOW, VIEW_DIAL_X(2) - 26, 108, 52, 56) == 0 && squares_are(0x0Fu | PANEL_PLAY_FIXED, 3) && as_if_drawn_again(&g));
+        save(directory, "9q3_play_glass_cable_key4");
+    }
+    {   /* the howl's two layers, on a GROWL (a GLASS until 2026-12-21, when GLASS lost its howl), a METAL and a BOW (a designed voice, a REED and a GLASS have none): the dials' words, each value's text on the value line, and the MIX line when the two
          * howls are other voices'; the seven squares, the howl's two at their own places on every voice */
-        static const uint8_t styles[3] = { STYLE_GLASS, STYLE_METAL, STYLE_BOW };
+        static const uint8_t styles[3] = { STYLE_GROWL, STYLE_METAL, STYLE_BOW };
         static const char *const word[2][4] = { { "MIX", "PTCH", "FDBK", "DTUN" }, { "CUT", "RESO", "FOLD", "" } };
         static const struct { uint8_t n, value; const char *text; uint8_t fine; } line[] = {
             { DRONE_HOWL_MIX, 0, "MIX OFF", 0 }, { DRONE_HOWL_MIX, 127, "MIX 100%", 0 }, { DRONE_HOWL_MIX, 64, "MIX 50%", 0 },
@@ -3896,11 +4079,11 @@ int main(int argc, char **argv)
                              && same(label_of(view_play_name(panel_play_knob(PANEL_ENC_VALUES + n, h.layer, kind), kind, styles[st], 0)), word[layer][n]);
                 squares &= squares_are(panel_play_layers(kind), h.layer);     /* every voice's own layers, then the defaults' five at their places */
                 ok &= as_if_drawn_again(&h) && (!layer || knob_line(3) == -1);        /* KNOB4 of the loop's second: nothing (the VCA is on key 10) */
-                save(directory, st == 0u ? (layer ? "9m1_play_glass_howl_layer7" : "9m0_play_glass_howl_layer6")
+                save(directory, st == 0u ? (layer ? "9m1_play_growl_howl_layer7" : "9m0_play_growl_howl_layer6")
                                 : st == 1u ? (layer ? "9n1_play_metal_howl_layer7" : "9n0_play_metal_howl_layer6")
                                 : (layer ? "9o1_play_bow_howl_layer7" : "9o0_play_bow_howl_layer6"));
             }
-        check("the howl's layers on a GLASS, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD and nothing under the dials", words && ok);
+        check("the howl's layers on a GROWL, a METAL and a BOW: MIX, PTCH, FDBK, DTUN, then CUT, RESO, FOLD and nothing under the dials", words && ok);
         check("the squares: each voice's own layers and the five defaults, at their own places, the one in hand yellow", squares);
         for (k = 0; k < sizeof line / sizeof line[0]; k++) {
             h.howl[line[k].n] = line[k].value;
@@ -3930,9 +4113,9 @@ int main(int argc, char **argv)
         view_show(&h);
         check("a REED: the squares of white keys 1, 2 and 8 to 10 alone, none for a loop", squares_are(0x03u | PANEL_PLAY_FIXED, 1) && as_if_drawn_again(&h));
         save(directory, "9m2_play_reed_no_howl");
-        h.style = STYLE_GLASS;
-        h.knob[PLAY_STYLE] = STYLE_GLASS;
-        h.selected = 2;
+        h.style = STYLE_GROWL;
+        h.knob[PLAY_STYLE] = STYLE_GROWL;
+        h.selected = 3;
         h.layer = (uint8_t)panel_play_loop_layer(0);
         h.howl[DRONE_HOWL_MIX] = 100;
         h.howl[DRONE_HOWL_PITCH] = 36;

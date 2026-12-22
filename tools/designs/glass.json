@@ -1,0 +1,493 @@
+{
+ "app": "Macro Craft",
+ "v": 5,
+ "exportedAt": "2026-12-22T03:17:15.513Z",
+ "design": {
+  "v": 5,
+  "style": 2,
+  "rest": {
+   "2": {
+    "Filter": 3,
+    "LFO 1 Wave": 0,
+    "Feedback Level": 127,
+    "LFO 1 to Level": -1,
+    "Feedback Filter": 4
+   }
+  },
+  "together": {},
+  "lfos": [],
+  "layers": [
+   {
+    "id": "y4",
+    "name": "Layer 1",
+    "buttons": [
+     {
+      "name": "OSC",
+      "knobs": [
+       {
+        "name": "FRQ",
+        "links": [
+         {
+          "param": "FREQ",
+          "left": 1976,
+          "right": 13722,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "LP",
+        "links": [
+         {
+          "param": "HIGH",
+          "left": 45,
+          "right": 127,
+          "response": "early",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         },
+         {
+          "param": "LOW",
+          "left": 0,
+          "right": 90,
+          "response": "late",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "RES",
+        "links": [
+         {
+          "param": "Resonance",
+          "left": 0,
+          "right": 127,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "SHP",
+        "links": [
+         {
+          "param": "VCO 1 Wave",
+          "left": 0,
+          "right": 2,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "name": "LFO",
+      "knobs": [
+       {
+        "name": "FRQ",
+        "links": [
+         {
+          "param": "LFO 1 Cycle",
+          "left": 76,
+          "right": 127,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "",
+        "links": [
+         {
+          "param": "LFO 1 to VCO 1 Pitch",
+          "left": -100,
+          "right": 100,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "",
+        "links": [
+         {
+          "param": "LFO 1 to Cutoff",
+          "left": -100,
+          "right": 100,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "",
+        "links": [
+         {
+          "param": "LFO 1 to Resonance",
+          "left": -100,
+          "right": 100,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "name": "FBK",
+      "knobs": [
+       {
+        "name": "TIME",
+        "links": [
+         {
+          "param": "Feedback Time",
+          "left": 0,
+          "right": 4095,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "LP",
+        "links": [
+         {
+          "param": "Feedback Cutoff",
+          "left": 0,
+          "right": 127,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "RES",
+        "links": [
+         {
+          "param": "Feedback Resonance",
+          "left": 0,
+          "right": 127,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       },
+       {
+        "name": "POL",
+        "links": [
+         {
+          "param": "Feedback Polarity",
+          "left": 0,
+          "right": 1,
+          "response": "even",
+          "lfo": "",
+          "swing": 0,
+          "grows": false
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     },
+     {
+      "name": "",
+      "knobs": [
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       },
+       {
+        "name": "",
+        "links": []
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

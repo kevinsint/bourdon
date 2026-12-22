@@ -65,7 +65,8 @@ typedef struct {
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
     uint8_t play_layer;             /* the play page's: 0 TONE, SPEED, GRIT, -; 1 FREQ, -, -, -, a BOW's RING and BOUNCE on KNOB2 and KNOB4; ALGORITHM the STYLE in each;
                                      * a BOW's 2 -, -, BRIGHT, -, 3 STRUCTURE, FEEDBACK, -, - and 4 its loop: COMB, COMB FREQ, CUTOFF, RESONANCE; a RUNG's, METAL's or FORM's 3 its four; then the howl's
-                                     * two, MIX, PITCH, FEEDBACK, DETUNE and CUTOFF, RESONANCE, FOLD, - (panel_play_loop_layer: 2 and 3, 4 and 5, a BOW's 5 and 6); on every voice 7 the GAIN on KNOB3, 8 the band:
+                                     * two, MIX, PITCH, FEEDBACK, DETUNE and CUTOFF, RESONANCE, FOLD, - (panel_play_loop_layer: 2 and 3, 4 and 5, a BOW's 5 and 6; none on a REED or a GLASS);
+                                     * a GLASS's 2 and 3 its feedback cable: TIME, FILTER, CUTOFF, RESONANCE and POLARITY, -, -, -; on every voice 7 the GAIN on KNOB3, 8 the band:
                                      * HP, POSITION, -, LP, 9 the VCA on KNOB4 (panel_play_layers); on a designed voice its design's keys and 7 to 9 (panel_voice_layers) */
     uint8_t edit_open;              /* EDIT's menu is open */
     uint8_t edit_choice;            /* its action chosen, or used last (PANEL_EDIT_...): where it opens */
@@ -466,8 +467,9 @@ static param_spec_t panel_fine(const param_spec_t *spec)
 
 /* ---- the play page ----
  * KNOB1 to KNOB3 are the selected voice's TONE, SPEED and GRIT (KNOB4 holds nothing), and ALGORITHM its STYLE, in every layer (the BOW's SOURCE on OP5). In the second
- * layer KNOB1 is its frequency (with OCT- held: by notes; with OCT+ held: by octaves); KNOB2 is a BOW's RING and KNOB4 its BOUNCE, nothing on another style. Every voice has the same five more
- * layers, its howl's two, its GAIN, its band and its VCA (panel_play_knob). A voice of a designed style has its design's keys and knobs instead (panel_voice_knob). */
+ * layer KNOB1 is its frequency (with OCT- held: by notes; with OCT+ held: by octaves); KNOB2 is a BOW's RING and KNOB4 its BOUNCE, nothing on another style. Every voice has three more
+ * layers, its GAIN, its band and its VCA, and but a REED and a GLASS its howl's two; a GLASS its feedback cable's knobs on white keys 3 and 4 (panel_play_knob). A voice of a designed style has its
+ * design's keys and knobs instead (panel_voice_knob). */
 
 /* how SELECT moves the frequency: alone, by steps that the speed of the turn sets; with OCT- held, by notes; with
  * OCT+ held, by octaves */
@@ -772,6 +774,8 @@ static uint32_t panel_band_position(uint32_t position, uint32_t hp, uint32_t lp)
  * (PANEL_PLAY_BOW_SOURCE: whose sound that is, its string's own, which goes back into the bow's speed, or another voice's, which pushes the string; panel_bow_source_turned); and a fifth, the loop that sound goes through: COMB, COMB FREQ, CUTOFF and RESONANCE on KNOB1 to KNOB4. (SYMPA and TUNE, there until the loop came, have no
  * knob: the sympathetic strings are off.) SOURCE: the voice's style (now) is RUNGLER, METAL or FORMULA, a sound engine of its own; it has a fourth layer, the engine's
  * four values on KNOB1 to KNOB4 (SOURCE1 to SOURCE4: the style says what each one is). A voice of another style has two layers (panel_play_layers).
+ * A GLASS has no howl (Kevin, 2026-12-21: "remove the howl loop"): white key 3 holds its feedback cable's TIME, FILTER, CUTOFF and RESONANCE on KNOB1 to KNOB4, white key 4 its POLARITY on
+ * KNOB1 and three empty knobs (PANEL_PLAY_FB, the voice's own, with cables of their own).
  * The loop, the voice's howl (drone.h: a feedback effect after its GAIN, the voice's seven values `howl`), is a voice's own, on the first two free keys after its style's (Kevin's D15, 2026-12-08:
  * "remove loop as a global feature for all voice, and make it specific so in the first layers"; panel_play_loop_layer): the first MIX, PITCH, FEEDBACK and DETUNE on KNOB1 to KNOB4, the second
  * CUTOFF, RESONANCE and FOLD on KNOB1 to KNOB3, no LFO amount onto them. The three fixed keys, the same on every voice (PANEL_PLAY_FIXED): the GAIN on KNOB3 of white key 8; the band, HP,
@@ -807,6 +811,38 @@ static int32_t panel_play_design(int32_t held)  /* the slot (design.h) that an e
     return held >= PANEL_PLAY_DESIGN && held < PANEL_PLAY_DESIGN + (int32_t)DESIGN_SLOTS ? held - PANEL_PLAY_DESIGN : -1;
 }
 static const param_spec_t panel_design_spec = { 127, 4, 0 };   /* a designed knob turns as a play knob does (OCT- snaps it), from its start, 0 */
+/* GLASS's feedback cable's knobs (Kevin, 2026-12-21; drone.h's DRONE_FB_KNOB_...): PANEL_PLAY_FB + DRONE_FB_KNOB_..., the voice's fb_time, fb_cutoff, fb_resonance, fb_polarity and fb_filter, past every
+ * designed knob. They take the bank's LFOs and the envelopes by cables of their own (the voice's `fb_mod`), not a PLAY_BANKED_ place: panel_banked gives -1 for them, as for the VCA */
+#define PANEL_PLAY_FB (PANEL_PLAY_DESIGN + (int32_t)DESIGN_SLOTS)
+static int32_t panel_play_fb(int32_t held)      /* the cable's knob (DRONE_FB_KNOB_...) that an encoder holds, or -1: none */
+{
+    return held >= PANEL_PLAY_FB && held < PANEL_PLAY_FB + (int32_t)DRONE_FB_NKNOB ? held - PANEL_PLAY_FB : -1;
+}
+/* the cable's TIME after an encoder's clicks (his D3: "The cable's delay time, 0.36 to 6.1 ms, in fine steps"), 0 .. DRONE_FB_TIME_TOP in 1/16 frame: as FREQ and the howl's PITCH turn
+ * (panel_pitch_turned's free way: `steps` from panel_freq_steps, a fine step a click slow, more fast); `snap` (OCT- held): the first click to the nearest whole frame that way, then a frame a
+ * click. It stops at both ends */
+static uint32_t panel_fb_time_turned(uint32_t time, int32_t clicks, int32_t steps, int snap)
+{
+    int32_t to = (int32_t)(time > DRONE_FB_TIME_TOP ? DRONE_FB_TIME_TOP : time), fine = (int32_t)DRONE_FB_FINE;
+    if (!snap)
+        return panel_pitch_turned((uint32_t)to, DRONE_FB_TIME_TOP, clicks, steps, PANEL_FREQ_FREE);
+    clicks = clicks > 300 ? 300 : clicks < -300 ? -300 : clicks;
+    to = clicks > 0 ? (to / fine + clicks) * fine : clicks < 0 ? ((to + fine - 1) / fine + clicks) * fine : to;
+    return (uint32_t)(to < 0 ? 0 : to > (int32_t)DRONE_FB_TIME_TOP ? (int32_t)DRONE_FB_TIME_TOP : to);
+}
+/* FILTER after an encoder's clicks (after Macro Craft's Draft 49, Kevin: "let me set the feedback filter form wasp, to latter"): a list, OFF, LADDER, MS-20, POLIVOKS, WASP, a click a stop
+ * whatever the click's size, OCT- does not snap it; it stops at both ends */
+static uint32_t panel_fb_filter_turned(uint32_t filter, int32_t clicks)
+{
+    static const param_spec_t list = { DRONE_NFILTER, 1, DRONE_FB_FILTER_OFF };
+    return (uint32_t)param_turned(&list, (int32_t)(filter > DRONE_NFILTER ? DRONE_NFILTER : filter), clicks);
+}
+/* POLARITY after an encoder's clicks: a switch of two values, as a designed switch knob (Kevin, 2026-12-11): a click to the right is - INVERTED (1), to the left + (0), whatever the click's size,
+ * and OCT- does not snap it */
+static uint32_t panel_fb_polarity_turned(uint32_t polarity, int32_t clicks)
+{
+    return clicks > 0 ? 1u : clicks < 0 ? 0u : polarity != 0;
+}
 /* a switch knob's turn (design.h: design_is_switch): a click goes one value, to the left or to the right (two values: its place 0 or 127, whatever the click's size): no acceleration, and OCT- does
  * not snap it (Kevin, 2026-12-11; a value a click for more than two since 2026-12-16). A place saved before it was a switch keeps the value it gave (design_switch_state) until its first click */
 static uint8_t panel_switch_turned(const design_t *design, uint32_t slot, uint32_t place, int32_t clicks)
@@ -815,10 +851,12 @@ static uint8_t panel_switch_turned(const design_t *design, uint32_t slot, uint32
 }
 #define PANEL_PLAY_BOW 1
 #define PANEL_PLAY_SOURCE 2
-#define PANEL_PLAY_NO_LOOP 4            /* a REED: no loop (style_has_howl) */
+#define PANEL_PLAY_NO_LOOP 4            /* a REED or a GLASS: no loop (style_has_howl) */
+#define PANEL_PLAY_CABLE 8              /* a GLASS: its feedback cable's knobs (style_has_fb_knobs), on PANEL_PLAY_CABLE_LAYER and the next */
+#define PANEL_PLAY_CABLE_LAYER 2        /* white key 3 (and 4), the place of the loop's two keys on a voice of another style (Kevin, 2026-12-21) */
 #define PANEL_PLAY_SOURCE_LAYER 3       /* a SOURCE voice's fourth layer: its four values, where a BOW's fourth is its own */
 /* the loop's first layer on a voice of this kind (its second is the next): the first free key after the style's own (Kevin's D15, 2026-12-08): white key 3 on a voice of another style, 5 on a
- * RUNGLER, METAL or FORMULA (its own is key 4), 6 on a BOW (its own are keys 3 to 5); on a REED, which has no loop, past every key */
+ * RUNGLER, METAL or FORMULA (its own is key 4), 6 on a BOW (its own are keys 3 to 5); on a REED or a GLASS, which have no loop, past every key */
 static int panel_play_loop_layer(int kind)
 {
     return kind & PANEL_PLAY_NO_LOOP ? (int)PANEL_LAYER_KEYS : kind & PANEL_PLAY_BOW ? (int)PANEL_PLAY_LAYERS : kind & PANEL_PLAY_SOURCE ? PANEL_PLAY_SOURCE_LAYER + 1 : 2;
@@ -832,9 +870,12 @@ static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
     static const int16_t loop_knob[2][4] = { { H + DRONE_HOWL_MIX, H + DRONE_HOWL_PITCH, H + DRONE_HOWL_FEEDBACK, H + DRONE_HOWL_DETUNE },
                                              { H + DRONE_HOWL_CUTOFF, H + DRONE_HOWL_RESONANCE, H + DRONE_HOWL_FOLD, N } };
     static const int8_t source_knob[4] = { PLAY_SOURCE1, PLAY_SOURCE2, PLAY_SOURCE3, PLAY_SOURCE4 };
-    int values = encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u, loop = layer - panel_play_loop_layer(kind);
+    enum { F = PANEL_PLAY_FB };                 /* a GLASS's cable: white key 3 TIME, FILTER, CUTOFF, RESONANCE; white key 4 POLARITY, three empty knobs */
+    static const int16_t cable_knob[2][4] = { { F + DRONE_FB_KNOB_TIME, F + DRONE_FB_KNOB_FILTER, F + DRONE_FB_KNOB_CUTOFF, F + DRONE_FB_KNOB_RESONANCE }, { F + DRONE_FB_KNOB_POLARITY, N, N, N } };
+    int values = encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u, loop = layer - panel_play_loop_layer(kind), cable = layer - PANEL_PLAY_CABLE_LAYER;
     int32_t held = encoder == PANEL_ENC_KIND ? (kind & PANEL_PLAY_BOW ? PANEL_PLAY_BOW_SOURCE : PLAY_STYLE)
                  : !values || layer < 0 || layer >= (int)PANEL_PLAY_KEYS ? -1
+                 : kind & PANEL_PLAY_CABLE && (cable == 0 || cable == 1) ? cable_knob[cable][encoder - PANEL_ENC_VALUES]
                  : loop == 0 || loop == 1 ? loop_knob[loop][encoder - PANEL_ENC_VALUES]
                  : kind & PANEL_PLAY_SOURCE && layer == PANEL_PLAY_SOURCE_LAYER ? source_knob[encoder - PANEL_ENC_VALUES]
                  : knob[layer][encoder - PANEL_ENC_VALUES];
@@ -843,7 +884,8 @@ static int32_t panel_play_knob(uint32_t encoder, int layer, int kind)
 /* the kind of a voice, for panel_play_knob and panel_banked: its style (now) */
 static int panel_play_kind(uint32_t style)
 {
-    return (style == STYLE_BOW ? PANEL_PLAY_BOW : 0) | (style_source(style) ? PANEL_PLAY_SOURCE : 0) | (style_has_howl(style) ? 0 : PANEL_PLAY_NO_LOOP);
+    return (style == STYLE_BOW ? PANEL_PLAY_BOW : 0) | (style_source(style) ? PANEL_PLAY_SOURCE : 0) | (style_has_howl(style) ? 0 : PANEL_PLAY_NO_LOOP)
+           | (style_has_fb_knobs(style) ? PANEL_PLAY_CABLE : 0);
 }
 /* a BOW's SOURCE after SELECT-less clicks of ALGORITHM: the choices are SELF, then the other four voices (OP1 to OP5 without `voice`'s own, 0 to 4; on OP5, the BOW: OP1 to OP4), a click a stop, and it stops at
  * both ends. A source that is the voice's own number, or past OP5, is SELF, as the engine takes it */
@@ -855,11 +897,11 @@ static uint32_t panel_bow_source_turned(uint32_t voice, uint32_t source, int32_t
     return stop ? (stop <= voice ? stop : stop + 1u) : DRONE_LOOP_SELF;
 }
 /* the layers a voice of this kind has, as a set: white keys 1 and 2 on every voice, 3 to 5 for a BOW (3: its BRIGHT alone), 4 for a RUNGLER, METAL or FORMULA, then the loop's two (on the first
- * free keys after them; none on a REED), and the three fixed keys on every voice; the keys between them do nothing there */
+ * free keys after them; none on a REED or a GLASS), a GLASS's cable on 3, and the three fixed keys on every voice; the keys between them do nothing there */
 static uint32_t panel_play_layers(int kind)
 {
     uint32_t own = kind & PANEL_PLAY_BOW ? PANEL_LAYERS_FIRST(PANEL_PLAY_LAYERS) : kind & PANEL_PLAY_SOURCE ? 1u << 0 | 1u << 1 | 1u << PANEL_PLAY_SOURCE_LAYER : PANEL_LAYERS_FIRST(2u);
-    return own | (kind & PANEL_PLAY_NO_LOOP ? 0u : 3u << panel_play_loop_layer(kind)) | PANEL_PLAY_FIXED;
+    return own | (kind & PANEL_PLAY_NO_LOOP ? 0u : 3u << panel_play_loop_layer(kind)) | (kind & PANEL_PLAY_CABLE ? 3u << PANEL_PLAY_CABLE_LAYER : 0u) | PANEL_PLAY_FIXED;
 }
 /* the layer in hand for a voice of this kind: the first, when it has no such layer (its style changed while the fourth or fifth was open) */
 static uint32_t panel_play_layer_in(uint32_t layer, int kind)
@@ -1202,7 +1244,8 @@ static void panel_sel_apply(volatile drone_controls_t *c, uint32_t from, uint32_
  * The rule: each value that one of the four right encoders holds, in each layer, takes an LFO, on the same encoder.
  * So TONE, SPEED, GRIT and, on ALGORITHM in every layer, the STYLE (not on a BOW, OP5's: it has no amount onto its STYLE); in the second layer the FREQ and, on a BOW, the RING and the BOUNCE; on key 8
  * the GAIN; on key 9 the band's HP, POSITION and LP, and on a BOW the BRIGHT; in the BOW's fourth the STRUCTURE and the FEEDBACK, in its fifth the COMB, the COMB FREQ, the CUTOFF and the RESONANCE;
- * in a RUNGLER's, METAL's or FORMULA's fourth its four SOURCE values; PRESETS the FREQ in all. A BOW's SOURCE (a choice of a voice) takes none, and the howl's values none */
+ * in a RUNGLER's, METAL's or FORMULA's fourth its four SOURCE values; PRESETS the FREQ in all. A BOW's SOURCE (a choice of a voice) takes none, and the howl's values none; a GLASS's cable's five
+ * have cables of their own, as the VCA (-1 here) */
 static int32_t panel_banked(uint32_t encoder, int layer, int kind)
 {
     enum { N = -1 };
@@ -1216,6 +1259,7 @@ static int32_t panel_banked(uint32_t encoder, int layer, int kind)
     int32_t onto = encoder == PANEL_ENC_MOVE ? PLAY_BANKED_FREQ : encoder == PANEL_ENC_KIND ? (kind & PANEL_PLAY_BOW ? -1 : PLAY_BANKED_STYLE)
                  : !(encoder >= PANEL_ENC_VALUES && n < 4u) || layer < 0 || layer >= (int)PANEL_PLAY_KEYS
                    || layer == panel_play_loop_layer(kind) || layer == panel_play_loop_layer(kind) + 1 ? -1         /* the loop takes no amount */
+                 : kind & PANEL_PLAY_CABLE && (layer == PANEL_PLAY_CABLE_LAYER || layer == PANEL_PLAY_CABLE_LAYER + 1) ? -1      /* a GLASS's cable: its cables are its own (fb_mod) */
                  : kind & PANEL_PLAY_SOURCE && layer == PANEL_PLAY_SOURCE_LAYER ? source_banked[n]
                  : banked[layer][n];
     return onto >= PLAY_BANKED_RING && onto <= PLAY_BANKED_RESONANCE && !(kind & PANEL_PLAY_BOW) ? -1 : onto;

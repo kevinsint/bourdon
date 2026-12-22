@@ -512,18 +512,84 @@ static uint32_t freq_turned(uint32_t freq, uint32_t encoder, int snap, int oct_u
     return panel_freq_turned_within(freq, low, high, freq_clicks, steps, how);
 }
 
+/* a value of the voice's own whatever the style, after the clicks of the encoder `i` that holds it (`knob`, panel_voice_knob's): a value of its howl (PITCH turned as the voice's FREQ is, over
+ * its whole 6145 places of 1/128 semitone: fast up to 2 a click, OCT- held whole semitones, OCT+ held octaves; the others as knobs), its VCA's level, or one of its feedback cable's knobs (Kevin,
+ * 2026-12-21, GLASS's): TIME as FREQ turns, 1/16 frame a click slow, more fast, OCT- held a whole frame a click (panel_fb_time_turned); FILTER a list, a stop a click (panel_fb_filter_turned);
+ * CUTOFF and RESONANCE as the howl's; POLARITY a switch (panel_fb_polarity_turned). 1: it held one of them (and turned it); 0: none of them */
+static int play_own_turned(play_voice_t *play, uint32_t i, int32_t knob, int32_t clicks, int snap, int oct_up)
+{
+    int32_t howl = panel_play_howl(knob), fb = panel_play_fb(knob);
+    if (howl == DRONE_HOWL_PITCH)
+        play_howl_pitch_set(play, panel_pitch_turned(play_howl_pitch(play), DRONE_HOWL_PITCH_TOP, clicks, panel_freq_steps(clicks, loop_ms, &enc_turned_ms[i]),
+                                                     oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE));
+    else if (howl >= 0)
+        play->howl[howl] = value_turned(i, &drone_howl_spec[howl], play->howl[howl], clicks, snap);
+    else if (knob == PANEL_PLAY_VCA)
+        play->vca_less = (uint8_t)(DRONE_VCA_TOP - value_turned(i, &drone_vca_spec, play_vca(play), clicks, snap));
+    else if (fb == DRONE_FB_KNOB_TIME)
+        play->fb_time = (uint16_t)panel_fb_time_turned(play->fb_time, clicks, panel_freq_steps(clicks, loop_ms, &enc_turned_ms[i]), snap);
+    else if (fb == DRONE_FB_KNOB_CUTOFF)
+        play->fb_cutoff = value_turned(i, &drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF], play->fb_cutoff, clicks, snap);
+    else if (fb == DRONE_FB_KNOB_RESONANCE)
+        play->fb_resonance = value_turned(i, &drone_fb_knob_spec[DRONE_FB_KNOB_RESONANCE], play->fb_resonance, clicks, snap);
+    else if (fb == DRONE_FB_KNOB_POLARITY)
+        play->fb_polarity = (uint8_t)panel_fb_polarity_turned(play->fb_polarity, clicks);
+    else if (fb == DRONE_FB_KNOB_FILTER)
+        play->fb_filter = (uint8_t)panel_fb_filter_turned(play->fb_filter, clicks);
+    else
+        return 0;
+    return 1;
+}
+/* encoder `i`'s clicks on what it holds (`knob`, panel_voice_knob's; not the FREQ) for voice `v` (play_controls): the value it holds, and it is the one turned last */
+static void play_knob_turned(uint32_t v, uint32_t i, int32_t knob, int32_t clicks, int snap, int oct_up)
+{
+    play_voice_t *play = &play_voice[v];
+    uint32_t zones;
+    touched[PANEL_PLAY] = (uint8_t)i;
+    if (knob == PANEL_PLAY_BOW_SOURCE) {        /* a choice of a voice: one stop a click, and OCT- does not snap it */
+        play->bow_source = (uint8_t)panel_bow_source_turned(v, play->bow_source, clicks);
+        return;
+    }
+    if (panel_play_design(knob) >= 0) {         /* a designed knob: the voice's place, turned as a 0 .. 127 knob */
+        uint8_t *place = &play->design_place[panel_play_design(knob)];
+        *place = design_is_switch(style_design(style_now(play)), (uint32_t)panel_play_design(knob))
+                     ? panel_switch_turned(style_design(style_now(play)), (uint32_t)panel_play_design(knob), *place, clicks) : value_turned(i, &panel_design_spec, *place, clicks, snap);
+        return;
+    }
+    if (play_own_turned(play, i, knob, clicks, snap, oct_up))  /* its howl, its VCA, its feedback cable's knobs: the voice's, whatever the style */
+        return;
+    if (knob == PANEL_PLAY_GAIN) {              /* the voice's level: its channel's in the mixer, the same value */
+        uint8_t *level = &mixer_channels[v].value[MIXER_LEVEL];
+        *level = (uint8_t)mixer_fader_turned(*level, snap ? clicks : enc_steps(i, clicks, mixer_spec[MIXER_LEVEL].per_click), snap);
+        return;
+    }
+    if (knob == PLAY_STYLE) {                   /* a choice among the nine styles that are not BOW: one stop a click, and OCT- does not snap it (a snap could land on BOW) */
+        play_style_set(play, &mixer_channels[v].value[MIXER_LEVEL], v < DRONE_STRING_VOICE ? style_memory[v] : 0, style_turned(play->knob[PLAY_STYLE], clicks));
+        return;
+    }
+    zones = style_knob_zones(style_now(play), (uint32_t)knob);
+    play->knob[knob] = zones ? (uint8_t)panel_zone_turned(play->knob[knob], clicks, zones)       /* a list: a choice a click, at any speed, OCT- or not */
+                             : value_turned(i, &play_knob_spec[knob], play->knob[knob], clicks, snap);
+    if (knob == PLAY_HP)                        /* HP and LP stop where they touch */
+        play->knob[PLAY_HP] = (uint8_t)panel_band_hp(play->knob[PLAY_HP], play->knob[PLAY_LP]);
+    if (knob == PLAY_LP)
+        play->knob[PLAY_LP] = (uint8_t)panel_band_lp(play->knob[PLAY_LP], play->knob[PLAY_HP]);
+    if (knob >= PLAY_HP && knob <= PLAY_LP)
+        band_turned_at = loop_ms ? loop_ms : 1u;
+}
 /* the play page: the right encoders are the voice's knobs: TONE, SPEED, GRIT (KNOB4 holds nothing); ALGORITHM is, in every layer, its STYLE on OP1 to OP4, one of nine (no BOW), a
  * style a click, and OCT- does not snap it; each style keeps its knobs, its GAIN and the LFO amounts onto them, and gives them back when the knob comes to it again (play_style_set); on OP5, the BOW, its SOURCE: SELF or one of OP1 to OP4, a click a stop (panel_bow_source_turned), with no snap. In the second layer (`layer`), KNOB1 is its frequency (OCT- held: by notes; OCT+ held: by octaves);
  * KNOB2 holds a BOW's RING and KNOB4 its BOUNCE, nothing on another style. A BOW's third holds its BRIGHT on KNOB3. A BOW has a fourth layer: KNOB1 is its STRUCTURE, KNOB2 its FEEDBACK (how much of its SOURCE comes back: SELF goes into the bow's speed, another voice pushes the string); and a fifth,
  * the loop: KNOB1 to KNOB4 its COMB, COMB FREQ, CUTOFF and RESONANCE. A RUNGLER, METAL or FORMULA has a fourth: KNOB1 to KNOB4 its engine's four (SOURCE1 to SOURCE4); a FORMULA's four are lists of 16 choices, a choice a click.
- * A voice with no design, but a REED, has its howl on the two keys after its own (panel_play_loop_layer): MIX, PITCH (turned as FREQ is: 1/128 semitone a click, fast up to 2; OCT- held: whole semitones; OCT+ held: octaves), FEEDBACK, DETUNE, then CUTOFF, RESONANCE, FOLD;
+ * A voice with no design, but a REED or a GLASS, has its howl on the two keys after its own (panel_play_loop_layer): MIX, PITCH (turned as FREQ is: 1/128 semitone a click, fast up to 2; OCT- held: whole semitones; OCT+ held: octaves), FEEDBACK, DETUNE, then CUTOFF, RESONANCE, FOLD;
+ * a GLASS has its feedback cable's knobs on the third and the fourth: TIME, FILTER, CUTOFF, RESONANCE, then POLARITY (play_own_turned);
  * every voice the eighth KNOB3 its GAIN (its level, the mixer's); the ninth its band: HP, POSITION, LP on KNOB1, KNOB2, KNOB4; the tenth KNOB4 its VCA. OCT- held (`snap`): a knob snaps.
  * A voice of a designed style has its design's keys and knobs instead (its loop is its design's), and the same three fixed keys (panel_voice_knob): a designed knob turns its place 0 .. 127 as a knob does, its design's FREQ knob the voice's FREQ as KNOB1 of the second layer does.
  * SELECT has been taken before this (controls_show: it chooses the voice here). HP and LP stop where they touch; POSITION moves a band-pass alone (panel_band_position) */
 static void play_controls(uint32_t v, int layer, int snap, int oct_up)
 {
     play_voice_t *play = &play_voice[v];
-    uint32_t i, freq = play->freq, zones;
+    uint32_t i, freq = play->freq;
     int changed = 0;
     for (i = PANEL_ENC_KIND; i < FM1_NENC; i++) {       /* from ALGORITHM on. PRESETS too: it has no knob, its clicks are dropped */
         int32_t knob = panel_voice_knob(i, layer, panel_play_kind(style_now(play)), style_design(style_now(play))), clicks;
@@ -537,59 +603,7 @@ static void play_controls(uint32_t v, int layer, int snap, int oct_up)
         clicks = fm1_enc_take(i);
         if (!clicks || knob < 0)
             continue;
-        if (knob == PANEL_PLAY_BOW_SOURCE) {    /* a choice of a voice: one stop a click, and OCT- does not snap it */
-            play->bow_source = (uint8_t)panel_bow_source_turned(v, play->bow_source, clicks);
-            touched[PANEL_PLAY] = (uint8_t)i;
-            changed = 1;
-            continue;
-        }
-        if (panel_play_design(knob) >= 0) {     /* a designed knob: the voice's place, turned as a 0 .. 127 knob */
-            uint8_t *place = &play->design_place[panel_play_design(knob)];
-            *place = design_is_switch(style_design(style_now(play)), (uint32_t)panel_play_design(knob))
-                         ? panel_switch_turned(style_design(style_now(play)), (uint32_t)panel_play_design(knob), *place, clicks) : value_turned(i, &panel_design_spec, *place, clicks, snap);
-            touched[PANEL_PLAY] = (uint8_t)i;
-            changed = 1;
-            continue;
-        }
-        if (panel_play_howl(knob) >= 0) {       /* a value of its howl: the voice's, whatever the style */
-            if (panel_play_howl(knob) == DRONE_HOWL_PITCH)      /* turned as the voice's FREQ is, over its whole 6145 places (1/128 semitone), not a semitone a click */
-                play_howl_pitch_set(play, panel_pitch_turned(play_howl_pitch(play), DRONE_HOWL_PITCH_TOP, clicks, panel_freq_steps(clicks, loop_ms, &enc_turned_ms[i]),
-                                                             oct_up ? PANEL_FREQ_OCTAVES : snap ? PANEL_FREQ_NOTES : PANEL_FREQ_FREE));
-            else
-                play->howl[panel_play_howl(knob)] = value_turned(i, &drone_howl_spec[panel_play_howl(knob)], play->howl[panel_play_howl(knob)], clicks, snap);
-            touched[PANEL_PLAY] = (uint8_t)i;
-            changed = 1;
-            continue;
-        }
-        if (knob == PANEL_PLAY_VCA) {           /* its VCA's level: the voice's, whatever the style */
-            play->vca_less = (uint8_t)(DRONE_VCA_TOP - value_turned(i, &drone_vca_spec, play_vca(play), clicks, snap));
-            touched[PANEL_PLAY] = (uint8_t)i;
-            changed = 1;
-            continue;
-        }
-        if (knob == PANEL_PLAY_GAIN) {          /* the voice's level: its channel's in the mixer, the same value */
-            uint8_t *level = &mixer_channels[v].value[MIXER_LEVEL];
-            *level = (uint8_t)mixer_fader_turned(*level, snap ? clicks : enc_steps(i, clicks, mixer_spec[MIXER_LEVEL].per_click), snap);
-            touched[PANEL_PLAY] = (uint8_t)i;
-            changed = 1;
-            continue;
-        }
-        if (knob == PLAY_STYLE) {               /* a choice among the nine styles that are not BOW: one stop a click, and OCT- does not snap it (a snap could land on BOW) */
-            play_style_set(play, &mixer_channels[v].value[MIXER_LEVEL], v < DRONE_STRING_VOICE ? style_memory[v] : 0, style_turned(play->knob[PLAY_STYLE], clicks));
-            touched[PANEL_PLAY] = (uint8_t)i;
-            changed = 1;
-            continue;
-        }
-        zones = style_knob_zones(style_now(play), (uint32_t)knob);
-        play->knob[knob] = zones ? (uint8_t)panel_zone_turned(play->knob[knob], clicks, zones)       /* a list: a choice a click, at any speed, OCT- or not */
-                                 : value_turned(i, &play_knob_spec[knob], play->knob[knob], clicks, snap);
-        touched[PANEL_PLAY] = (uint8_t)i;
-        if (knob == PLAY_HP)                    /* HP and LP stop where they touch */
-            play->knob[PLAY_HP] = (uint8_t)panel_band_hp(play->knob[PLAY_HP], play->knob[PLAY_LP]);
-        if (knob == PLAY_LP)
-            play->knob[PLAY_LP] = (uint8_t)panel_band_lp(play->knob[PLAY_LP], play->knob[PLAY_HP]);
-        if (knob >= PLAY_HP && knob <= PLAY_LP)
-            band_turned_at = loop_ms ? loop_ms : 1u;
+        play_knob_turned(v, i, knob, clicks, snap, oct_up);
         changed = 1;
     }
     /* POSITION moves a band-pass alone, and no cut to its end: in its middle with no band-pass */
@@ -627,13 +641,16 @@ static int32_t lfo_select_take(void)
 }
 
 /* the cables of the play page's encoder `i` in a layer of a voice: what it holds takes a source (panel_voice_banked: TONE, SPEED, GRIT, the STYLE on ALGORITHM but on a BOW, the FREQ on PRESETS
- * and in the second layer, the GAIN, the band, a BOW's and a source's own, a designed knob), or the VCA's own; 0: it takes none (the BOW's SOURCE, the howl's values) */
+ * and in the second layer, the GAIN, the band, a BOW's and a source's own, a designed knob), or the VCA's own, or a GLASS's feedback cable's knobs' own; 0: it takes none (the BOW's SOURCE, the
+ * howl's values) */
 static knob_mod_t *voice_cables(play_voice_t *play, uint32_t i, int layer)
 {
     const design_t *design = style_design(style_now(play));
-    int32_t banked = panel_voice_banked(i, layer, panel_play_kind(style_now(play)), design);
-    if (panel_voice_knob(i, layer, panel_play_kind(style_now(play)), design) == PANEL_PLAY_VCA)
+    int32_t banked = panel_voice_banked(i, layer, panel_play_kind(style_now(play)), design), knob = panel_voice_knob(i, layer, panel_play_kind(style_now(play)), design);
+    if (knob == PANEL_PLAY_VCA)
         return play->vca_mod;
+    if (panel_play_fb(knob) >= 0)
+        return play->fb_mod[panel_play_fb(knob)];
     if (panel_banked_design(banked) >= 0)
         return play->design_mod[panel_banked_design(banked)];
     return banked >= 0 && banked < PLAY_NBANKED ? play->banked_mod[banked] : 0;
@@ -969,7 +986,11 @@ _Static_assert(sizeof ((store_values_t *)0)->reverb == sizeof drone_controls.rev
                && sizeof drone_controls.kick.knob_mod == sizeof ((store_values_t *)0)->kick_mod + sizeof ((store_values_t *)0)->kick_tail_mod
                && sizeof ((store_values_t *)0)->kick_seq == sizeof drone_controls.kick.seq && sizeof ((store_values_t *)0)->kick_seq_mod == sizeof drone_controls.kick.seq_mod
                && sizeof ((store_values_t *)0)->style_memory == sizeof style_memory && sizeof ((store_values_t *)0)->env == sizeof drone_controls.env && sizeof ((store_values_t *)0)->env_mod == sizeof drone_controls.env_mod
-               && sizeof ((store_values_t *)0)->vca_less[0] == sizeof play_voice[0].vca_less && sizeof ((store_values_t *)0)->vca_mod[0] == sizeof play_voice[0].vca_mod,
+               && sizeof ((store_values_t *)0)->vca_less[0] == sizeof play_voice[0].vca_less && sizeof ((store_values_t *)0)->vca_mod[0] == sizeof play_voice[0].vca_mod
+               && sizeof ((store_values_t *)0)->fb_time[0] == sizeof play_voice[0].fb_time && sizeof ((store_values_t *)0)->fb_cutoff[0] == sizeof play_voice[0].fb_cutoff
+               && sizeof ((store_values_t *)0)->fb_resonance[0] == sizeof play_voice[0].fb_resonance && sizeof ((store_values_t *)0)->fb_polarity[0] == sizeof play_voice[0].fb_polarity
+               && sizeof ((store_values_t *)0)->fb_filter[0] == sizeof play_voice[0].fb_filter
+               && sizeof ((store_values_t *)0)->fb_mod[0] == sizeof play_voice[0].fb_mod,
                "the saved values are as the instrument has them");
 static void values_move(store_values_t *values, int give)
 {
@@ -1104,7 +1125,7 @@ static void controls_show(uint32_t now_ms)
     uint32_t i, v, buttons = fm1_in.buttons, released, pressed = fm1_input_edges(&released);
     uint32_t notes_pressed = fm1_input_note_edges();
     int32_t key_set = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_BANK_NSET));      /* one of white keys 1 to 5 pressed: a layer of the bank's page */
-    int32_t key_layer;                                          /* or of the play page: white keys 1 to 3, and 4 and 5 on a BOW voice, 4 on a RUNGLER, METAL or FORMULA; 6 and 7 the howl's */
+    int32_t key_layer;                                          /* or of the play page: white keys 1 to 3, and 4 and 5 on a BOW voice, 4 on a RUNGLER, METAL or FORMULA; 6 and 7 the howl's; 3 and 4 a GLASS's cable */
     int32_t kick_layer = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_KICK_LAYERS));     /* or of the kick's page: white keys 1 to 3 */
     int32_t seq_layer = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_SEQ_LAYERS));       /* or of its sequencer's: white keys 1 to 3 */
     int32_t env_set = panel_layer_of_keys(notes_pressed, PANEL_LAYERS_FIRST(PANEL_ENV_NSET));           /* or of the ENV page: white keys 1 to 3 */
@@ -1355,6 +1376,13 @@ static void controls_show(uint32_t now_ms)
     model.vca_less = play_voice[selected_voice].vca_less;
     for (i = 0; i < KNOB_MODS; i++)
         model.vca_mod[i] = play_voice[selected_voice].vca_mod[i];
+    model.fb_time = play_voice[selected_voice].fb_time;         /* its feedback cable's knobs, GLASS's white keys 3 and 4 */
+    model.fb_cutoff = play_voice[selected_voice].fb_cutoff;
+    model.fb_resonance = play_voice[selected_voice].fb_resonance;
+    model.fb_polarity = play_voice[selected_voice].fb_polarity;
+    model.fb_filter = play_voice[selected_voice].fb_filter;
+    for (i = 0; i < DRONE_FB_NKNOB * KNOB_MODS; i++)
+        model.fb_mod[i / KNOB_MODS][i % KNOB_MODS] = play_voice[selected_voice].fb_mod[i / KNOB_MODS][i % KNOB_MODS];
     model.amount_touched = amount_touched;
     if (!lfo_down)                              /* the key let go: the preview is over, and the next press starts without it */
         lfo_chosen_at = 0;

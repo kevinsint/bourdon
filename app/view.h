@@ -161,6 +161,10 @@ typedef struct {                        /* all that the screen shows */
     uint8_t trig_seq[KICKSEQ_NVALUE];
     uint8_t vca_less;                   /* the selected voice's VCA: 100 less its level (play_voice_t's) */
     knob_mod_t vca_mod[KNOB_MODS];      /* and its cables */
+    uint16_t fb_time;                   /* the selected voice's feedback cable's knobs (play_voice_t's; Kevin, 2026-12-21): TIME in 1/16 frame, */
+    uint8_t fb_cutoff, fb_resonance, fb_polarity;       /* CUTOFF and RESONANCE (dim with FILTER OFF), POLARITY (1 - INVERTED), */
+    knob_mod_t fb_mod[DRONE_FB_NKNOB][KNOB_MODS];       /* and their cables: GLASS's white keys 3 and 4 */
+    uint8_t fb_filter;                  /* its FILTER: DRONE_FB_FILTER_OFF, or DRONE_FB_FILTER_OF(DRONE_LADDER ..) */
 } view_model_t;
 enum { VIEW_CRASHED = 1, VIEW_NO_AUDIO = 2 };
 
@@ -1243,6 +1247,9 @@ static const char *const view_knob_name[PLAY_NKNOB] = {
 };
 /* what a BOW calls the knobs that are not what the others call them: its TONE is the bow's PRESS, its GRIT where the bow touches */
 static const char *const view_bow_knob_name[PLAY_NKNOB] = { [PLAY_TONE] = "PRESS", [PLAY_GRIT] = "POINT" };
+/* GLASS's feedback cable's knobs under their dials (PANEL_PLAY_FB + DRONE_FB_KNOB_...: CUTOFF is CUT there, labels.h), and their full names, on the amount line */
+static const char *const view_fb_name[DRONE_FB_NKNOB] = { "TIME", "CUTOFF", "RES", "POL", "FILT" };
+static const char *const view_fb_full_name[DRONE_FB_NKNOB] = { "TIME", "CUTOFF", "RESONANCE", "POLARITY", "FILTER" };
 /* the howl's seven values under their dials (PANEL_PLAY_HOWL + DRONE_HOWL_...): FEEDBACK, CUTOFF and RESO as a BOW's loop calls its own */
 static const char *const view_howl_name[DRONE_HOWL_NPARAM] = { "MIX", "PITCH", "FEEDBACK", "DETUNE", "CUTOFF", "RESO", "FOLD" };
 /* what RUNGLER, METAL and FORMULA call their four SOURCE knobs (drone.h's DRONE_SOURCE_...): each engine's own four. RUNGLER's TONE is XOR here, as TONE is the first layer's */
@@ -3127,11 +3134,11 @@ static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "OFF
     else
         view_put_number(view_put(to, mixer_level_db(level) ? "-" : ""), mixer_level_db(level));
 }
-/* what panel_voice_knob gave: a knob's name, FREQ, GAIN, a BOW's SOURCE, a howl's value, a designed knob's (its design's name), or none; a RUNGLER's knob's is the style's */
+/* what panel_voice_knob gave: a knob's name, FREQ, GAIN, a BOW's SOURCE, a howl's value, a GLASS's cable's knob, a designed knob's (its design's name), or none; a RUNGLER's knob's is the style's */
 static const char *view_play_name(int32_t knob, int kind, uint32_t style, const design_t *design)
 {
     return knob < 0 ? "" : knob == PANEL_PLAY_FREQ ? "FREQ" : knob == PANEL_PLAY_GAIN ? "GAIN" : knob == PANEL_PLAY_BOW_SOURCE ? "SOURCE" : knob == PANEL_PLAY_VCA ? "VCA"
-           : panel_play_howl(knob) >= 0 ? view_howl_name[panel_play_howl(knob)]
+           : panel_play_howl(knob) >= 0 ? view_howl_name[panel_play_howl(knob)] : panel_play_fb(knob) >= 0 ? view_fb_name[panel_play_fb(knob)]
            : panel_play_design(knob) >= 0 ? (design && design->knob_name[panel_play_design(knob)] ? design->knob_name[panel_play_design(knob)] : "")
            : knob >= PLAY_SOURCE1 && knob <= PLAY_SOURCE4 ? view_source_name[view_source_of(style)][knob - PLAY_SOURCE1]
            : kind & PANEL_PLAY_BOW && view_bow_knob_name[knob] ? view_bow_knob_name[knob] : view_knob_name[knob];
@@ -3149,9 +3156,11 @@ static uint32_t view_howl_pitch(const view_model_t *m)     /* the howl's PITCH i
  * name here is its number, "1", "2" .. (Kevin, 2026-12-11: "value 1, value 2"; 2026-12-16: "don'T use percentage when it's discreet values for the knobs") */
 static const char *view_switch_text(const view_model_t *m, int32_t slot)
 {
-    static const struct { uint16_t at; const char *text[3]; } named[] = {
+    static const struct { uint16_t at; const char *text[5]; } named[] = {
         { (uint16_t)offsetof(drone_voice_controls_t, howl_invert), { "+", "- INVERTED" } }, { (uint16_t)offsetof(drone_voice_controls_t, howl_low_last), { "LP > FOLD", "FOLD > LP" } },
-        { (uint16_t)offsetof(drone_voice_controls_t, pd_back), { "FORWARD", "BACKWARD" } }, { (uint16_t)offsetof(drone_voice_controls_t, mod_sync), { "SYNC OFF", "SYNC RATIO", "SYNC HARD" } } };
+        { (uint16_t)offsetof(drone_voice_controls_t, pd_back), { "FORWARD", "BACKWARD" } }, { (uint16_t)offsetof(drone_voice_controls_t, mod_sync), { "SYNC OFF", "SYNC RATIO", "SYNC HARD" } },
+        { (uint16_t)offsetof(drone_voice_controls_t, fb_invert), { "+", "- INVERTED" } },      /* a designed GLASS's Feedback Polarity and Filter, as its white keys 3 and 4 say them */
+        { (uint16_t)offsetof(drone_voice_controls_t, fb_filter), { "FILTER OFF", "LADDER", "MS-20", "POLIVOKS", "WASP" } } };
     static const char *const number[8] = { "1", "2", "3", "4", "5", "6", "7", "8" };
     const uint32_t blocks = offsetof(drone_voice_controls_t, block), lfos = offsetof(drone_voice_controls_t, lfo);
     uint32_t state = design_switch_state(m->design, (uint32_t)slot, m->design_place, m->freq), n, at, value;
@@ -3160,7 +3169,7 @@ static const char *view_switch_text(const view_model_t *m, int32_t slot)
         return number[0];
     at = m->design->target[target].at, value = (uint32_t)m->design->target[target].low + state;
     for (n = 0; n < sizeof named / sizeof named[0]; n++)
-        if (named[n].at == at && state < 3u && named[n].text[state])
+        if (named[n].at == at && state < 5u && named[n].text[state])
             return named[n].text[state];
     if (at >= blocks && at < blocks + DRONE_SLOTS * sizeof(drone_block_controls_t)
         && (at - blocks) % sizeof(drone_block_controls_t) == offsetof(drone_block_controls_t, kind)) {     /* a block's kind: by the block's type in the voice's style */
@@ -3192,17 +3201,43 @@ static int view_env_amounts(const view_model_t *m)
 {
     return m->env_held && !m->lfo_held;
 }
-/* the cables of what the play page's encoder holds in the layer in hand (as main.c's voice_cables): the VCA's, a designed knob's (KNOB1 .. KNOB4: `encoder` is one of them), what the bank moves
- * of the voice (panel_voice_banked); 0: it takes none */
+/* the cables of what the play page's encoder holds in the layer in hand (as main.c's voice_cables): the VCA's, a GLASS's cable's knob's, a designed knob's (KNOB1 .. KNOB4: `encoder` is one of
+ * them), what the bank moves of the voice (panel_voice_banked); 0: it takes none */
 static const knob_mod_t *view_play_cables(const view_model_t *m, uint32_t encoder)
 {
     int kind = panel_play_kind(m->style);
     int32_t knob = panel_voice_knob(encoder, m->layer, kind, m->design), banked = panel_voice_banked(encoder, m->layer, kind, m->design);
     if (knob == PANEL_PLAY_VCA)
         return m->vca_mod;
+    if (panel_play_fb(knob) >= 0)
+        return m->fb_mod[panel_play_fb(knob)];
     if (panel_banked_design(banked) >= 0)
         return encoder >= PANEL_ENC_VALUES && encoder < PANEL_ENC_VALUES + 4u ? m->design_mod[encoder - PANEL_ENC_VALUES] : 0;
     return banked >= 0 && banked < PLAY_NBANKED ? m->banked_mod[banked] : 0;
+}
+/* a GLASS's cable's knob `k` (DRONE_FB_KNOB_...) of the selected voice, held to its top: TIME in 1/16 frame, 0 .. DRONE_FB_TIME_TOP, the others 0 .. their top */
+static uint32_t view_fb_value(const view_model_t *m, uint32_t k)
+{
+    uint32_t value = k == DRONE_FB_KNOB_TIME ? m->fb_time : k == DRONE_FB_KNOB_CUTOFF ? m->fb_cutoff : k == DRONE_FB_KNOB_RESONANCE ? m->fb_resonance
+                   : k == DRONE_FB_KNOB_FILTER ? m->fb_filter : m->fb_polarity;
+    uint32_t top = k == DRONE_FB_KNOB_TIME ? DRONE_FB_TIME_TOP : drone_fb_knob_spec[k < DRONE_FB_NKNOB ? k : DRONE_FB_KNOB_POLARITY].top;
+    return value < top ? value : top;
+}
+/* CUTOFF or RESONANCE with FILTER OFF: it does nothing (as POSITION with no band-pass), its value kept */
+static int view_fb_idle(const view_model_t *m, uint32_t k)
+{
+    return (k == DRONE_FB_KNOB_CUTOFF || k == DRONE_FB_KNOB_RESONANCE) && view_fb_value(m, DRONE_FB_KNOB_FILTER) == DRONE_FB_FILTER_OFF;
+}
+/* its dial: its value, and the range its cables move it over (the LFOs and the envelopes, their whole range each way); the LFO key or the ENV key held, in turquoise. TIME's dial is in whole
+ * frames (0 .. 256, its value in 1/256 frame: its 1/16 times 16) and its cables' reach 255 frames, not 255 15/16: the envelopes' term of view_moved_cables stays in 32 bits */
+static view_dial_t view_fb_dial(const view_model_t *m, uint32_t k)
+{
+    static const view_dial_t idle = { VIEW_NO_DOT, 1, 0, VIEW_NO_DOT, VIEW_DIM };       /* FILTER OFF: CUTOFF and RESONANCE dim, no line, no arc */
+    int time = k == DRONE_FB_KNOB_TIME;
+    view_moved_t moved = view_moved_cables(m, m->fb_mod[k], time ? 255 : (int32_t)drone_fb_knob_reach[k], view_held_from(m, 0));
+    if (view_fb_idle(m, k))
+        return idle;
+    return view_dial_of((int32_t)view_fb_value(m, k) * (time ? 16 : 256), &moved, time ? 256u : drone_fb_knob_spec[k].top, view_held_from(m, 0) ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
 /* the VCA's dial: its level, and the range its cables move it over (the LFOs and the envelopes); the LFO key or the ENV key held, in turquoise */
 static view_dial_t view_vca_dial(const view_model_t *m)
@@ -3236,6 +3271,8 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
     }
     if (knob == PANEL_PLAY_VCA)
         return view_vca_dial(m);
+    if (panel_play_fb(knob) >= 0)
+        return view_fb_dial(m, (uint32_t)panel_play_fb(knob));
     if (panel_banked_design(banked) >= 0) {     /* a designed knob: the range its cables move it over (its whole travel each way at 100, as any knob), the LFO key or the ENV key held in turquoise */
         moved = view_moved_cables(m, m->design_mod[n & 3u], (int32_t)top, view_held_from(m, 0));
         return view_dial_of(value, &moved, top, view_held_from(m, 0) ? VIEW_TURQUOISE : VIEW_YELLOW);
@@ -3269,7 +3306,8 @@ static void view_amount_line_text(char *to, const view_model_t *m)
     *to = 0;
     if (!mod)
         return;
-    view_cable_text(to, knob == PANEL_PLAY_VCA ? "VCA" : panel_play_design(knob) >= 0 ? view_play_name(knob, kind, m->style, m->design)
+    view_cable_text(to, knob == PANEL_PLAY_VCA ? "VCA" : panel_play_fb(knob) >= 0 ? view_fb_full_name[panel_play_fb(knob)]
+                        : panel_play_design(knob) >= 0 ? view_play_name(knob, kind, m->style, m->design)
                         : banked >= PLAY_BANKED_SOURCE1 && banked <= PLAY_BANKED_SOURCE4 ? view_source_name[view_source_of(m->style)][banked - PLAY_BANKED_SOURCE1]
                         : kind & PANEL_PLAY_BOW && view_bow_banked_name[banked] ? view_bow_banked_name[banked] : view_banked_name[banked],
                     mod, view_line_from(m, 0));
@@ -3488,6 +3526,28 @@ static void view_howl_text(char *to, uint32_t n, uint32_t value, uint32_t fine)
         view_percent_text(to, value, 127u);
     }
 }
+/* a GLASS's cable's knob `k` on the value line: "TIME 0.73 MS", its real time, (16 + TIME / 16) frames at 44118 a second, two decimals on a whole frame and three between two, so that each fine step
+ * has a line of its own ("TIME 0.727 MS"); "FILTER OFF" or the filter's name, "FILTER WASP"; "CUTOFF 2.0 KHZ" and "RESONANCE 50%", as the howl's (view_howl_text); POLARITY its value's name alone,
+ * "+" or "- INVERTED", as Macro Craft's Loop Polarity (view_switch_text) */
+static void view_fb_text(char *to, uint32_t k, uint32_t value)
+{
+    if (k == DRONE_FB_KNOB_TIME) {              /* 1/44118 s a frame: 31250 / 22059 us a sixteenth; (256 + 4095) * 31250 is under 2^32 */
+        uint32_t us = ((256u + value) * 31250u + 11029u) / 22059u, fine = value % DRONE_FB_FINE != 0u;
+        uint32_t shown = fine ? us : (us + 5u) / 10u, scale = fine ? 1000u : 100u, part = shown % scale;
+        to = view_put(view_put_number(view_put(to, "TIME "), shown / scale), ".");
+        to = view_put(to, part < scale / 10u ? "0" : "");
+        to = view_put(to, fine && part < 10u ? "0" : "");
+        view_put(view_put_number(to, part), " MS");
+    } else if (k == DRONE_FB_KNOB_FILTER) {
+        view_put(view_put(to, "FILTER "), value == DRONE_FB_FILTER_OFF ? "OFF" : panel_filter_name[(value - DRONE_FB_FILTER_OF(0u)) % DRONE_NFILTER]);
+    } else if (k == DRONE_FB_KNOB_CUTOFF) {
+        view_howl_text(to, DRONE_HOWL_CUTOFF, value, 0);
+    } else if (k == DRONE_FB_KNOB_RESONANCE) {
+        view_howl_text(to, DRONE_HOWL_RESONANCE, value, 0);
+    } else {
+        view_put(to, value ? "- INVERTED" : "+");
+    }
+}
 static void view_play_value_text(char *to, const view_model_t *m, int32_t touched)
 {
     int bow = m->style == STYLE_BOW;            /* the voice's style now: its TONE is PRESS, its GRIT is POINT, and it has RING and BRIGHT */
@@ -3503,6 +3563,11 @@ static void view_play_value_text(char *to, const view_model_t *m, int32_t touche
         view_put(to, "MIX FULL: 2 LOOPS");      /* its MIX is up, but the two howls are other voices': it has none */
     } else if (panel_play_howl(touched) >= 0) {
         view_howl_text(to, (uint32_t)panel_play_howl(touched), m->howl[panel_play_howl(touched)], m->howl_fine);
+    } else if (panel_play_fb(touched) >= 0) {
+        if (view_fb_idle(m, (uint32_t)panel_play_fb(touched)))     /* "CUTOFF OFF", "RESONANCE OFF": with FILTER OFF they do nothing */
+            view_put(view_put(view_put(to, view_fb_full_name[panel_play_fb(touched)]), " "), "OFF");
+        else
+            view_fb_text(to, (uint32_t)panel_play_fb(touched), view_fb_value(m, (uint32_t)panel_play_fb(touched)));
     } else if (touched == PLAY_STYLE) {
         view_put(to, style_list[m->knob[PLAY_STYLE] < STYLE_NSTYLE ? m->knob[PLAY_STYLE] : STYLE_NSTYLE - 1u].name);
     } else if (touched == PANEL_PLAY_FREQ) {
@@ -3747,13 +3812,16 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
                   : touched == PANEL_PLAY_BOW_SOURCE ? view_bow_voice(m) != view_bow_voice(shown)
                   : touched == PANEL_PLAY_VCA ? view_vca(m) != view_vca(shown)
                   : panel_play_howl(touched) >= 0 ? m->howl[panel_play_howl(touched)] != shown->howl[panel_play_howl(touched)] || m->howl_fine != shown->howl_fine || m->howl_full != shown->howl_full
+                  : panel_play_fb(touched) >= 0 ? view_fb_value(m, (uint32_t)panel_play_fb(touched)) != view_fb_value(shown, (uint32_t)panel_play_fb(touched))
+                                                  || view_fb_idle(m, (uint32_t)panel_play_fb(touched)) != view_fb_idle(shown, (uint32_t)panel_play_fb(touched))
                   : panel_play_design(touched) >= 0 ? m->design_place[panel_play_design(touched)] != shown->design_place[panel_play_design(touched)]
                   : touched == PLAY_POS ? m->knob[PLAY_POS] != shown->knob[PLAY_POS] || m->knob[PLAY_HP] != shown->knob[PLAY_HP] || m->knob[PLAY_LP] != shown->knob[PLAY_LP]   /* its band, or OFF, from all three */
                   : touched >= 0 && touched < PLAY_NKNOB && m->knob[touched] != shown->knob[touched];
     /* `held`: the LFO key held or the ENV key (envs: the knobs are its envelope's cables, the row of the twelve envelopes) */
     int envs = view_env_amounts(m), was_envs = view_env_amounts(shown), held = m->lfo_held || envs, held_new = all || held != (shown->lfo_held || was_envs) || envs != was_envs;
     int amounts_new = held_new || view_held_from(m, 0) != view_held_from(shown, 0) || !view_same(m->banked_mod, shown->banked_mod, sizeof m->banked_mod)
-                   || !view_same(m->vca_mod, shown->vca_mod, sizeof m->vca_mod) || !view_same(m->design_mod, shown->design_mod, sizeof m->design_mod);
+                   || !view_same(m->vca_mod, shown->vca_mod, sizeof m->vca_mod) || !view_same(m->design_mod, shown->design_mod, sizeof m->design_mod)
+                   || !view_same(m->fb_mod, shown->fb_mod, sizeof m->fb_mod);
     int graph = band && m->band_graph, was_graph = shown->layer == PANEL_PLAY_BAND_LAYER && shown->band_graph, line_new;
     uint32_t n;
     if (loop) {
@@ -3778,7 +3846,7 @@ static void view_play(const view_model_t *m, const view_model_t *shown, int all)
         if (!all && !held_new && m->layer == shown->layer && m->touched == shown->touched && kind == was_kind && m->style == shown->style
             && m->amount_touched == shown->amount_touched && view_same(&now, &before, sizeof now))
             continue;
-        if (m->design && knob < 0)
+        if ((m->design || (kind & PANEL_PLAY_CABLE && m->layer == PANEL_PLAY_CABLE_LAYER + 1)) && knob < 0)     /* a design's empty place, GLASS's white key 4's three: blank */
             view_dial_blank(n);
         else
             view_dial(n, &now);

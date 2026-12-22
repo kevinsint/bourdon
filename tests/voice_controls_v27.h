@@ -8,6 +8,8 @@
 #include <string.h>
 #include "drone.h"
 
+/* the things of a voice the bank moved in 5b26461: all of them before the feedback cable's four knobs (2026-12-21), which came after its routes */
+#define VOICE_NBANKED_V27 DRONE_BANKED_FB
 typedef struct {
     uint8_t on;
     drone_block_controls_t block[DRONE_SLOTS];
@@ -26,10 +28,10 @@ typedef struct {
     uint8_t dis[DRONE_DISRUPTORS];
     uint8_t dis_to[DRONE_DISRUPTORS];
     uint8_t fold;
-    int8_t bank_amount[DRONE_NBANKED][DRONE_BANK_LFOS];
+    int8_t bank_amount[VOICE_NBANKED_V27][DRONE_BANK_LFOS];
     uint8_t howl_low_last;
     drone_bank_route_t bank_route[DRONE_BANK_ROUTES];
-    int16_t bank_low[DRONE_NBANKED], bank_high[DRONE_NBANKED];
+    int16_t bank_low[VOICE_NBANKED_V27], bank_high[VOICE_NBANKED_V27];
     uint8_t loop[DRONE_LOOP_NCTL];
     uint8_t loop_source;
     uint8_t source[DRONE_SOURCE_NCTL];
@@ -58,7 +60,8 @@ static void voice_cables_row(const knob_mod_t mod[KNOB_MODS], int env, int8_t ro
         if (knob_mod_on(&mod[n]) && mod[n].from >= first && mod[n].from < first + DRONE_BANK_LFOS)
             row[mod[n].from - first] = mod[n].amount;
 }
-/* the controls of now in 5b26461's form: every value as it is, each knob's cables as its row */
+/* the controls of now in 5b26461's form: every value as it is, each knob's cables as its row. What 5b26461 did not have is not in it: the feedback cable's four knobs (their values, their
+ * cables and their limits), which style_test.c checks apart */
 static void voice_controls_to_v27(const drone_voice_controls_t *now, voice_controls_v27_t *was)
 {
     uint32_t k;
@@ -77,11 +80,11 @@ static void voice_controls_to_v27(const drone_voice_controls_t *now, voice_contr
     memcpy(was->dis, now->dis, sizeof was->dis);
     memcpy(was->dis_to, now->dis_to, sizeof was->dis_to);
     was->fold = now->fold;
-    for (k = 0; k < DRONE_NBANKED; k++)
+    for (k = 0; k < VOICE_NBANKED_V27; k++)
         voice_cables_row(now->banked_mod[k], 0, was->bank_amount[k]);
     was->howl_low_last = now->howl_low_last;
     memcpy(was->bank_route, now->bank_route, sizeof was->bank_route);
-    memcpy(was->bank_low, now->bank_low, sizeof was->bank_low);
+    memcpy(was->bank_low, now->bank_low, sizeof was->bank_low);       /* the first VOICE_NBANKED_V27 of each */
     memcpy(was->bank_high, now->bank_high, sizeof was->bank_high);
     memcpy(was->loop, now->loop, sizeof was->loop);
     was->loop_source = now->loop_source;

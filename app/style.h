@@ -23,7 +23,7 @@
  * the FREQ. They have a fourth layer, four knobs the three share, SOURCE1 to SOURCE4, the engine's four values as the knob is (drone.h: DRONE_SOURCE_...):
  * RUNGLER's RATE (B's clock), RUNG (how far the rung bends the two), LOOP (how often the register keeps its own bit) and XOR (its TONE: A's triangle to the squares'
  * exclusive-or); METAL's SHAPE, RING, DUST (hits a second) and HIT (soft to hard); FORMULA's FORM (which of 16), A, B and LOOP (its length in steps of t, or endless).
- * A designed style (design.h; today FLOOR, Kevin's) has the knobs Kevin made in Macro Craft, his voice designer, and no others: on its play page only the keys and knobs of his design, and the
+ * A designed style (design.h; today FLOOR, REED and GLASS, Kevin's) has the knobs Kevin made in Macro Craft, his voice designer, and no others: on its play page only the keys and knobs of his design, and the
  * VCA on white key 10 (Kevin's D5, 2026-12-07: "Keep key 7 (VCA) on every voice until Macro Craft has a VCA"; the VCA is on white key 10 since the three fixed keys of 2026-12-08). Its sound is what Macro Craft plays: the values the page does not show are at their
  * start (style_heard: its knobs, its band, its howl, the LFO amounts onto them), the voice's own stay as they are for another style, and the design moves the controls after the mixer
  * (play_voice_patch: design_apply with the voice's `design_place`). Its knobs take the bank's LFOs and the envelopes, three cables a knob (knob.h, `design_mod`; Kevin, 2026-12-17): for a
@@ -45,7 +45,7 @@
  * voice has now (style_pushed, style_now). OP5, the BOW, has no amount onto its STYLE.
  * Each style of OP1 to OP4 keeps its own values (style_memory_t, play_style_set): when the STYLE knob leaves a style, the voice's knobs, its GAIN and the LFO amounts onto them stay in that
  * style's memory, and the ones of the style it comes to come back, so that a player who goes back finds the style as it was. Its FREQ, the amounts onto FREQ (the pitch) and onto STYLE,
- * its SOURCE, its disruptors, its HOWL (a feedback effect after its GAIN, drone.h: seven values of its own, `howl`) and its designed knobs (`design_place`) are the voice's, whatever the style (a REED has no HOWL: the voice keeps its values, not heard, style_has_howl). An LFO that pushes the style does not: the voice plays the pushed style with the values in hand.
+ * its SOURCE, its disruptors, its HOWL (a feedback effect after its GAIN, drone.h: seven values of its own, `howl`), its feedback cable's knobs (`fb_time` ..) and its designed knobs (`design_place`) are the voice's, whatever the style (a REED and a GLASS have no HOWL: the voice keeps its values, not heard, style_has_howl; the cable's five are heard on GLASS alone, style_has_fb_knobs). An LFO that pushes the style does not: the voice plays the pushed style with the values in hand.
  * style_patch() makes the engine's controls for a voice from its style, its frequency and its knobs. */
 #pragma once
 #include <stddef.h>
@@ -107,7 +107,33 @@ typedef struct {
                                          * The saved record has them apart too, at the values' end */
     knob_mod_t design_mod[DESIGN_SLOTS][KNOB_MODS];     /* each designed knob's three cables (knob.h: an LFO of the bank or an envelope, by an amount), none at a start; the voice's, as its
                                                          * places, and heard where they are: on a designed style's knob that is not its FREQ. The saved record has them after the places */
+    /* its feedback cable's knobs (Kevin, 2026-12-21: "keep add a phase adjuster to the loop, so i can fine tune it. and the filter and the polarity"; drone.h's DRONE_FB_KNOB_...): the voice's,
+     * whatever the style, as its howl and its VCA, heard on GLASS alone (style_fb_knobs). The saved record has them at the values' end */
+    uint16_t fb_time;                   /* TIME, 1/16 frame over the cable's first 16 frames, 0 .. DRONE_FB_TIME_TOP: its whole frames are fb_time / 16 (0 .. 255) */
+    uint8_t fb_cutoff;                  /* CUTOFF of the filter on what comes back, 0 .. 127, the filters' law; heard with a FILTER alone */
+    uint8_t fb_resonance;               /* its RESONANCE, 0 .. 127 */
+    uint8_t fb_polarity;                /* POLARITY: 0 +, 1 - INVERTED */
+    knob_mod_t fb_mod[DRONE_FB_NKNOB][KNOB_MODS];       /* the cables onto each (DRONE_FB_KNOB_...): the voice's, not a style's (no PLAY_BANKED_ place), none at a start */
+    uint8_t fb_filter;                  /* FILTER (after Macro Craft's Draft 49, Kevin: "let me set the feedback filter form wasp, to latter"): DRONE_FB_FILTER_OFF, or DRONE_FB_FILTER_OF(DRONE_LADDER ..) */
 } play_voice_t;
+#define PLAY_FB_TIME_START (16u * DRONE_FB_FINE)        /* TIME at a start: 16 whole frames over the first 16, GLASS's own 0.7 ms */
+/* the cable's TIME held to its top (a record not ours), and the starts of its knobs: TIME 256, FILTER OFF, CUTOFF 100 (2 kHz), RESONANCE 0, POLARITY + */
+static uint32_t play_fb_time(const play_voice_t *play)
+{
+    return play->fb_time > DRONE_FB_TIME_TOP ? DRONE_FB_TIME_TOP : play->fb_time;
+}
+static void play_fb_start(play_voice_t *play)
+{
+    uint32_t k, n;
+    play->fb_time = (uint16_t)PLAY_FB_TIME_START;
+    play->fb_cutoff = (uint8_t)drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF].start;
+    play->fb_resonance = (uint8_t)drone_fb_knob_spec[DRONE_FB_KNOB_RESONANCE].start;
+    play->fb_polarity = (uint8_t)drone_fb_knob_spec[DRONE_FB_KNOB_POLARITY].start;
+    play->fb_filter = (uint8_t)drone_fb_knob_spec[DRONE_FB_KNOB_FILTER].start;
+    for (k = 0; k < DRONE_FB_NKNOB; k++)
+        for (n = 0; n < KNOB_MODS; n++)
+            play->fb_mod[k][n] = (knob_mod_t){ 0, 0 };
+}
 /* the pitch of a voice's howl in 1/128 semitone, 0 .. DRONE_HOWL_PITCH_TOP (3072 is the voice's FREQ): its whole semitones and the part of one above them (a fine past 127, or a whole PITCH past its top, is held to its range); and the voice's howl set to a pitch */
 static uint32_t play_howl_pitch(const play_voice_t *play)
 {
@@ -131,7 +157,8 @@ static void play_howl_pitch_set(play_voice_t *play, uint32_t pitch)
 static const uint16_t play_freq_at_start[] = { 5376, 6577, 7377, 7923, 8387 };
 _Static_assert(sizeof play_freq_at_start / sizeof play_freq_at_start[0] == DRONE_VOICES, "a frequency for each voice");
 /* voice `v` as the instrument starts it with nothing saved (and as a record of fewer voices gives the ones it did not have): its own style (the v-th, FLOOR to GROWL; OP5 the BOW), its own
- * frequency, its knobs at their start, its SOURCE SELF, no disruptor, no LFO on it, its howl at its start (MIX 0: none), its VCA at 100 % with no amount onto it */
+ * frequency, its knobs at their start, its SOURCE SELF, no disruptor, no LFO on it, its howl at its start (MIX 0: none), its VCA at 100 % with no amount onto it, its feedback cable's knobs at
+ * their start with no cable */
 static void play_voice_start(play_voice_t *play, uint32_t v)
 {
     uint32_t k;
@@ -142,6 +169,7 @@ static void play_voice_start(play_voice_t *play, uint32_t v)
             play->knob[k] = (uint8_t)play_knob_spec[k].start;
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         play->howl[k] = drone_howl_spec[k].start;
+    play_fb_start(play);
 }
 
 /* what a style of a voice keeps while the voice has another: its knobs, its GAIN and the cables onto them. Each is kept as its difference from the style's start (a knob XOR
@@ -244,6 +272,8 @@ static const style_t style_list[STYLE_NSTYLE] = {
         .source = { [DRONE_MOD_PHASE] = 0, [DRONE_MOD_FREQ] = 0, [DRONE_MOD_PD] = 40 },
         .param = STYLE_FADE,
     }, { { 0 } } },                             /* no route since 2026-12-16: its knobs are its design's (style_design; Kevin: "REED is pretty much crafted already", tools/designs/reed.json) */
+    /* GLASS's knobs are its design's since 2026-12-21 (style_design; tools/designs/glass.json): a designed voice hears TONE and GRIT at their middle and with no cable (style_heard), so its
+     * routes move nothing there; they stay for a GLASS with no design, the code its raw layers (its cable's five on white keys 3 and 4) and the tests' 6aa3319 pins play */
     [STYLE_GLASS] = { "GLASS", {                /* a triangle with a short cable round the Wasp: thin, it rings as metal */
         .block = { STYLE_BLOCK(DRONE_BLOCK_VCO, DRONE_TRIANGLE, { 42, 64 } ),
                    STYLE_BLOCK(DRONE_BLOCK_VCF, DRONE_WASP, { 100, 90 } ),
@@ -348,10 +378,16 @@ static int style_source(uint32_t style)
 {
     return style == STYLE_RUNGLER || style == STYLE_METAL || style == STYLE_FORMULA;
 }
-/* a style whose voice has its HOWL, the feedback loop (drone.h): every one but REED (Kevin, 2026-12-15: "remove the feedback loop on the reed voice"), two oscillators and nothing else */
+/* a style whose voice has its HOWL, the feedback loop (drone.h): every one but REED (Kevin, 2026-12-15: "remove the feedback loop on the reed voice"), two oscillators and nothing else, and GLASS
+ * (Kevin, 2026-12-21: "remove the howl loop", his D2: "GLASS alone"), whose own feedback cable has five knobs instead (style_has_fb_knobs) */
 static int style_has_howl(uint32_t style)
 {
-    return style != STYLE_REED;
+    return style != STYLE_REED && style != STYLE_GLASS;
+}
+/* a style whose feedback cable's TIME, FILTER, CUTOFF, RESONANCE and POLARITY are the voice's five (play_voice_t's fb_time ..): GLASS alone, the one style whose cable rings on its own (Kevin, 2026-12-21) */
+static int style_has_fb_knobs(uint32_t style)
+{
+    return style == STYLE_GLASS;
 }
 /* the top of a style's own noise's RATE, and where it starts: every frame, but a REED's 10 kHz (Kevin, 2026-12-15: "max rate 10k") */
 #define STYLE_REED_RATE_TOP 110u
@@ -400,9 +436,24 @@ static const uint8_t style_string_banked[DRONE_STRING_NCTL] = { PLAY_BANKED_TONE
 static const uint8_t style_loop_knob[DRONE_LOOP_NCTL] = { PLAY_FEEDBACK, PLAY_COMB, PLAY_COMB_FREQ, PLAY_CUTOFF, PLAY_RESONANCE };
 static const uint8_t style_loop_banked[DRONE_LOOP_NCTL] = { PLAY_BANKED_FEEDBACK, PLAY_BANKED_COMB, PLAY_BANKED_COMB_FREQ, PLAY_BANKED_CUTOFF, PLAY_BANKED_RESONANCE };
 
+/* the voice's feedback cable's knobs into the patch, on a style that has them (style_has_fb_knobs): TIME in the place of the style's own time, as its whole frames and its fine part, FILTER,
+ * CUTOFF, RESONANCE and POLARITY, each held to its top, and their cables, their whole range each way (drone.h's drone_fb_values). Another style's patch has its own time and none of them */
+static void style_fb_knobs(const play_voice_t *play, drone_voice_controls_t *patch)
+{
+    uint32_t time = play_fb_time(play), k;
+    patch->fb[DRONE_FB_TIME] = (uint8_t)(time / DRONE_FB_FINE);
+    patch->fb_fine = (uint8_t)(time % DRONE_FB_FINE);
+    patch->fb_filter = (uint8_t)(play->fb_filter < drone_fb_knob_spec[DRONE_FB_KNOB_FILTER].top ? play->fb_filter : drone_fb_knob_spec[DRONE_FB_KNOB_FILTER].top);
+    patch->fb_cutoff = (uint8_t)(play->fb_cutoff < 127u ? play->fb_cutoff : 127u);
+    patch->fb_resonance = (uint8_t)(play->fb_resonance < 127u ? play->fb_resonance : 127u);
+    patch->fb_invert = (uint8_t)(play->fb_polarity != 0);
+    for (k = 0; k < DRONE_FB_NKNOB; k++)
+        style_cables(patch->banked_mod[DRONE_BANKED_FB + k], play->fb_mod[k]);
+}
+
 /* what a voice of a designed style is heard with (Kevin, 2026-12-07: "if not done in craft, it's not showing in the fm1 app"): Macro Craft plays its design on the style's own patch, so what the
- * play page does not show is at its start: its knobs (its STYLE as it is), its howl at its start (MIX 0: its loop is its design's alone, as Macro Craft plays it: Kevin's D16, 2026-12-08), and no
- * cable onto them. Its FREQ, the amounts onto its FREQ and its STYLE (PRESETS and ALGORITHM still hold them), its disruptors, and the three fixed keys of every voice (Kevin, 2026-12-08: "100%
+ * play page does not show is at its start: its knobs (its STYLE as it is), its howl at its start (MIX 0: its loop is its design's alone, as Macro Craft plays it: Kevin's D16, 2026-12-08), its feedback
+ * cable's five (a GLASS's), and no cable onto them. Its FREQ, the amounts onto its FREQ and its STYLE (PRESETS and ALGORITHM still hold them), its disruptors, and the three fixed keys of every voice (Kevin, 2026-12-08: "100%
  * the same across all voices"), its GAIN's amounts (the GAIN is the mixer's), its band (HP, POSITION, LP) with the amounts onto it and its VCA, are the voice's: the design's GAIN, LOW and HIGH
  * move from the player's own. The voice itself is not changed: another style finds its values */
 static int style_heard_kept(uint32_t knob)     /* a knob of the band: the voice's own on a designed style */
@@ -422,6 +473,7 @@ static void style_heard(const play_voice_t *play, play_voice_t *heard)
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         heard->howl[k] = drone_howl_spec[k].start;
     heard->howl_fine = 0;
+    play_fb_start(heard);                       /* the feedback cable's knobs (GLASS's): at their start, no cable; the design moves the cable after */
 }
 
 /* the engine's controls for a voice: the patch of the style it has now, at its frequency, moved by its knobs. The
@@ -503,6 +555,8 @@ static void style_patch_with(const play_voice_t *voice, const design_t *design, 
     patch->howl_fine = style_has_howl(style_now(play)) ? (uint8_t)(play_howl_pitch(play) % 128u) : 0;     /* with the pitch at its top, 0 */
     patch->vca_less = (uint8_t)(DRONE_VCA_TOP - play_vca(play));      /* the voice's, on any style */
     style_cables(patch->vca_mod, play->vca_mod);
+    if (style_has_fb_knobs(style_now(play)))
+        style_fb_knobs(play, patch);
     for (s = 0; s < DRONE_DIS_NPARAM && design; s++)    /* a designed style: the values its design may move start where Macro Craft's page has them (no knob of the voice holds them) */
         patch->noise_own[s] = (uint8_t)(s == DRONE_NOISE_RATE ? style_noise_rate_top(style_now(play)) : drone_dis_spec[DRONE_DIS_NOISE][s].start);
     for (s = 0; s < DRONE_HOWL_LFO_NPARAM && design; s++)       /* AMOUNT 0: none */
@@ -555,14 +609,16 @@ static void play_voice_controls(const play_voice_t *play, const mixer_channel_t 
     play_voice_unmoved(play, channel, duck, muted, unmoved);
     *knobs = (drone_knobs_t){ design, play->design_place, play->design_mod, unmoved, design_reached(design, play->design_mod), play->freq };
 }
-/* the sources of the cables of a voice (knob.h's knob_sources): bit KNOB_FROM_LFO + l the bank's LFO l, KNOB_FROM_ENV + e envelope e. Its knobs' and its VCA's, and its designed knobs' that
- * it is heard with (play_voice_cabled's) */
+/* the sources of the cables of a voice (knob.h's knob_sources): bit KNOB_FROM_LFO + l the bank's LFO l, KNOB_FROM_ENV + e envelope e. Its knobs', its VCA's and its feedback cable's knobs',
+ * and its designed knobs' that it is heard with (play_voice_cabled's) */
 static uint32_t play_voice_sources(const play_voice_t *play)
 {
     const design_t *design = style_design(style_now(play));
     uint32_t s, sources = knob_sources(play->vca_mod);
     for (s = 0; s < PLAY_NBANKED; s++)
         sources |= knob_sources(play->banked_mod[s]);
+    for (s = 0; s < DRONE_FB_NKNOB; s++)
+        sources |= knob_sources(play->fb_mod[s]);
     for (s = 0; design && s < DESIGN_SLOTS; s++)
         if ((design->designed >> s & 1u) && s != design->freq_slot)
             sources |= knob_sources(play->design_mod[s]);
@@ -629,7 +685,7 @@ static void play_lfos_off(knob_mod_t mod[KNOB_MODS])
         if (mod[n].from < KNOB_FROM_ENV)
             mod[n] = (knob_mod_t){ 0, 0 };
 }
-/* EDIT, RESET LFO: every cable from the bank's LFOs onto the voice goes (the FREQ's, GAIN's, band's and VCA's too, and its designed knobs'), and
+/* EDIT, RESET LFO: every cable from the bank's LFOs onto the voice goes (the FREQ's, GAIN's, band's and VCA's too, its feedback cable's knobs' and its designed knobs'), and
  * the push the bank gave its STYLE. The envelopes' cables stay: they are not the bank's */
 static void play_reset_lfo(play_voice_t *play)
 {
@@ -637,15 +693,18 @@ static void play_reset_lfo(play_voice_t *play)
     for (k = 0; k < PLAY_NBANKED; k++)
         play_lfos_off(play->banked_mod[k]);
     play_lfos_off(play->vca_mod);
+    for (k = 0; k < DRONE_FB_NKNOB; k++)
+        play_lfos_off(play->fb_mod[k]);
     for (k = 0; k < DESIGN_SLOTS; k++)
         play_lfos_off(play->design_mod[k]);
     play->style_push = 0;
 }
-/* EDIT, SET VOICE: the knobs at their power-on values, the designed knobs too (at 0, with no cable), the STYLE as it is. Its frequency, its SOURCE, its
+/* EDIT, SET VOICE: the knobs at their power-on values, the designed knobs too (at 0, with no cable) and the feedback cable's knobs (with no cable), the STYLE as it is. Its frequency, its SOURCE, its
  * disruptors, its howl and its bank amounts stay */
 static void play_set_voice(play_voice_t *play)
 {
     uint32_t k, n;
+    play_fb_start(play);
     for (k = 0; k < PLAY_NKNOB; k++)
         if (k != PLAY_STYLE)
             play->knob[k] = (uint8_t)play_knob_spec[k].start;

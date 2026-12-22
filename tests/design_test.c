@@ -156,6 +156,28 @@ static void howl_pitch(void)
     check("HOWL_PITCH: held at 0", controls.howl[DRONE_HOWL_PITCH] == 0 && controls.howl_fine == 0);
 }
 
+/* GLASS's Feedback Time (Kevin, 2026-12-21): the cable's time in 1/16 frame, 0 .. DRONE_FB_TIME_TOP, two bytes of the controls that are not side by side, fb[DRONE_FB_TIME] (whole frames) and fb_fine
+ * (the 1/16 above them): a move carries from one into the other, held at both ends. A cable on its knob reaches both bytes (design_target_bytes) */
+static void fb_time(void)
+{
+    const design_link_t more = { 0, 0, DESIGN_EVEN, 50, 50 }, less = { 0, 0, DESIGN_EVEN, -7000, -7000 }, top = { 0, 0, DESIGN_EVEN, 6000, 6000 };
+    design_target_t target = { AT(fb[DRONE_FB_TIME]), DESIGN_FB_TIME, DESIGN_ADD, 0, DRONE_FB_TIME_TOP, 0, 0 }, fine = { AT(fb_fine), DESIGN_U8, DESIGN_ADD, 0, 15, 0, 0 };
+    design_t design = made(&target, 1, &more, 1);
+    uint32_t byte[2];
+    memset(&controls, 0, sizeof controls);
+    controls.fb[DRONE_FB_TIME] = 16, controls.fb_fine = 9;
+    design_apply(&design, place, 0, &controls);
+    check("FB_TIME: 256 + 9 + 50 = 315: 19 frames and 11/16", controls.fb[DRONE_FB_TIME] == 19 && controls.fb_fine == 11);
+    design = made(&target, 1, &top, 1);
+    design_apply(&design, place, 0, &controls);
+    check("FB_TIME: held at 4095: 255 frames and 15/16", controls.fb[DRONE_FB_TIME] == 255 && controls.fb_fine == 15);
+    design = made(&target, 1, &less, 1);
+    design_apply(&design, place, 0, &controls);
+    check("FB_TIME: held at 0", controls.fb[DRONE_FB_TIME] == 0 && controls.fb_fine == 0);
+    check("FB_TIME writes its two bytes, and shares fb_fine's", design_target_bytes(&target, byte) == 2u && byte[0] == AT(fb[DRONE_FB_TIME]) && byte[1] == AT(fb_fine)
+          && design_targets_share(&target, &fine));
+}
+
 /* an oscillator's pitch and fine tuning as style_patch makes them from the voice's FREQ: the pair is one number, 128 * pitch + fine, and a move of one carries into the other */
 static void oscillator(void)
 {
@@ -635,6 +657,7 @@ int main(void)
     strongest();
     held_ranges_and_kinds();
     howl_pitch();
+    fb_time();
     oscillator();
     freq_knob();
     against_floats();

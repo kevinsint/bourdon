@@ -3946,6 +3946,285 @@ static void howl_low_last_tests(void)
     render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
     check("a howl just taken runs in the order its voice asks for, at once", engine.howl[0].low_last == 1);
 }
+/* the howl's sound pinned, its low-pass with much RESONANCE and a FOLD, in both orders, with DETUNE and upside down: the hashes of 6aa3319's engine. Its low-pass and RESONANCE's law are
+ * functions of their own since GLASS's cable (drone_two_pole, drone_howl_damp; Kevin, 2026-12-21): the howl sounds as it did, to the bit */
+static void howl_pin_tests(void)
+{
+    drone_controls_t c = howled(100);
+    c.voice[0].howl[DRONE_HOWL_FEEDBACK] = 105;
+    c.voice[0].howl[DRONE_HOWL_CUTOFF] = 88;
+    c.voice[0].howl[DRONE_HOWL_RESONANCE] = 120;
+    c.voice[0].howl[DRONE_HOWL_FOLD] = 60;
+    c.voice[0].howl[DRONE_HOWL_DETUNE] = 40;
+    drone_init(&engine);
+    check_pinned("a howl with RESONANCE, FOLD and DETUNE, the low-pass first", heard(&c, CALLS(1), DRONE_BLOCK_FRAMES, 2166136261u), 0x6236385Du);
+    check("the pin is of a howl that sounds: the voice has one, and it is loud", engine.howl[0].voice == 0u && abs(engine.howl[0].line[0]) + abs(engine.howl[0].line[100]) > 0);
+    c.voice[0].howl_low_last = 1;
+    c.voice[0].howl_invert = 1;
+    c.voice[0].howl[DRONE_HOWL_RESONANCE] = 127;
+    drone_init(&engine);
+    check_pinned("the same, the folder first, upside down, RESONANCE at its top", heard(&c, CALLS(1), DRONE_BLOCK_FRAMES, 2166136261u), 0x4A71C9FDu);
+}
+/* ---- the feedback cable's knobs (Kevin, 2026-12-21: "remove the howl loop, but keep add a phase adjuster to the loop, so i can fine tune it. and the filter and the polarity", then after Draft 49
+ * "let me set the feedback filter form wasp, to latter"): its time in 1/16 frame (fb_fine above the whole frames), a filter of the engine's own on what comes back (fb_filter: 0 OFF, then
+ * LADDER, MS-20, POLIVOKS, WASP; fb_cutoff, fb_resonance) and its polarity (fb_invert), each with its cables ---- */
+static drone_controls_t glassy(void)            /* GLASS's patch by hand (style.h): a triangle, the Wasp, a level, the cable from after the Wasp to before it, 32 frames, LEVEL 50 */
+{
+    drone_controls_t c = plain();
+    uint32_t l;
+    c.voice[0].on = 1;
+    c.voice[0].block[OSC] = block_of(DRONE_BLOCK_VCO, DRONE_TRIANGLE, 42, 64, 0);
+    c.voice[0].block[FILTER] = block_of(DRONE_BLOCK_VCF, DRONE_WASP, 100, 90, 0);
+    c.voice[0].block[AMP] = block_of(DRONE_BLOCK_VCA, 0, 110, 0, 0);
+    c.voice[0].fb[DRONE_FB_FROM] = FILTER, c.voice[0].fb[DRONE_FB_TO] = FILTER, c.voice[0].fb[DRONE_FB_LEVEL] = 50, c.voice[0].fb[DRONE_FB_TIME] = 16;
+    c.voice[0].param[DRONE_LEVEL] = 64, c.voice[0].param[DRONE_FADE] = 127;
+    for (l = 0; l < DRONE_BANK_LFOS; l++)
+        bank_start(c.bank[l]);
+    bank_steady(&c);
+    return c;
+}
+static double fb_brightness(uint32_t n)         /* mono[0 .. n): the energy of its corners (second differences) over its own: higher is brighter */
+{
+    double steps = 0, energy = 0;
+    uint32_t i;
+    for (i = 2; i < n; i++) {
+        double corner = (double)mono[i] - 2.0 * mono[i - 1] + mono[i - 2];
+        steps += corner * corner;
+        energy += (double)mono[i] * mono[i];
+    }
+    return energy > 0 ? steps / energy : 0;
+}
+/* the cable's filter starts from rest when it comes on from OFF and when its type changes (as a block whose kind changes): with its states left as they were, or anything else, the sound is the
+ * same, to the sample */
+static int fb_filter_from_rest(uint32_t before, uint32_t after)
+{
+    drone_controls_t c = glassy();
+    uint32_t n, s;
+    c.voice[0].fb_filter = (uint8_t)DRONE_FB_FILTER_OF(DRONE_WASP), c.voice[0].fb_cutoff = 50, c.voice[0].fb_resonance = 100;
+    drone_init(&engine);
+    for (n = 0; n < 100u; n++)
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    c.voice[0].fb_filter = (uint8_t)before;
+    render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    twin = engine;
+    for (s = 0; s < 4u; s++)
+        twin.voice[0].fb_back.filter.state[s] = 5000000 - 3000000 * (int32_t)s;
+    c.voice[0].fb_filter = (uint8_t)after;
+    return howl_twins_same(&c, &c, 50);     /* the twin's states are other than the engine's: only a rest makes the two the same */
+}
+static void fb_cable_on_tests(void)
+{
+    check("the filter from OFF to LADDER starts from rest, whatever its states held", fb_filter_from_rest(DRONE_FB_FILTER_OFF, DRONE_FB_FILTER_OF(DRONE_LADDER)));
+    check("from WASP to MS-20, and to POLIVOKS: from rest too", fb_filter_from_rest(DRONE_FB_FILTER_OF(DRONE_WASP), DRONE_FB_FILTER_OF(DRONE_MS20))
+          && fb_filter_from_rest(DRONE_FB_FILTER_OF(DRONE_WASP), DRONE_FB_FILTER_OF(DRONE_POLIVOKS)));
+}
+static void fb_filter_types_tests(void)         /* each type is heard, and each is its own; each darkens what comes back */
+{
+    drone_controls_t c = glassy(), types[DRONE_NFILTER];
+    uint32_t k, j, ok = 1;
+    double open_bright, cut_bright[DRONE_NFILTER];
+    for (k = 0; k < DRONE_NFILTER; k++) {
+        types[k] = c;
+        types[k].voice[0].fb_filter = (uint8_t)DRONE_FB_FILTER_OF(k), types[k].voice[0].fb_cutoff = 60, types[k].voice[0].fb_resonance = 60;
+        drone_init(&engine), drone_init(&twin);
+        ok &= !howl_twins_same(&c, &types[k], 100);
+        for (j = 0; j < k; j++) {
+            drone_init(&engine), drone_init(&twin);
+            ok &= !howl_twins_same(&types[j], &types[k], 100);
+        }
+    }
+    check("each of the four filters on what comes back changes the sound, and each its own way", ok);
+    {   /* darker: a saw and the same saw that the cable gives back as loud 0.7 ms later, before the level, with no loop: what comes back is half the sound */
+        drone_controls_t saw = glassy();
+        saw.voice[0].block[OSC] = block_of(DRONE_BLOCK_VCO, DRONE_SAW, 42, 64, 0);
+        saw.voice[0].block[FILTER] = block_of(DRONE_BLOCK_VCF, DRONE_LADDER, 127, 0, 0);
+        saw.voice[0].fb[DRONE_FB_FROM] = OSC, saw.voice[0].fb[DRONE_FB_TO] = AMP, saw.voice[0].fb[DRONE_FB_LEVEL] = 64;
+        drone_init(&engine);
+        render(&saw, SECOND);
+        open_bright = fb_brightness(SECOND);
+        for (k = 0, ok = 1; k < DRONE_NFILTER; k++) {
+            saw.voice[0].fb_filter = (uint8_t)DRONE_FB_FILTER_OF(k), saw.voice[0].fb_cutoff = 60, saw.voice[0].fb_resonance = 0;
+            drone_init(&engine);
+            render(&saw, SECOND);
+            cut_bright[k] = fb_brightness(SECOND);
+            ok &= cut_bright[k] < open_bright / 2.0;
+        }
+        printf("the feedback cable: a saw and itself 0.7 ms later, its brightness %.6f with no filter; LADDER %.6f, MS-20 %.6f, POLIVOKS %.6f, WASP %.6f at CUTOFF 60\n", open_bright,
+               cut_bright[DRONE_LADDER], cut_bright[DRONE_MS20], cut_bright[DRONE_POLIVOKS], cut_bright[DRONE_WASP]);
+        check("and what comes back through each type at a CUTOFF of 60 is darker", ok);
+    }
+    {   /* RESONANCE moves the filter's peak */
+        drone_controls_t peak = types[DRONE_LADDER];
+        peak.voice[0].fb_resonance = 120;
+        drone_init(&engine), drone_init(&twin);
+        check("RESONANCE 120 on the LADDER: the sound changes", !howl_twins_same(&types[DRONE_LADDER], &peak, 100));
+    }
+}
+static void fb_cable_glide_tests(void);
+static void fb_filter_glide_tests(drone_controls_t *c);
+static void fb_cable_tests(void)
+{
+    drone_controls_t c = glassy(), other;
+    uint32_t k;
+
+    other = c;
+    other.voice[0].fb_fine = 8;
+    drone_init(&engine), drone_init(&twin);
+    check("the cable's time 8/16 of a frame longer (fb_fine 8): the sound changes", !howl_twins_same(&c, &other, 100));
+    other = c;
+    other.voice[0].fb_invert = 1;
+    drone_init(&engine), drone_init(&twin);
+    check("the cable upside down: the sound changes", !howl_twins_same(&c, &other, 100));
+    other = c;
+    other.voice[0].fb_cutoff = 30, other.voice[0].fb_resonance = 120;
+    drone_init(&engine), drone_init(&twin);
+    check("FILTER OFF: CUTOFF and RESONANCE do nothing, the cable of before, to the sample", howl_twins_same(&c, &other, 100));
+    fb_filter_types_tests();
+
+    for (k = 0; k < DRONE_FB_NKNOB; k++) {      /* a cable from a bank LFO at its top, onto each of the five: the sound changes */
+        drone_controls_t base = c, moved;
+        if (k == DRONE_FB_KNOB_RESONANCE || k == DRONE_FB_KNOB_CUTOFF)          /* a filter on */
+            base.voice[0].fb_filter = (uint8_t)DRONE_FB_FILTER_OF(DRONE_LADDER), base.voice[0].fb_cutoff = 60;
+        moved = base;
+        cable(moved.voice[0].banked_mod[DRONE_BANKED_FB + k], KNOB_FROM_LFO + BANK_UP, 100);
+        drone_init(&engine), drone_init(&twin);
+        check("a cable onto the cable's TIME, FILTER, CUTOFF, RESONANCE or POLARITY moves the sound", !howl_twins_same(&base, &moved, 100));
+    }
+    other = c;
+    cable(other.voice[0].banked_mod[DRONE_BANKED_FB + DRONE_FB_KNOB_POLARITY], KNOB_FROM_LFO + BANK_DOWN, 100);
+    drone_init(&engine), drone_init(&twin);
+    check("a cable onto POLARITY that keeps it in the lower half of its range: + as with none, to the bit", howl_twins_same(&c, &other, 100));
+    {   /* a cable at 100 from an LFO at its top takes FILTER over its whole list: from OFF to WASP, as the knob on WASP, to the bit */
+        drone_controls_t wasp = c;
+        other = c;
+        other.voice[0].fb_cutoff = wasp.voice[0].fb_cutoff = 70;
+        cable(other.voice[0].banked_mod[DRONE_BANKED_FB + DRONE_FB_KNOB_FILTER], KNOB_FROM_LFO + BANK_UP, 100);
+        wasp.voice[0].fb_filter = (uint8_t)DRONE_FB_FILTER_OF(DRONE_WASP);
+        drone_init(&engine), drone_init(&twin);
+        check("a cable at 100 onto FILTER from OFF: WASP, held at the list's end", howl_twins_same(&other, &wasp, 100));
+    }
+    fb_cable_glide_tests();
+    fb_cable_on_tests();
+}
+static void fb_cable_glide_tests(void)
+{
+    drone_controls_t c = glassy();
+    uint32_t n;
+    int32_t still, jump;
+    c.voice[0].block[OSC] = block_of(DRONE_BLOCK_VCO, DRONE_TRIANGLE, 28, 64, 0);       /* a soft wave of 41 Hz: a jump in what comes back shows */
+    c.voice[0].block[FILTER] = block_of(DRONE_BLOCK_VCF, DRONE_LADDER, 70, 0, 0);
+    c.voice[0].fb[DRONE_FB_LEVEL] = 40, c.voice[0].fb[DRONE_FB_TO] = AMP;      /* after the low-pass: what comes back is heard as it is */
+    drone_init(&engine);
+    howl_was = 0;
+    for (n = 0, still = 0, jump = 0; n < 1600u; n++) {         /* the time from one end to the other every 200 calls: the wave's own step in the last 100 calls of each, the largest in the first 100 */
+        int32_t now;
+        c.voice[0].fb[DRONE_FB_TIME] = (uint8_t)((n / 200u) & 1u ? 255u : 0u);
+        c.voice[0].fb_fine = (uint8_t)((n / 200u) & 1u ? 15u : 0u);
+        now = howl_jump_call(&c);
+        if (n % 200u >= 100u)
+            still = now > still ? now : still;
+        else if (n >= 200u)
+            jump = now > jump ? now : jump;
+    }
+    printf("the feedback cable's time from 0.36 to 6.1 ms and back: the largest step %d, still %d\n", (int)jump, (int)still);
+    check("the cable's time moved from end to end makes no click: no step over three times the wave's own", still > 0 && jump <= 3 * still);
+    for (n = 0; n < 200u; n++)
+        render_bent(&engine, &c, out, DRONE_BLOCK_FRAMES);
+    check("the time lands on its place: 16 + 255 + 15/16 frames", engine.voice[0].fb_back.time == engine.voice[0].fb_back.time_to
+          && engine.voice[0].fb_back.time == (int32_t)((16u + 255u) * 65536u + 15u * 4096u));
+    c.voice[0].fb[DRONE_FB_TIME] = 16, c.voice[0].fb_fine = 0;
+    for (n = 0, still = 0, jump = 0; n < 1600u; n++) {         /* the polarity flipped every 200 calls: the wave's own step in the last 100 calls of each, the largest in the first 100 */
+        int32_t now;
+        c.voice[0].fb_invert = (uint8_t)((n / 200u) & 1u);
+        now = howl_jump_call(&c);
+        if (n % 200u >= 100u)
+            still = now > still ? now : still;
+        else if (n >= 200u)
+            jump = now > jump ? now : jump;
+    }
+    printf("the feedback cable's polarity flipped: the largest step %d, still %d\n", (int)jump, (int)still);
+    check("a flip of the cable's polarity makes no click: no step over three times the wave's own", still > 0 && jump <= 3 * still);
+    fb_filter_glide_tests(&c);
+}
+/* the largest step from a frame to the next of `e`'s first voice in the call it has just made, from `was` (the frame before it, then its last) */
+static int32_t fb_call_step(const drone_t *e, int32_t *was)
+{
+    int32_t jump = 0;
+    uint32_t i;
+    for (i = 0; i < DRONE_BLOCK_FRAMES; i++) {
+        jump = abs(e->side[0].mix[2u * i] - *was) > jump ? abs(e->side[0].mix[2u * i] - *was) : jump;
+        *was = e->side[0].mix[2u * i];
+    }
+    return jump;
+}
+/* the cable's CUTOFF and RESONANCE glide as a filter block's do (drone_filter, from where they are, over a piece): each moved from one end to the other, side by side with a twin whose filter takes
+ * the new value at once (its `moving` cleared, as a filter that has just come on): the glide is heard (the two differ in the call of the change), and a CUTOFF that glides jumps less than one set at
+ * once. A filter block's own CUTOFF from end to end jumps as much (a LADDER that opens rings at once): so the measure is against the twin, not against the wave's own step */
+static void fb_filter_glide_tests(drone_controls_t *c)
+{
+    static const char *const name[2] = { "CUTOFF", "RESONANCE" };
+    uint32_t n, k;
+    c->voice[0].fb_invert = 0;
+    for (k = 0; k < 2u; k++) {
+        uint8_t *moved = k ? &c->voice[0].fb_resonance : &c->voice[0].fb_cutoff;
+        int32_t was_glided, was_at_once, glided = 0, at_once = 0;
+        int differs = 0;
+        c->voice[0].fb_filter = (uint8_t)DRONE_FB_FILTER_OF(DRONE_LADDER), c->voice[0].fb_cutoff = 60, c->voice[0].fb_resonance = 60;
+        *moved = 0;
+        drone_init(&engine);
+        for (n = 0; n < 300u; n++)
+            render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
+        was_glided = was_at_once = engine.side[0].mix[2u * (DRONE_BLOCK_FRAMES - 1u)];
+        twin = engine;
+        twin.voice[0].fb_back.filter.moving = 0;
+        *moved = 127;
+        for (n = 0; n < 20u; n++) {
+            int32_t step;
+            render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
+            render_bent(&twin, c, twin_out, DRONE_BLOCK_FRAMES);
+            differs |= n == 0u && memcmp(engine.side[0].mix, twin.side[0].mix, sizeof engine.side[0].mix);
+            step = fb_call_step(&engine, &was_glided), glided = step > glided ? step : glided;
+            step = fb_call_step(&twin, &was_at_once), at_once = step > at_once ? step : at_once;
+        }
+        *moved = 60;
+        printf("the feedback cable's %s from 0 to 127 (a LADDER on it): the largest step %d, at once %d\n", name[k], (int)glided, (int)at_once);
+        check(k ? "the cable's RESONANCE glides to a new value (as a filter block's), not at once" : "the cable's CUTOFF glides to a new value (as a filter block's): it jumps less than at once",
+              differs && (k || glided < at_once));
+    }
+}
+/* the feedback cable at its extremes, for each of its four filters (Kevin, 2026-12-21): LEVEL 127 (twice) and an LFO onto it, RESONANCE 127 at CUTOFF 0, 60 and 127, either polarity, the
+ * shortest and the longest time, 20 s each: every sample in range (what comes back is held to a full sample after the filter), and the filter's states printed */
+static void fb_cable_range_tests(void)
+{
+    static const uint8_t cutoff[3] = { 0, 60, 127 };
+    uint32_t k, n, s, kind;
+    int32_t state = 0;
+    range_ok = 1;
+    for (kind = 0; kind < DRONE_NFILTER; kind++)
+        for (k = 0; k < 4u; k++) {
+            drone_controls_t c = glassy();
+            c.voice[0].fb[DRONE_FB_LEVEL] = 127;
+            c.voice[0].fb_amount[0] = 100;
+            c.voice[0].lfo[0][DRONE_LFO_SPEED] = 100;
+            c.voice[0].block[FILTER] = block_of(DRONE_BLOCK_VCF, DRONE_WASP, 127, 127, 0);
+            c.voice[0].block[AMP] = block_of(DRONE_BLOCK_VCA, 0, 127, 0, 0);
+            c.voice[0].param[DRONE_LEVEL] = 127;
+            c.voice[0].fb_filter = (uint8_t)DRONE_FB_FILTER_OF(kind), c.voice[0].fb_cutoff = cutoff[(kind + k) % 3u], c.voice[0].fb_resonance = 127;
+            c.voice[0].fb_invert = (uint8_t)(k & 1u);
+            c.voice[0].fb[DRONE_FB_TIME] = (uint8_t)(k / 2u ? 255u : 0u);
+            c.voice[0].fb_fine = (uint8_t)(k / 2u ? 15u : 0u);
+            drone_init(&engine);
+            for (n = 0; n < 20u; n++) {
+                render(&c, SECOND);
+                for (s = 0; s < 4u; s++)
+                    state = abs(engine.voice[0].fb_back.filter.state[s]) > state ? abs(engine.voice[0].fb_back.filter.state[s]) : state;
+            }
+            if (!range_ok)
+                printf("FAIL: the feedback cable out of range with filter %u, case %u\n", (unsigned)kind, (unsigned)k);
+        }
+    printf("the feedback cable at its extremes, each filter: the filter's largest state %d\n", (int)state);
+    check("the feedback cable at its extremes for 20 s, each of the four filters: every sample in range", range_ok && state > 0);
+}
 static void howl_tests(void)
 {
     static const uint8_t style_wave[3] = { DRONE_SAW, DRONE_SQUARE, DRONE_TRIANGLE };
@@ -6220,7 +6499,7 @@ static void sides_voice(drone_voice_controls_t *v, uint32_t n)
         v->dis[k] = sides_often_0(), v->dis_to[k] = (uint8_t)sides_below(DRONE_NTO);
     v->fold = sides_often_0(), v->band_low = sides_often_0(), v->band_high_less = sides_often_0(), v->band_shift = (int8_t)((int32_t)sides_below(128) - 64);
     for (k = 0; k < 4u; k++)                    /* a few of the bank's cables, and a route */
-        sides_cable(&v->banked_mod[0][0], 1u, (const uint32_t[]){ DRONE_NBANKED }, KNOB_FROM_LFO, DRONE_BANK_LFOS);
+        sides_cable(&v->banked_mod[0][0], 1u, (const uint32_t[]){ DRONE_BANKED_FB }, KNOB_FROM_LFO, DRONE_BANK_LFOS);     /* not the feedback cable's five (2026-12-21): their draws would move the stream */
     v->bank_route[0] = (drone_bank_route_t){ (uint8_t)sides_below(DRONE_SLOTS + 1u), (uint8_t)sides_below(DRONE_BLOCK_NPARAM), (int16_t)sides_below(60) };
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         v->howl[k] = (uint8_t)sides_below(128);
@@ -6441,7 +6720,7 @@ static void cables_setting(drone_controls_t *c)
     *c = sides_controls();
     cables_clear(c);
     for (n = 0; n < DRONE_VOICES; n++) {
-        for (k = 0; k < DRONE_NBANKED; k++) {
+        for (k = 0; k < DRONE_BANKED_FB; k++) {   /* the feedback cable's five (2026-12-21) have no cable here: their draws would move the stream */
             cables_knob(c, CABLES_VOICE, n, k, DRONE_BANK_LFOS);
             if (!cables_below(3))
                 c->voice[n].bank_low[k] = (int16_t)-(int32_t)cables_below(200), c->voice[n].bank_high[k] = (int16_t)cables_below(200);
@@ -7450,7 +7729,9 @@ int main(void)
     c.voice[0].fb[DRONE_FB_TIME] = 50;
     c.voice[1].fb[DRONE_FB_TO] = 1;
     hash = heard(&c, 100, DRONE_BLOCK_FRAMES, hash);
-    check_pinned("feedback", hash, 0xC5CDCA99u);
+    /* pinned again on 2026-12-21: the cable's time glides to a new place since its own knobs (drone_fb_back; Kevin: "so i can fine tune it", no click), where it jumped. V0.16's pin was 0xC5CDCA99,
+     * and this engine with its time set at once (drone_fb_values, on a scratch copy) gives it still: the glide of the time from 237 to 50 is the one change */
+    check_pinned("feedback", hash, 0xD4E0BA7Au);
 
     c = three_on();                             /* FX blocks let the sound through: the same hash with them as with them away */
     c.voice[0].block[0] = block_of(DRONE_BLOCK_VCO, DRONE_SAW, 50, 64, 0);
@@ -10666,6 +10947,9 @@ int main(void)
     stop_tests();
     bank_kept_tests();
     howl_tests();
+    howl_pin_tests();
+    fb_cable_tests();
+    fb_cable_range_tests();
     howl_invert_tests();
     howl_low_last_tests();
     env_vca_tests();

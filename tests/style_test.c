@@ -54,6 +54,7 @@ static play_voice_t plain(uint32_t style)
     play.knob[PLAY_STYLE] = (uint8_t)style;
     for (k = 0; k < DRONE_HOWL_NPARAM; k++)
         play.howl[k] = drone_howl_spec[k].start;
+    play.fb_time = PLAY_FB_TIME_START, play.fb_cutoff = drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF].start;     /* the feedback cable's at their start (FILTER OFF, RESONANCE 0, POLARITY +) */
     return play;
 }
 
@@ -103,6 +104,349 @@ static uint32_t loudest(const drone_voice_controls_t *patch)    /* the engine pl
         }
     }
     return peak;
+}
+
+/* play_voice_patch with the design that `design_of` gives the style the voice has now: with style_design it is play_voice_patch itself (checked in main, every byte of every style's voices at
+ * random); with glass_undesigned a GLASS is played as a style with no design, the code a GLASS has when its design is 0 (its routes, its feedback cable's five on white keys 3 and 4), which
+ * the FM-1 does not play since Kevin designed GLASS (2026-12-21, tools/designs/glass.json): the 6aa3319 pins of the cable's code are on that GLASS */
+static const design_t *glass_undesigned(uint32_t style)
+{
+    return style == STYLE_GLASS ? 0 : style_design(style);
+}
+static void voice_patch_of(const design_t *(*design_of)(uint32_t), const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch)
+{
+    const design_t *design = design_of(style_now(play));
+    style_patch_with(play, design, patch);
+    mixer_apply(channel, duck, muted, patch);
+    patch->on = 1;
+    if (design)
+        design_apply(design, play->design_place, play->freq, patch);
+}
+/* voice_case_heard (tests/voice_cases.h) by voice_patch_of: the hash of the controls in 5b26461's form */
+static uint64_t voice_case_heard_by(const design_t *(*design_of)(uint32_t), const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted)
+{
+    drone_voice_controls_t patch;
+    voice_controls_v27_t was;
+    memset(&patch, 0, sizeof patch);
+    voice_patch_of(design_of, play, channel, duck, muted, &patch);
+    voice_controls_to_v27(&patch, &was);
+    return voice_cases_hash(&was, sizeof was);
+}
+/* the seam is the instrument's path: voice_patch_of with style_design is play_voice_patch, every byte, on every style's voices at random; with glass_undesigned too, on every style but GLASS */
+static void voice_patch_of_tests(void)
+{
+    static drone_voice_controls_t played, of, undesigned;
+    uint32_t st, n, same = 1, others_same = 1, glass_apart = 0;
+    for (st = 0; st < STYLE_NSTYLE; st++)
+        for (n = 0; n < VOICE_CASES; n++) {
+            play_voice_t voice;
+            mixer_channel_t channel;
+            uint32_t duck;
+            int muted;
+            voice_case(st, n, &voice, &channel, &duck, &muted);
+            memset(&played, 0, sizeof played), memset(&of, 0, sizeof of), memset(&undesigned, 0, sizeof undesigned);
+            play_voice_patch(&voice, &channel, duck, muted, &played);
+            voice_patch_of(style_design, &voice, &channel, duck, muted, &of);
+            voice_patch_of(glass_undesigned, &voice, &channel, duck, muted, &undesigned);
+            same &= !memcmp(&played, &of, sizeof of);
+            if (st == STYLE_GLASS)
+                glass_apart += (uint32_t)(memcmp(&played, &undesigned, sizeof played) != 0);
+            else
+                others_same &= !memcmp(&played, &undesigned, sizeof played);
+        }
+    check("the tests' seam: voice_patch_of with style_design is play_voice_patch, every byte of every style's voices at random", same);
+    check("... and a GLASS with no design differs from the GLASS the FM-1 plays, the other styles not at all", others_same && glass_apart == VOICE_CASES);
+}
+
+/* a voice as the instrument plays it (play_voice_patch, its channel at its start; a GLASS with no design: glass_undesigned) on OP1 for `calls` calls, with the master's end at its start: the hash of
+ * every byte of the sound (FNV-1a); voice_heard_peak, the largest sample of it */
+static uint32_t voice_heard_peak;
+static uint32_t voice_heard_hash(const play_voice_t *voice, uint32_t on, uint32_t calls)      /* on OP `on` + 1 */
+{
+    mixer_channel_t channel = mixer_channel_new();
+    uint32_t n, i, b, hash = 2166136261u;
+    drone_controls_t fresh = { .master = DRONE_MASTER_MAX, .tempo = 120 };
+    controls = fresh;
+    for (i = 0; i < DRONE_REVERB_NPARAM; i++)
+        controls.reverb[i] = drone_reverb_spec[i].start;
+    for (i = 0; i < DRONE_DELAY_NPARAM; i++)
+        controls.delay[i] = drone_delay_spec[i].start;
+    for (i = 0; i < DRONE_COMP_NPARAM; i++)
+        controls.comp[i] = drone_comp_spec[i].start;
+    voice_patch_of(glass_undesigned, voice, &channel, 0, 0, &controls.voice[on % DRONE_VOICES]);
+    drone_init(&engine);
+    voice_heard_peak = 0;
+    for (n = 0; n < calls; n++) {
+        drone_render(&engine, &controls, out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++) {
+            uint32_t size = (uint32_t)(out[i] < 0 ? -out[i] : out[i]);
+            voice_heard_peak = size > voice_heard_peak ? size : voice_heard_peak;
+            for (b = 0; b < 32u; b += 8u)
+                hash = (hash ^ ((uint32_t)out[i] >> b & 255u)) * 16777619u;
+        }
+    }
+    return hash;
+}
+/* a voice of style `from` on OP1 for `n` calls, then of style `to` (its knobs at their start, MIX 0) for `m` calls, the master's end at its start: the hash of every byte of the sound. `push`: the
+ * STYLE knob stays on `from` and an LFO pushes it to `to` (style_push), else the knob is turned. A GLASS has no design here (glass_undesigned), a FLOOR has its own, as on 6aa3319 */
+static uint32_t voice_switch_hash(uint32_t from, uint32_t to, uint32_t n, uint32_t m, int push)
+{
+    mixer_channel_t channel = mixer_channel_new();
+    play_voice_t voice = plain(from);
+    uint32_t c, i, b, hash = 2166136261u;
+    drone_controls_t fresh = { .master = DRONE_MASTER_MAX, .tempo = 120 };
+    controls = fresh;
+    for (i = 0; i < DRONE_REVERB_NPARAM; i++)
+        controls.reverb[i] = drone_reverb_spec[i].start;
+    for (i = 0; i < DRONE_DELAY_NPARAM; i++)
+        controls.delay[i] = drone_delay_spec[i].start;
+    for (i = 0; i < DRONE_COMP_NPARAM; i++)
+        controls.comp[i] = drone_comp_spec[i].start;
+    voice_patch_of(glass_undesigned, &voice, &channel, 0, 0, &controls.voice[0]);
+    drone_init(&engine);
+    for (c = 0; c < n + m; c++) {
+        if (c == n) {
+            if (push)
+                voice.style_push = (int8_t)(style_stop(to) - style_stop(from));
+            else
+                voice = plain(to);
+            voice_patch_of(glass_undesigned, &voice, &channel, 0, 0, &controls.voice[0]);
+        }
+        drone_render(&engine, &controls, out, DRONE_BLOCK_FRAMES);
+        for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++)
+            for (b = 0; b < 32u; b += 8u)
+                hash = (hash ^ ((uint32_t)out[i] >> b & 255u)) * 16777619u;
+    }
+    return hash;
+}
+/* GLASS pinned (Kevin, 2026-12-21: "remove the howl loop, but keep add a phase adjuster to the loop, so i can fine tune it. and the filter and the polarity"): a GLASS voice with the four new knobs
+ * of its feedback cable at their start and its HOWL's MIX at 0 sounds as on 6aa3319, to the sample. The hashes are 6aa3319's. Its design (2026-12-21) is put aside (glass_undesigned): these pin
+ * the code a GLASS with no design plays, which 6aa3319 had */
+static void glass_pin_tests(void)
+{
+    play_voice_t voice = plain(STYLE_GLASS);
+    check("a GLASS at its start, its HOWL's MIX 0: as on 6aa3319, to the sample", voice_heard_hash(&voice, 0, 300u) == 0x3DAA2478u);
+    check("the pin is of a sound: it is loud", voice_heard_peak > 1000000u);
+    voice.knob[PLAY_TONE] = 20, voice.knob[PLAY_GRIT] = 120, voice.knob[PLAY_SPEED] = 100, voice.freq = 57u * 128u + 40u;
+    check("a GLASS with its TONE, GRIT (its cable's level) and SPEED turned: as on 6aa3319, to the sample", voice_heard_hash(&voice, 0, 300u) == 0x6FC4BD1Cu);
+    /* a voice that becomes a GLASS from a style with no cable (its STYLE turned, or pushed by an LFO): the cable's time is at its place at once, as on 6aa3319 (the hashes of a copy of this
+     * function built on 6aa3319) */
+    check("a FLOOR, then a GLASS: as on 6aa3319, to the sample", voice_switch_hash(STYLE_FLOOR, STYLE_GLASS, 100u, 200u, 0) == 0x790A5D49u);
+    check("a TIDE, then a GLASS: as on 6aa3319, to the sample", voice_switch_hash(STYLE_TIDE, STYLE_GLASS, 100u, 200u, 0) == 0xA212A9A2u);
+    check("a GLASS, then a TIDE: as on 6aa3319, to the sample", voice_switch_hash(STYLE_GLASS, STYLE_TIDE, 100u, 100u, 0) == 0x26B29CF9u);
+    /* GROWL and GLASS both have a cable, from block 1 to block 0 and to block 1: a style change is not a knob turn, the cable whose ends moved takes its time at once (the hashes of a 6aa3319
+     * copy with GLASS out of style_has_howl, MIX 0 here) */
+    check("a GROWL, then a GLASS, by the STYLE knob: as on 6aa3319, to the sample", voice_switch_hash(STYLE_GROWL, STYLE_GLASS, 100u, 200u, 0) == 0x51DCDC37u);
+    check("a GLASS, then a GROWL, by the STYLE knob: as on 6aa3319, to the sample", voice_switch_hash(STYLE_GLASS, STYLE_GROWL, 100u, 200u, 0) == 0x2A5D7FE1u);
+    check("a GROWL pushed to GLASS by an LFO: as on 6aa3319, to the sample", voice_switch_hash(STYLE_GROWL, STYLE_GLASS, 100u, 200u, 1) == 0x51DCDC37u);
+    check("a GLASS pushed to GROWL by an LFO: as on 6aa3319, to the sample", voice_switch_hash(STYLE_GLASS, STYLE_GROWL, 100u, 200u, 1) == 0x2A5D7FE1u);
+}
+
+/* GLASS's feedback cable (Kevin, 2026-12-21): no HOWL on GLASS (his D2: "GLASS alone"), and its cable's five knobs, the voice's own whatever the style (as its howl and its VCA), heard on GLASS alone */
+static void glass_cable_tests(void)
+{
+    static const uint8_t set[DRONE_HOWL_NPARAM] = { 100, 31, 127, 60, 20, 90, 3 };
+    drone_voice_controls_t patch;
+    play_voice_t voice, kept;
+    uint32_t st, v, k, ok = 1;
+    for (v = 0; v < DRONE_VOICES; v++) {
+        play_voice_start(&voice, v);
+        ok &= voice.fb_time == 256u && voice.fb_filter == DRONE_FB_FILTER_OFF && voice.fb_cutoff == 100u && voice.fb_resonance == 0u && voice.fb_polarity == 0u;
+        for (k = 0; k < DRONE_FB_NKNOB; k++)
+            ok &= knob_uncabled(voice.fb_mod[k]);
+    }
+    check("a voice starts with its cable's TIME 256 (16 frames over the first 16: 0.73 ms), FILTER OFF, CUTOFF 100 (2 kHz), RESONANCE 0, POLARITY + and no cable on them", ok);
+    for (st = 0, ok = 1; st < STYLE_NSTYLE; st++)
+        ok &= style_has_howl(st) == (st != STYLE_REED && st != STYLE_GLASS);
+    voice = plain(STYLE_GLASS);
+    memcpy(voice.howl, set, sizeof voice.howl);
+    voice.howl_fine = 77;
+    kept = voice;
+    style_patch(&voice, &patch);
+    for (k = 0; k < DRONE_HOWL_NPARAM; k++)
+        ok &= patch.howl[k] == drone_howl_spec[k].start;
+    check("GLASS has no HOWL (Kevin, 2026-12-21), as REED: the engine gets it at its start (MIX 0), and the voice keeps its values for another style; the other styles keep theirs",
+          ok && patch.howl_fine == 0 && !memcmp(&voice, &kept, sizeof voice));
+    voice.knob[PLAY_STYLE] = STYLE_GROWL;
+    style_patch(&voice, &patch);
+    check("a GLASS's howl values heard again on a GROWL", patch.howl[DRONE_HOWL_MIX] == 100 && patch.howl[DRONE_HOWL_PITCH] == 31 && patch.howl_fine == 77);
+}
+/* the cable's five into the patch: on a GLASS with no design its cable's, on every other style its own cable as ever, past their ends held to them */
+static void glass_cable_patch_tests(void)
+{
+    drone_voice_controls_t patch;
+    play_voice_t voice;
+    uint32_t st, k, ok = 1;
+    for (st = 0; st < STYLE_NSTYLE; st++) {     /* the four set away from their start, with cables: on GLASS they are its cable's, on another style its own cable is as ever */
+        voice = plain(st);
+        voice.fb_time = 18u * 16u + 12u, voice.fb_filter = DRONE_FB_FILTER_OF(DRONE_MS20), voice.fb_cutoff = 60, voice.fb_resonance = 90, voice.fb_polarity = 1;
+        for (k = 0; k < DRONE_FB_NKNOB; k++) {
+            set_amount(voice.fb_mod[k], k, 30 + (int32_t)k);
+            set_env_amount(voice.fb_mod[k], k + 4u, -20 - (int32_t)k);
+        }
+        style_patch_with(&voice, glass_undesigned(st), &patch);     /* a GLASS with no design: its cable's five are the voice's own */
+        if (st == STYLE_GLASS) {
+            ok &= patch.fb[DRONE_FB_TIME] == 18 && patch.fb_fine == 12 && patch.fb_filter == DRONE_FB_FILTER_OF(DRONE_MS20) && patch.fb_cutoff == 60 && patch.fb_resonance == 90 && patch.fb_invert == 1;
+            for (k = 0; k < DRONE_FB_NKNOB; k++)
+                ok &= !memcmp(patch.banked_mod[DRONE_BANKED_FB + k], voice.fb_mod[k], sizeof voice.fb_mod[k]);
+            check("on GLASS, the cable's TIME (whole frames and fine), FILTER, CUTOFF, RESONANCE and POLARITY and their cables reach the engine", ok);
+        } else {
+            ok &= patch.fb[DRONE_FB_TIME] == style_list[st].patch.fb[DRONE_FB_TIME] && !patch.fb_fine && !patch.fb_filter && !patch.fb_cutoff && !patch.fb_resonance && !patch.fb_invert;
+            for (k = 0; k < DRONE_FB_NKNOB; k++)
+                ok &= knob_uncabled(patch.banked_mod[DRONE_BANKED_FB + k]) && !patch.bank_low[DRONE_BANKED_FB + k] && !patch.bank_high[DRONE_BANKED_FB + k];
+        }
+    }
+    check("on every other style: the style's own time, fine 0, OFF, RESONANCE 0, + and no cable", ok);
+    voice = plain(STYLE_GLASS);
+    voice.fb_time = 9000, voice.fb_filter = 9, voice.fb_cutoff = 200, voice.fb_resonance = 200, voice.fb_polarity = 7;      /* past their ends (a record not ours) */
+    style_patch_with(&voice, 0, &patch);
+    check("past their ends: TIME 4095 (255 frames and 15/16), FILTER WASP, CUTOFF 127, RESONANCE 127, POLARITY -", patch.fb[DRONE_FB_TIME] == 255 && patch.fb_fine == 15
+          && patch.fb_filter == DRONE_FB_FILTER_OF(DRONE_WASP) && patch.fb_cutoff == 127 && patch.fb_resonance == 127 && patch.fb_invert == 1);
+    voice = plain(STYLE_GLASS);
+    voice.fb_time = 0;
+    style_patch_with(&voice, 0, &patch);
+    check("TIME 0: the cable's 16 frames alone, 0.36 ms", patch.fb[DRONE_FB_TIME] == 0 && patch.fb_fine == 0);
+    {   /* a GLASS with a design (here one that moves nothing; Kevin's own: glass_designed_tests): the voice's own four are heard at their start and with no cable, as its other hidden knobs (style_heard); the
+         * design moves the controls after */
+        static const design_t designed = { .freq_slot = DESIGN_NO_SLOT };
+        play_voice_t heard;
+        voice = plain(STYLE_GLASS);
+        voice.fb_time = 700, voice.fb_filter = DRONE_FB_FILTER_OF(DRONE_LADDER), voice.fb_cutoff = 20, voice.fb_resonance = 90, voice.fb_polarity = 1;
+        for (k = 0; k < DRONE_FB_NKNOB; k++)
+            set_amount(voice.fb_mod[k], 1, 50);
+        style_heard(&voice, &heard);
+        style_patch_with(&voice, &designed, &patch);
+        for (k = 0, ok = 1; k < DRONE_FB_NKNOB; k++)
+            ok &= knob_uncabled(heard.fb_mod[k]) && knob_uncabled(patch.banked_mod[DRONE_BANKED_FB + k]);
+        check("a designed GLASS: its cable's knobs heard at their start, with no cable (the voice keeps its own)", ok && heard.fb_time == 256 && heard.fb_cutoff == 100 && !heard.fb_filter
+              && heard.fb_resonance == 0 && heard.fb_polarity == 0 && patch.fb[DRONE_FB_TIME] == 16 && !patch.fb_fine && !patch.fb_filter && patch.fb_cutoff == 100 && !patch.fb_resonance && !patch.fb_invert
+              && voice.fb_time == 700 && voice.fb_polarity == 1);
+    }
+}
+/* every other style sounds as on main whatever the four hold: side by side, at their start and set with cables, to the sample; and EDIT's actions on the four */
+static void glass_cable_sound_tests(void)
+{
+    play_voice_t voice, kept;
+    uint32_t st, k, ok = 1, seed = 11;
+    {
+        uint32_t same = 1, loud = 1;
+        for (st = 0; st < STYLE_NSTYLE; st++) {
+            uint32_t on = st == STYLE_BOW ? DRONE_STRING_VOICE : 0u, hash;
+            if (st == STYLE_GLASS)
+                continue;
+            voice = plain(st);
+            voice.howl[DRONE_HOWL_MIX] = st == STYLE_GROWL ? 80 : 0;      /* and a howl: it is not the cable */
+            hash = voice_heard_hash(&voice, on, 200u);
+            loud &= voice_heard_peak > 1000u;
+            voice.fb_time = 3001, voice.fb_filter = DRONE_FB_FILTER_OF(DRONE_POLIVOKS), voice.fb_cutoff = 10, voice.fb_resonance = 127, voice.fb_polarity = 1;
+            for (k = 0; k < DRONE_FB_NKNOB; k++)
+                set_amount(voice.fb_mod[k], 0, -100);
+            same &= voice_heard_hash(&voice, on, 200u) == hash;
+        }
+        check("every style but GLASS, its cable's five knobs set and cabled: as at their start, to the sample", same && loud);
+    }
+
+    voice = plain(STYLE_GLASS);
+    for (k = 0; k < DRONE_FB_NKNOB; k++) {
+        set_amount(voice.fb_mod[k], 2, 40);
+        set_env_amount(voice.fb_mod[k], 6, -50);
+    }
+    voice.fb_time = 700, voice.fb_filter = 3, voice.fb_cutoff = 20, voice.fb_resonance = 30, voice.fb_polarity = 1;
+    check("the cables onto the cable's five are the voice's sources: LFO 3 and ENV 7", (play_voice_sources(&voice) >> (KNOB_FROM_LFO + 2u) & 1u) && (play_voice_sources(&voice) >> (KNOB_FROM_ENV + 6u) & 1u));
+    kept = voice;
+    play_randomize(&voice, &seed);
+    play_random_lfo(&voice, &seed);
+    check("RANDOM VOICE and RANDOM LFO leave the cable's knobs and their cables as they are (they do not make the VCA's again)", voice.fb_time == 700 && voice.fb_cutoff == 20 && voice.fb_filter == 3
+          && voice.fb_resonance == 30 && voice.fb_polarity == 1 && !memcmp(voice.fb_mod, kept.fb_mod, sizeof voice.fb_mod));
+    play_reset_lfo(&voice);
+    for (k = 0, ok = 1; k < DRONE_FB_NKNOB; k++)
+        ok &= !amount_of(voice.fb_mod[k], 2) && env_amount_of(voice.fb_mod[k], 6) == -50;
+    check("RESET LFO: the bank's cables onto the four go, the envelopes' stay; the values stay", ok && voice.fb_time == 700 && voice.fb_cutoff == 20);
+    play_set_voice(&voice);
+    for (k = 0, ok = 1; k < DRONE_FB_NKNOB; k++)
+        ok &= knob_uncabled(voice.fb_mod[k]);
+    check("SET VOICE: the cable's knobs at their start, no cable", ok && voice.fb_time == 256 && voice.fb_cutoff == 100 && !voice.fb_filter && voice.fb_resonance == 0 && voice.fb_polarity == 0);
+}
+
+/* GLASS designed (Kevin, 2026-12-21: tools/designs/glass.json, white keys 1 OSC, 2 LFO, 3 FBK): every designed knob at 0, then at its top (its FREQ knob at its ends: the FREQ at freq_left and
+ * freq_right), as the instrument plays it. The values by hand from glass.json: each link's left at 0 and right at the top, from the style's own value (GLASS's cable 16 frames, level 50, its
+ * filter's resonance 90, its LFO 1's cycle 50) or the voice's own band (HP 0, LP 127 at their start), and his rests whatever the knobs */
+static void glass_designed_tests(void)
+{
+    const design_t *design = style_design(STYLE_GLASS);
+    mixer_channel_t channel = mixer_channel_new();
+    drone_voice_controls_t low, high;
+    play_voice_t voice = plain(STYLE_GLASS);
+    check("GLASS is a designed style, its FREQ knob is key 1's KNOB1", design && design->freq_slot == 0);
+    if (!design)
+        return;
+    memset(&low, 0, sizeof low), memset(&high, 0, sizeof high);
+    memset(voice.design_place, 0, sizeof voice.design_place);
+    voice.freq = (uint16_t)design->freq_left;
+    play_voice_patch(&voice, &channel, 0, 0, &low);
+    memset(voice.design_place, 127, sizeof voice.design_place);
+    voice.freq = (uint16_t)design->freq_right;
+    play_voice_patch(&voice, &channel, 0, 0, &high);
+    check("FBK's TIME: Feedback Time 0 at 0 (the cable's own delay alone), 4095 at its top (255 frames and 15/16)",
+          low.fb[DRONE_FB_TIME] == 0 && low.fb_fine == 0 && high.fb[DRONE_FB_TIME] == 255 && high.fb_fine == 15);
+    check("FBK's LP and RES: the cable's CUTOFF and RESONANCE 0 to 127; POL: + to -", low.fb_cutoff == 0 && high.fb_cutoff == 127 && low.fb_resonance == 0 && high.fb_resonance == 127
+          && low.fb_invert == 0 && high.fb_invert == 1);
+    check("his rests, whatever the knobs: the cable's FILTER WASP, its level 127 (Feedback Level), LFO 1 onto the VCA's level -1",
+          low.fb_filter == DRONE_FB_FILTER_OF(DRONE_WASP) && high.fb_filter == DRONE_FB_FILTER_OF(DRONE_WASP) && low.fb[DRONE_FB_LEVEL] == 127 && high.fb[DRONE_FB_LEVEL] == 127
+          && low.block[2].amount[DRONE_VCA_LEVEL][0] == -1 && high.block[2].amount[DRONE_VCA_LEVEL][0] == -1);
+    check("OSC's LP: HIGH 45 to 127 (band_high_less 82 to 0) and LOW 0 to 90; RES: the filter's resonance 0 to 127; SHP: the wave SAW to TRIANGLE",
+          low.band_high_less == 82 && high.band_high_less == 0 && low.band_low == 0 && high.band_low == 90 && low.block[1].param[DRONE_VCF_RESONANCE] == 0
+          && high.block[1].param[DRONE_VCF_RESONANCE] == 127 && low.block[0].kind == DRONE_SAW && high.block[0].kind == DRONE_TRIANGLE);
+    check("LFO's FRQ: LFO 1's cycle 76 to 127; its three knobs: LFO 1 onto the pitch, the cutoff and the resonance -100 to 100",
+          low.lfo[0][DRONE_LFO_SPEED] == 76 && high.lfo[0][DRONE_LFO_SPEED] == 127 && low.block[0].amount[DRONE_VCO_PITCH][0] == -100 && high.block[0].amount[DRONE_VCO_PITCH][0] == 100
+          && low.block[1].amount[DRONE_VCF_CUTOFF][0] == -100 && high.block[1].amount[DRONE_VCF_CUTOFF][0] == 100
+          && low.block[1].amount[DRONE_VCF_RESONANCE][0] == -100 && high.block[1].amount[DRONE_VCF_RESONANCE][0] == 100);
+}
+/* a designed GLASS hears the voice's own five cable knobs (fb_time ..) at their start, with no cable, as its other hidden knobs (style_heard): whatever they hold, its controls are the same */
+static void glass_designed_hidden_tests(void)
+{
+    static drone_voice_controls_t start, set, undesigned;
+    mixer_channel_t channel = mixer_channel_new();
+    play_voice_t voice = plain(STYLE_GLASS);
+    uint32_t k;
+    memset(&start, 0, sizeof start), memset(&set, 0, sizeof set), memset(&undesigned, 0, sizeof undesigned);
+    voice.design_place[8] = 40, voice.design_place[9] = 90, voice.design_place[11] = 127;
+    play_voice_patch(&voice, &channel, 0, 0, &start);
+    voice.fb_time = 3001, voice.fb_filter = DRONE_FB_FILTER_OF(DRONE_POLIVOKS), voice.fb_cutoff = 10, voice.fb_resonance = 120, voice.fb_polarity = 1;
+    for (k = 0; k < DRONE_FB_NKNOB; k++) {
+        set_amount(voice.fb_mod[k], 1, -60);
+        set_env_amount(voice.fb_mod[k], 3, 40);
+    }
+    play_voice_patch(&voice, &channel, 0, 0, &set);
+    voice_patch_of(glass_undesigned, &voice, &channel, 0, 0, &undesigned);
+    check("a designed GLASS: the voice's five cable knobs set and cabled change nothing of its controls (heard at their start, no cable); with no design they would",
+          !memcmp(&start, &set, sizeof set) && memcmp(&set, &undesigned, sizeof set) != 0);
+}
+/* a designed GLASS's moves on the cable's five, which are not in 5b26461's form (tests/voice_controls_v27.h): pinned over the voices at random (voice_case) as Kevin's design of 2026-12-21 makes them,
+ * their hash taken from this tree once design_diff_test had proved the design plays as Macro Craft plays it */
+#define GLASS_DESIGNED_FB_PIN 0x758627F414E5726Full
+static void glass_designed_fb_pin_tests(void)
+{
+    static drone_voice_controls_t set;
+    mixer_channel_t channel;
+    play_voice_t voice;
+    uint64_t pin = 0xCBF29CE484222325ull;
+    uint32_t k, n, moved = 0;
+    for (n = 0; n < VOICE_CASES; n++) {
+        uint32_t duck;
+        int muted;
+        voice_case(STYLE_GLASS, n, &voice, &channel, &duck, &muted);
+        play_voice_patch(&voice, &channel, duck, muted, &set);
+        {
+            const uint8_t five[5] = { set.fb_fine, set.fb_filter, set.fb_cutoff, set.fb_resonance, set.fb_invert };
+            for (k = 0; k < 5u; k++)
+                pin = (pin ^ five[k]) * 0x100000001B3ull;
+        }
+        moved += set.fb_cutoff != drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF].start && set.fb_fine != 0;
+    }
+    printf("style_test: a designed GLASS's cable's five over %u voices at random: %016llx\n", VOICE_CASES, (unsigned long long)pin);
+    check("a designed GLASS's cable's fine time, FILTER, CUTOFF, RESONANCE and POLARITY over the voices at random: as Kevin's design of 2026-12-21 makes them (moved off their start)",
+          pin == GLASS_DESIGNED_FB_PIN && moved > VOICE_CASES / 2u);
 }
 
 /* the values that Macro Craft lets a design move (design_walk): each one's name, place, range and how it is shown */
@@ -212,7 +556,7 @@ static void knob_engine_tests(void)
 {
     static drone_t d;
     static drone_controls_t c;
-    static const uint8_t designed_styles[2] = { STYLE_FLOOR, STYLE_REED };
+    static const uint8_t designed_styles[3] = { STYLE_FLOOR, STYLE_REED, STYLE_GLASS };
     static drone_voice_controls_t whole, sent, unmoved, before;
     drone_knobs_t knobs;
     play_voice_t voice;
@@ -220,7 +564,7 @@ static void knob_engine_tests(void)
     uint32_t duck, i, n, k, plain_ok = 1, forced_ok = 1, forced = 0;
     int muted;
     drone_init(&d);
-    for (i = 0; i < 2u; i++)
+    for (i = 0; i < 3u; i++)
         for (n = 0; n < VOICE_CASES; n++) {
             voice_case(designed_styles[i], n, &voice, &channel, &duck, &muted);
             memset(&whole, 0, sizeof whole), memset(&sent, 0, sizeof sent), memset(&unmoved, 0, sizeof unmoved);
@@ -240,7 +584,7 @@ static void knob_engine_tests(void)
         }
     check("no cable: play_voice_controls gives play_voice_patch's controls and nothing for the engine to move (the engine does nothing more)", plain_ok);
     check("all cables at 0 but sent to the engine: drone_play_start's controls of the voice are play_voice_patch's, to the bit; the other voices' are their own",
-          forced_ok && forced == 2u * VOICE_CASES * (DRONE_VOICES - 1u));
+          forced_ok && forced == 3u * VOICE_CASES * (DRONE_VOICES - 1u));
 }
 /* a cable on a designed knob: the controls are the voice's before its design, and the engine moves the knob. The bank's LFO 1 at its top all the time (LEVEL 0, OFFSET +100 %) */
 static void knob_cable_tests(void)
@@ -292,7 +636,7 @@ static void knob_cable_tests(void)
     }
 }
 
-/* cables at random on FLOOR and REED (one knob, two, every knob), the bank's LFOs and the envelopes at random: the engine's controls of the voice, which recomputes the values its cabled knobs
+/* cables at random on FLOOR, REED and GLASS (one knob, two, every knob), the bank's LFOs and the envelopes at random: the engine's controls of the voice, which recomputes the values its cabled knobs
  * reach (Kevin's D7: "Cut it now"), are design_apply's on the whole voice at the moved places, to the bit, call after call */
 static void knob_random_tests(void)
 {
@@ -300,19 +644,24 @@ static void knob_random_tests(void)
     static drone_controls_t c;
     static drone_voice_controls_t before, full;
     static const uint32_t cabled_knobs[3] = { 1, 2, DESIGN_SLOTS };
+    static const uint8_t designed_styles[3] = { STYLE_FLOOR, STYLE_REED, STYLE_GLASS };
     play_voice_t voice;
     mixer_channel_t channel;
     uint16_t at[DESIGN_SLOTS];
-    uint32_t i, k, n, call, e, duck, cases = 0, same = 1, fewer = 0;
+    uint32_t i, k, n, call, e, duck, cases = 0, same = 1, fewer = 0, glass_cases = 0;
     int muted;
-    for (i = 0; i < 2u; i++)
+    for (i = 0; i < 3u; i++)
         for (k = 0; k < 3u; k++)
             for (n = 0; n < 100u; n++) {
-                const design_t *design = style_design(i ? STYLE_REED : STYLE_FLOOR);
-                uint32_t m;
-                voice_case(i ? STYLE_REED : STYLE_FLOOR, n, &voice, &channel, &duck, &muted);
+                const design_t *design = style_design(designed_styles[i]);
+                uint32_t m, last = 63u;
+                if (!design)                    /* a style that lost its design: none of its cases count (glass_cases) */
+                    continue;
+                while (last && !(design->designed >> last & 1u))      /* the last designed knob: 7 on FLOOR and REED, 11 on GLASS */
+                    last--;
+                voice_case(designed_styles[i], n, &voice, &channel, &duck, &muted);
                 for (m = 0; m < (cabled_knobs[k] < DESIGN_SLOTS ? cabled_knobs[k] : DESIGN_SLOTS); m++) {
-                    uint32_t slot = cabled_knobs[k] < DESIGN_SLOTS ? 1u + voice_cases_next() % 7u : m;
+                    uint32_t slot = cabled_knobs[k] < DESIGN_SLOTS ? 1u + voice_cases_next() % last : m;
                     voice.design_mod[slot][voice_cases_next() % KNOB_MODS] = (knob_mod_t){ (uint8_t)(KNOB_FROM_LFO + voice_cases_next() % 24u), (int8_t)((int32_t)(voice_cases_next() % 201u) - 100) };
                 }
                 memset(&c, 0, sizeof c);
@@ -325,6 +674,7 @@ static void knob_random_tests(void)
                 if (!c.knobs[1].design)
                     continue;
                 cases++;
+                glass_cases += designed_styles[i] == STYLE_GLASS;
                 fewer += k == 0u && c.knobs[1].reached != ((uint64_t)1 << design->targets) - 1u;
                 drone_init(&d);
                 for (call = 0; call < 6u; call++) {
@@ -336,7 +686,8 @@ static void knob_random_tests(void)
                 }
             }
     printf("style_test: %u voices with cables at random through the engine, %u of one cabled knob that recompute fewer values than the design has\n", cases, fewer);
-    check("cables at random on FLOOR and REED, one knob, two, all: the engine's controls are design_apply's on the whole voice at the moved places, to the bit", same && cases > 500u && fewer > 150u);
+    check("cables at random on FLOOR, REED and GLASS, one knob, two, all: the engine's controls are design_apply's on the whole voice at the moved places, to the bit",
+          same && cases > 750u && glass_cases > 250u && fewer > 150u);
 }
 /* the time drone_knobs_run takes on this computer (a print, no check: the FM-1's is measured on it): FLOOR and three REEDs, one cable each (on MOV and PD1), and every designed knob of the four
  * cabled (two cables each). The bank's LFOs and the envelopes at their start, each call */
@@ -447,10 +798,10 @@ int main(void)
         style_patch(&play, &other);
         for (s = 0; s < DRONE_SLOTS && patch.block[s].type != DRONE_BLOCK_VCF; s++)
             ;
-        check("a style has a filter, and TONE opens it; BOW has none, REED has none and TONE moves its PD amount up, and FLOOR's knobs are its design's (no route)",
+        check("a style has a filter, and TONE opens it; BOW has none, REED has none and TONE moves its PD amount up, and FLOOR's and GLASS's knobs are their designs' (TONE moves nothing)",
               style == STYLE_BOW ? s == DRONE_SLOTS
               : style == STYLE_REED ? s == DRONE_SLOTS && other.block[0].param[DRONE_VCO_PD] == patch.block[0].param[DRONE_VCO_PD]
-              : style == STYLE_FLOOR ? s < DRONE_SLOTS && other.block[s].param[DRONE_VCF_CUTOFF] == patch.block[s].param[DRONE_VCF_CUTOFF]
+              : style_design(style) ? s < DRONE_SLOTS && other.block[s].param[DRONE_VCF_CUTOFF] == patch.block[s].param[DRONE_VCF_CUTOFF]
               : s < DRONE_SLOTS && other.block[s].param[DRONE_VCF_CUTOFF] > patch.block[s].param[DRONE_VCF_CUTOFF]);
     }
 
@@ -716,8 +1067,9 @@ int main(void)
     check("GROWL has a feedback cable, and GRIT makes it louder", patch.fb[DRONE_FB_LEVEL] > 0
           && other.fb[DRONE_FB_LEVEL] > patch.fb[DRONE_FB_LEVEL]);
 
-    /* the bank's cables onto a played voice: FREQ, TONE, GRIT and SPEED in the engine; STYLE is not the engine's */
-    play = plain(STYLE_GLASS);
+    /* the bank's cables onto a played voice: FREQ, TONE, GRIT and SPEED in the engine; STYLE is not the engine's. On GROWL, a style with no design whose routes are TONE onto its filter and GRIT
+     * onto its cable and its resonance (GLASS was the example until Kevin designed it, 2026-12-21: a designed voice hears TONE, GRIT and SPEED at their start, with no cable) */
+    play = plain(STYLE_GROWL);
     style_patch(&play, &patch);
     for (s = 0, k = 0; s < DRONE_NBANKED * DRONE_BANK_LFOS; s++)
         k |= (uint32_t)amount_of(patch.banked_mod[s / DRONE_BANK_LFOS], s % DRONE_BANK_LFOS);
@@ -746,8 +1098,8 @@ int main(void)
     for (s = 0, k = 0; s < DRONE_BANK_LFOS; s++)
         k |= (uint32_t)amount_of(patch.banked_mod[DRONE_BANKED_LFO_DEPTH], s);
     check("the amount onto STYLE is no cable of the patch: the main loop moves the style", k == 0);
-    for (s = 0, k = 1; s < STYLE_ROUTES; s++) {    /* GLASS: TONE to the filter, GRIT to the feedback and the resonance */
-        const style_route_t *route = &style_list[STYLE_GLASS].route[s];
+    for (s = 0, k = 1; s < STYLE_ROUTES; s++) {    /* GROWL: TONE to the filter, GRIT to the feedback and the resonance */
+        const style_route_t *route = &style_list[STYLE_GROWL].route[s];
         const knob_mod_t *amounts = patch.banked_mod[DRONE_BANKED_ROUTE + s];
         k &= patch.bank_route[s].block == route->block && patch.bank_route[s].param == route->param
              && patch.bank_route[s].reach == route->reach * 127 / 64;
@@ -757,7 +1109,7 @@ int main(void)
     check("TONE and GRIT: each route of the knob, its whole range (127 steps of the knob) each way", k && STYLE_TO_FB == DRONE_SLOTS
           && DRONE_BANK_ROUTES == STYLE_ROUTES);
     for (s = 0, k = 1; s < STYLE_ROUTES; s++) {    /* the bank never takes a value past its knob's ends */
-        int32_t reach = style_list[STYLE_GLASS].route[s].reach;
+        int32_t reach = style_list[STYLE_GROWL].route[s].reach;
         k &= patch.bank_low[DRONE_BANKED_ROUTE + s] == -reach && patch.bank_high[DRONE_BANKED_ROUTE + s] == 63 * reach / 64;
     }
     check("the knobs at their middle: the bank has each route's reach down, and up as far as the knob's top", k
@@ -767,7 +1119,7 @@ int main(void)
     play.knob[PLAY_SPEED] = 96;
     style_patch(&play, &patch);
     for (s = 0, k = 1; s < STYLE_ROUTES; s++) {
-        const style_route_t *route = &style_list[STYLE_GLASS].route[s];
+        const style_route_t *route = &style_list[STYLE_GROWL].route[s];
         int32_t low = patch.bank_low[DRONE_BANKED_ROUTE + s], high = patch.bank_high[DRONE_BANKED_ROUTE + s];
         k &= route->knob == PLAY_TONE ? high == 0 && low == -route->reach - 63 * route->reach / 64
                                       : low == 0 && high == route->reach + 63 * route->reach / 64;
@@ -1401,7 +1753,7 @@ int main(void)
         }
         check("style_patch gives the engine the voice's howl on every style with no design but REED, each value within its top", ok);
         for (v = 0, ok = 1; v < STYLE_NSTYLE; v++)
-            ok &= style_has_howl(v) == (v != STYLE_REED);
+            ok &= style_has_howl(v) == (v != STYLE_REED && v != STYLE_GLASS);
         voice = plain(STYLE_REED);
         memcpy(voice.howl, set, sizeof voice.howl);
         voice.howl_fine = 77;
@@ -1409,7 +1761,7 @@ int main(void)
         style_patch(&voice, &patch_now);
         for (k = 0; k < DRONE_HOWL_NPARAM; k++)
             ok &= patch_now.howl[k] == drone_howl_spec[k].start;
-        check("a REED has no howl (Kevin, 2026-12-15), and is the one style with none: the engine gets MIX 0, whatever the voice keeps for another style",
+        check("a REED has no howl (Kevin, 2026-12-15), and with GLASS (2026-12-21) the two styles with none: the engine gets MIX 0, whatever the voice keeps for another style",
               ok && patch_now.howl[DRONE_HOWL_MIX] == 0 && patch_now.howl_fine == 0 && !memcmp(&voice, &kept, sizeof voice));
         voice = plain(STYLE_REED);
         memcpy(voice.howl, set, sizeof voice.howl);
@@ -1424,7 +1776,7 @@ int main(void)
         play_set_voice(&voice);
         check("RANDOM VOICE and SET VOICE leave the howl as it is", ok && !memcmp(voice.howl, kept.howl, sizeof voice.howl));
         /* PITCH's fine: a voice starts with none, the engine gets it held (0 at PITCH's top), the pitch helpers split and join it, and a change of style, RANDOM VOICE and SET VOICE keep it */
-        play_voice_start(&voice, 2);            /* a GLASS: a REED has no howl */
+        play_voice_start(&voice, 3);            /* a GROWL: a REED and a GLASS have no howl */
         check("a voice starts with no fine PITCH, at 3072 (its FREQ itself)", voice.howl_fine == 0 && play_howl_pitch(&voice) == DRONE_HOWL_PITCH_MIDDLE * 128u);
         for (k = 0, ok = 1; k <= DRONE_HOWL_PITCH_TOP; k++) {
             play_howl_pitch_set(&voice, k);
@@ -1543,11 +1895,11 @@ int main(void)
         check("RESET LFO: the LFOs' amounts onto the VCA go too; its level and the envelopes' amounts stay",
               voice.vca_less == 80 && !(knob_sources(voice.vca_mod) & lfo_sources) && (knob_sources(voice.vca_mod) & ~lfo_sources) == (knob_sources(kept.vca_mod) & ~lfo_sources));
         {   /* the VCA at 100 % with an envelope's amount up (it stays at 100 %): the styles' own patches sound as with none, to the bit: a FLOOR,
-             * a GLASS with its HOWL, and the BOW on OP5 */
+             * a GROWL with its HOWL (a GLASS until 2026-12-21, when GLASS lost its HOWL), and the BOW on OP5 */
             static drone_t twin;
             static drone_controls_t twin_controls;
             static int32_t twin_out[2u * DRONE_BLOCK_FRAMES];
-            static const uint8_t styles[3] = { STYLE_FLOOR, STYLE_GLASS, STYLE_BOW };
+            static const uint8_t styles[3] = { STYLE_FLOOR, STYLE_GROWL, STYLE_BOW };
             uint32_t e, p, block;
             for (s = 0, ok = 1; s < 3u; s++) {
                 voice = plain(styles[s]);
@@ -1575,15 +1927,16 @@ int main(void)
                 }
                 ok &= loudest(&patch_now) > 0u;
             }
-            check("a FLOOR, a GLASS with its HOWL and the BOW, their VCA at 100 % with an envelope's amount up: as with none, to the bit", ok);
+            check("a FLOOR, a GROWL with its HOWL and the BOW, their VCA at 100 % with an envelope's amount up: as with none, to the bit", ok);
         }
     }
 
     {   /* a change of the panel or the screen changes no voice's sound (Kevin, 2026-12-08: "Never transform a voice when we are making an ux ui change"): the controls of VOICE_CASES voices
          * at random of each style are 5b26461's, every byte, in its form (their hash, tests/voice_patch_golden.h): the cables of step 2 (knob.h) changed nothing of a voice's controls with three
          * sources or fewer on each knob. 5b26461's were ddaca67's on these voices with all their amounts (a designed style's raw howl at its start, its loop its design's alone, Kevin's D16; a
-         * POSITION with no band-pass not heard, 2026-12-10; REED as its design makes it, 2026-12-16) */
-        uint32_t st, n, same_undesigned = 0, same_designed = 0, undesigned = 0, designed = 0, band_pass = 0, no_pass_moved = 0, no_howl = 0;
+         * POSITION with no band-pass not heard, 2026-12-10; REED as its design makes it, 2026-12-16; GLASS with no HOWL, 2026-12-21, then as its design makes it, the same day: its row of before
+         * is a GLASS with no design's) */
+        uint32_t st, n, same_undesigned = 0, same_designed = 0, undesigned = 0, designed = 0, band_pass = 0, no_pass_moved = 0, no_howl = 0, glass_no_howl = 0;
         for (st = 0; st < STYLE_NSTYLE; st++)
             for (n = 0; n < VOICE_CASES; n++) {
                 play_voice_t voice;
@@ -1598,18 +1951,22 @@ int main(void)
                 band_pass += (uint32_t)by_hand;
                 no_pass_moved += !by_hand && patch.band_shift == 0 && voice.knob[PLAY_POS] != PLAY_KNOB_MIDDLE;
                 no_howl += st == STYLE_REED && patch.howl[DRONE_HOWL_MIX] == 0 && voice.howl[DRONE_HOWL_MIX] != 0;
+                glass_no_howl += st == STYLE_GLASS && patch.howl[DRONE_HOWL_MIX] == 0 && voice.howl[DRONE_HOWL_MIX] != 0;
                 same = voice_case_heard(&voice, &channel, duck, muted) == voice_patch_golden[st][n];
                 if (style_design(st))
                     designed++, same_designed += (uint32_t)same;
                 else
                     undesigned++, same_undesigned += (uint32_t)same;
+                if (st == STYLE_GLASS)          /* and a GLASS with no design (glass_undesigned), as GLASS's row was before Kevin designed it */
+                    undesigned++, same_undesigned += (uint32_t)(voice_case_heard_by(glass_undesigned, &voice, &channel, duck, muted) == voice_patch_golden_glass_undesigned[n]);
             }
         printf("style_test: %u voices of the undesigned styles as 5b26461, of %u; %u of the designed ones, of %u\n", same_undesigned, undesigned, same_designed, designed);
         printf("style_test: %u voices with a band-pass by hand; %u with none whose POSITION was off its middle, now not heard\n", band_pass, no_pass_moved);
         check("the voices at random have band-passes and voices with a POSITION that does nothing: the proof sees both", band_pass > 0 && no_pass_moved > 0);
         check("and REEDs whose MIX was up, with no howl", no_howl > 250u);
-        check("every voice of a style with no design (the BOW too) is heard as in 5b26461, byte for byte", undesigned == 8u * VOICE_CASES && same_undesigned == undesigned);
-        check("a designed voice (FLOOR, REED) is heard as in 5b26461, byte for byte", designed == 2u * VOICE_CASES && same_designed == designed);
+        check("and GLASSes whose MIX was up, with no howl (2026-12-21)", glass_no_howl > 250u);
+        check("every voice of a style with no design (the BOW too, and a GLASS with no design) is heard as in 5b26461, byte for byte", undesigned == 8u * VOICE_CASES && same_undesigned == undesigned);
+        check("a designed voice (FLOOR, REED, GLASS) is heard as its row has it, byte for byte (GLASS: Kevin's design of 2026-12-21)", designed == 3u * VOICE_CASES && same_designed == designed);
     }
     check("the voices at random have rows of more than three amounts, cut to their three largest: the proof sees them", voice_cases_cut > 1000u);
     {   /* step 2 (Kevin, 2026-12-17): RESET LFO and RANDOM LFO take the LFOs' cables, never the envelopes' (they are not the bank's), on every knob and on the VCA */
@@ -1634,6 +1991,14 @@ int main(void)
     }
 
     reed_walk_tests();
+    glass_pin_tests();
+    glass_cable_tests();
+    glass_cable_patch_tests();
+    glass_cable_sound_tests();
+    voice_patch_of_tests();
+    glass_designed_tests();
+    glass_designed_hidden_tests();
+    glass_designed_fb_pin_tests();
     printf(failed ? "style_test: FAILED\n" : "style_test: ok\n");
     return failed;
 }

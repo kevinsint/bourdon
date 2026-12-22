@@ -3,7 +3,7 @@
 /* Every value that Macro Craft (Kevin's voice designer) lets a design move, for each style: its name, where it is in the voice's controls (as the text of an offsetof, so that the
  * table made from it is right on the FM-1 as well as here), its kind, its range and the value the page rests it at. Printed as JSON for tools/design_to_c.js, which builds it with
  * cc -Iapp. The style's own values come from app/design_params.h, the walk that the test page's engine uses too; the voice's own knobs (FREQ, GAIN, LOW, HIGH, FLOOR's noise and
- * wave folder, the RUNGLER's, METAL's and FORMULA's four, the loop and its compressor) are listed here, in the order and with the names of local/macro_craft/kit.js:
+ * wave folder, the RUNGLER's, METAL's and FORMULA's four, the loop and its compressor, GLASS's feedback cable's four) are listed here, in the order and with the names of local/macro_craft/kit.js:
  * design_diff_test.js fails when the two differ.   cc -std=c99 -Iapp tools/design_params.c -o design_params */
 #include <stdio.h>
 #include <stdlib.h>
@@ -112,6 +112,18 @@ unknown:
     exit(1);
 }
 static const drone_voice_controls_t *walking;
+static uint32_t walking_style;
+/* GLASS's feedback cable (Kevin, 2026-12-21): its TIME, FILTER, CUTOFF, RESONANCE and POLARITY are the voice's own (style.h's style_fb_knobs), in the place of the style's own Feedback Time, as kit.js
+ * lists them: TIME 1/16 frame in two bytes (fb[DRONE_FB_TIME] and fb_fine), FILTER 0 OFF .. 4 WASP, the others as they are */
+static void put_fb_knobs(void)
+{
+    put("Feedback Time", "fb[3]", "FB_TIME", 0, DRONE_FB_TIME_TOP, PLAY_FB_TIME_START);
+    put("Feedback Filter", "fb_filter", "U8", 0, drone_fb_knob_spec[DRONE_FB_KNOB_FILTER].top, drone_fb_knob_spec[DRONE_FB_KNOB_FILTER].start);
+    put("Feedback Cutoff", "fb_cutoff", "U8", 0, drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF].top, drone_fb_knob_spec[DRONE_FB_KNOB_CUTOFF].start);
+    put("Feedback Resonance", "fb_resonance", "U8", 0, drone_fb_knob_spec[DRONE_FB_KNOB_RESONANCE].top, drone_fb_knob_spec[DRONE_FB_KNOB_RESONANCE].start);
+    put("Feedback Polarity", "fb_invert", "U8", 0, drone_fb_knob_spec[DRONE_FB_KNOB_POLARITY].top, drone_fb_knob_spec[DRONE_FB_KNOB_POLARITY].start);
+}
+_Static_assert(DRONE_FB_TIME == 3, "fb[3] is the cable's TIME");
 static void visit(void *who, const char *group, const char *a, const char *b, uint8_t *place, int is_signed, int32_t low, int32_t high, int show, int32_t from)
 {
     char name[80], field[64];
@@ -122,6 +134,10 @@ static void visit(void *who, const char *group, const char *a, const char *b, ui
     if (!strcmp(group, "Knob Range"))           /* the style's routes: no value of the controls (the page does not offer them either) */
         return;
     snprintf(name, sizeof name, "%s%s", a, b);
+    if (style_has_fb_knobs(walking_style) && !strcmp(name, "Feedback Time")) {
+        put_fb_knobs();
+        return;
+    }
     if (show == SHOW_CENTS)                     /* a Detune is the fine byte; its pair is moved from the pitch byte before it */
         at = place - 1;
     field_of(walking, at, field, sizeof field);
@@ -140,7 +156,7 @@ int main(void)
             continue;
         params = 0;
         copy = style_list[style];
-        walking = &copy.patch;
+        walking = &copy.patch, walking_style = style;
         put_voice(style);
         design_walk(&copy, visit, 0);
         printf("%s\"%u\":[", style == STYLE_FLOOR ? "" : ",", style);
