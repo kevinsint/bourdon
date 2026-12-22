@@ -713,6 +713,10 @@ typedef struct {
     uint8_t fb_cutoff;                  /* its CUTOFF, 0 .. 127, the filters' law; heard with a filter alone */
     uint8_t fb_resonance;               /* its RESONANCE, 0 .. 127 */
     uint8_t fb_invert;                  /* the cable comes back upside down (its low bit) */
+    /* the fine parts of its level and its two sends, 1/256 of a place each, added to param[DRONE_LEVEL], `send` and `send_reverb` before their cables (drone_voice_end), after the last: all 0 is
+     * the voice as it was, to the bit. The mixer's SQUARE curve gives them (T-032 part 1; Kevin, 2026-12-22, his D6 "SQUARE", D7 "Sends and LEVEL": mixer.h's mixer_apply), so that no
+     * click of a knob is dead; the whole places stay the engine's units, a level's fader places and a send's straight gain */
+    uint8_t level_fine, send_fine, send_reverb_fine;
 } drone_voice_controls_t;
 
 /* a designed voice's knobs with their cables (knob.h; Kevin, 2026-12-17: "A knob is a global function to any parameters, that function accept the knob value and other feature like the lfo
@@ -762,9 +766,10 @@ typedef struct {
     knob_mod_t seq_mod[KICKSEQ_NKNOB][KNOB_MODS];       /* the cables onto its twelve knobs */
     uint8_t hits;                       /* the hits by hand, counted on: a new count is a hit at the call's first frame. A count, not a flag: the
                                          * interrupt takes a copy of the controls each call, so a flag set and cleared between two would be missed */
-    /* its channel of the mixer, as a voice's (drone_voice_controls_t's, with the level always a fader's place) */
+    /* its channel of the mixer, as a voice's (drone_voice_controls_t's, with the level always a fader's place, 0 dB at most), and their fine parts, 1/256 of a place each (drone_kick_out_q8) */
     uint8_t level, send, send_reverb, post, muted;
     int8_t pan;
+    uint8_t level_fine, send_fine, send_reverb_fine;
 } drone_kick_controls_t;
 
 typedef struct {
@@ -4977,6 +4982,13 @@ static uint32_t drone_kick_tail(uint32_t hold, int32_t tail_q8)
     uint32_t part = (uint32_t)tail_q8 / 50u;
     return (hold >> 8) * part + (((hold & 255u) * part) >> 8);
 }
+/* the kick's level or a send of its channel, in 1/256 of a place: its whole place (its low seven bits, as ever) and its fine part, no further than 127 * 256 (0 dB, a send's top): with the fine
+ * part 0 the place * 256 of before (T-032 part 1) */
+static int32_t drone_kick_out_q8(uint32_t whole, uint32_t fine)
+{
+    int32_t q8 = (int32_t)(whole & 127u) * 256 + (int32_t)(fine & 255u);
+    return q8 > 127 * 256 ? 127 * 256 : q8;
+}
 /* the kick for a call: a hit (drone_kick_hit) at its frame, its body's DECAY longer by TAIL's part of `hold` frames, its GATE (kick_longer, drone_kick_tail); its engine with its three MOD LEVELs, its high-pass and its low-pass, its DRIVE and its top (drone_kick_top), then drone_out by its channel: its own mute's fade is a voice's
  * at the start (it has no FADE), into its side's sums (`side`, drone_play_side). Its side's source_wave holds the kick's sound after the call (d->call.kick_side): its voices are done with it.
  * It rests, and costs little (kick_idle, the filter's and the channel's glides), when nothing needs it: muted, once its mute's fade is at 0 (a
@@ -5024,8 +5036,8 @@ static void drone_kick_run(drone_t *d, drone_side_t *side, const drone_kick_cont
         DRONE_PART_LAP(d, DRONE_PART_KICK_FILTER, *stage_last);
         DRONE_PART_LAP(d, DRONE_PART_KICK_DRIVE, *stage_last);
         if (!muted)
-            drone_out_silent(&k->out, (c->level & 127) * 256, 1, (c->send & 127) * 256, (c->send_reverb & 127) * 256, c->pan, c->muted,
-                             fade_step, from_rest, frames);
+            drone_out_silent(&k->out, drone_kick_out_q8(c->level, c->level_fine), 1, drone_kick_out_q8(c->send, c->send_fine),
+                             drone_kick_out_q8(c->send_reverb, c->send_reverb_fine), c->pan, c->muted, fade_step, from_rest, frames);
         k->moving = 1;
         DRONE_PART_LAP(d, DRONE_PART_KICK_OUT, *stage_last);
         return;
@@ -5036,8 +5048,8 @@ static void drone_kick_run(drone_t *d, drone_side_t *side, const drone_kick_cont
     k->drive_was = value_q8[DRONE_KICK_DRIVE];
     drone_kick_top(&k->top_gain, wave, frames);
     DRONE_PART_LAP(d, DRONE_PART_KICK_DRIVE, *stage_last);
-    drone_out(side, &k->out, wave, (c->level & 127) * 256, 1, (c->send & 127) * 256, (c->send_reverb & 127) * 256, c->pan, c->muted, c->post,
-              fade_step, from_rest, 0, 0, frames);    /* never ducked, no VCA */
+    drone_out(side, &k->out, wave, drone_kick_out_q8(c->level, c->level_fine), 1, drone_kick_out_q8(c->send, c->send_fine),
+              drone_kick_out_q8(c->send_reverb, c->send_reverb_fine), c->pan, c->muted, c->post, fade_step, from_rest, 0, 0, frames);    /* never ducked, no VCA */
     k->moving = 1;
     DRONE_PART_LAP(d, DRONE_PART_KICK_OUT, *stage_last);
 }
@@ -5363,14 +5375,14 @@ static void drone_voice_end(drone_t *d, drone_side_t *side, const drone_controls
     int32_t level_q8;
     if (controls->level_log)                    /* a GAIN goes over 0 dB by its knob, and an LFO takes it no further */
         level_spec.top = (uint8_t)drone_fader_room(controls->param[DRONE_LEVEL]);
-    level_q8 = drone_moved_q8(&level_spec, controls->param[DRONE_LEVEL],
-                              drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_LEVEL], DRONE_OUT_REACH)
+    level_q8 = drone_moved_q8(&level_spec, controls->param[DRONE_LEVEL], controls->level_fine     /* the fine part first, then the cables: the sum is held */
+                              + drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_LEVEL], DRONE_OUT_REACH)
                               + drone_banked_q8(controls, call->knob_now, DRONE_BANKED_LEVEL, drone_banked_reach[DRONE_BANKED_LEVEL]));
     drone_voice_out(side, v, drone_voice_string(d, n), call->voice_howl[n], controls, wave, level_q8,
                     drone_moved_q8(&drone_send_spec, controls->send,
-                                   drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
+                                   controls->send_fine + drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
                     drone_moved_q8(&drone_send_spec, controls->send_reverb,     /* an LFO's cable to the send moves the two */
-                                   drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
+                                   controls->send_reverb_fine + drone_cabled_q8(lfo_now, controls->out_amount[DRONE_OUT_SEND], DRONE_OUT_REACH)),
                     drone_duck_places_q8(d, c, controls->duck), drone_vca(d, side, v, controls, call->knob_now, frames), frames);
     if (n == call->taken_voice)
         drone_taken_by_gain(v, level_q8, controls->level_log, frames);

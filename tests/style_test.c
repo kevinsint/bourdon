@@ -113,26 +113,43 @@ static const design_t *glass_undesigned(uint32_t style)
 {
     return style == STYLE_GLASS ? 0 : style_design(style);
 }
-static void voice_patch_of(const design_t *(*design_of)(uint32_t), const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch)
+/* the mixer of before T-032 part 1 (Kevin, 2026-12-22, his D6 "SQUARE", D7 "Sends and LEVEL"), the tests' seam onto the engine: a level's place was the engine's fader place and a send's place
+ * its straight gain, with no fine part (mixer_apply_q8 takes the engine's values as they come). The pins of this file and tests/voice_patch_golden.h were made with it: fed through it, the voices
+ * are heard as before to the bit, so the curve changed nothing after the mixer. mixer_channel_old is a channel at that mixer's start (LEVEL 96, the sends 32) */
+typedef void mixer_apply_t(const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch);
+static void mixer_apply_old(const mixer_channel_t *channel, uint32_t duck, int muted, drone_voice_controls_t *patch)
+{
+    mixer_apply_q8(channel, mixer_fader_held(channel->value[MIXER_LEVEL]) * 256u, (channel->value[MIXER_SEND_DELAY] & 127u) * 256u, (channel->value[MIXER_SEND_REVERB] & 127u) * 256u,
+                   duck, muted, patch);
+}
+static mixer_channel_t mixer_channel_old(void)
+{
+    mixer_channel_t channel = mixer_channel_new();
+    channel.value[MIXER_LEVEL] = 96, channel.value[MIXER_SEND_DELAY] = channel.value[MIXER_SEND_REVERB] = 32;
+    return channel;
+}
+static void voice_patch_of(const design_t *(*design_of)(uint32_t), mixer_apply_t *mixer_of, const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted,
+                           drone_voice_controls_t *patch)
 {
     const design_t *design = design_of(style_now(play));
     style_patch_with(play, design, patch);
-    mixer_apply(channel, duck, muted, patch);
+    mixer_of(channel, duck, muted, patch);
     patch->on = 1;
     if (design)
         design_apply(design, play->design_place, play->freq, patch);
 }
-/* voice_case_heard (tests/voice_cases.h) by voice_patch_of: the hash of the controls in 5b26461's form */
-static uint64_t voice_case_heard_by(const design_t *(*design_of)(uint32_t), const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted)
+/* voice_case_heard (tests/voice_cases.h) by voice_patch_of and a mixer (`mixer_of`: mixer_apply_old for the golden's voices): the hash of the controls in 5b26461's form */
+static uint64_t voice_case_heard_by(const design_t *(*design_of)(uint32_t), mixer_apply_t *mixer_of, const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted)
 {
     drone_voice_controls_t patch;
     voice_controls_v27_t was;
     memset(&patch, 0, sizeof patch);
-    voice_patch_of(design_of, play, channel, duck, muted, &patch);
+    voice_patch_of(design_of, mixer_of, play, channel, duck, muted, &patch);
     voice_controls_to_v27(&patch, &was);
     return voice_cases_hash(&was, sizeof was);
 }
-/* the seam is the instrument's path: voice_patch_of with style_design is play_voice_patch, every byte, on every style's voices at random; with glass_undesigned too, on every style but GLASS */
+/* the seam is the instrument's path: voice_patch_of with style_design and mixer_apply is play_voice_patch, every byte, on every style's voices at random; with glass_undesigned too, on every
+ * style but GLASS */
 static void voice_patch_of_tests(void)
 {
     static drone_voice_controls_t played, of, undesigned;
@@ -146,8 +163,8 @@ static void voice_patch_of_tests(void)
             voice_case(st, n, &voice, &channel, &duck, &muted);
             memset(&played, 0, sizeof played), memset(&of, 0, sizeof of), memset(&undesigned, 0, sizeof undesigned);
             play_voice_patch(&voice, &channel, duck, muted, &played);
-            voice_patch_of(style_design, &voice, &channel, duck, muted, &of);
-            voice_patch_of(glass_undesigned, &voice, &channel, duck, muted, &undesigned);
+            voice_patch_of(style_design, mixer_apply, &voice, &channel, duck, muted, &of);
+            voice_patch_of(glass_undesigned, mixer_apply, &voice, &channel, duck, muted, &undesigned);
             same &= !memcmp(&played, &of, sizeof of);
             if (st == STYLE_GLASS)
                 glass_apart += (uint32_t)(memcmp(&played, &undesigned, sizeof played) != 0);
@@ -163,7 +180,7 @@ static void voice_patch_of_tests(void)
 static uint32_t voice_heard_peak;
 static uint32_t voice_heard_hash(const play_voice_t *voice, uint32_t on, uint32_t calls)      /* on OP `on` + 1 */
 {
-    mixer_channel_t channel = mixer_channel_new();
+    mixer_channel_t channel = mixer_channel_old();     /* the pins' mixer: before T-032 part 1 (mixer_apply_old) */
     uint32_t n, i, b, hash = 2166136261u;
     drone_controls_t fresh = { .master = DRONE_MASTER_MAX, .tempo = 120 };
     controls = fresh;
@@ -173,7 +190,7 @@ static uint32_t voice_heard_hash(const play_voice_t *voice, uint32_t on, uint32_
         controls.delay[i] = drone_delay_spec[i].start;
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         controls.comp[i] = drone_comp_spec[i].start;
-    voice_patch_of(glass_undesigned, voice, &channel, 0, 0, &controls.voice[on % DRONE_VOICES]);
+    voice_patch_of(glass_undesigned, mixer_apply_old, voice, &channel, 0, 0, &controls.voice[on % DRONE_VOICES]);
     drone_init(&engine);
     voice_heard_peak = 0;
     for (n = 0; n < calls; n++) {
@@ -191,7 +208,7 @@ static uint32_t voice_heard_hash(const play_voice_t *voice, uint32_t on, uint32_
  * STYLE knob stays on `from` and an LFO pushes it to `to` (style_push), else the knob is turned. A GLASS has no design here (glass_undesigned), a FLOOR has its own, as on 6aa3319 */
 static uint32_t voice_switch_hash(uint32_t from, uint32_t to, uint32_t n, uint32_t m, int push)
 {
-    mixer_channel_t channel = mixer_channel_new();
+    mixer_channel_t channel = mixer_channel_old();     /* the pins' mixer: before T-032 part 1 (mixer_apply_old) */
     play_voice_t voice = plain(from);
     uint32_t c, i, b, hash = 2166136261u;
     drone_controls_t fresh = { .master = DRONE_MASTER_MAX, .tempo = 120 };
@@ -202,7 +219,7 @@ static uint32_t voice_switch_hash(uint32_t from, uint32_t to, uint32_t n, uint32
         controls.delay[i] = drone_delay_spec[i].start;
     for (i = 0; i < DRONE_COMP_NPARAM; i++)
         controls.comp[i] = drone_comp_spec[i].start;
-    voice_patch_of(glass_undesigned, &voice, &channel, 0, 0, &controls.voice[0]);
+    voice_patch_of(glass_undesigned, mixer_apply_old, &voice, &channel, 0, 0, &controls.voice[0]);
     drone_init(&engine);
     for (c = 0; c < n + m; c++) {
         if (c == n) {
@@ -210,7 +227,7 @@ static uint32_t voice_switch_hash(uint32_t from, uint32_t to, uint32_t n, uint32
                 voice.style_push = (int8_t)(style_stop(to) - style_stop(from));
             else
                 voice = plain(to);
-            voice_patch_of(glass_undesigned, &voice, &channel, 0, 0, &controls.voice[0]);
+            voice_patch_of(glass_undesigned, mixer_apply_old, &voice, &channel, 0, 0, &controls.voice[0]);
         }
         drone_render(&engine, &controls, out, DRONE_BLOCK_FRAMES);
         for (i = 0; i < 2u * DRONE_BLOCK_FRAMES; i++)
@@ -418,7 +435,7 @@ static void glass_designed_hidden_tests(void)
         set_env_amount(voice.fb_mod[k], 3, 40);
     }
     play_voice_patch(&voice, &channel, 0, 0, &set);
-    voice_patch_of(glass_undesigned, &voice, &channel, 0, 0, &undesigned);
+    voice_patch_of(glass_undesigned, mixer_apply, &voice, &channel, 0, 0, &undesigned);
     check("a designed GLASS: the voice's five cable knobs set and cabled change nothing of its controls (heard at their start, no cable); with no design they would",
           !memcmp(&start, &set, sizeof set) && memcmp(&set, &undesigned, sizeof set) != 0);
 }
@@ -447,6 +464,86 @@ static void glass_designed_fb_pin_tests(void)
     printf("style_test: a designed GLASS's cable's five over %u voices at random: %016llx\n", VOICE_CASES, (unsigned long long)pin);
     check("a designed GLASS's cable's fine time, FILTER, CUTOFF, RESONANCE and POLARITY over the voices at random: as Kevin's design of 2026-12-21 makes them (moved off their start)",
           pin == GLASS_DESIGNED_FB_PIN && moved > VOICE_CASES / 2u);
+}
+
+/* T-032 part 1 (Kevin, 2026-12-22, his D6 "SQUARE", D7 "Sends and LEVEL"; his rule of 2026-12-08: "Never transform a voice when we are making an ux ui change"): the curve is a map in front of the
+ * engine. A cable on the GAIN still moves the engine's fader place, 127 places each way at an amount of 100 (50 dB), up to drone_fader_room, from where the knob's place puts it now: the bank's
+ * LFO 1 at its top and at its bottom all the time (LEVEL 0, OFFSET +100 % and -100 %), a GROWL (no design), its level's glide after the first call from rest */
+static int32_t gain_cabled_level(const play_voice_t *voice, uint32_t level, uint32_t offset, int32_t *boost)
+{
+    static drone_t d;
+    static drone_controls_t c;
+    mixer_channel_t channel = mixer_channel_new();
+    uint32_t k, n;
+    memset(&c, 0, sizeof c);
+    c.master = DRONE_MASTER_MAX, c.tempo = DRONE_TEMPO_START;
+    for (k = 0; k < DRONE_BANK_LFOS; k++)
+        for (n = 0; n < DRONE_BANK_NPARAM; n++)
+            c.bank[k][n] = drone_bank_spec[n].start;
+    c.bank[0][DRONE_BANK_LEVEL] = 0, c.bank[0][DRONE_BANK_OFFSET] = (uint8_t)offset;
+    channel.value[MIXER_LEVEL] = (uint8_t)level;
+    play_voice_patch(voice, &channel, 0, 0, &c.voice[0]);
+    drone_init(&d);
+    drone_render(&d, &c, out, DRONE_BLOCK_FRAMES);
+    *boost = d.voice[0].out.boost.now >> 15;
+    return d.voice[0].out.level.now >> 15;
+}
+static void gain_cable_tests(void)
+{
+    static const uint8_t levels[9] = { 1, 7, 8, 40, 64, 100, 127, 150, 188 };
+    play_voice_t voice = plain(STYLE_GROWL);
+    uint32_t n, ok = 1;
+    int32_t boost, move_up = (32767 * 127) >> 7, move_down = (-32767 * 127) >> 7;    /* knob.h's knob_cabled_q8 at the LFO's ends, amount 100, reach 127 */
+    set_amount(voice.banked_mod[PLAY_BANKED_GAIN], 0, 100);
+    for (n = 0; n < 9u; n++) {
+        int32_t at = (int32_t)mixer_level_engine_q8(levels[n]), room = (int32_t)drone_fader_room(at >> 8) * 256, up = at + move_up, down = at + move_down;
+        up = up > room ? room : up, down = down < 0 ? 0 : down;
+        ok &= gain_cabled_level(&voice, levels[n], 200, &boost) == drone_level_gain(up, 1) && boost == drone_boost_q12(up);
+        ok &= gain_cabled_level(&voice, levels[n], 0, &boost) == drone_level_gain(down, 1) && boost == drone_boost_q12(down);
+    }
+    check("a cable on the GAIN at 100 moves the engine's fader place 127 places each way (50 dB), from the knob's place on the SQUARE curve, up to drone_fader_room (0 dB, or the knob over it)",
+          ok && move_up == 32511 && move_down == -32512);
+}
+/* the design path (Macro Craft's: design_apply after mixer_apply) takes the level in fader places, as ever: a designed voice (FLOOR, REED, GLASS) with a level saved before the curve and
+ * converted to the nearest place of the SQUARE curve (mixer_level_place) has the controls of the mixer of before (mixer_apply_old) on its old place, every byte but the mixer's own (its level, its
+ * sends and their fine parts); its level, moved by its design, is off the old one by what the conversion moved it alone (FLOOR's design moves its GAIN) */
+static void converted_level_tests(void)
+{
+    static const uint8_t designed_styles[3] = { STYLE_FLOOR, STYLE_REED, STYLE_GLASS };
+    static drone_voice_controls_t now, before, rest;
+    play_voice_t voice;
+    mixer_channel_t channel, saved;
+    uint32_t i, n, duck, same = 1, near = 1, cases = 0, moved = 0;
+    int muted;
+    for (i = 0; i < 3u; i++)
+        for (n = 0; n < VOICE_CASES; n++) {
+            int32_t at, by, whole;
+            voice_case(designed_styles[i], n, &voice, &saved, &duck, &muted);
+            saved.value[MIXER_LEVEL] = (uint8_t)mixer_fader_held(saved.value[MIXER_LEVEL]);
+            channel = saved;
+            channel.value[MIXER_LEVEL] = (uint8_t)mixer_level_place(saved.value[MIXER_LEVEL]);
+            channel.value[MIXER_SEND_DELAY] = (uint8_t)mixer_send_place(saved.value[MIXER_SEND_DELAY] & 127u);
+            channel.value[MIXER_SEND_REVERB] = (uint8_t)mixer_send_place(saved.value[MIXER_SEND_REVERB] & 127u);
+            memset(&now, 0, sizeof now), memset(&before, 0, sizeof before);
+            play_voice_patch(&voice, &channel, duck, muted, &now);
+            voice_patch_of(style_design, mixer_apply_old, &voice, &saved, duck, muted, &before);
+            rest = now;
+            rest.param[DRONE_LEVEL] = before.param[DRONE_LEVEL], rest.level_fine = before.level_fine, rest.send = before.send, rest.send_fine = before.send_fine;
+            rest.send_reverb = before.send_reverb, rest.send_reverb_fine = before.send_reverb_fine;
+            same &= !memcmp(&rest, &before, sizeof rest);
+            at = (int32_t)mixer_level_engine_q8(channel.value[MIXER_LEVEL]);     /* the converted place in the engine, its whole and its fine part */
+            by = before.param[DRONE_LEVEL] - (int32_t)saved.value[MIXER_LEVEL];      /* what the design moved the old one, in whole places (0 with no move on the GAIN) */
+            whole = (at >> 8) + by;
+            whole = whole < 0 ? 0 : whole > 188 ? 188 : whole;
+            moved += by != 0;
+            if (before.param[DRONE_LEVEL] > 0 && before.param[DRONE_LEVEL] < 188)       /* the old one held at an end moved less than the design asked */
+                near &= now.param[DRONE_LEVEL] == whole && now.level_fine == (at & 255);
+            else if (!saved.value[MIXER_LEVEL])         /* OFF stays OFF */
+                near &= !now.param[DRONE_LEVEL] && !now.level_fine;
+            cases++;
+        }
+    check("a designed voice with a converted level: every byte of its controls as the mixer of before had them on the saved place, but the mixer's own", same && cases == 3u * VOICE_CASES);
+    check("and its level is the converted place moved by the same whole places as the old one was (FLOOR's design moves its GAIN; OFF stays OFF)", near && moved > VOICE_CASES / 2u);
 }
 
 /* the values that Macro Craft lets a design move (design_walk): each one's name, place, range and how it is shown */
@@ -1952,13 +2049,13 @@ int main(void)
                 no_pass_moved += !by_hand && patch.band_shift == 0 && voice.knob[PLAY_POS] != PLAY_KNOB_MIDDLE;
                 no_howl += st == STYLE_REED && patch.howl[DRONE_HOWL_MIX] == 0 && voice.howl[DRONE_HOWL_MIX] != 0;
                 glass_no_howl += st == STYLE_GLASS && patch.howl[DRONE_HOWL_MIX] == 0 && voice.howl[DRONE_HOWL_MIX] != 0;
-                same = voice_case_heard(&voice, &channel, duck, muted) == voice_patch_golden[st][n];
+                same = voice_case_heard_by(style_design, mixer_apply_old, &voice, &channel, duck, muted) == voice_patch_golden[st][n];
                 if (style_design(st))
                     designed++, same_designed += (uint32_t)same;
                 else
                     undesigned++, same_undesigned += (uint32_t)same;
                 if (st == STYLE_GLASS)          /* and a GLASS with no design (glass_undesigned), as GLASS's row was before Kevin designed it */
-                    undesigned++, same_undesigned += (uint32_t)(voice_case_heard_by(glass_undesigned, &voice, &channel, duck, muted) == voice_patch_golden_glass_undesigned[n]);
+                    undesigned++, same_undesigned += (uint32_t)(voice_case_heard_by(glass_undesigned, mixer_apply_old, &voice, &channel, duck, muted) == voice_patch_golden_glass_undesigned[n]);
             }
         printf("style_test: %u voices of the undesigned styles as 5b26461, of %u; %u of the designed ones, of %u\n", same_undesigned, undesigned, same_designed, designed);
         printf("style_test: %u voices with a band-pass by hand; %u with none whose POSITION was off its middle, now not heard\n", band_pass, no_pass_moved);
@@ -1999,6 +2096,8 @@ int main(void)
     glass_designed_tests();
     glass_designed_hidden_tests();
     glass_designed_fb_pin_tests();
+    gain_cable_tests();
+    converted_level_tests();
     printf(failed ? "style_test: FAILED\n" : "style_test: ok\n");
     return failed;
 }

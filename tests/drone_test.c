@@ -6908,6 +6908,48 @@ static void sides_runner_tests(void)
 /* the designed knobs moved by their cables (knob.h): an engine that moves them itself (each voice's whole controls, its controls before its design, its design, places and cables) plays what
  * an engine plays that is given each call the controls moved by hand (design_apply_moved on the controls before the design, with the same call's bank outputs and envelopes), the whole
  * voices: its howl's MIX (which drone_play_start gives the howls by), its sides, its end. The bank's LFO 1 at its top all the time, the others and the envelopes as they come */
+/* ---- the fine parts of a level and a send (T-032 part 1; Kevin, 2026-12-22, his D6 "SQUARE", D7 "Sends and LEVEL"): the mixer's SQUARE curve gives the engine a level in fader places and
+ * a send as a straight gain, each in 1/256 of a place (a whole byte and a fine one), so that no click of the knob is dead. The engine adds the fine part to the whole one before its cables, and
+ * holds the sum as before: with the fine 0 it is the engine of before, to the bit (every pin of this file has it 0). Where a voice's and the kick's glides go, from rest: their targets ---- */
+static int32_t fine_level, fine_send, fine_send_reverb, fine_boost;     /* the glides' targets after the call: the voice's (or the kick's) level, sends and boost */
+static void fine_call(const drone_controls_t *c, int kick)
+{
+    const drone_out_t *o = kick ? &engine.kick.out : &engine.voice[0].out;
+    drone_init(&engine);
+    render_bent(&engine, c, out, DRONE_BLOCK_FRAMES);
+    fine_level = o->level.now >> 15, fine_send = o->send.now >> 15, fine_send_reverb = o->send_reverb.now >> 15, fine_boost = o->boost.now >> 15;
+}
+static void fine_tests(void)
+{
+    drone_controls_t c = plain();
+    c.voice[0].on = 1;
+    c.voice[0].param[DRONE_LEVEL] = 100, c.voice[0].level_log = 1, c.voice[0].send = 32, c.voice[0].send_reverb = 7;
+    fine_call(&c, 0);
+    check("the fine parts at 0: the level's and the sends' glides go where the whole places take them (the engine of before)", fine_level == drone_level_gain(100 * 256, 1)
+          && fine_send == 32 * 256 && fine_send_reverb == 7 * 256 && fine_boost == 4096);
+    c.voice[0].level_fine = 128, c.voice[0].send_fine = 200, c.voice[0].send_reverb_fine = 1;
+    fine_call(&c, 0);
+    check("a fine part adds 1/256 of a place: the level halfway to the next fader place, the sends by their fine bytes", fine_level == drone_level_gain(100 * 256 + 128, 1)
+          && fine_level > drone_level_gain(100 * 256, 1) && fine_level < drone_level_gain(101 * 256, 1) && fine_send == 32 * 256 + 200 && fine_send_reverb == 7 * 256 + 1);
+    c.voice[0].param[DRONE_LEVEL] = 127, c.voice[0].level_fine = 255, c.voice[0].send = c.voice[0].send_reverb = 127, c.voice[0].send_fine = c.voice[0].send_reverb_fine = 255;
+    fine_call(&c, 0);
+    check("at 0 dB and at a send's top, a fine part goes no further: no boost, 127 * 256", fine_level == drone_level_gain(127 * 256, 1) && fine_boost == 4096
+          && fine_send == 127 * 256 && fine_send_reverb == 127 * 256);
+    c.voice[0].param[DRONE_LEVEL] = 150, c.voice[0].level_fine = 128;
+    fine_call(&c, 0);
+    check("over 0 dB a fine part goes no further than the whole place, as a cable does (drone_fader_room: the mixer gives none there)", fine_boost == drone_boost_q12(150 * 256)
+          && fine_level == drone_level_gain(127 * 256, 1));
+    c = kicked();
+    c.kick.level = 100, c.kick.send = 32, c.kick.send_reverb = 7;
+    fine_call(&c, 1);
+    check("the kick, fine parts at 0: as before", fine_level == drone_level_gain(100 * 256, 1) && fine_send == 32 * 256 && fine_send_reverb == 7 * 256);
+    c.kick.level_fine = 128, c.kick.send_fine = 200, c.kick.send_reverb_fine = 1;
+    fine_call(&c, 1);
+    check("the kick's fine parts as a voice's", fine_level == drone_level_gain(100 * 256 + 128, 1) && fine_send == 32 * 256 + 200 && fine_send_reverb == 7 * 256 + 1);
+    c.kick.level = 127, c.kick.level_fine = 255, c.kick.send = 127, c.kick.send_fine = 255;
+    fine_call(&c, 1);
+    check("the kick stops at 0 dB and at its sends' top, a fine part or not: no boost", fine_level == drone_level_gain(127 * 256, 1) && fine_boost == 4096 && fine_send == 127 * 256);
+}
 static void knob_moved_tests(void)
 {
     static drone_t moving, given;
@@ -10962,6 +11004,7 @@ int main(void)
     env_cable_order_tests();
     sides_runner_tests();
     knob_moved_tests();
+    fine_tests();
 #ifndef STAGE_NO_CLOCK
     stage_tests();
 #endif

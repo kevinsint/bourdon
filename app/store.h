@@ -179,8 +179,16 @@ typedef struct {
      * bytes: the values of layout 26 are all before them (STORE_VALUES_V26) */
     knob_mod_t design_mod[DRONE_VOICES][DESIGN_SLOTS][KNOB_MODS];
 } store_values_v27_t;
-#define STORE_LAYOUT 32u                /* a change to store_values_t, or to what one of its values means: the next
+#define STORE_LAYOUT 33u                /* a change to store_values_t, or to what one of its values means: the next
                                          * number, and a record of the old layout is left, or taken by store_values_take.
+                                         * The mixer's selection (Kevin, 2026-12-22: "every time I want to change, I always have to redo the four I want") is layout 33: one byte at the values' end, the mask of
+                                         * the strips the four knobs hold with no channel open, as its difference from its start (the mask XOR MIXER_PICK_START: 0 at its start). A layout 32 save (or older) has none,
+                                         * and loads the start selection, OP1, OP2, OP3 and the kick; a stored mask that is no selection (store_pick_load) loads it too. A firmware of before does not read a layout 33
+                                         * save: it is no record there (store_size).
+                                         * Layout 33 is the mixer's SQUARE curve too (T-032 part 1; Kevin, 2026-12-22, his D1 "Yes": a curve with more control, "saved sends converted to the same loudness", D6
+                                         * "SQUARE", D7 "Sends and LEVEL"): the same bytes, but a level's and a send's place mean another gain (mixer.h). A layout 32 save (or older) has each voice's level, the
+                                         * kick's, each GAIN a style keeps and every send in the places of before, and loads them as the nearest places of the same loudness (store_mixer_from_32): within half a
+                                         * place of the curve, under 0.2 dB from -30 dB up, up to 3 dB at the bottom, where a place of the curve is wider. A level over 0 dB stays as it was.
                                          * GLASS's feedback cable (Kevin, 2026-12-21: "remove the howl loop, but keep add a phase adjuster to the loop, so i can fine tune it. and the filter and the
                                          * polarity") is layout 32: each voice's cable's TIME, CUTOFF, RESONANCE, POLARITY and FILTER (each XOR its start) and their cables, at the values' end. A layout 31 save
                                          * (or older) has none, and loads with the five at their start, no cable: the cable as GLASS had it. A GLASS voice no longer plays its HOWL (its values stay the
@@ -260,7 +268,15 @@ typedef struct {
     uint16_t fb_time[DRONE_VOICES];
     uint8_t fb_cutoff[DRONE_VOICES], fb_resonance[DRONE_VOICES], fb_polarity[DRONE_VOICES], fb_filter[DRONE_VOICES];
     knob_mod_t fb_mod[DRONE_VOICES][DRONE_FB_NKNOB][KNOB_MODS];
+    /* layout 33 (Kevin, 2026-12-22: the mixer's selection), after all of layout 32's, so that a record of layout 32 is the start of one of this layout (STORE_VALUES_V32): the mask of the strips the
+     * four knobs hold with no channel open, as its difference from its start (mixer.h's MIXER_PICK_START; 0: the start one) */
+    uint8_t mixer_pick;
 } store_values_t;
+/* layout 32's values: all of these before the selection, 15944 bytes with no padding at their end (the byte after them is the selection's, and the struct's one byte of padding is the
+ * last): store_values_take sets every byte after them to 0, the selection at its start */
+#define STORE_VALUES_V32 offsetof(store_values_t, mixer_pick)
+_Static_assert(STORE_VALUES_V32 == 15944u && STORE_VALUES_V32 == offsetof(store_values_t, fb_mod) + sizeof ((store_values_t *)0)->fb_mod,
+               "layout 32's record is the 15944 bytes it was written with, its fb_mod the last");
 /* layout 31's values: all of these before the cable's five, 15764 bytes with no padding at their end: store_values_take sets every byte after them to 0, the five at their start */
 #define STORE_VALUES_V31 offsetof(store_values_t, fb_time)
 _Static_assert(STORE_VALUES_V31 == 15764u && STORE_VALUES_V31 == offsetof(store_values_t, kick_tail_mod) + sizeof ((store_values_t *)0)->kick_tail_mod,
@@ -604,7 +620,7 @@ static uint32_t store_crc(const void *record, uint32_t size)
 }
 static uint32_t store_size(uint32_t layout)     /* a record's bytes in a layout; 0: a layout not known */
 {
-    return layout == STORE_LAYOUT || layout == 31u || layout == 30u || layout == 29u || layout == 28u || layout == 27u || layout == 26u || layout == 25u || layout == 24u || layout == 23u || layout == 22u || layout == 21u || layout == 20u || layout == 19u || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
+    return layout == STORE_LAYOUT || layout == 32u || layout == 31u || layout == 30u || layout == 29u || layout == 28u || layout == 27u || layout == 26u || layout == 25u || layout == 24u || layout == 23u || layout == 22u || layout == 21u || layout == 20u || layout == 19u || layout == 18u || layout == 17u || layout == 16u || layout == 15u || layout == 14u || layout == 13u ? sizeof(store_record_t) : layout == 12u ? sizeof(store_record_v12_t) : layout == 11u ? STORE_RECORD_V11 : layout == 10u ? sizeof(store_record_v10_t) : layout == 9u ? sizeof(store_record_v9_t) : layout == 8u ? sizeof(store_record_v8_t) : layout == 7u ? sizeof(store_record_v7_t) : layout == 6u ? sizeof(store_record_v6_t) : layout == 5u ? sizeof(store_record_v5_t) : layout == 4u ? STORE_RECORD_V4 : layout == 3u ? STORE_RECORD_V3 : layout == 2u ? STORE_RECORD_V2 : layout == 1u ? sizeof(store_record_v1_t) : 0u;
 }
 /* `size` bytes of `values` packed into `packed` (of `room` bytes): a byte that is not 0 is itself; a run of 0 bytes is a 0 and its count, 1 .. 255, a run longer than
  * that is cut in pieces of 255. The packed bytes' count, or 0: they do not fit in the room */
@@ -674,11 +690,12 @@ static int store_seal(store_record_t *record, const store_values_t *values, uint
     return 1;
 }
 
-static int store_valid(const store_record_t *record)    /* of this layout or of layout 13 to 31 (its values whole when unpacked), or of layout 1 to 12 */
+static int store_valid(const store_record_t *record)    /* of this layout or of layout 13 to 32 (its values whole when unpacked), or of layout 1 to 12 */
 {
     uint32_t size = store_size(record->layout);
     return record->magic == STORE_MAGIC && size && record->check == store_crc(record, size)
            && (record->layout != STORE_LAYOUT || store_unpack(record->values, sizeof record->values, 0, sizeof(store_values_t)))
+           && (record->layout != 32u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V32))
            && (record->layout != 31u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V31))
            && ((record->layout != 30u && record->layout != 29u) || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V30))
            && (record->layout != 28u || store_unpack(record->values, sizeof record->values, 0, STORE_VALUES_V28))
@@ -911,6 +928,41 @@ static void store_kick_load(const store_values_t *values, volatile uint8_t *knob
         mod[DRONE_KICK_TAIL][n].from = values->kick_tail_mod[n].from;
         mod[DRONE_KICK_TAIL][n].amount = values->kick_tail_mod[n].amount;
     }
+}
+/* the levels and sends of a record of layout 32 or older (T-032 part 1), each voice's channel, the kick's and each style's GAIN it keeps, as the nearest places of the SQUARE curve at the same
+ * loudness (mixer_level_place, mixer_send_place): a level was the fader's place (0.39 dB each), a send a straight gain. A style's GAIN was kept as its difference from the level's start of then
+ * (STORE_LEVEL_START_V32, 96), and is kept as its difference from the start of now; a memory never left stays all zeros. Called on the record's own values alone, before any of an older layout's
+ * steps puts a new channel at its start (store_values_from_15): a start is in the curve's places already */
+#define STORE_LEVEL_START_V32 96u
+static void store_channel_from_32(mixer_channel_t *channel, int kick)
+{
+    channel->value[MIXER_LEVEL] = (uint8_t)mixer_level_place(kick ? channel->value[MIXER_LEVEL] & 127u : channel->value[MIXER_LEVEL]);
+    channel->value[MIXER_SEND_DELAY] = (uint8_t)mixer_send_place(channel->value[MIXER_SEND_DELAY]);
+    channel->value[MIXER_SEND_REVERB] = (uint8_t)mixer_send_place(channel->value[MIXER_SEND_REVERB]);
+}
+static void store_mixer_from_32(store_values_t *values)
+{
+    uint32_t v, s;
+    for (v = 0; v < DRONE_VOICES; v++)
+        store_channel_from_32(&values->mixer[v], 0);
+    store_channel_from_32(&values->kick_mixer, 1);
+    for (v = 0; v < DRONE_STRING_VOICE; v++)
+        for (s = 0; s < STYLE_NSTYLE; s++) {
+            style_memory_t *kept = &values->style_memory[v][s];
+            if (kept->knob[PLAY_STYLE] == STYLE_MEMORY_KEPT)
+                kept->gain = (uint8_t)(mixer_level_place(mixer_fader_held(kept->gain ^ STORE_LEVEL_START_V32)) ^ mixer_spec[MIXER_LEVEL].start);
+        }
+}
+/* the mixer's selection between the record and the instrument: a save puts its mask XOR its start (0 at its start, as every older layout's bytes after theirs); a load takes it back, and a
+ * mask that is no selection (mixer_pick_valid: a flash that is not ours) is the start one */
+static void store_pick_save(store_values_t *values, uint32_t pick)
+{
+    values->mixer_pick = (uint8_t)(pick ^ MIXER_PICK_START);
+}
+static uint32_t store_pick_load(const store_values_t *values)
+{
+    uint32_t pick = values->mixer_pick ^ MIXER_PICK_START;
+    return mixer_pick_valid(pick) ? pick : MIXER_PICK_START;
 }
 /* a voice between the record and the instrument: a save puts all of it but its howl as it is (store_play_t), and its howl, each value as its difference from its start (so a howl at its start
  * is zeros), and its fine PITCH, its VCA and its cables, its designed knobs and their cables as they are (the gone loop macros 0), its feedback cable's five as their differences from their start
@@ -1642,7 +1694,7 @@ static void store_values_first(const store_record_t *record, store_values_t *val
     store_unpack(record->values, sizeof record->values, values, size);
 }
 /* the values of a valid record into `room` (not in the record): of this layout unpacked; of layout 27 or older as it has them (store_values_take_27), then made a layout 28 set
- * (store_values_from_27). Then of every one before 16, store_values_from_15; of layouts 12 to 17, the kick's FILTER as HP and LP (store_kick_from_filter), of layout 18 LP open (store_kick_from_18); of
+ * (store_values_from_27). Then of every one before 33, store_mixer_from_32; of every one before 16, store_values_from_15; of layouts 12 to 17, the kick's FILTER as HP and LP (store_kick_from_filter), of layout 18 LP open (store_kick_from_18); of
  * every one, a voice's level held within the fader, then store_styles_by_rule (of a layout before 13 with no OP5 of its own: it is a start's); of every one before 20, store_floor_from_before; of every
  * one before 21, store_memories_at_start; of every one before 22, store_howls_at_start; of every one before 23, store_howl_fines_at_start; of every one before 24, store_howl_macros_at_start; of every
  * one before 25, store_envs_at_start; of every one before 26, store_designs_at_start and store_floor_memories_from_25; of every one before 27, store_cables_at_start; of every one before 29,
@@ -1654,6 +1706,8 @@ static void store_values_take(const store_record_t *record, store_room_t *room)
     uint32_t v, layout = record->layout;
     if (layout == STORE_LAYOUT) {
         store_unpack(record->values, sizeof record->values, values, sizeof *values);
+    } else if (layout == 32u) {                 /* layout 32's values are the first part of this layout's: the selection at its start */
+        store_values_first(record, values, STORE_VALUES_V32);
     } else if (layout == 31u) {                 /* layout 31's values are the first part of this layout's: its TAIL as it saved it */
         store_values_first(record, values, STORE_VALUES_V31);
     } else if (layout == 30u || layout == 29u) {        /* layout 29's and 30's values are the first part of this layout's (what the sequencers' mean changed in 30: store_values_from_29) */
@@ -1665,6 +1719,8 @@ static void store_values_take(const store_record_t *record, store_room_t *room)
         store_values_take_27(record, &room->before);
         store_values_from_27(room);
     }
+    if (layout < STORE_LAYOUT)                  /* the mixer's places of before as the SQUARE curve's: before any step below puts a channel at its start */
+        store_mixer_from_32(values);
     if (layout < 16u)
         store_values_from_15(layout, values);
     if (layout == 18u)                          /* a kick with no low-pass */

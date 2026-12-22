@@ -26,7 +26,8 @@
 /* a value that links move (a target): where it is in drone_voice_controls_t, its kind, how its links go together, its range */
 enum { DESIGN_U8,                       /* a byte, low .. high */
        DESIGN_S8,                       /* a signed byte (an LFO's amount), low .. high */
-       DESIGN_LEVEL,                    /* the GAIN (param[DRONE_LEVEL]), as U8, and a GAIN that is 0 (OFF) stays 0 */
+       DESIGN_LEVEL,                    /* the GAIN (param[DRONE_LEVEL]), as U8, and a GAIN that is 0 (OFF: its place and its fine part, level_fine, 0) stays 0. The fine part stays as it is:
+                                         * the move is in the fader's whole places, as it always was (the SQUARE curve's places 1 to 7 are fine parts of place 0, T-032 part 1) */
        DESIGN_HOWL_PITCH,               /* the howl's PITCH in 1/128 semitone, 0 .. DRONE_HOWL_PITCH_TOP: howl[DRONE_HOWL_PITCH] (whole semitones) and howl_fine (the part of one); `at` is howl[DRONE_HOWL_PITCH]'s */
        DESIGN_U8_LESS,                  /* a byte that is `high` less the value Macro Craft moves (the high cut's band_high_less is 127 less the knob): the move is the knob's, not the byte's */
        DESIGN_OSC_PITCH, DESIGN_OSC_FINE,    /* an oscillator's pitch and fine tuning, the two bytes from `at` (style_patch makes them from the voice's FREQ, and the style's own offset of the oscillator: the pair is one
@@ -229,7 +230,7 @@ static void design_apply_target(const design_t *design, uint32_t n, const uint16
         *byte = (uint8_t)(target->high - design_held(target->high - *byte + move, target->low, target->high));
     else {
         now = target->kind == DESIGN_S8 ? (int8_t)*byte : *byte;
-        if (target->kind != DESIGN_LEVEL || now != 0)       /* a GAIN that is OFF stays OFF */
+        if (target->kind != DESIGN_LEVEL || now != 0 || controls->level_fine)      /* a GAIN that is OFF stays OFF */
             *byte = (uint8_t)design_held(now + move, target->low, target->high);
     }
 }

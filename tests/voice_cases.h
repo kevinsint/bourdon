@@ -77,7 +77,9 @@ static uint64_t voice_cases_hash(const void *bytes, uint32_t size)     /* FNV-1a
         h = (h ^ *b++) * 0x100000001B3ull;
     return h;
 }
-static uint64_t voice_case_heard(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted)    /* the hash of the controls the engine gets, in 5b26461's form */
+/* the hash of the controls the engine gets, in 5b26461's form, by play_voice_patch: its mixer is the SQUARE curve's since T-032 part 1 (2026-12-22), which tests/voice_patch_golden.h does not
+ * hold. The golden is checked, and must be made again, through style_test's seam onto the engine, voice_case_heard_by with mixer_apply_old (the mixer of before), never with this */
+static uint64_t voice_case_heard(const play_voice_t *play, const mixer_channel_t *channel, uint32_t duck, int muted)
 {
     drone_voice_controls_t patch;
     voice_controls_v27_t was;

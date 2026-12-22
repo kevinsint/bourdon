@@ -77,11 +77,21 @@ static store_values_v27_t capped(const store_values_v27_t *was)     /* the value
     to27(&now, &back);
     return back;
 }
-static void as_v30_27(store_values_v27_t *values)      /* the kick's sequencer of an older record (layout 15 to 29's law) as a take makes it: store_values_from_29, in layout 27's form */
+/* the values of an older record (layout 15 to 29) as a take makes them, in layout 27's form: the kick's sequencer in layout 30's law (store_values_from_29), and the mixer's levels and sends, and
+ * each GAIN a style keeps, on the SQUARE curve of layout 33 (store_mixer_from_32; T-032 part 1: layout_33_curve_tests and panel_test prove its law) */
+static void as_v33_27(store_values_v27_t *values)
 {
     static store_values_t now;
     to28(values, &now);
     store_values_from_29(&now);
+    store_mixer_from_32(&now);
+    to27(&now, values);
+}
+static void as_curve_27(store_values_v27_t *values)     /* the mixer's places alone, of a record of layout 13 or 14 (it has no sequencer of layout 15's law) */
+{
+    static store_values_t now;
+    to28(values, &now);
+    store_mixer_from_32(&now);
     to27(&now, values);
 }
 static void take28(const store_record_t *record, store_values_t *values)       /* store_values_take, in this layout's form */
@@ -402,6 +412,67 @@ static int kick_filter_taken_in_three(uint8_t f, int8_t amount, uint8_t hp, int8
 
 /* Kevin's patch of 2026-12-19 (layout 29, read over serial V from his FM-1): taken as layout 30, each of his thirteen sequencers (the kick's, SEQ 1 .. 12) by the table of store_values_from_29,
  * and the steps of loop 0's hits by the old law (tests/kickseq_reference.h) against the new (seqlaw_loop): listed, each the same step or one off */
+/* ---- T-032 part 1 (Kevin, 2026-12-22, his D1 "Yes": saved sends "converted to the same loudness"; D6 "SQUARE", D7 "Sends and LEVEL"): a level of a record of layout 32 or older is a fader place
+ * (0.39 dB each), a send a straight gain; each loads as the nearest place of the SQUARE curve. Their gains in the engine in dB, and how far a loaded one is off its saved one: half a place of
+ * the curve at most and the table's 0.1 dB (panel_test checks every place: under 0.3 dB from -30 dB up, 1.2 dB at most at the bottom, where a place of the curve is wider) ---- */
+static double saved_level_db(uint32_t level)    /* the engine's gain of a saved level, up to 0 dB */
+{
+    return 20.0 * log10(drone_fader_q8[level & 127u] / (127.0 * 256.0));
+}
+static double loaded_level_db(uint32_t place)   /* and of a place of the curve */
+{
+    return 20.0 * log10(drone_between(drone_fader_q8, (int32_t)mixer_level_q8[place & 127u]) / (127.0 * 256.0));
+}
+static int converted_near(double saved_db, double loaded_db, uint32_t place, double *worst)
+{
+    double off = fabs(loaded_db - saved_db);
+    *worst = off > *worst ? off : *worst;
+    return place && off <= 40.0 * log10(place / (place - 0.5)) + 0.1;
+}
+/* a saved channel (`saved`: its level a fader place, a voice's to 188 or the kick's to 127, its sends straight gains) and the channel it loads as: each within the bound, a level over 0 dB as it was,
+ * OFF as OFF, the pan and PRE or POST as they were; its line printed */
+static int channel_converted(const char *name, const mixer_channel_t *saved, const mixer_channel_t *loaded, int kick, double *worst)
+{
+    uint32_t level = kick ? saved->value[MIXER_LEVEL] & 127u : mixer_fader_held(saved->value[MIXER_LEVEL]), k;
+    int ok = loaded->value[MIXER_PAN] == saved->value[MIXER_PAN] && loaded->post == saved->post;
+    ok &= level > DRONE_FADER_UNITY ? loaded->value[MIXER_LEVEL] == level : !level ? !loaded->value[MIXER_LEVEL]
+          : converted_near(saved_level_db(level), loaded_level_db(loaded->value[MIXER_LEVEL]), loaded->value[MIXER_LEVEL], worst);
+    for (k = MIXER_SEND_DELAY; k <= MIXER_SEND_REVERB; k++) {
+        uint32_t send = saved->value[k] & 127u;
+        ok &= !send ? !loaded->value[k] : converted_near(20.0 * log10(send / 127.0), 20.0 * log10(mixer_send_q8(loaded->value[k]) / (127.0 * 256.0)), loaded->value[k], worst);
+    }
+    printf("store_test:   %s: LEVEL %u (%.2f dB) loads as %u (%.2f dB), SEND 1 %u as %u, SEND 2 %u as %u\n", name, level, level && level <= DRONE_FADER_UNITY ? saved_level_db(level) : 0.0,
+           loaded->value[MIXER_LEVEL], level && level <= DRONE_FADER_UNITY ? loaded_level_db(loaded->value[MIXER_LEVEL]) : 0.0, saved->value[MIXER_SEND_DELAY] & 127u,
+           loaded->value[MIXER_SEND_DELAY], saved->value[MIXER_SEND_REVERB] & 127u, loaded->value[MIXER_SEND_REVERB]);
+    return ok;
+}
+/* his patch's six channels and the style memories he left, saved (`raw`, a record's values of layout 28 or 29: the mixer's places are this layout's) against `taken` */
+static void his_channels_converted(const char *which, const uint8_t *raw, const store_values_t *taken)
+{
+    const store_values_t *saved = (const store_values_t *)raw;
+    char name[16];
+    double worst = 0.0;
+    uint32_t v, s, ok = 1, kept = 0;
+    printf("store_test: %s, the mixer of before as the SQUARE curve (T-032 part 1):\n", which);
+    for (v = 0; v < DRONE_VOICES; v++) {
+        snprintf(name, sizeof name, "OP%u", v + 1u);
+        ok &= channel_converted(name, &saved->mixer[v], &taken->mixer[v], 0, &worst);
+    }
+    ok &= channel_converted("KICK", &saved->kick_mixer, &taken->kick_mixer, 1, &worst);
+    for (v = 0; v < DRONE_STRING_VOICE; v++)
+        for (s = 0; s < STYLE_NSTYLE; s++) {
+            uint32_t gain = mixer_fader_held(saved->style_memory[v][s].gain ^ 96u), now = taken->style_memory[v][s].gain ^ mixer_spec[MIXER_LEVEL].start;
+            if (saved->style_memory[v][s].knob[PLAY_STYLE] != STYLE_MEMORY_KEPT) {
+                ok &= taken->style_memory[v][s].gain == saved->style_memory[v][s].gain;
+                continue;
+            }
+            kept++;
+            ok &= gain > DRONE_FADER_UNITY ? now == gain : !gain ? !now : converted_near(saved_level_db(gain), loaded_level_db(now), now, &worst);
+        }
+    printf("store_test:   %u style memories kept; the most a loaded gain is off its saved one: %.3f dB\n", kept, worst);
+    check(which, ok);
+}
+
 static void his_patch_29(void)
 {
     static uint8_t raw[STORE_VALUES_V30];     /* layout 29's values: the 15758 bytes before TAIL */
@@ -426,6 +497,7 @@ static void his_patch_29(void)
     check("sealed as layout 29's firmware did: a saved record", store_pack(raw, sizeof raw, record.values, sizeof record.values) > 0u
           && (record.check = store_crc(&record, sizeof record), store_valid(&record)));
     take28(&record, &taken);
+    his_channels_converted("his patch of 2026-12-19 (layout 29): each level, each send and each GAIN he left in a style loads within the spec's bound, at the same loudness", raw, &taken);
     store_seqs_load(&taken, seqs);
     for (q = 0; q <= DRONE_SEQS; q++) {         /* the kick's first, then SEQ 1 .. 12 */
         uint8_t old[KICKSEQ_REF_NVALUE];
@@ -498,8 +570,8 @@ static void layout_32_tests(void)
     play_voice_t voice[DRONE_VOICES], back, start;
     uint32_t v, ok = 1;
     check("layout 32's fields end the values, after layout 31's 15764 bytes; a record of layout 31 and of 32 is as long as the others, 33 is none; the room is the same",
-          STORE_LAYOUT == 32u && STORE_VALUES_V31 == 15764u && offsetof(store_values_t, fb_time) == STORE_VALUES_V31 && store_size(31) == sizeof(store_record_t)
-          && store_size(32) == sizeof(store_record_t) && store_size(33) == 0u && sizeof(store_room_t) == sizeof(store_values_v27_t));
+          STORE_LAYOUT == 33u && STORE_VALUES_V31 == 15764u && offsetof(store_values_t, fb_time) == STORE_VALUES_V31 && store_size(31) == sizeof(store_record_t)
+          && store_size(32) == sizeof(store_record_t) && store_size(33) == sizeof(store_record_t) && store_size(34) == 0u && sizeof(store_room_t) == sizeof(store_values_v27_t));
     memset(&now_in, 0, sizeof now_in);
     now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
     play_voice_start(&start, 2);
@@ -514,7 +586,7 @@ static void layout_32_tests(void)
           now_in.fb_time[3] == ((100u + 777u * 3u) ^ 256u) && now_in.fb_cutoff[3] == ((10u + 60u) ^ 100u) && now_in.fb_resonance[3] == 95u && now_in.fb_polarity[3] == 1u && now_in.fb_filter[3] == 3u
           && !memcmp(now_in.fb_mod[3], voice[3].fb_mod, sizeof voice[3].fb_mod));
     memset(slots, 0xFF, sizeof slots);
-    ok = store_seal(&slots[1], &now_in, 80) && store_valid(&slots[1]) && store_newest(slots) == 1 && slots[1].layout == 32u;
+    ok = store_seal(&slots[1], &now_in, 80) && store_valid(&slots[1]) && store_newest(slots) == 1 && slots[1].layout == STORE_LAYOUT;
     memset(&now_out, 0x55, sizeof now_out);
     take28(&slots[1], &now_out);
     ok &= !memcmp(&now_in, &now_out, sizeof now_in);
@@ -523,7 +595,7 @@ static void layout_32_tests(void)
         store_voice_load(&now_out, v, &back);
         ok &= fb_same(&back, &voice[v]);
     }
-    check("a save and load of layout 32: every voice's four and their cables come back, the values byte for byte", ok);
+    check("a save and load: every voice's four and their cables come back, the values byte for byte", ok);
     now_in.fb_time[1] = 0xFFFFu, now_in.fb_cutoff[1] = 0xFFu, now_in.fb_resonance[1] = 0xFFu, now_in.fb_polarity[1] = 0xFFu, now_in.fb_filter[1] = 0xFFu;     /* a flash that is not ours */
     now_in.fb_mod[1][2][0] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 120 }, now_in.fb_mod[1][2][1] = (knob_mod_t){ KNOB_FROM_LFO + 2u, 90 };
     ok = store_seal(&slots[1], &now_in, 81) && store_valid(&slots[1]);
@@ -578,6 +650,112 @@ static void layout_31_to_32_tests(void)
     check("and their bytes in the values are zeros", ok);
 }
 
+/* ---- layout 33 (Kevin, 2026-12-22, T-032 part 4: "every time I want to change, I always have to redo the four I want"): the mixer's selection, the mask of the channels the four knobs hold with
+ * no channel open, as its difference from its start (the mask XOR MIXER_PICK_START: at its start it is 0), after all of layout 32's values (STORE_VALUES_V32, 15944 bytes). A record of layout
+ * 32 or older loads the start one (OP1, OP2, OP3, the kick); a stored one that is no selection loads it too ---- */
+static void layout_33_tests(void)
+{
+    static store_values_t now_in, now_out;
+    static store_record_t record;
+    uint32_t pick, layout, ok = 1;
+    check("layout 33's byte ends the values, after layout 32's 15944 bytes: the room is the same, a record of layout 32 and of 33 is as long as the others",
+          STORE_LAYOUT == 33u && STORE_VALUES_V32 == 15944u && offsetof(store_values_t, mixer_pick) == STORE_VALUES_V32 && STORE_VALUES_V32 == offsetof(store_values_t, fb_mod) + sizeof now_in.fb_mod
+          && store_size(32) == sizeof(store_record_t) && store_size(33) == sizeof(store_record_t) && sizeof(store_room_t) == sizeof(store_values_v27_t));
+    memset(&now_in, 0, sizeof now_in);
+    now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;       /* the rule: OP5 is the BOW, so that a record comes back byte for byte */
+    store_pick_save(&now_in, MIXER_PICK_START);
+    check("the start selection is a 0 in the record (so every older layout's zero is the start one)", !now_in.mixer_pick && store_pick_load(&now_in) == MIXER_PICK_START);
+    for (pick = 1, ok = 1; pick < 64u; pick++) {
+        if (!mixer_pick_valid(pick))
+            continue;
+        store_pick_save(&now_in, pick);
+        ok &= now_in.mixer_pick == (pick ^ MIXER_PICK_START) && store_pick_load(&now_in) == pick;
+    }
+    check("every selection comes back as it went", ok);
+    store_pick_save(&now_in, 1u << 0 | 1u << 2 | 1u << 3 | 1u << 5);
+    memset(&record, 0xFF, sizeof record);
+    ok = store_seal(&record, &now_in, 91) && store_valid(&record) && record.layout == STORE_LAYOUT;
+    memset(&now_out, 0x55, sizeof now_out);
+    take28(&record, &now_out);
+    check("a save and load of layout 33: the selection OP1, OP3, OP4, the kick comes back, the values byte for byte", ok && store_pick_load(&now_out) == (1u << 0 | 1u << 2 | 1u << 3 | 1u << 5)
+          && !memcmp(&now_in, &now_out, sizeof now_in));
+    for (layout = 32u; layout >= 30u; layout--) {       /* a record of an older layout: the values it had, the selection at its start */
+        memset(&record, 0, sizeof record);
+        record.magic = STORE_MAGIC, record.layout = layout, record.count = 92;
+        ok = store_pack(&now_in, layout == 32u ? STORE_VALUES_V32 : layout == 31u ? STORE_VALUES_V31 : STORE_VALUES_V30, record.values, sizeof record.values) > 0u;
+        record.check = store_crc(&record, sizeof record);
+        ok &= store_valid(&record);
+        memset(&now_out, 0x55, sizeof now_out);
+        take28(&record, &now_out);
+        check(layout == 32u ? "a record of layout 32 loads the start selection: OP1, OP2, OP3, the kick" : layout == 31u ? "a record of layout 31 too" : "a record of layout 30 too",
+              ok && store_pick_load(&now_out) == MIXER_PICK_START && !now_out.mixer_pick);
+    }
+    for (layout = 29u, ok = 1; layout >= 28u; layout--) {
+        memset(&record, 0, sizeof record);
+        record.magic = STORE_MAGIC, record.layout = layout, record.count = 93;
+        ok &= store_pack(&now_in, layout == 29u ? STORE_VALUES_V30 : STORE_VALUES_V28, record.values, sizeof record.values) > 0u;
+        record.check = store_crc(&record, sizeof record);
+        memset(&now_out, 0x55, sizeof now_out);
+        take28(&record, &now_out);
+        ok &= store_valid(&record) && store_pick_load(&now_out) == MIXER_PICK_START;
+    }
+    check("and of layouts 29 and 28", ok);
+    {   /* a stored selection that is no selection (a flash that is not ours): no strip over the sixth, none at all, five or six strips, a bit past the sixth */
+        static const uint8_t bad[] = { 0x00 ^ 0x27, 0x40 ^ 0x27, 0xFF, 0x1F ^ 0x27, 0x3F ^ 0x27, 0x80 ^ 0x27, 0x41 ^ 0x27 };
+        uint32_t k;
+        for (k = 0, ok = 1; k < sizeof bad; k++) {
+            now_in.mixer_pick = bad[k];
+            ok &= store_pick_load(&now_in) == MIXER_PICK_START;
+        }
+        check("a stored selection that is none (empty, past the sixth strip, five or six strips) loads the start one", ok);
+        now_in.mixer_pick = (uint8_t)(0x24u ^ 0x27u);
+        ok = store_seal(&record, &now_in, 94) && store_valid(&record);
+        take28(&record, &now_out);
+        check("and a good one through a sealed record: OP3 and the kick", ok && store_pick_load(&now_out) == 0x24u);
+    }
+}
+
+/* ---- layout 33 too (T-032 part 1): a record of layout 32 or older has its levels and sends in the places of before, and loads them converted (store_mixer_from_32); a record of layout 33 has
+ * them in the places of the SQUARE curve, and loads them as they are ---- */
+static void layout_33_curve_tests(void)
+{
+    static store_values_t now_in, now_out;
+    static store_record_t record;
+    static const uint8_t level[DRONE_VOICES] = { 96, 1, 127, 160, 0 }, send[DRONE_VOICES] = { 32, 1, 127, 77, 0 };
+    uint32_t v, ok = 1;
+    memset(&now_in, 0, sizeof now_in);
+    now_in.play[DRONE_STRING_VOICE].knob[PLAY_STYLE] = STYLE_BOW;
+    for (v = 0; v < DRONE_VOICES; v++) {
+        now_in.mixer[v].value[MIXER_LEVEL] = level[v], now_in.mixer[v].value[MIXER_PAN] = (uint8_t)(10u + v);
+        now_in.mixer[v].value[MIXER_SEND_DELAY] = send[v], now_in.mixer[v].value[MIXER_SEND_REVERB] = send[(v + 1u) % DRONE_VOICES], now_in.mixer[v].post = (uint8_t)(v & 1u);
+    }
+    now_in.kick_mixer.value[MIXER_LEVEL] = 100, now_in.kick_mixer.value[MIXER_SEND_DELAY] = 32, now_in.kick_mixer.value[MIXER_SEND_REVERB] = 127;
+    now_in.style_memory[0][STYLE_GLASS].knob[PLAY_STYLE] = STYLE_MEMORY_KEPT;  /* left at the old start, 96: 0 in the record */
+    now_in.style_memory[1][STYLE_REED].knob[PLAY_STYLE] = STYLE_MEMORY_KEPT, now_in.style_memory[1][STYLE_REED].gain = 150u ^ 96u;
+    now_in.style_memory[2][STYLE_TIDE].knob[PLAY_STYLE] = STYLE_MEMORY_KEPT, now_in.style_memory[2][STYLE_TIDE].gain = 1u ^ 96u;
+    memset(&record, 0, sizeof record);
+    record.magic = STORE_MAGIC, record.layout = 32, record.count = 95;
+    ok &= store_pack(&now_in, STORE_VALUES_V32, record.values, sizeof record.values) > 0u;
+    record.check = store_crc(&record, sizeof record);
+    ok &= store_valid(&record);
+    take28(&record, &now_out);
+    check("a record of layout 32: each voice's LEVEL at the same loudness, its old start 96 (-12.2 dB) as 63, 1 (-49.6 dB) as 7, 0 dB as 127, over 0 dB as it was, OFF as OFF", ok
+          && now_out.mixer[0].value[MIXER_LEVEL] == 63 && now_out.mixer[1].value[MIXER_LEVEL] == 7 && now_out.mixer[2].value[MIXER_LEVEL] == 127
+          && now_out.mixer[3].value[MIXER_LEVEL] == 160 && now_out.mixer[4].value[MIXER_LEVEL] == 0);
+    check("each send too: 32 (the old start) as 64, 1 as 11, its top as 127, 77 as 99, OFF as OFF; the pans and PRE or POST as they were",
+          now_out.mixer[0].value[MIXER_SEND_DELAY] == 64 && now_out.mixer[1].value[MIXER_SEND_DELAY] == 11 && now_out.mixer[2].value[MIXER_SEND_DELAY] == 127
+          && now_out.mixer[3].value[MIXER_SEND_DELAY] == 99 && now_out.mixer[4].value[MIXER_SEND_DELAY] == 0 && now_out.mixer[4].value[MIXER_SEND_REVERB] == 64
+          && now_out.mixer[3].value[MIXER_PAN] == 13 && now_out.mixer[3].post == 1 && now_out.mixer[2].post == 0);
+    check("the kick's channel: its level 100 and its sends the same way", now_out.kick_mixer.value[MIXER_LEVEL] == mixer_level_place(100) && now_out.kick_mixer.value[MIXER_SEND_DELAY] == 64
+          && now_out.kick_mixer.value[MIXER_SEND_REVERB] == 127);
+    check("a style's GAIN it keeps: the old start (a 0 in the record) as 63, 150 as it was, 1 as 7, each kept as its difference from the new start, 64; a memory not kept stays all zeros",
+          (now_out.style_memory[0][STYLE_GLASS].gain ^ 64u) == 63u && (now_out.style_memory[1][STYLE_REED].gain ^ 64u) == 150u && (now_out.style_memory[2][STYLE_TIDE].gain ^ 64u) == 7u
+          && now_out.style_memory[0][STYLE_FLOOR].gain == 0 && now_out.style_memory[3][STYLE_GLASS].gain == 0 && mixer_spec[MIXER_LEVEL].start == 64);
+    ok = store_seal(&record, &now_out, 96) && store_valid(&record) && record.layout == 33u;
+    take28(&record, &now_in);
+    check("a record of layout 33: the places as saved, not converted again", ok && !memcmp(&now_in, &now_out, sizeof now_in));
+}
+
 int main(void)
 {
     store_record_t *record = &slots[0];
@@ -628,7 +806,7 @@ int main(void)
     values_in.design_mod[1][2][0] = (knob_mod_t){ KNOB_FROM_LFO + 4u, -35 };
     values_in.design_mod[4][7][2] = (knob_mod_t){ KNOB_FROM_ENV + 11u, 100 };
     check("a record of this layout is sealed, with the designed knobs' cables", seal28(record, &values_in, 7));
-    check("a sealed record is a saved one, with its count, of layout 32", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 32u);
+    check("a sealed record is a saved one, with its count, of layout 33", store_valid(record) && record->count == 7 && record->layout == STORE_LAYOUT && STORE_LAYOUT == 33u);
     memset(&values_out, 0x55, sizeof values_out);
     take27(record, &values_out);
     check("its values are taken as they were, every byte of them: five voices, five channels, the mutes, the duck's five amounts and four values, the styles' memories, the howls, their fine pitch, FLOOR's loop macros, the envelopes and the VCAs", !memcmp(&values_in, &values_out, sizeof values_in)
@@ -695,7 +873,7 @@ int main(void)
                              && !taken.play[v].bank_amount[PLAY_BANKED_LP][l];
         }
         check("its values are taken as they were", taken.play[1].freq == 5000 && taken.play[1].knob[PLAY_TONE] == 99 && taken.play[2].dis[2] == 70
-              && taken.mixer[2].value[0] == 77 && taken.tempo == 133 && taken.tempo_amount[4] == 25);
+              && taken.mixer[2].value[0] == mixer_level_place(77) && taken.tempo == 133 && taken.tempo_amount[4] == 25);    /* its level on the curve (T-032 part 1) */
         check("but its link: a FM link on a voice that is no BOW is gone, SOURCE SELF; OWN and its amount at their start, as no knob holds them now",
               taken.play[1].bow_source == DRONE_LOOP_SELF && taken.play[1].knob[PLAY_OWN] == 127 && taken.play[1].knob[PLAY_LINK] == 0
               && taken.play[2].bank_amount[PLAY_BANKED_OWN][11] == 0);
@@ -829,7 +1007,7 @@ int main(void)
               taken.play[0].freq == 5376 && taken.play[4].knob[PLAY_STYLE] == STYLE_BOW && taken.play[4].knob[PLAY_TONE] == 33
               && taken.play[4].knob[PLAY_LP] == 101 && taken.play[2].bow_source == DRONE_LOOP_SELF && taken.play[2].dis_to[1] == DRONE_TO_PITCH
               && taken.play[2].bank_amount[PLAY_BANKED_TONE][4] == 45 && taken.play[2].bank_amount[PLAY_BANKED_LP][11] == -77
-              && taken.mixer[4].value[0] == 66 && taken.tempo == 99 && taken.dj[DRONE_DJ_KNOB_FILTER] == 30
+              && taken.mixer[4].value[0] == mixer_level_place(66) && taken.tempo == 99 && taken.dj[DRONE_DJ_KNOB_FILTER] == 30
               && taken.bank_amount[3][1][2] == -9);
         check("a layout 4 record's BOW, on OP2, swaps with OP5, which the record did not have: its channel and its mute go with it (OP2 was heard, OP5 is a new muted voice), and OP2 is a FLOOR",
               taken.play[1].knob[PLAY_STYLE] == STYLE_FLOOR && taken.mixer[1].value[0] == mixer_channel_new().value[0] && taken.muted == (0x04 | 1u << 1 | 1u << 3));
@@ -876,7 +1054,7 @@ int main(void)
               taken.play[4].knob[PLAY_STYLE] == STYLE_BOW && taken.play[4].knob[PLAY_TONE] == 20 && taken.play[4].knob[PLAY_RING] == 12
               && taken.play[4].knob[PLAY_BRIGHT] == 120 && taken.play[2].bow_source == DRONE_LOOP_SELF
               && taken.play[2].bank_amount[PLAY_BANKED_RING][5] == -60 && taken.play[2].bank_amount[PLAY_BANKED_BRIGHT][11] == 100
-              && taken.mixer[4].value[0] == 66 && taken.tempo == 99 && taken.muted == (0x03 | NEW_MUTED) && taken.bank_amount[3][1][2] == -9 && taken.play[1].knob[PLAY_STYLE] == STYLE_FLOOR);
+              && taken.mixer[4].value[0] == mixer_level_place(66) && taken.tempo == 99 && taken.muted == (0x03 | NEW_MUTED) && taken.bank_amount[3][1][2] == -9 && taken.play[1].knob[PLAY_STYLE] == STYLE_FLOOR);
         old.values.tempo = 100;
         memcpy(&slots[1], &old, sizeof old);
         check("changed after its seal: left", !store_valid(&slots[1]));
@@ -1059,7 +1237,7 @@ int main(void)
               && taken.play[1].knob[PLAY_STRUCTURE] == 127 && taken.play[2].knob[PLAY_STRUCTURE] == 3
               && taken.play[2].bank_amount[PLAY_BANKED_RING][5] == -60 && taken.play[2].bank_amount[PLAY_BANKED_BRIGHT][11] == 100
               && taken.play[2].bank_amount[PLAY_BANKED_BOUNCE][3] == -45 && taken.play[2].bank_amount[PLAY_BANKED_STRUCTURE][7] == 38
-              && taken.play[2].dis[1] == 70 && taken.mixer[2].value[0] == 77 && taken.muted == (0x03 | NEW_MUTED) && taken.tempo == 77
+              && taken.play[2].dis[1] == 70 && taken.mixer[2].value[0] == mixer_level_place(77) && taken.muted == (0x03 | NEW_MUTED) && taken.tempo == 77
               && taken.root == 9 && taken.scale == DRONE_SCALE_MELODIC && taken.mode == 6);
         old.values.tempo = 78;
         memcpy(&slots[1], &old, sizeof old);
@@ -1116,7 +1294,7 @@ int main(void)
               && taken.play[1].knob[PLAY_STRUCTURE] == 127 && taken.play[4].bank_amount[PLAY_BANKED_STRUCTURE][7] == 38 && taken.muted == (0x03 | 1u << 3 | 1u << 2));
         check("its BOW, on OP3, swapped with OP5, which the record did not have: OP3 is a FLOOR, a new voice, and the mutes of the two went with them", taken.play[2].knob[PLAY_STYLE] == STYLE_FLOOR);
         check("and all after the voices as saved: the disruptors, the mixer, the tempo, the key (ROOT A, MELODIC MINOR, mode 6)", taken.play[0].dis[2] == 66
-              && taken.mixer[1].value[0] == 55 && taken.tempo == 141 && taken.root == 9 && taken.scale == DRONE_SCALE_MELODIC && taken.mode == 6);
+              && taken.mixer[1].value[0] == mixer_level_place(55) && taken.tempo == 141 && taken.root == 9 && taken.scale == DRONE_SCALE_MELODIC && taken.mode == 6);
         for (v = 0; v < DRONE_VOICES; v++)
             for (k = 0; k < DRONE_SOURCE_NCTL; k++) {
                 start_ok &= taken.play[v].knob[PLAY_SOURCE1 + k] == play_knob_spec[PLAY_SOURCE1 + k].start;
@@ -1221,8 +1399,8 @@ int main(void)
               && taken.kick[store_kick_place_of(DRONE_KICK_LPQ)] == 127 && taken.kick_amount[store_kick_place_of(DRONE_KICK_LPQ)][2] == 33
               && taken.kick[store_kick_place_of(DRONE_KICK_DRIVE)] == 127
               && taken.kick_amount[store_kick_place_of(DRONE_KICK_HPQ)][0] == 55 && taken.kick_mixer.value[MIXER_PAN] == 10
-              && taken.kick_mixer.value[MIXER_SEND_REVERB] == 120 && taken.kick_mixer.post == 1 && taken.muted == (0x01 | NEW_MUTED | 1u << MIXER_KICK)
-              && taken.play[2].knob[PLAY_SOURCE4] == 11 && taken.play[0].freq == 4000 && taken.mixer[1].value[MIXER_SEND_DELAY] == 99 && taken.mixer[2].post == 1
+              && taken.kick_mixer.value[MIXER_SEND_REVERB] == mixer_send_place(120) && taken.kick_mixer.post == 1 && taken.muted == (0x01 | NEW_MUTED | 1u << MIXER_KICK)
+              && taken.play[2].knob[PLAY_SOURCE4] == 11 && taken.play[0].freq == 4000 && taken.mixer[1].value[MIXER_SEND_DELAY] == mixer_send_place(99) && taken.mixer[2].post == 1
               && taken.tempo == 133 && taken.dj[DRONE_DJ_KNOB_HIGH_RES] == 44 && taken.bank_amount[11][DRONE_BANK_TO_RAND][0] == -7
               && taken.scale == DRONE_SCALE_MELODIC);
         check("and OP4 and OP5, which it did not have: each as at a start, its channel as at a start, muted", new_voices_at_start(&taken));
@@ -1245,6 +1423,7 @@ int main(void)
         was.duck[DRONE_DUCK_HOLD] = 77;
         was.kick_hit_lfo = 1;                           /* its kick hit by LFO 1 */
         kick_filter_in_the_middle(&was, &expected);
+        as_curve_27(&expected);                         /* its mixer on the curve (T-032 part 1) */
         memset(&old, 0, sizeof old);
         size = store_pack(&was, STORE_VALUES_V13, old.values, sizeof old.values);
         old.magic = STORE_MAGIC;
@@ -1259,7 +1438,7 @@ int main(void)
         take27(&slots[0], &taken);
         check("its values as saved: the channels, the tempo, the kick's channel, the mutes", taken.mixer[2].value[MIXER_PAN] == 17 && taken.kick_mixer.post == 1 && taken.tempo == 141
               && taken.muted == was.muted && !memcmp(&taken, &expected, offsetof(store_values_v27_t, kick_hit_lfo))
-              && !memcmp(&taken.kick_amount, &was.kick_amount, offsetof(store_values_v27_t, duck_amount) - offsetof(store_values_v27_t, kick_amount)));
+              && !memcmp(&taken.kick_amount, &expected.kick_amount, offsetof(store_values_v27_t, duck_amount) - offsetof(store_values_v27_t, kick_amount)));
         check("and no duck: every voice's amount 0, its four values at their start", duck_at_start(&taken));
         check("and its TRIG on LFO 1: the sequencer at its start with HITS 4", seq_from_before(&taken, 4));
         old.values[3] ^= 1u;
@@ -1284,6 +1463,7 @@ int main(void)
             was.kick_seq[STORE_V29_GATE] = 99;          /* what layout 14 held in these bytes: nothing (the padding of its values, then none); here set, so that a take that kept them shows */
             was.kick_seq_amount[STORE_V29_HITS][2] = 50;
             kick_filter_in_the_middle(&was, &expected);
+            as_curve_27(&expected);                     /* its mixer on the curve (T-032 part 1) */
             memset(&old, 0, sizeof old);
             size = store_pack(&was, STORE_VALUES_V14, old.values, sizeof old.values);
             old.magic = STORE_MAGIC;
@@ -1297,7 +1477,7 @@ int main(void)
             take27(&slots[1], &taken);
             as_saved &= taken.mixer[2].value[MIXER_PAN] == 17 && taken.duck_amount[3] == 90 && taken.duck[DRONE_DUCK_HOLD] == 77 && taken.tempo == 141
                         && !memcmp(&taken, &expected, offsetof(store_values_v27_t, kick_hit_lfo))
-                        && !memcmp(&taken.kick_amount, &was.kick_amount, offsetof(store_values_v27_t, kick_seq) - offsetof(store_values_v27_t, kick_amount));
+                        && !memcmp(&taken.kick_amount, &expected.kick_amount, offsetof(store_values_v27_t, kick_seq) - offsetof(store_values_v27_t, kick_amount));
             check(t == 0 ? "a layout 14 record with TRIG on LFO 3: the sequencer at its start, HITS 4"
                   : t == 1 ? "with TRIG OFF: HITS 0" : t == 2 ? "with TRIG on LFO 12: HITS 4" : "with a TRIG byte past LFO 12 (not a record of ours): HITS 0",
                   seq_from_before(&taken, hits[t]));
@@ -1868,7 +2048,7 @@ int main(void)
             memset(expected.play[v].bank_amount[PLAY_BANKED_SPEED], 0, DRONE_BANK_LFOS);
             memset(expected.play[v].bank_amount[PLAY_BANKED_GRIT], 0, DRONE_BANK_LFOS);
         }
-        as_v30_27(&expected);                   /* and its sequencer in layout 30's law */
+        as_v33_27(&expected);                   /* and its sequencer in layout 30's law, its mixer on the curve */
         for (i = 0; i < 4u; i++) {
             static store_record_t old;
             ok &= seal_old(&old, &saved, 3, layouts[i]);
@@ -1972,7 +2152,7 @@ int main(void)
             was.mixer[3].value[MIXER_LEVEL] = 150;
             was.kick_seq[STORE_V29_HITS] = 6;
             expected = was;
-            as_v30_27(&expected);                       /* its sequencer in layout 30's law */
+            as_v33_27(&expected);                       /* its sequencer in layout 30's law, its mixer on the curve */
             memories_used(&was, 4, 2);                  /* what follows the values in these bytes: not the record's, and not taken */
             check("a record of layout 20, 19 or 15 sealed as that firmware did", seal_old(&old, &was, 4, layouts[i]));
             memset(slots, 0xFF, sizeof slots);
@@ -2059,7 +2239,7 @@ int main(void)
             if (layouts[i] == 21u)
                 memories_used(&was, 4, 2);
             expected = was;
-            as_v30_27(&expected);                   /* its sequencer in layout 30's law */
+            as_v33_27(&expected);                   /* its sequencer in layout 30's law, its mixer on the curve */
             for (v = 0; v < DRONE_VOICES; v++)  /* what follows the values in these bytes: not the record's, and not taken */
                 for (k = 0; k < DRONE_HOWL_NPARAM; k++)
                     was.howl[v][k] = (uint8_t)(1u + v + k);
@@ -2153,7 +2333,7 @@ int main(void)
         was.play[1].knob[PLAY_TONE] = 9;
         memories_used(&was, 4, 2);
         expected = was;
-        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
+        as_v33_27(&expected);                   /* its sequencer in layout 30's law, its mixer on the curve */
         memset(was.howl_fine, 0x6B, sizeof was.howl_fine);
         memset(&old, 0, sizeof old);
         ok = store_pack(&was, STORE_VALUES_V22, old.values, sizeof old.values) > 0;
@@ -2216,7 +2396,7 @@ int main(void)
         was.play[1].knob[PLAY_TONE] = 9;
         memories_used(&was, 4, 2);
         expected = was;
-        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
+        as_v33_27(&expected);                   /* its sequencer in layout 30's law, its mixer on the curve */
         memset(was.loop_macro_gone, 0x6B, sizeof was.loop_macro_gone);
         memset(&old, 0, sizeof old);
         ok = store_pack(&was, STORE_VALUES_V23, old.values, sizeof old.values) > 0;
@@ -2306,7 +2486,7 @@ int main(void)
         was.play[1].knob[PLAY_TONE] = 9;
         memories_used(&was, 4, 2);
         expected = was;
-        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
+        as_v33_27(&expected);                   /* its sequencer in layout 30's law, its mixer on the curve */
         memset(was.env, 0x6B, (size_t)(sizeof was - offsetof(store_values_v27_t, env)));
         memset(&old, 0, sizeof old);
         ok = store_pack(&was, STORE_VALUES_V24, old.values, sizeof old.values) > 0;
@@ -2384,7 +2564,7 @@ int main(void)
         was.style_memory[1][STYLE_FLOOR].knob[PLAY_TONE] = 5;
         was.style_memory[2][STYLE_FLOOR].knob[PLAY_SPEED] = 10;   /* never left: nothing kept, left as it is */
         expected = was;
-        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
+        as_v33_27(&expected);                   /* its sequencer in layout 30's law, its mixer on the curve */
         expected.style_memory[1][STYLE_FLOOR].knob[PLAY_SPEED] = (uint8_t)(was.style_memory[1][STYLE_FLOOR].knob[PLAY_SPEED] ^ PLAY_KNOB_MIDDLE);
         expected.style_memory[1][STYLE_FLOOR].knob[PLAY_GRIT] = PLAY_KNOB_MIDDLE;
         memset(was.design_place, 0x6B, sizeof was.design_place);
@@ -2495,7 +2675,7 @@ int main(void)
         take27(&slots[1], &taken);
         ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && !memcmp(taken.design_mod, no_cable, sizeof no_cable);
         expected = was;
-        as_v30_27(&expected);                   /* its sequencer in layout 30's law */
+        as_v33_27(&expected);                   /* its sequencer in layout 30's law, its mixer on the curve */
         check("a layout 26 record is a saved one: every cable empty, every other value as saved, byte for byte", ok && !memcmp(&taken, &expected, STORE_VALUES_V26));
         memset(&old, 0, sizeof old);            /* a layout 26 record whose zeros run past its values' end (into the cables): no saved one */
         for (v = 1, k = 0; k + 255u <= STORE_VALUES_V26; k += 255u, v += 2u)
@@ -2537,7 +2717,7 @@ int main(void)
         ok &= store_valid(&slots[1]) && store_newest(slots) == 1 && store_size(27) == sizeof(store_record_t);
         take27(&slots[1], &back);
         want = was;
-        as_v30_27(&want);                       /* its sequencer in layout 30's law */
+        as_v33_27(&want);                       /* its sequencer in layout 30's law, its mixer on the curve */
         check("a layout 27 record with three amounts or fewer on each knob: a saved one, and every value comes back as it was, each row of amounts as its cables, byte for byte",
               ok && !memcmp(&back, &want, sizeof was));
         take28(&slots[1], &taken);
@@ -2566,6 +2746,7 @@ int main(void)
         to28(&was, &expected);
         store_values_from_28(&expected);        /* and the envelopes' sequencers as SEQs (layout 29: below) */
         store_values_from_29(&expected);        /* and the sequencers' new law (layout 30: below) */
+        store_mixer_from_32(&expected);         /* and the mixer on the curve (layout 33) */
         ok &= !memcmp(&taken, &expected, sizeof taken);     /* every value but the cut rows as it was (store_values_from_27 is the store's own: below, the cuts themselves) */
         check("a row of five: its three largest, -90, 30 and 90, in the order of the LFOs", ok && taken.play[0].banked_mod[PLAY_BANKED_TONE][0].from == KNOB_FROM_LFO + 4u
               && taken.play[0].banked_mod[PLAY_BANKED_TONE][0].amount == -90 && taken.play[0].banked_mod[PLAY_BANKED_TONE][1].from == KNOB_FROM_LFO + 6u
@@ -2615,12 +2796,15 @@ int main(void)
         memcpy(&slots[0], &old, sizeof old);
         ok &= store_valid(&slots[0]) && store_newest(slots) == 0 && store_size(28) == sizeof(store_record_t);
         take28(&slots[0], &taken);
+        his_channels_converted("his patch of 2026-12-18 (layout 28): each level, each send and each GAIN he left in a style loads within the spec's bound, at the same loudness", old_values, &taken);
         store_seqs_load(&taken, seq_back);
         store_envs_load(&taken, env_back);
         store_bank_load(&taken, bank_back, bank_mod_back);
         store_seq_from_29(old_values + offsetof(store_values_t, kick_seq), seq);
-        check("Kevin's patch: a saved record of layout 28, taken (its kick's sequencer in layout 30's law)", ok && !memcmp(&taken, old_values, offsetof(store_values_t, kick_seq))
-              && !memcmp(taken.kick_seq, seq, sizeof seq) && !memcmp(&taken.style_memory, old_values + offsetof(store_values_t, style_memory),
+        memcpy(&saved, old_values, sizeof old_values);  /* and his mixer on the curve (T-032 part 1: his_channels_converted above checks each value's loudness) */
+        store_mixer_from_32(&saved);
+        check("Kevin's patch: a saved record of layout 28, taken (its kick's sequencer in layout 30's law, its mixer on the curve)", ok && !memcmp(&taken, &saved, offsetof(store_values_t, kick_seq))
+              && !memcmp(taken.kick_seq, seq, sizeof seq) && !memcmp(&taken.style_memory, (const uint8_t *)&saved + offsetof(store_values_t, style_memory),
                                                                        offsetof(store_values_t, env_v28) - offsetof(store_values_t, style_memory)) && taken.tempo == 120);
         check("his ENV 1: its ADSR as it was (ATK 4, DCY 60, SUS 40, REL 50), its curves LIN, its TRIGGER SEQ 1, THRESH 0 %, SLOPE RISE, GATE OPEN",
               env_back[0][DRONE_ENV_ATTACK] == 4 && env_back[0][DRONE_ENV_DECAY] == 60 && env_back[0][DRONE_ENV_SUSTAIN] == 40 && env_back[0][DRONE_ENV_RELEASE] == 50
@@ -2937,6 +3121,8 @@ int main(void)
 
     layout_32_tests();
     layout_31_to_32_tests();
+    layout_33_tests();
+    layout_33_curve_tests();
     printf(failed ? "store_test: FAILED\n" : "store_test: ok\n");
     return failed;
 }

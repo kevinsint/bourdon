@@ -54,7 +54,10 @@
 /* the palette NIGHT, as RGB565: the ground, the values and the text, the names, the frames, the faint marks; pink (muted, cut, a fault, a load over 80 %), yellow (in hand),
  * turquoise (the LFO key held, DUCK), sea (cabled, not the current LFO), violet (ON, feedback) */
 enum { VIEW_NIGHT = 0x1067, VIEW_WHITE = 0xFFFF, VIEW_LILAC = 0xA4B9, VIEW_DIM = 0x5A53, VIEW_FAINT = 0x312D, VIEW_PINK = 0xF151,
-       VIEW_YELLOW = 0xF665, VIEW_TURQUOISE = 0x3E38, VIEW_SEA = 0x1249, VIEW_VIOLET = 0x9B7F };
+       VIEW_YELLOW = 0xF665, VIEW_TURQUOISE = 0x3E38, VIEW_SEA = 0x1249, VIEW_VIOLET = 0x9B7F,
+       /* the open one's fill (T-032 part 3; Kevin, 2026-12-22, his D9: the open strip's fill "clearly stronger" than the first mock-up's 0x4A0F, which was too subtle): the module of the end of
+        * the chain's row that the page is, the mixer's open channel's strip and its OP key, over the calm fill VIEW_FAINT of the others. Not a frame: nothing in the mixer or the row has one */
+       VIEW_OPEN = 0x62D4 };
 #define VIEW_ENCODERS 7u
 
 typedef struct {                        /* all that the screen shows */
@@ -100,6 +103,8 @@ typedef struct {                        /* all that the screen shows */
     uint8_t mixer[PANEL_CHANNELS][MIXER_NVALUE];        /* the mixer's page: each voice's channel, and the kick's (MIXER_KICK). A voice's level goes to DRONE_FADER_TOP, the kick's to 127 */
     uint8_t post[PANEL_CHANNELS];       /* its sends are taken after its level */
     uint8_t channel;                    /* the channel selected there: 0 none, 1 .. the voices', MIXER_KICK + 1 the kick's */
+    uint8_t mixer_pick;                 /* with no channel: the strips the four knobs hold, a mask of six bits (mixer.h's MIXER_PICK_START); the value row names them */
+    uint8_t level_locked;               /* bit n: voice n's level is locked on 0 dB and a click up would not move it (panel_level_locked). The mixer's row draws a padlock by it while a knob of the page holds that level */
     uint8_t duck_amount[PANEL_CHANNELS];        /* each voice's DUCK, 0 OFF .. 127 (drone_duck_db): a turquoise bar on its strip. The kick's (MIXER_KICK) is 0, and never drawn */
     uint8_t duck_held;                  /* the mixer, OCT- held: the levels are the voices' DUCKs (panel_mixer_value) */
     uint8_t dis[DRONE_DISRUPTORS][DRONE_DIS_NPARAM];    /* the disruptors' pages: each one's values */
@@ -348,8 +353,8 @@ static void view_text(uint32_t x, uint32_t y, uint32_t w, uint32_t scale, const 
 
 /* A picture with lines is drawn here first, then sent row by row: one pass over the screen, so it does not flicker.
  * One byte a pixel: an ink. */
-enum { VIEW_INK_NIGHT, VIEW_INK_WHITE, VIEW_INK_LILAC, VIEW_INK_DIM, VIEW_INK_YELLOW, VIEW_INK_TURQUOISE, VIEW_INK_VIOLET };
-static const uint16_t view_ink[] = { VIEW_NIGHT, VIEW_WHITE, VIEW_LILAC, VIEW_DIM, VIEW_YELLOW, VIEW_TURQUOISE, VIEW_VIOLET };
+enum { VIEW_INK_NIGHT, VIEW_INK_WHITE, VIEW_INK_LILAC, VIEW_INK_DIM, VIEW_INK_YELLOW, VIEW_INK_TURQUOISE, VIEW_INK_VIOLET, VIEW_INK_PANEL, VIEW_INK_OPEN };
+static const uint16_t view_ink[] = { VIEW_NIGHT, VIEW_WHITE, VIEW_LILAC, VIEW_DIM, VIEW_YELLOW, VIEW_TURQUOISE, VIEW_VIOLET, VIEW_FAINT, VIEW_OPEN };
 #include "scenes.h"                     /* in these inks */
 #define VIEW_CANVAS_W 226              /* the bank's rows have a frame a pixel each side of the 224 */
 #define VIEW_CANVAS_H 64
@@ -363,11 +368,15 @@ static void view_canvas_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint8_t
         for (i = x < 0 ? 0 : x; i < right; i++)
             view_canvas[j * VIEW_CANVAS_W + i] = ink;
 }
-static void view_canvas_start(int32_t w, int32_t h, uint32_t frame_thick, uint8_t frame_ink)
+static void view_canvas_panel(int32_t w, int32_t h, uint8_t ink)       /* a canvas that is a filled panel, with no frame */
 {
     view_canvas_w = w;
     view_canvas_h = h;
-    view_canvas_rect(0, 0, w, h, frame_ink);
+    view_canvas_rect(0, 0, w, h, ink);
+}
+static void view_canvas_start(int32_t w, int32_t h, uint32_t frame_thick, uint8_t frame_ink)
+{
+    view_canvas_panel(w, h, frame_ink);
     view_canvas_rect((int32_t)frame_thick, (int32_t)frame_thick, w - 2 * (int32_t)frame_thick, h - 2 * (int32_t)frame_thick, VIEW_INK_NIGHT);
 }
 static void view_canvas_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint8_t ink)       /* two pixels thick; x0 <= x1 */
@@ -920,7 +929,7 @@ static void view_patch(const view_model_t *m, const view_model_t *shown, int all
 }
 
 /* ---- the end of the chain ----
- * A row of its modules, the mixer first, the cursor's in the yellow frame; below it the module's own page. The
+ * A row of its modules, the mixer first, each a filled panel with no frame, the cursor's in the open fill (VIEW_OPEN); below it the module's own page. The
  * mixer's dry sound goes over the effects into the DJ filter, then the compressor */
 enum { VIEW_EOC_MIX, VIEW_EOC_DUCK, VIEW_EOC_DELAY, VIEW_EOC_REVERB, VIEW_EOC_FILTER, VIEW_EOC_COMP, VIEW_EOC_OUT, VIEW_EOC_CELLS };
 #define VIEW_EOC_STEP 33u               /* seven cells of 28 and the gaps between them: 8 .. 233 */
@@ -1166,12 +1175,17 @@ static void view_eoc_texts(char (*text)[16], const view_model_t *m, uint32_t at)
 #define VIEW_LOCK_W 9u
 #define VIEW_LOCK_H 11u
 static const uint8_t view_lock_rect[5][4] = { { 2, 0, 5, 2 }, { 2, 0, 2, 5 }, { 5, 0, 2, 5 }, { 0, 5, VIEW_LOCK_W, 6 }, { 4, 7, 1, 2 } };    /* the shackle, the body, the keyhole */
-static void view_dj_lock(int locked)
+static void view_lock_draw(uint32_t x, uint32_t y)      /* the padlock with its top left at x, y; it clears nothing (the ground under it is night) */
 {
     uint32_t r;
+    for (r = 0; r < 5u; r++)
+        FONT_RECT(x + view_lock_rect[r][0], y + view_lock_rect[r][1], view_lock_rect[r][2], view_lock_rect[r][3], r < 4u ? VIEW_WHITE : VIEW_NIGHT);
+}
+static void view_dj_lock(int locked)
+{
     FONT_RECT(VIEW_LOCK_X, VIEW_LOCK_Y, VIEW_LOCK_W, VIEW_LOCK_H, VIEW_NIGHT);
-    for (r = 0; locked && r < 5u; r++)
-        FONT_RECT(VIEW_LOCK_X + view_lock_rect[r][0], VIEW_LOCK_Y + view_lock_rect[r][1], view_lock_rect[r][2], view_lock_rect[r][3], r < 4u ? VIEW_WHITE : VIEW_NIGHT);
+    if (locked)
+        view_lock_draw(VIEW_LOCK_X, VIEW_LOCK_Y);
 }
 static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, int page_new)
 {
@@ -1191,7 +1205,7 @@ static void view_eoc(const view_model_t *m, const view_model_t *shown, int all, 
             uint32_t x = VIEW_EOC_X(cell);
             if (cell)
                 FONT_RECT(x - VIEW_EOC_GAP, VIEW_CELL_Y + 12u, VIEW_EOC_GAP, 2, VIEW_LILAC);
-            view_canvas_start(VIEW_CELL_W, VIEW_CELL_H, cell == at ? 2 : 1, cell == at ? VIEW_INK_YELLOW : VIEW_INK_DIM);
+            view_canvas_panel(VIEW_CELL_W, VIEW_CELL_H, cell == at ? VIEW_INK_OPEN : VIEW_INK_PANEL);
             view_eoc_picture(m, cell, 5, 5, VIEW_CELL_W - 10, VIEW_CELL_H - 10, VIEW_INK_WHITE, 0);
             view_canvas_send(x, VIEW_CELL_Y);
             view_eoc_name_draw(m, cell, at);
@@ -3125,7 +3139,7 @@ static const char *const view_banked_name[PLAY_NBANKED] = {
     [PLAY_BANKED_CUTOFF] = "CUTOFF", [PLAY_BANKED_RESONANCE] = "RESONANCE",
 };
 static const char *const view_bow_banked_name[PLAY_NBANKED] = { [PLAY_BANKED_TONE] = "PRESS", [PLAY_BANKED_GRIT] = "POINT" };
-static void view_level_text(char *to, uint32_t level)   /* the fader in dB: "OFF" at the bottom, "-12", "0" at 0 dB, "+12" up to "+24" (rounded: a place or two over 0 dB is "0") */
+static void view_level_text(char *to, uint32_t level)   /* a level (or a send) in dB on the SQUARE curve: "OFF" at the bottom, "-12" at 64, "0" at 0 dB, "+12" up to "+24" (rounded: a place or two over 0 dB is "0") */
 {
     if (!level)
         view_put(to, "OFF");
@@ -3245,6 +3259,19 @@ static view_dial_t view_vca_dial(const view_model_t *m)
     view_moved_t moved = view_moved_cables(m, m->vca_mod, (int32_t)DRONE_VCA_TOP, view_held_from(m, 0));
     return view_dial_of((int32_t)view_vca(m) * 256, &moved, DRONE_VCA_TOP, view_held_from(m, 0) ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
+/* the GAIN's cables on its dial (T-032 part 1): `moved` holds what they add to the engine's fader place (1/256 of a place: 127 places each way at an amount of 100), from the place the knob's
+ * `level` gives it (mixer_level_engine_q8), up to drone_fader_room; each is made what it adds to the knob's place, at the knob's place of where the engine is taken (mixer_level_place_q8):
+ * under 0 dB the SQUARE curve's places, not the fader's */
+static void view_gain_moved(uint32_t level, view_moved_t *moved)
+{
+    int32_t at = (int32_t)mixer_level_engine_q8(level), room = (int32_t)drone_fader_room(level) * 256, place = (int32_t)level * 256;
+    int32_t *end[3] = { &moved->low, &moved->high, &moved->now };
+    uint32_t n;
+    for (n = 0; n < 3u; n++) {
+        int32_t to = at + *end[n];
+        *end[n] = (int32_t)mixer_level_place_q8(to > room ? room : to) - place;
+    }
+}
 static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
 {
     int32_t knob = panel_voice_knob(PANEL_ENC_VALUES + n, m->layer, kind, m->design), banked = panel_voice_banked(PANEL_ENC_VALUES + n, m->layer, kind, m->design);
@@ -3281,7 +3308,8 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
         return view_dial_of(value, 0, top, VIEW_YELLOW);
     /* the range its cables move it over; the LFO key or the ENV key held: in turquoise, the range the current LFO or envelope alone moves it over.
      * A knob: as if it went its whole range each way (127). The FREQ: an octave each
-     * way, in 1/256 of a semitone, and its dial is in 1/128 of one. The GAIN: 127 places each way as well, but not over what drone_fader_room allows: 0 dB, or its knob when that is higher */
+     * way, in 1/256 of a semitone, and its dial is in 1/128 of one. The GAIN: 127 of the engine's fader places each way as well, but not over what drone_fader_room allows: 0 dB, or its knob when
+     * that is higher; the dial shows them at the knob's places of where the engine is taken (view_gain_moved) */
     moved = view_moved_cables(m, m->banked_mod[banked], knob == PANEL_PLAY_FREQ ? drone_banked_reach[DRONE_BANKED_PITCH] : knob == PANEL_PLAY_GAIN ? (int32_t)DRONE_FADER_UNITY : (int32_t)top,
                               view_held_from(m, 0));
     if (knob == PANEL_PLAY_FREQ) {
@@ -3289,10 +3317,7 @@ static view_dial_t view_play_dial(const view_model_t *m, uint32_t n, int kind)
         moved.high *= 128;
         moved.now *= 128;
     } else if (knob == PANEL_PLAY_GAIN) {
-        int32_t room = (int32_t)drone_fader_room(view_play_gain(m)) * 256 - value;
-        moved.low = moved.low > room ? room : moved.low;
-        moved.high = moved.high > room ? room : moved.high;
-        moved.now = moved.now > room ? room : moved.now;
+        view_gain_moved(view_play_gain(m), &moved);
     }
     return view_dial_of(value, &moved, top, view_held_from(m, 0) ? VIEW_TURQUOISE : VIEW_YELLOW);
 }
@@ -4393,9 +4418,9 @@ static void view_seq(const view_model_t *m, const view_model_t *shown, int all)
 /* ---- the mixer: the end of the chain's first module ----
  * Below the chain's row, a strip for each of the six channels: its pan as a mark on a line, its level as a fader,
  * its two sends as two thin bars, and PRE or POST for where its sends are taken. OP1 to OP5's are the voices', OP6's the kick's.
- * The selected channel's strip has the yellow frame; a muted one's marks are pink. Below the strips, a
- * row for the four right encoders: the selected channel's four values, or the levels of OP1 to OP4. At the bottom,
- * as the keys are: a box for each OP key, pink while its voice is muted. */
+ * Strips and keys are filled panels with no frame (the look: view_strip_fill and the others below); the open channel's is in the open fill, a muted one's is dim. Below the strips, a
+ * row for the four right encoders: the selected channel's four values, or the levels of the selection (mixer_pick: at a start OP1, OP2, OP3 and the kick; KICK is the kick's name). At the bottom,
+ * as the keys are: a box for each OP key, pink while its voice is muted, in the open fill while its channel is open. */
 #define VIEW_STRIP_Y 76u
 #define VIEW_STRIP_H 86u
 #define VIEW_STRIP_X(c) (8u + (c) * 38u)
@@ -4416,50 +4441,125 @@ static uint32_t view_strip_rise(uint32_t place, uint32_t line)
 {
     return place * (line - 4u) / DRONE_FADER_TOP;
 }
+/* the same for a place in 1/256 of one (T-032 part 1: the DUCK's bar ends at the handle's place of the ducked level, the knob's place of the engine's fader place less the DUCK's, which the
+ * engine moves 0.39 dB a place: under 0 dB a place of the SQUARE curve between two whole ones) */
+static uint32_t view_strip_rise_q8(uint32_t place_q8, uint32_t line)
+{
+    return place_q8 * (line - 4u) / (DRONE_FADER_TOP * 256u);
+}
+/* ---- a strip's look (T-032 part 3; Kevin, 2026-12-22: "change the color of the controls, the handles, to the same color as the buttons I set, the same color as the knobs in the background,
+ * in all the channels. That way it's easy to link the color with the handle"; "in normal, set a background color and remove the contour, that will make less lines", his D9 "FULL, with my two fixes"):
+ * a strip is a filled panel, never a frame. With no channel open each strip that a knob holds (the selection) is filled in that knob's colour, its controls night; the others keep the calm fill and
+ * white controls. With a channel open its strip has the open fill, and in every strip the level handle, send bars and pan mark are the colours of the knobs that hold those values. A muted strip is
+ * dim, but its PRE / POST text is not (his fix 2: it was almost invisible) ---- */
+#define VIEW_KNOB_TURQUOISE 1u                  /* KNOB2: its colour is the palette's turquoise, which is the DUCK bar's, so the bar is white on a strip filled with it */
+#define VIEW_MUTED_FILL 120u                    /* how much of its fill a muted strip keeps, of 256 (view_mix) */
+#define VIEW_MUTED_INK 115u                     /* how much of its colour a muted strip's control keeps over its fill */
+#define VIEW_SOFT_LINE 170u                     /* the thin lines on a full strip (pan, fader, the mark of 0 dB): this much night over the fill, so they stay seen without the weight of a night control */
+#define VIEW_SLOT_FULL 70u                      /* a send bar's empty slot: this much night over the fill of a full strip (not more: a night bar must not merge with its slot) */
+#define VIEW_SLOT_CALM 120u                     /* ... over the calm or open fill, whose white bars stand out of a darker slot */
+#define VIEW_MUTED_TEXT 200u                    /* PRE / POST on a muted strip: this much white over the dim fill, so that it stays readable on the dimmest of the four knobs' colours */
+static uint32_t view_mixer_channel(const view_model_t *m)       /* the channel open: 1 .. DRONE_VOICES, MIXER_KICK + 1 the kick's, 0 none (or a byte that is no channel) */
+{
+    return m->channel <= DRONE_VOICES || m->channel == MIXER_KICK + 1u ? m->channel : 0u;
+}
+/* the knob (0 .. 3) that holds `control` of strip c now, or -1. With a channel open: the knob of that control (panel_mixer_knob), the same in every strip. With none: only a level, of the strips
+ * of the selection (mixer_pick), left to right */
+static int view_strip_knob(const view_model_t *m, uint32_t c, uint32_t control)
+{
+    uint32_t knob;
+    for (knob = 0; knob < MIXER_PICK_KNOBS; knob++)
+        if (view_mixer_channel(m) ? panel_mixer_knob[knob] == control : control == MIXER_LEVEL && mixer_pick_strip(m->mixer_pick, knob) == c)
+            return (int)knob;
+    return -1;
+}
+static int view_strip_muted(const view_model_t *m, uint32_t c)
+{
+    return !(m->voices_heard >> c & 1u);
+}
+static int view_strip_full(const view_model_t *m, uint32_t c)  /* no channel open and a knob holds this strip: its whole fill is that knob's colour */
+{
+    return !view_mixer_channel(m) && view_strip_knob(m, c, MIXER_LEVEL) >= 0;
+}
+static uint16_t view_strip_fill(const view_model_t *m, uint32_t c)
+{
+    int knob = view_strip_knob(m, c, MIXER_LEVEL);
+    uint16_t fill = view_mixer_channel(m) ? (view_mixer_channel(m) == c + 1u ? VIEW_OPEN : VIEW_FAINT) : knob < 0 ? VIEW_FAINT : view_knob_colour((uint32_t)knob, 255);
+    return view_strip_muted(m, c) ? view_mix(VIEW_NIGHT, fill, VIEW_MUTED_FILL) : fill;
+}
+static uint16_t view_strip_ink(const view_model_t *m, uint32_t c, uint32_t control)    /* a control's colour: its knob's with a channel open, else night on a full strip, white */
+{
+    int knob = view_strip_knob(m, c, control);
+    uint16_t ink = view_mixer_channel(m) && knob >= 0 ? view_knob_colour((uint32_t)knob, 255) : view_strip_full(m, c) ? VIEW_NIGHT : VIEW_WHITE;
+    if (view_strip_muted(m, c))
+        return view_mix(view_strip_fill(m, c), view_mixer_channel(m) ? ink : VIEW_WHITE, VIEW_MUTED_INK);
+    return ink;
+}
+static uint16_t view_strip_line(const view_model_t *m, uint32_t c)     /* the thin lines (pan, fader, the mark of 0 dB): soft on a full strip */
+{
+    uint16_t line = view_strip_full(m, c) ? view_mix(view_strip_fill(m, c), VIEW_NIGHT, VIEW_SOFT_LINE) : VIEW_LILAC;
+    return view_strip_muted(m, c) ? view_mix(view_strip_fill(m, c), line, VIEW_MUTED_FILL) : line;
+}
+static uint16_t view_strip_text(const view_model_t *m, uint32_t c)     /* PRE and POST */
+{
+    if (view_strip_muted(m, c))
+        return view_mix(view_strip_fill(m, c), VIEW_WHITE, VIEW_MUTED_TEXT);
+    return view_strip_full(m, c) ? VIEW_NIGHT : view_mixer_channel(m) == c + 1u ? VIEW_WHITE : VIEW_LILAC;
+}
+static uint16_t view_strip_slot(const view_model_t *m, uint32_t c)     /* the empty part of a send bar: a darker slot in the fill, lighter than a night bar so that it does not merge with it */
+{
+    return view_mix(view_strip_fill(m, c), VIEW_NIGHT, view_strip_full(m, c) ? VIEW_SLOT_FULL : VIEW_SLOT_CALM);
+}
+/* how far a hit of the kick pulls a voice down: from the handle's foot down to where the handle of the ducked level would be (on the same scale), cut at the line's end. Turquoise, but white on a
+ * strip that is filled with that turquoise (KNOB2's) */
+static void view_strip_duck(const view_model_t *m, uint32_t c, uint32_t level, uint32_t line)
+{
+    uint32_t x = VIEW_STRIP_X(c), amount = c < DRONE_VOICES ? m->duck_amount[c] & 127u : 0u;
+    int32_t top = (int32_t)(VIEW_STRIP_Y + 17u + line - view_strip_rise(level, line)), end = (int32_t)(VIEW_STRIP_Y + 16u + line), tall, cap;
+    uint16_t ink = view_strip_full(m, c) && view_strip_knob(m, c, MIXER_LEVEL) == (int)VIEW_KNOB_TURQUOISE ? VIEW_WHITE : VIEW_TURQUOISE;
+    if (!amount)
+        return;
+    tall = (int32_t)view_strip_rise(level, line) - (int32_t)view_strip_rise_q8(mixer_level_place_q8((int32_t)mixer_level_engine_q8(level) - (int32_t)amount * 256), line);
+    tall = tall < 1 ? 1 : tall;                 /* a DUCK is a pixel at least */
+    tall = top + tall > end ? end - top : tall;
+    if (tall <= 0)
+        return;
+    if (view_strip_muted(m, c))
+        ink = view_mix(view_strip_fill(m, c), ink, VIEW_MUTED_INK);
+    cap = tall > 1 ? 2 : 1;
+    FONT_RECT(x + 10u, (uint32_t)top, 3, (uint32_t)tall, ink);
+    FONT_RECT(x + 7u, (uint32_t)(top + tall - cap), 9, (uint32_t)cap, ink);
+}
 static void view_strip(const view_model_t *m, uint32_t c)
 {
-    uint32_t x = VIEW_STRIP_X(c), on = m->channel == c + 1u, send, line = VIEW_STRIP_H - 30u;
-    FONT_RECT(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, VIEW_NIGHT);
-    {
-        const uint8_t *value = m->mixer[c];
-        uint32_t pan = value[MIXER_PAN] > mixer_spec[MIXER_PAN].top ? mixer_spec[MIXER_PAN].top : value[MIXER_PAN];
-        uint16_t ink = !(m->voices_heard >> c & 1u) ? VIEW_PINK : on ? VIEW_YELLOW : VIEW_WHITE;
-        view_frame(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, on ? 2 : 1, on ? VIEW_YELLOW : VIEW_DIM);
-        FONT_RECT(x + 4u, VIEW_STRIP_Y + 7u, VIEW_STRIP_W - 8u, 1, VIEW_LILAC);                 /* the pan: a line, left to right */
-        FONT_RECT(x + 4u + pan * (VIEW_STRIP_W - 12u) / mixer_spec[MIXER_PAN].top, VIEW_STRIP_Y + 4u, 4, 7, ink);
-        FONT_RECT(x + 11u, VIEW_STRIP_Y + 16u, 1, line, VIEW_LILAC);                            /* the level: a fader, up is louder */
-        uint32_t level = c == MIXER_KICK ? value[MIXER_LEVEL] & 127u : mixer_fader_held(value[MIXER_LEVEL]);
-        FONT_RECT(x + 1u, VIEW_STRIP_Y + 14u + line - view_strip_rise(DRONE_FADER_UNITY, line), 4, 1, VIEW_LILAC);             /* the mark of 0 dB: above it, a voice has up to 24 dB more */
-        FONT_RECT(x + 5u, VIEW_STRIP_Y + 12u + line - view_strip_rise(level, line), 13, 5, ink);
-        if (c < DRONE_VOICES && (m->duck_amount[c] & 127u)) {   /* how far a hit of the kick pulls it down: from the handle's foot, as long as the fader would move for that many places (on the same scale), cut at the line's end */
-            int32_t top = (int32_t)(VIEW_STRIP_Y + 17u + line - view_strip_rise(level, line)), end = (int32_t)(VIEW_STRIP_Y + 16u + line);
-            int32_t tall = (int32_t)(1u + view_strip_rise((m->duck_amount[c] & 127u) - 1u, line));
-            tall = top + tall > end ? end - top : tall;
-            if (tall > 0) {
-                int32_t cap = tall > 1 ? 2 : 1;
-                FONT_RECT(x + 10u, (uint32_t)top, 3, (uint32_t)tall, VIEW_TURQUOISE);
-                FONT_RECT(x + 7u, (uint32_t)(top + tall - cap), 9, (uint32_t)cap, VIEW_TURQUOISE);
-            }
-        }
-        for (send = 0; send < 2u; send++) {     /* the sends: a thin bar each, up is more */
-            uint32_t bx = x + 22u + send * 5u, high = (value[MIXER_SEND_DELAY + send] & 127u) * line / 127u;
-            FONT_RECT(bx, VIEW_STRIP_Y + 16u, 3, line - high, VIEW_DIM);
-            FONT_RECT(bx, VIEW_STRIP_Y + 16u + line - high, 3, high, ink);
-        }
-        font_draw_text(x + (VIEW_STRIP_W - font_text_width(m->post[c] ? "POST" : "PRE", 1)) / 2u, VIEW_STRIP_Y + VIEW_STRIP_H - 10u, 1,
-                       m->post[c] ? "POST" : "PRE", on ? VIEW_YELLOW : VIEW_LILAC);
+    uint32_t x = VIEW_STRIP_X(c), send, line = VIEW_STRIP_H - 30u;
+    const uint8_t *value = m->mixer[c];
+    uint32_t pan = value[MIXER_PAN] > mixer_spec[MIXER_PAN].top ? mixer_spec[MIXER_PAN].top : value[MIXER_PAN];
+    uint32_t level = c == MIXER_KICK ? value[MIXER_LEVEL] & 127u : mixer_fader_held(value[MIXER_LEVEL]);
+    uint16_t edge = view_strip_line(m, c);
+    FONT_RECT(x, VIEW_STRIP_Y, VIEW_STRIP_W, VIEW_STRIP_H, view_strip_fill(m, c));
+    FONT_RECT(x + 4u, VIEW_STRIP_Y + 7u, VIEW_STRIP_W - 8u, 1, edge);                       /* the pan: a line, left to right */
+    FONT_RECT(x + 4u + pan * (VIEW_STRIP_W - 12u) / mixer_spec[MIXER_PAN].top, VIEW_STRIP_Y + 4u, 4, 7, view_strip_ink(m, c, MIXER_PAN));
+    FONT_RECT(x + 11u, VIEW_STRIP_Y + 16u, 1, line, edge);                                  /* the level: a fader, up is louder */
+    FONT_RECT(x + 1u, VIEW_STRIP_Y + 14u + line - view_strip_rise(DRONE_FADER_UNITY, line), 4, 1, edge);   /* the mark of 0 dB: above it, a voice has up to 24 dB more */
+    FONT_RECT(x + 5u, VIEW_STRIP_Y + 12u + line - view_strip_rise(level, line), 13, 5, view_strip_ink(m, c, MIXER_LEVEL));
+    view_strip_duck(m, c, level, line);
+    for (send = 0; send < 2u; send++) {         /* the sends: a thin bar each, up is more */
+        uint32_t bx = x + 22u + send * 5u, high = (value[MIXER_SEND_DELAY + send] & 127u) * line / 127u;
+        FONT_RECT(bx, VIEW_STRIP_Y + 16u, 3, line - high, view_strip_slot(m, c));
+        FONT_RECT(bx, VIEW_STRIP_Y + 16u + line - high, 3, high, view_strip_ink(m, c, MIXER_SEND_DELAY + send));
     }
+    font_draw_text(x + (VIEW_STRIP_W - font_text_width(m->post[c] ? "POST" : "PRE", 1)) / 2u, VIEW_STRIP_Y + VIEW_STRIP_H - 10u, 1, m->post[c] ? "POST" : "PRE", view_strip_text(m, c));
 }
 
-static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes: white, a muted voice's pink, the selected one's in the yellow frame */
+static void view_mixer_keys(const view_model_t *m)     /* the OP keys' boxes, fills only: white, a muted voice's pink, the open one's in the open fill */
 {
     uint32_t c;
     for (c = 0; c < PANEL_CHANNELS; c++) {
-        uint32_t x = VIEW_STRIP_X(c), on = m->channel == c + 1u, heard = m->voices_heard >> c & 1u;
+        uint32_t x = VIEW_STRIP_X(c), on = view_mixer_channel(m) == c + 1u, heard = m->voices_heard >> c & 1u;
         char digit[2] = { (char)('1' + c), 0 };
-        FONT_RECT(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? VIEW_NIGHT : heard ? VIEW_WHITE : VIEW_PINK);
-        view_frame(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? 2 : 1, on ? VIEW_YELLOW : heard ? VIEW_WHITE : VIEW_PINK);
-        font_draw_text(x + (VIEW_STRIP_W - font_text_width(digit, 2)) / 2u, VIEW_MIXER_OP_Y + 1u, 2, digit, !on ? VIEW_NIGHT : heard ? VIEW_YELLOW : VIEW_PINK);
+        FONT_RECT(x, VIEW_MIXER_OP_Y, VIEW_STRIP_W, 16, on ? VIEW_OPEN : heard ? VIEW_WHITE : VIEW_PINK);
+        font_draw_text(x + (VIEW_STRIP_W - font_text_width(digit, 2)) / 2u, VIEW_MIXER_OP_Y + 1u, 2, digit, !on ? VIEW_NIGHT : heard ? VIEW_WHITE : VIEW_PINK);
     }
 }
 
@@ -4479,36 +4579,50 @@ static void view_mixer_text(char *to, const view_model_t *m, uint32_t voice, uin
     else if (value == MIXER_LEVEL)
         view_level_text(to, voice == MIXER_KICK ? at & 127u : mixer_fader_held(at));
     else
-        view_gain_text(to, at & 127u);          /* a send is a linear gain, not the fader's curve */
+        view_level_text(to, at & 127u);         /* a send is on the SQUARE curve, as a level up to 0 dB (T-032 part 1) */
+}
+/* the name and the value of right encoder n (a knob that holds nothing leaves its place empty): the name in the knob's colour (a DUCK's in turquoise), the value white, after a value in dB a small
+ * DB (not after a pan or OFF), and by a voice's level locked on 0 dB the DJ filter's padlock. That the padlock is drawn only while a knob of this page holds that level is panel_mixer_value's
+ * answer: with a channel open its KNOB1, with none the selection's knob; OCT- held, the knob holds the DUCK instead */
+static void view_mixer_knob(const view_model_t *m, uint32_t channel, uint32_t n)
+{
+    static const char *const value_name[MIXER_NVALUE] = { "LEVEL", "PAN", "SEND 1", "SEND 2" };
+    char name[8] = "OP1", text[8] = "";
+    uint32_t voice = 0, value = 0, x = 8u + n * 58u;     /* a knob that holds nothing leaves them as they are */
+    int held = panel_mixer_value(channel, m->mixer_pick, PANEL_ENC_VALUES + n, m->duck_held, &voice, &value);
+    int duck = held && value == MIXER_DUCK;     /* OCT- held: the level is the voice's DUCK, in dB down, or OFF */
+    if (voice == MIXER_KICK)                    /* with no channel: the selection's names, OP1 to OP5 and KICK (a knob with no strip holds nothing, and has no name) */
+        view_put(name, "KICK");
+    else
+        name[2] = (char)('1' + voice);
+    if (duck)
+        view_duck_text(text, m->duck_amount[voice]);
+    else if (held)
+        view_mixer_text(text, m, voice, value);
+    view_text(x, VIEW_MIXER_ROW_Y, 56, 1, !held ? "" : duck && channel ? "DUCK" : channel ? value_name[value] : name, duck ? VIEW_TURQUOISE : view_knob_colour(n, 255), 0);
+    view_text(x, VIEW_MIXER_ROW_Y + 11u, 56, 2, text, VIEW_WHITE, 0);
+    if (held && value != MIXER_PAN && text[0] != 'O') {     /* "-12" is 34 pixels wide: the unit, small, after it ("OFF" has none: no dB text starts with an O) */
+        uint32_t at = x + font_text_width(text, 2) + 4u;
+        font_draw_text(at, VIEW_MIXER_ROW_Y + 18u, 1, "DB", VIEW_LILAC);
+        if (value == MIXER_LEVEL && voice < DRONE_VOICES && m->level_locked >> voice & 1u)      /* 16 pixels after the unit; a text that is not "0" (a lock the model says and the level does not) stays in the cell */
+            view_lock_draw(at + 16u + VIEW_LOCK_W > x + 56u ? x + 56u - VIEW_LOCK_W : at + 16u, VIEW_MIXER_ROW_Y + 12u);
+    }
 }
 static void view_mixer(const view_model_t *m, const view_model_t *shown, int all)
 {
-    static const char *const value_name[MIXER_NVALUE] = { "LEVEL", "PAN", "SEND 1", "SEND 2" };
-    uint32_t v, n, channel = m->channel <= DRONE_VOICES || m->channel == MIXER_KICK + 1u ? m->channel : 0u;
+    uint32_t v, n, channel = view_mixer_channel(m);
     for (v = 0; v < PANEL_CHANNELS; v++)
         if (all || m->channel != shown->channel || m->post[v] != shown->post[v] || (m->voices_heard ^ shown->voices_heard) >> v & 1u
-            || m->duck_amount[v] != shown->duck_amount[v] || !view_same(m->mixer[v], shown->mixer[v], sizeof m->mixer[v]))
+            || m->duck_amount[v] != shown->duck_amount[v] || !view_same(m->mixer[v], shown->mixer[v], sizeof m->mixer[v])
+            || view_strip_knob(m, v, MIXER_LEVEL) != view_strip_knob(shown, v, MIXER_LEVEL))      /* the selection moved: this strip's fill is another knob's, or none */
             view_strip(m, v);
     if (all || m->channel != shown->channel || m->voices_heard != shown->voices_heard)
         view_mixer_keys(m);
-    if (!all && m->channel == shown->channel && view_same(m->mixer, shown->mixer, sizeof m->mixer)
+    if (!all && m->channel == shown->channel && view_same(m->mixer, shown->mixer, sizeof m->mixer) && m->mixer_pick == shown->mixer_pick && m->level_locked == shown->level_locked
         && m->duck_held == shown->duck_held && view_same(m->duck_amount, shown->duck_amount, sizeof m->duck_amount))
         return;
-    for (n = 0; n < MIXER_NVALUE; n++) {        /* a name and a value for each right encoder that holds one */
-        char name[8] = "OP1", text[8] = "";
-        uint32_t voice, value, x = 8u + n * 58u;
-        int held = panel_mixer_value(channel, PANEL_ENC_VALUES + n, m->duck_held, &voice, &value);
-        int duck = held && value == MIXER_DUCK;     /* OCT- held: the level is the voice's DUCK, in turquoise, in dB down with a small DB, or OFF */
-        name[2] = (char)('1' + voice);              /* with no channel: OP1 to OP4 */
-        if (duck)
-            view_duck_text(text, m->duck_amount[voice]);
-        else if (held)
-            view_mixer_text(text, m, voice, value);
-        view_text(x, VIEW_MIXER_ROW_Y, 56, 1, !held ? "" : duck && channel ? "DUCK" : channel ? value_name[value] : name, duck ? VIEW_TURQUOISE : VIEW_LILAC, 0);
-        view_text(x, VIEW_MIXER_ROW_Y + 11u, 56, 2, text, VIEW_WHITE, 0);
-        if (duck && m->duck_amount[voice] & 127u)   /* "-12" is 34 pixels wide: the unit, small, after it */
-            view_text(x + 38u, VIEW_MIXER_ROW_Y + 18u, 12, 1, "DB", VIEW_WHITE, 0);
-    }
+    for (n = 0; n < MIXER_NVALUE; n++)
+        view_mixer_knob(m, channel, n);
 }
 
 /* ---- the disruptors' pages ----

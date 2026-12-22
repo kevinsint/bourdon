@@ -370,6 +370,24 @@ static uint32_t panel_dj_filter_turned(uint32_t value, int32_t clicks, int hold,
     return (from < DRONE_DJ_MIDDLE && to > DRONE_DJ_MIDDLE) || (from > DRONE_DJ_MIDDLE && to < DRONE_DJ_MIDDLE) ? DRONE_DJ_MIDDLE : (uint32_t)to;
 }
 
+/* a voice's level is locked on 0 dB going up (T-032 part 2; Kevin, 2026-12-22: "it gets stuck at zero. I need to stop for a moment and then continue. Same as I did with the filter. That way it
+ * avoids going straight through and raising the sound too high"), whatever the speed of the turn: at 0 dB (DRONE_FADER_UNITY) a click up does nothing until the knob has been still for
+ * PANEL_DJ_REST_MS (`rest_ms`: the time since that encoder's click before this one, so each click while it is locked starts the wait again, as FILTER's). The kick's level has its top at 0 dB:
+ * nothing to lock. panel_level_turned below holds the knob by this rule */
+static int panel_level_locked(uint32_t level, uint32_t rest_ms)
+{
+    return level == DRONE_FADER_UNITY && rest_ms < PANEL_DJ_REST_MS;
+}
+/* a level of a channel (`strip`: a voice, or MIXER_KICK) after its knob's `steps`, or with `snap` (OCT- held) its clicks to the next of its places (mixer_level_turned). A turn up from 0 dB
+ * does nothing while the level is locked; a turn down goes at once, from 0 dB and from above it (it ends on 0 dB when it crosses it: mixer_fader_turned). The snap path, the kick's level and a DUCK
+ * are not locked: they have places or a top of their own */
+static uint32_t panel_level_turned(uint32_t strip, uint32_t level, int32_t steps, int snap, uint32_t rest_ms)
+{
+    if (strip != MIXER_KICK && !snap && steps > 0 && panel_level_locked(level, rest_ms))
+        return level;
+    return mixer_level_turned(strip, level, steps, snap);
+}
+
 /* which of an LFO's parameters an encoder holds on a patch's LFO page, or -1: its wave, its speed and its depth,
  * as its cables say what it moves */
 static int32_t panel_patch_lfo_param(uint32_t encoder)
@@ -949,13 +967,14 @@ static int32_t panel_voice_knob(uint32_t encoder, int layer, int kind, const des
 }
 
 /* ---- the mixer: the end of the chain's first module ----
- * Its channels: 0 none (SELECT's stop, panel_eoc_select), then 1 .. for each voice, and the kick's (OP6's strip), which the OP keys open (panel_select_op). With none, KNOB1 to KNOB4 are the levels of OP1 to OP4 (OP5's and the kick's are set with their channel). With a channel, the four right encoders
- * are its level, its send 1, its send 2 and its pan, and OCT+ changes its sends from PRE to POST and back. */
+ * Its channels: 0 none (SELECT's stop, panel_eoc_select), then 1 .. for each voice, and the kick's (OP6's strip), which the OP keys open (panel_select_op). With none, KNOB1 to KNOB4 are the levels of
+ * the selection, four of the six strips (mixer.h's MIXER_PICK_START: at a start OP1, OP2, OP3 and the kick; a voice's DUCK with OCT- held). With a channel, the four right encoders
+ * are its level, its send 1, its send 2 and its pan, and OCT+ changes its sends from PRE to POST. */
 
 /* the value (MIXER_...) each of the four right encoders holds, not in the order of mixer_channel_t's values: that is
  * the saved record's. The panel, main.c and the screen all go by this table */
 static const uint8_t panel_mixer_knob[4] = { MIXER_LEVEL, MIXER_SEND_DELAY, MIXER_SEND_REVERB, MIXER_PAN };
-_Static_assert(sizeof panel_mixer_knob == MIXER_NVALUE, "a knob for each value of a channel");
+_Static_assert(sizeof panel_mixer_knob == MIXER_NVALUE && MIXER_PICK_KNOBS == 4u, "a knob for each value of a channel, and for each strip of the selection");
 
 /* the mixer's channel when its page opens or is open: none stays none, and a channel is the selected OP's, also when it was selected on another page */
 static uint32_t panel_mixer_channel(const panel_t *panel, uint32_t voice, uint32_t channel)
@@ -964,18 +983,48 @@ static uint32_t panel_mixer_channel(const panel_t *panel, uint32_t voice, uint32
 }
 
 /* the value an encoder holds on the mixer's page: whose channel (`strip`: a voice, 0 .., or MIXER_KICK) and which of its values; 0: the encoder has none.
- * With no channel, the four are the first four voices' levels. With `duck_held` (OCT- held in the mixer) the levels are the voices' DUCKs (MIXER_DUCK) in their place:
- * a channel OP1 to OP5's KNOB1, or with no channel the four; the kick has no DUCK, its KNOB1 is its level still. The other knobs are as ever */
-static int panel_mixer_value(uint32_t channel, uint32_t encoder, int duck_held, uint32_t *strip, uint32_t *value)
+ * With no channel, the four are the levels of the strips of the selection `pick` (mixer.h), left to right; a knob with no strip (a selection of fewer than four) holds nothing. With `duck_held`
+ * (OCT- held in the mixer) the levels are the voices' DUCKs (MIXER_DUCK) in their place: a channel OP1 to OP5's KNOB1, or with no channel the selected voices' knobs; the kick has no DUCK, its
+ * knob is its level still. The other knobs are as ever */
+static int panel_mixer_value(uint32_t channel, uint32_t pick, uint32_t encoder, int duck_held, uint32_t *strip, uint32_t *value)
 {
     uint32_t n = encoder - PANEL_ENC_VALUES;
     if (encoder < PANEL_ENC_VALUES || n >= MIXER_NVALUE || (channel > DRONE_VOICES && channel != MIXER_KICK + 1u))
         return 0;
-    *strip = channel ? channel - 1u : n;
+    *strip = channel ? channel - 1u : mixer_pick_strip(pick, n);
+    if (*strip >= MIXER_PICK_NONE)
+        return 0;
     *value = channel ? panel_mixer_knob[n] : MIXER_LEVEL;
     if (duck_held && *value == MIXER_LEVEL && *strip != MIXER_KICK)
         *value = MIXER_DUCK;
     return 1;
+}
+
+/* the selection is set on the mixer's page with no channel open, with OCT+ held (Kevin, 2026-12-22: "I press the four pads I want"): then an OP key does not open a channel, and does not select a
+ * voice. With a channel open OCT+ and the OP keys do what they did (PRE and POST; open the channel); OCT- with an OP key is the mute, as on every page, also while OCT+ is held */
+static int panel_mix_picking(const panel_t *panel, uint32_t channel, int oct_up, int shift)
+{
+    return panel->page == PANEL_MIXER && !channel && oct_up && !shift;
+}
+/* the selection after the OP keys pressed in this turn of the main loop (`notes`: their bits, as panel_op_key and PANEL_KICK_KEY have them; `started`: a key was pressed in this hold of OCT+
+ * already, which main.c clears when the hold is over). The first press of a hold empties the selection and takes its channel; the next ones add theirs, left to right, up to four: a key already
+ * taken or a fifth does nothing. Keys of one turn are taken in the order of the strips, so none is lost. A hold with no OP key pressed changes nothing */
+static uint32_t panel_mix_pick(uint32_t pick, uint8_t *started, uint32_t notes)
+{
+    uint32_t strip, count;
+    for (strip = 0; strip < MIXER_PICK_NONE; strip++) {
+        if (!(notes >> (strip < DRONE_VOICES ? panel_op_key[strip] : PANEL_KICK_KEY) & 1u))
+            continue;
+        if (!*started) {
+            pick = 0;
+            *started = 1;
+        }
+        for (count = 0; count < MIXER_PICK_KNOBS && mixer_pick_strip(pick, count) < MIXER_PICK_NONE; count++)
+            ;
+        if (count < MIXER_PICK_KNOBS)           /* room left; a strip already in the mask stays one bit */
+            pick |= 1u << strip;
+    }
+    return pick;
 }
 
 /* ---- the disruptors' pages ----

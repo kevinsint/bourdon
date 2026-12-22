@@ -277,6 +277,31 @@ static int arc_is(uint32_t n, uint16_t ink, int from, int to)
     }
     return s.count > 0 && near(s.from, from) && near(s.to, to);
 }
+/* T-032 part 1: where the GAIN's dial shows a fader place of the engine (`level_q8`, 1/256 of a place): at the knob's place of its gain on the SQUARE curve, 127 sqrt(gain), or over 0 dB
+ * the place itself, in the dial's 192 steps over 188 places (rounded) */
+static int gain_dial(int32_t level_q8)
+{
+    double place = level_q8 <= 0 ? 0.0 : level_q8 >= 127 * 256 ? level_q8 / 256.0 : 127.0 * sqrt(drone_between(drone_fader_q8, level_q8) / (127.0 * 256.0));
+    return (int)floor(place * VIEW_DIAL_STEPS / 188.0 + 0.5);
+}
+/* the DUCK's bar on strip c: its rows (the bar is 3 pixels wide from x + 10, its cap at its foot); and what it should be (T-032 part 1) for a voice's level `level` (a knob's place) and a DUCK
+ * `duck`: from under the handle down to the handle's place of the ducked level, the engine's fader place less `duck` places, on the knob's scale (127 sqrt(gain) under 0 dB), at least a pixel,
+ * cut at the line's foot */
+static int duck_rows(uint32_t c)
+{
+    int y, rows = 0;
+    for (y = (int)VIEW_STRIP_Y; y < (int)(VIEW_STRIP_Y + VIEW_STRIP_H); y++)
+        rows += pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(c) + 11, y, 1, 1);
+    return rows;
+}
+static int duck_tall(uint32_t level, uint32_t duck)
+{
+    int32_t ducked = (level <= 127u ? (int32_t)mixer_level_q8[level] : (int32_t)level * 256) - (int32_t)duck * 256;
+    double place = ducked <= 0 ? 0.0 : ducked >= 127 * 256 ? ducked / 256.0 : 127.0 * sqrt(drone_between(drone_fader_q8, ducked) / (127.0 * 256.0));
+    int line = (int)VIEW_STRIP_H - 34, rise = (int)level * line / 188, tall = rise - (int)floor(place * line / 188.0);
+    tall = tall < 1 ? 1 : tall;
+    return tall > rise - 1 ? rise - 1 : tall;
+}
 /* a pixel of the dial n's knob (its face and its line) is not an arc: the turquoise knob's face has the palette's turquoise at its lightest, so the arc is looked for on the ring */
 static int no_arc(uint32_t n)                   /* no lit arc on dial n, yellow or turquoise */
 {
@@ -1550,6 +1575,314 @@ static void seq_box_tests(const char *directory)
     seq_box_phase_tests(directory);
 }
 
+/* ---- the mixer's screen: fills and no contours (T-032 part 3; Kevin, 2026-12-22: "change the color of the controls, the handles, to the same color as the buttons I set, the same color as the
+ * knobs in the background, in all the channels"; "in normal, set a background color and remove the contour, that will make less lines, same for the top icons"; his D9: "FULL, with my two
+ * fixes") ---- */
+static int lum(uint16_t colour)                 /* the brightness of an RGB565 colour, 0 .. 255 */
+{
+    return ((colour >> 11) * 8 * 30 + (colour >> 5 & 63) * 4 * 59 + (colour & 31) * 8 * 11) / 100;
+}
+static int ring_is(int x, int y, int w, int h, uint16_t colour)     /* every pixel on the border of the box is `colour`: no frame of another one */
+{
+    return pixels_of(colour, x, y, w, 1) == w && pixels_of(colour, x, y + h - 1, w, 1) == w && pixels_of(colour, x, y, 1, h) == h && pixels_of(colour, x + w - 1, y, 1, h) == h;
+}
+static int strip_ring_is(uint32_t c, uint16_t fill)
+{
+    return ring_is((int)VIEW_STRIP_X(c), (int)VIEW_STRIP_Y, (int)VIEW_STRIP_W, (int)VIEW_STRIP_H, fill);
+}
+static uint16_t strip_fill(uint32_t c)          /* the fill of strip c: its corner (no frame there) */
+{
+    return screen[VIEW_STRIP_Y][VIEW_STRIP_X(c)];
+}
+static int handle_at(uint32_t c, int y)         /* strip c has a level handle (13 x 5, one colour that is not its fill) with its top at row y */
+{
+    int x = (int)VIEW_STRIP_X(c) + 5;
+    return pixels_of(screen[y][x], x, y, 13, 5) == 65 && screen[y][x] != strip_fill(c);
+}
+/* the smallest brightness gap between the PRE or POST text of strip c and its fill, or -1 with no text */
+static int text_gap(uint32_t c)
+{
+    int x = (int)VIEW_STRIP_X(c), y = (int)(VIEW_STRIP_Y + VIEW_STRIP_H) - 10, i, j, gap = 255, seen = 0;
+    for (j = 0; j < 7; j++)
+        for (i = 0; i < (int)VIEW_STRIP_W; i++)
+            if (screen[y + j][x + i] != strip_fill(c)) {
+                int g = lum(screen[y + j][x + i]) - lum(strip_fill(c));
+                gap = (g < 0 ? -g : g) < gap ? (g < 0 ? -g : g) : gap;
+                seen++;
+            }
+    return seen ? gap : -1;
+}
+static view_model_t mixer_fixture(void)         /* the mixer, all six heard, every value at its start, no channel open, the selection of a start; OP2's level on 0 dB */
+{
+    view_model_t m = plain();
+    uint32_t c, p;
+    m.page = PANEL_MIXER;
+    m.selected = DRONE_VOICES;
+    m.mixer_pick = MIXER_PICK_START;
+    m.voices_heard = 0x3Fu;
+    for (c = 0; c < PANEL_CHANNELS; c++)
+        for (p = 0; p < MIXER_NVALUE; p++)
+            m.mixer[c][p] = mixer_spec[p].start;
+    m.mixer[1][MIXER_LEVEL] = DRONE_FADER_UNITY;
+    return m;
+}
+#define LOCK_X(n, text) (8 + (n) * 58 + (int)font_text_width(text, 2) + 4 + 16)     /* the padlock's place in the row's value n (its text first, "DB", then it) */
+#define LOCK_Y ((int)VIEW_MIXER_ROW_Y + 12)
+#define LOCK_PIXELS 74                          /* the white pixels of the padlock's nine rectangles: 10 (top) + 6 + 6 (legs) + 52 (body less its keyhole) */
+static int lock_is_at(int n, const char *text)  /* the DJ filter's padlock is by the value of knob n */
+{
+    return pixels_of(VIEW_WHITE, LOCK_X(n, text), LOCK_Y, 9, 11) == LOCK_PIXELS;
+}
+/* how many of the four values of the row have the padlock by them, `text` being the four value texts as drawn (the padlock follows its own value's text) */
+static int locks_drawn(const char *t0, const char *t1, const char *t2, const char *t3)
+{
+    const char *const text[4] = { t0, t1, t2, t3 };
+    int n, count = 0;
+    for (n = 0; n < 4; n++)
+        count += lock_is_at(n, text[n]);
+    return count;
+}
+/* no channel open: the strips, the row, the DUCK bar, the slots, the selection */
+static void mixer_strip_tests(void)
+{
+    view_model_t m = mixer_fixture(), q;
+    uint32_t c;
+    int ok;
+    const int duck_ink_gap = 50;                /* the brightness gap that keeps a night bar apart from its slot */
+    const int text_min_gap = 70;                /* the brightness gap that keeps PRE / POST apart from the fill: set after measuring, the weakest is night on KNOB4's pink (79); a muted strip's was under 30 */
+    view_reset();
+    view_show(&m);
+    /* ---- no channel open: the strips the knobs hold are filled in the knob's colour, the others have the calm fill; no frame on any ---- */
+    ok = 1;
+    for (c = 0; c < PANEL_CHANNELS; c++)
+        ok &= strip_ring_is(c, c == 0 ? knob_scaled(0, 255) : c == 1 ? knob_scaled(1, 255) : c == 2 ? knob_scaled(2, 255) : c == MIXER_KICK ? knob_scaled(3, 255) : VIEW_FAINT);
+    check("no channel open, the selection of a start: OP1, OP2, OP3 and the kick are filled in KNOB1 to KNOB4's colours, OP4 and OP5 in the calm fill; the whole border of each strip is that fill: no frame",
+          ok && VIEW_FAINT != VIEW_DIM && pixels_of(VIEW_DIM, 0, 74, 240, 90) == 0 && pixels_of(VIEW_YELLOW, 0, 74, 240, 90) == 0);
+    ok = 1;
+    for (c = 0; c < PANEL_CHANNELS; c++) {      /* the controls: night on a strip a knob holds, white on the others (OP2's handle is at 0 dB, higher than the others', at their start) */
+        int x0 = (int)VIEW_STRIP_X(c), handle = c == 1 ? 109 : 127;
+        uint16_t ink = c < 3u || c == MIXER_KICK ? VIEW_NIGHT : VIEW_WHITE;
+        ok &= pixels_of(ink, x0 + 5, handle, 13, 5) == 65 && pixels_of(ink, x0 + 15, 80, 4, 7) == 28 && pixels_of(ink, x0 + 22, 120, 3, 28) == 84 && pixels_of(ink, x0 + 27, 120, 3, 28) == 84;
+    }
+    check("no channel: a held strip's handle, pan mark and two send bars are night, a strip no knob holds has them white", ok);
+    m.voices_heard = 0x3Fu & ~(1u << 2) & ~(1u << 4);       /* OP3 (held by KNOB3) and OP5 (no knob) are muted */
+    view_show(&m);
+    ok = lum(strip_fill(2)) < lum(knob_scaled(2, 255)) * 7 / 10 && lum(strip_fill(2)) > lum(VIEW_NIGHT) + 20 && lum(strip_fill(4)) < lum(VIEW_FAINT)
+        && strip_ring_is(2, strip_fill(2)) && strip_ring_is(4, strip_fill(4)) && strip_fill(2) != knob_scaled(2, 255) && strip_fill(4) != VIEW_FAINT;
+    check("a muted strip is dim: a held one is a dark form of its knob's colour, one no knob holds a dark form of the calm fill; both still have no frame", ok);
+    for (c = 0; c < PANEL_CHANNELS; c++)
+        ok &= text_gap(c) >= text_min_gap;
+    check("PRE and POST stay readable on every strip, muted or not, held by a knob or not (a gap of 70 in brightness at least: the weakest is night on KNOB4's pink, 79; a muted strip's was under 30), no channel open", ok);
+    m.voices_heard = 0x3Fu;
+    /* ---- a knob's name in the row is in its colour ---- */
+    view_show(&m);
+    check("no channel: the names OP1, OP2, OP3 and KICK are in KNOB1 to KNOB4's colours",
+          pixels_of(knob_scaled(0, 255), 8, 166, 56, 7) == (int)glyph_pixels("OP1") && pixels_of(knob_scaled(1, 255), 66, 166, 56, 7) == (int)glyph_pixels("OP2")
+          && pixels_of(knob_scaled(2, 255), 124, 166, 56, 7) == (int)glyph_pixels("OP3") && pixels_of(knob_scaled(3, 255), 182, 166, 56, 7) == (int)glyph_pixels("KICK"));
+    check("and after each value in dB a small DB, in lilac (OP2's 0 dB: its 0, then DB)", pixels_of(VIEW_LILAC, 66 + (int)font_text_width("0", 2) + 4, 184, 12, 7) == (int)glyph_pixels("DB"));
+    /* ---- the DUCK's bar: white on the turquoise strip (KNOB2's), turquoise elsewhere ---- */
+    q = m;
+    q.duck_amount[0] = 31;
+    q.duck_amount[1] = 31;
+    q.duck_amount[3] = 31;
+    view_show(&q);
+    {
+        int bar = 3 * duck_tall(64, 31) + 12, bar_on_127 = 3 * duck_tall(127, 31) + 12;
+        check("DUCK's bar: white on OP2's turquoise strip (nothing else there is white), turquoise on a violet strip and on a strip no knob holds",
+              pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(1), 76, 34, 86) == bar_on_127 && pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(0), 76, 34, 86) == bar
+              && pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(3), 76, 34, 86) == bar && as_if_drawn_again(&q));
+    }
+    /* ---- a night bar does not merge with the slot it is in, on any of the four knob colours ---- */
+    ok = 1;
+    for (c = 0; c < 3u; c++)
+        ok &= lum(screen[VIEW_STRIP_Y + 20][VIEW_STRIP_X(c) + 22]) - lum(VIEW_NIGHT) >= duck_ink_gap;
+    ok &= lum(screen[VIEW_STRIP_Y + 20][VIEW_STRIP_X(MIXER_KICK) + 22]) - lum(VIEW_NIGHT) >= duck_ink_gap;
+    check("the empty part of a send bar (its slot) is lighter than the night bar by 50 in brightness at least on all four knobs' strips", ok);
+    /* ---- the selection moves: a strip loses the fill of its knob, another takes it, nothing stale ---- */
+    q = m;
+    q.mixer_pick = 1u << 1 | 1u << 3 | 1u << 4;
+    watch();
+    view_show(&q);
+    check("the selection changes alone to OP2, OP4, OP5: OP1, OP3 and the kick lose their fill, OP2 keeps KNOB1's (violet) and the others take KNOB2 and KNOB3; drawn as if all at once",
+          strip_ring_is(0, VIEW_FAINT) && strip_ring_is(1, knob_scaled(0, 255)) && strip_ring_is(3, knob_scaled(1, 255)) && strip_ring_is(4, knob_scaled(2, 255))
+          && strip_ring_is(2, VIEW_FAINT) && strip_ring_is(5, VIEW_FAINT) && top_drawn >= 76 && bottom_drawn <= 191 && as_if_drawn_again(&q));
+}
+/* the padlock (FILTER's) by a level locked on 0 dB */
+static void mixer_lock_tests(const char *directory)
+{
+    view_model_t m = mixer_fixture(), q;
+    view_reset();
+    view_show(&m);
+    /* ---- the padlock (FILTER's) by the value of the knob that holds a level locked on 0 dB: only a knob of this page ---- */
+    check("no bit of level_locked set: no padlock by any value", locks_drawn("-12", "0", "-12", "-12") == 0);
+    q = m;
+    q.level_locked = 1u << 1;
+    watch();
+    view_show(&q);
+    check("OP2's level locked (it is KNOB2's): the padlock is by its 0 dB, white, whole; the row only is drawn again; none by another knob", locks_drawn("-12", "0", "-12", "-12") == 1 && lock_is_at(1, "0") && top_drawn >= 166 && bottom_drawn <= 191 && as_if_drawn_again(&q));
+    save(directory, "11_mixer_lock");
+    q.level_locked = 1u << 3;
+    view_show(&q);
+    check("OP4's locked, but no knob holds OP4's level (the selection is OP1, OP2, OP3, the kick): no padlock, the old one gone", locks_drawn("-12", "0", "-12", "-12") == 0 && as_if_drawn_again(&q));
+    q.level_locked = 1u << 1 | 1u << MIXER_KICK | 1u << 6;
+    view_show(&q);
+    check("bits past the voices (the kick's, a bit no strip has) draw no padlock of their own: only OP2's", locks_drawn("-12", "0", "-12", "-12") == 1 && lock_is_at(1, "0") && as_if_drawn_again(&q));
+    q = m;
+    q.level_locked = 1u << 1;
+    q.duck_held = 1;
+    view_show(&q);
+    check("OCT- held: KNOB2 holds OP2's DUCK, not its level: no padlock", locks_drawn("-12", "OFF", "-12", "-12") == 0 && as_if_drawn_again(&q));
+    q = m;
+    q.level_locked = 1u << 1;
+    q.mixer_pick = 1u << 1;
+    view_show(&q);
+    check("the selection of OP2 alone: its padlock goes to KNOB1's place (x 8)", lock_is_at(0, "0") && as_if_drawn_again(&q));
+}
+/* a channel open, and a muted strip: the controls in the knobs' colours, PRE and POST readable */
+static void mixer_channel_tests(void)
+{
+    view_model_t m = mixer_fixture(), q;
+    uint32_t c, k;
+    int ok;
+    const int text_min_gap = 70;                /* the brightness gap that keeps PRE / POST apart from the fill: set after measuring, the weakest is night on KNOB4's pink (79); a muted strip's was under 30 */
+    view_reset();
+    view_show(&m);
+    /* ---- a channel open: every strip's controls in the knobs' colours, the open strip and its key in the open fill, the row's names in the knobs' colours ---- */
+    q = m;
+    q.channel = 2;
+    q.selected = 1;
+    watch();
+    view_show(&q);
+    ok = 1;
+    for (c = 0; c < PANEL_CHANNELS; c++) {
+        int x0 = (int)VIEW_STRIP_X(c);
+        ok &= strip_ring_is(c, c == 1 ? VIEW_OPEN : VIEW_FAINT) && pixels_of(knob_scaled(0, 255), x0 + 5, c == 1 ? 109 : 127, 13, 5) == 65 && pixels_of(knob_scaled(3, 255), x0 + 15, 80, 4, 7) == 28
+              && pixels_of(knob_scaled(1, 255), x0 + 22, 120, 3, 28) == 84 && pixels_of(knob_scaled(2, 255), x0 + 27, 120, 3, 28) == 84;
+    }
+    check("a channel open (OP2): its strip has the open fill, the five others the calm one, no frame; in every strip the level handle is violet, the pan mark pink, send 1 turquoise, send 2 yellow",
+          ok && pixels_of(VIEW_YELLOW, 0, 74, 240, 90) == 0);
+    check("the open fill is clearly lighter than the calm fill: twice the brightness step of the first mock-up's (0x4A0F), and in no other palette role",
+          lum(VIEW_OPEN) - lum(VIEW_FAINT) >= 2 * (lum(0x4A0F) - lum(VIEW_FAINT)) && VIEW_OPEN != VIEW_DIM && VIEW_OPEN != VIEW_LILAC && VIEW_OPEN != VIEW_FAINT);
+    check("the row's names are in the knobs' colours: LEVEL violet, SEND 1 turquoise, SEND 2 yellow, PAN pink",
+          pixels_of(knob_scaled(0, 255), 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(knob_scaled(1, 255), 66, 166, 56, 7) == (int)glyph_pixels("SEND 1")
+          && pixels_of(knob_scaled(2, 255), 124, 166, 56, 7) == (int)glyph_pixels("SEND 2") && pixels_of(knob_scaled(3, 255), 182, 166, 56, 7) == (int)glyph_pixels("PAN"));
+    check("its key (OP2) is in the open fill, the others white; no frame on any; the digits dark", ring_is((int)VIEW_STRIP_X(1), (int)VIEW_MIXER_OP_Y, 34, 16, VIEW_OPEN)
+          && ring_is((int)VIEW_STRIP_X(0), (int)VIEW_MIXER_OP_Y, 34, 16, VIEW_WHITE) && pixels_of(VIEW_YELLOW, 0, 193, 240, 20) == 0 && as_if_drawn_again(&q));
+    q.level_locked = 1u << 1;
+    view_show(&q);
+    check("channel open on OP2, its level locked: the padlock is by KNOB1's value (LEVEL)", lock_is_at(0, "0") && as_if_drawn_again(&q));
+    q.level_locked = 1u << 2;
+    view_show(&q);
+    check("channel open on OP2, OP3's level locked: no knob holds OP3's level now: no padlock", locks_drawn("0", "-12", "-12", "0") == 0 && as_if_drawn_again(&q));
+    q.level_locked = 0;
+    q.duck_held = 1;
+    q.duck_amount[1] = 31;
+    view_show(&q);
+    check("channel open, OCT- held: the name of KNOB1 stays turquoise (DUCK's colour), the others in their knobs' colours", pixels_of(VIEW_TURQUOISE, 8, 166, 56, 7) == (int)glyph_pixels("DUCK")
+          && pixels_of(knob_scaled(1, 255), 66, 166, 56, 7) == (int)glyph_pixels("SEND 1") && as_if_drawn_again(&q));
+    /* ---- muted, with a channel open: dim fill and dim controls, PRE and POST readable; the OP box pink ---- */
+    q = m;
+    q.channel = 2;
+    q.selected = 1;
+    q.voices_heard = 0x3Fu & ~(1u << 1) & ~(1u << 3);       /* OP2 (open) and OP4 muted */
+    view_show(&q);
+    ok = lum(strip_fill(1)) < lum(VIEW_OPEN) * 7 / 10 && lum(strip_fill(3)) < lum(VIEW_FAINT) && lum(strip_fill(1)) >= lum(strip_fill(3)) && strip_ring_is(1, strip_fill(1))
+        && strip_ring_is(3, strip_fill(3));
+    /* what is true, measured: a muted open strip is (6, 11, 13) in RGB565 parts, a heard calm one (6, 9, 13): the open signal of a muted strip is its key's fill, the strip's own is nearly gone */
+    check("channel open, OP2 (open) and OP4 muted: both fills dim, the open one not darker than OP4's (muted and calm); no frame", ok);
+    ok = 1;
+    for (c = 0; c < PANEL_CHANNELS; c++)
+        ok &= text_gap(c) >= text_min_gap;
+    check("channel open, two strips muted: PRE and POST readable on all six (a gap of 70 in brightness at least)", ok);
+    check("a muted voice's key is a pink box, no frame; the open one (muted too) keeps the open fill with its digit in pink",
+          ring_is((int)VIEW_STRIP_X(3), (int)VIEW_MIXER_OP_Y, 34, 16, VIEW_PINK) && ring_is((int)VIEW_STRIP_X(1), (int)VIEW_MIXER_OP_Y, 34, 16, VIEW_OPEN)
+          && pixels_of(VIEW_PINK, (int)VIEW_STRIP_X(1) + 4, (int)VIEW_MIXER_OP_Y + 1, 26, 14) > 20 && as_if_drawn_again(&q));
+    /* PRE and POST on a muted strip that each of the four knobs holds in turn (a start's selection: OP1, OP2, OP3, the kick), no channel */
+    ok = 1;
+    for (k = 0; k < 4u; k++) {
+        uint32_t strip = k == 3u ? MIXER_KICK : k;
+        q = m;
+        q.voices_heard = 0x3Fu & ~(1u << strip);
+        view_show(&q);
+        ok &= strip_fill(strip) != knob_scaled(k, 255) && lum(strip_fill(strip)) < lum(knob_scaled(k, 255)) && text_gap(strip) >= text_min_gap;
+        q.post[strip] = 1;
+        view_show(&q);
+        ok &= text_gap(strip) >= text_min_gap;
+    }
+    check("a muted strip that KNOB1 to KNOB4 holds in turn: dim in its knob's colour, PRE and POST readable on each of the four", ok);
+}
+/* the end of the chain's row: icons with no frame */
+static void mixer_row_tests(const char *directory)
+{
+    view_model_t m = mixer_fixture(), q;
+    uint32_t k;
+    int ok, x;
+    view_reset();
+    view_show(&m);
+    /* ---- the end of the chain's row: icons with no frame, the open module's in the open fill; on the mixer and on another page ---- */
+    for (x = 0; x < 2; x++) {
+        uint32_t cell;
+        q = m;
+        q.page = x ? PANEL_DELAY : PANEL_MIXER;
+        view_reset();
+        view_show(&q);
+        ok = 1;
+        for (cell = 0; cell < VIEW_EOC_CELLS; cell++)
+            ok &= ring_is(eoc_x((int)cell), (int)VIEW_CELL_Y, (int)VIEW_CELL_W, (int)VIEW_CELL_H, cell == (x ? VIEW_EOC_DELAY : VIEW_EOC_MIX) ? VIEW_OPEN : VIEW_FAINT)
+                  && pixels_of(VIEW_WHITE, eoc_x((int)cell) + 4, (int)VIEW_CELL_Y + 4, 20, 18) > 8;
+        check(x ? "the delay's page: the seven icons of the row have no frame, the delay's in the open fill, the others in the calm one, each with its white picture"
+                : "the mixer: the seven icons of the row have no frame, MIX's in the open fill, the others in the calm one, each with its white picture",
+              ok && pixels_of(VIEW_YELLOW, 8, (int)VIEW_CELL_Y - 4, 224, (int)VIEW_CELL_H + 4) == 0 && pixels_of(VIEW_DIM, 8, (int)VIEW_CELL_Y, 224, (int)VIEW_CELL_H) == 0 && as_if_drawn_again(&q));
+        save(directory, x ? "11_eoc_row_delay" : "11_eoc_row_mixer");
+    }
+    for (k = PANEL_DUCK; k <= PANEL_COMP; k++) {   /* every other page of the row reads the same */
+        uint32_t at = k == PANEL_DUCK ? VIEW_EOC_DUCK : VIEW_EOC_DUCK + k - PANEL_DUCK;
+        q = m;
+        q.page = (uint8_t)k;
+        view_reset();
+        view_show(&q);
+        check("each other page of the row: its icon in the open fill, no frame", ring_is(eoc_x((int)at), (int)VIEW_CELL_Y, (int)VIEW_CELL_W, (int)VIEW_CELL_H, VIEW_OPEN)
+              && ring_is(eoc_x(VIEW_EOC_MIX), (int)VIEW_CELL_Y, (int)VIEW_CELL_W, (int)VIEW_CELL_H, VIEW_FAINT));
+    }
+}
+/* any values: nothing outside the screen */
+static void mixer_fuzz_tests(void)
+{
+    view_model_t m = mixer_fixture(), q;
+    view_reset();
+    view_show(&m);
+    /* ---- any values, any selection, any lock, any channel: nothing outside the screen ---- */
+    outside = 0;
+    {
+        uint32_t seed = 77;
+        int i;
+        q = m;
+        for (i = 0; i < 3000; i++) {
+            uint32_t p;
+            seed = seed * 1664525u + 1013904223u;
+            q.channel = (uint8_t)(seed >> 6 & 7u);
+            q.mixer_pick = (uint8_t)(seed >> 9);
+            q.level_locked = (uint8_t)(seed >> 17);
+            q.duck_held = (uint8_t)(seed >> 25 & 1u);
+            q.voices_heard = (uint8_t)(seed >> 3);
+            for (p = 0; p < PANEL_CHANNELS * MIXER_NVALUE; p++)
+                q.mixer[p / MIXER_NVALUE][p % MIXER_NVALUE] = (uint8_t)(seed >> (p % 24u + 8u));
+            view_show(&q);
+        }
+        check("any selection, any lock, any channel and any values: nothing drawn outside the screen", !outside);
+        q.channel = 0;
+        q.mixer_pick = MIXER_PICK_START;
+        view_show(&q);
+    }
+}
+static void mixer_screen_tests(const char *directory)
+{
+    mixer_strip_tests();
+    mixer_lock_tests(directory);
+    mixer_channel_tests();
+    mixer_row_tests(directory);
+    mixer_fuzz_tests();
+}
 int main(int argc, char **argv)
 {
     const char *directory = argc > 1 ? argv[1] : 0;
@@ -1635,8 +1968,8 @@ int main(int argc, char **argv)
     m.touched = PANEL_ENC_VALUES + 1;
     view_show(&m);
     check("the end of the chain: its effects and OUT in a row, the cursor on the open one",
-          pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_REVERB), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 26) == 0
-          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_COMP), 35, 28, 26) == 0 && pixels_of(VIEW_WHITE, eoc_x(VIEW_EOC_OUT), 35, 28, 26) > 10);
+          ring_is(eoc_x(VIEW_EOC_REVERB), 35, 28, 26, VIEW_OPEN) && ring_is(eoc_x(VIEW_EOC_DELAY), 35, 28, 26, VIEW_FAINT)
+          && ring_is(eoc_x(VIEW_EOC_COMP), 35, 28, 26, VIEW_FAINT) && pixels_of(VIEW_WHITE, eoc_x(VIEW_EOC_OUT), 35, 28, 26) > 10);
     check("EOC in the voice's place", pixels_of(VIEW_NIGHT, 8, 4, 40, 18) > 60 && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 400);
     i = (uint32_t)picture_ink();
     check("the reverb's page: its tail, and the value turned last in white", i > 100 && pixels_of(VIEW_WHITE, 128, 104 + 18, 104, 14) > 50
@@ -1656,8 +1989,8 @@ int main(int argc, char **argv)
     m.delay[DRONE_DELAY_REPEATS] = 0;
     view_show(&m);
     i = (uint32_t)picture_ink();
-    check("the delay's page: the cursor on it, the sound that goes in as one bar", pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
-          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_REVERB), 35, 28, 26) == 0 && i > 50);
+    check("the delay's page: the cursor on it, the sound that goes in as one bar", ring_is(eoc_x(VIEW_EOC_DELAY), 35, 28, 26, VIEW_OPEN)
+          && ring_is(eoc_x(VIEW_EOC_REVERB), 35, 28, 26, VIEW_FAINT) && i > 50);
     m.delay[DRONE_DELAY_REPEATS] = 100;
     view_show(&m);
     check("repeats: more bars", (uint32_t)picture_ink() > 2 * i);
@@ -1671,7 +2004,7 @@ int main(int argc, char **argv)
     m.comp[DRONE_COMP_THRESHOLD] = 64;
     m.comp[DRONE_COMP_RATIO] = 0;
     view_show(&m);
-    check("the compressor's page: ratio 1, the line goes straight to the top", pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_COMP), 35, 28, 2) == 28 * 2
+    check("the compressor's page: ratio 1, the line goes straight to the top", ring_is(eoc_x(VIEW_EOC_COMP), 35, 28, 26, VIEW_OPEN)
           && pixels_of(VIEW_WHITE, 10, 104, 108, 16) > 20);
     m.comp[DRONE_COMP_RATIO] = 127;
     view_show(&m);
@@ -1724,8 +2057,8 @@ int main(int argc, char **argv)
     m.touched = PANEL_ENC_VALUES;
     view_show(&m);
     check("the DJ filter's page: the cursor on its cell, between the reverb's and the compressor's; all six cells on the screen",
-          pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_FILTER), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_COMP), 35, 28, 26) == 0
-          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_REVERB), 35, 28, 26) == 0 && eoc_x(VIEW_EOC_REVERB) < eoc_x(VIEW_EOC_FILTER)
+          ring_is(eoc_x(VIEW_EOC_FILTER), 35, 28, 26, VIEW_OPEN) && ring_is(eoc_x(VIEW_EOC_COMP), 35, 28, 26, VIEW_FAINT)
+          && ring_is(eoc_x(VIEW_EOC_REVERB), 35, 28, 26, VIEW_FAINT) && eoc_x(VIEW_EOC_REVERB) < eoc_x(VIEW_EOC_FILTER)
           && eoc_x(VIEW_EOC_FILTER) < eoc_x(VIEW_EOC_COMP) && eoc_x(VIEW_EOC_OUT) + 28 <= 234 && VIEW_EOC_CELLS == 7);
     /* the large picture's inside: x 16 .. 111, y 110 .. 155; 0 dB is a quarter of the way down, at 121 */
     check("in the middle: a straight line all across at 0 dB", pixels_of(VIEW_WHITE, 16, 121, 96, 2) == 96 * 2
@@ -3332,7 +3665,8 @@ int main(int argc, char **argv)
     m.touched = PANEL_ENC_VALUES + 2;
     view_show(&m);
     view_play_value_text(text, &m, PANEL_PLAY_GAIN);
-    check("turned last: GAIN in white, and the value line has the level as the mixer shows it, in dB", same(text, "GAIN -12")
+    /* changed on purpose (T-032 part 1, Kevin 2026-12-22, his D6 "SQUARE", D7 "Sends and LEVEL"): place 96 was -12 dB on the fader's curve; on the SQUARE curve it is 40 log10(127 / 96), -5 dB */
+    check("turned last: GAIN in white, and the value line has the level as the mixer shows it, in dB (place 96: -5 on the SQUARE curve)", same(text, "GAIN -5")
           && pixels_of(VIEW_WHITE, 122, 150, 52, 14) > 15 && pixels_of(VIEW_WHITE, 8, 174, 120, 14) > 100 && as_if_drawn_again(&m));
     m.mixer[0][MIXER_LEVEL] = 127;
     watch();
@@ -3363,16 +3697,22 @@ int main(int argc, char **argv)
         gained.mixer[0][MIXER_LEVEL] = 100;
         view_show(&gained);
         check("the GAIN at 100 with an LFO of 100: the arc from the bottom up to 0 dB (127: 130 on the dial), not to the end", arc_is(2, VIEW_YELLOW, 0, 130) && as_if_drawn_again(&gained));
+        /* changed on purpose (T-032 part 1): the engine moves the fader's places as ever, and the arc's ends are the knob's places of where it takes them (gain_dial): under 0 dB the
+         * knob's places are the SQUARE curve's, not the fader's. Down 127 fader places from 150 was 23 (the fader's place 23); it is that place's gain on the curve, 12 */
         gained.mixer[0][MIXER_LEVEL] = 150;
         view_show(&gained);
-        check("the GAIN at 150: down 127 places (23), up no further than the knob (150: 153 on the dial)", arc_is(2, VIEW_YELLOW, 23, 153) && as_if_drawn_again(&gained));
+        check("the GAIN at 150: down 127 fader places (place 23, -40 dB: 12 on the curve), up no further than the knob (150: 153 on the dial)",
+              arc_is(2, VIEW_YELLOW, gain_dial(23 * 256), 153) && gain_dial(23 * 256) == 12 && as_if_drawn_again(&gained));
         gained.mixer[0][MIXER_LEVEL] = 188;
         view_show(&gained);
-        check("the GAIN at 188: up nowhere (the arc ends at the knob, at the end of the dial), down to 61", arc_is(2, VIEW_YELLOW, 62, 192) && as_if_drawn_again(&gained));
+        check("the GAIN at 188: up nowhere (the arc ends at the knob, at the end of the dial), down 127 fader places to place 61 (29 on the curve)",
+              arc_is(2, VIEW_YELLOW, gain_dial(61 * 256), 192) && gain_dial(61 * 256) == 29 && as_if_drawn_again(&gained));
         gained.mixer[0][MIXER_LEVEL] = 20;
         cable(gained.banked_mod[PLAY_BANKED_GAIN], KNOB_FROM_LFO + 3, 20);
         view_show(&gained);
-        check("the GAIN at 20 with an amount of 20: 25 places each way, as ever, 0 to 45 (up to 0 dB is far)", arc_is(2, VIEW_YELLOW, 0, 46) && as_if_drawn_again(&gained));
+        check("the GAIN at 20 with an amount of 20: 25 fader places each way (-6502 and +6501 in 1/256) from where the curve puts 20 (place 45, -32 dB), 11 to 36 on the dial",
+              arc_is(2, VIEW_YELLOW, gain_dial((int32_t)mixer_level_q8[20] - 6502), gain_dial((int32_t)mixer_level_q8[20] + 6501)) && gain_dial((int32_t)mixer_level_q8[20] - 6502) == 11
+              && gain_dial((int32_t)mixer_level_q8[20] + 6501) == 36 && as_if_drawn_again(&gained));
     }
     m.mixer[0][MIXER_LEVEL] = 127;
     view_show(&m);
@@ -3551,8 +3891,8 @@ int main(int argc, char **argv)
     view_reset();
     view_show(&m);
     check("the duck's page: the cursor on its cell, between MIX's and the delay's; seven cells in the row, all on the screen; its name in the title line and at the right",
-          pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DUCK), 35, 28, 2) == 28 * 2 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 35, 28, 26) == 0
-          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 26) == 0 && VIEW_EOC_DUCK == VIEW_EOC_MIX + 1 && VIEW_EOC_DELAY == VIEW_EOC_DUCK + 1
+          ring_is(eoc_x(VIEW_EOC_DUCK), 35, 28, 26, VIEW_OPEN) && ring_is(eoc_x(VIEW_EOC_MIX), 35, 28, 26, VIEW_FAINT)
+          && ring_is(eoc_x(VIEW_EOC_DELAY), 35, 28, 26, VIEW_FAINT) && VIEW_EOC_DUCK == VIEW_EOC_MIX + 1 && VIEW_EOC_DELAY == VIEW_EOC_DUCK + 1
           && eoc_x(VIEW_EOC_OUT) + 28 <= 240 && pixels_of(VIEW_YELLOW, 8, 80, 60, 16) > 40 && pixels_of(VIEW_LILAC, 150, 4, 82, 18) > 40
           && pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300);
     {
@@ -3616,8 +3956,8 @@ int main(int argc, char **argv)
     check("another encoder turned last: REL in white, ATK lilac", pixels_of(VIEW_WHITE, 122, 140, 110, 14) > 20 && pixels_of(VIEW_WHITE, 122, 104, 110, 14) == 0 && as_if_drawn_again(&m));
     m.page = PANEL_DELAY;
     view_show(&m);
-    check("on to the delay: the cursor on its cell, the third; nothing of the duck's cell left lit", pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
-          && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DUCK), 35, 28, 26) == 0 && as_if_drawn_again(&m));
+    check("on to the delay: the cursor on its cell, the third, in the open fill; the duck's cell calm again", ring_is(eoc_x(VIEW_EOC_DELAY), 35, 28, 26, VIEW_OPEN)
+          && ring_is(eoc_x(VIEW_EOC_DUCK), 35, 28, 26, VIEW_FAINT) && as_if_drawn_again(&m));
     {                                           /* any values on the duck's page: nothing outside the screen */
         uint32_t p;
         outside = 0;
@@ -3642,8 +3982,11 @@ int main(int argc, char **argv)
     check("all to the right: R 64, as far", same(text, "R 64"));
     view_level_text(text, 127);
     check("the fader at the top: 0 dB", same(text, "0"));
-    view_level_text(text, 96);
+    /* changed on purpose (T-032 part 1): the level's start was 96, 12 dB down on the fader's curve; it is 64 on the SQUARE curve, 40 log10(127 / 64) */
+    view_level_text(text, 64);
     check("at its start: 12 dB down", same(text, "-12"));
+    view_level_text(text, 96);
+    check("96 on the SQUARE curve: 5 dB down; one place: 84 dB down", same(text, "-5") && (view_level_text(text, 1), same(text, "-84")));
     view_level_text(text, 128);
     check("a place over 0 dB is still 0 (rounded, as the places under it)", same(text, "0"));
     view_level_text(text, 130);
@@ -3657,6 +4000,7 @@ int main(int argc, char **argv)
     m = plain();
     m.page = PANEL_MIXER;
     m.selected = DRONE_VOICES;                  /* no channel selected */
+    m.mixer_pick = MIXER_PICK_START;            /* the four knobs hold OP1, OP2, OP3 and the kick (T-032 part 4) */
     for (i = 0; i < PANEL_CHANNELS; i++) {
         uint32_t p;
         for (p = 0; p < MIXER_NVALUE; p++)
@@ -3665,59 +4009,98 @@ int main(int argc, char **argv)
     m.voices_heard |= 1u << MIXER_KICK;
     view_reset();
     view_show(&m);
-    check("the mixer: the end of the chain, EOC in the voice's place and MIX at the right; its cell, the first of the chain, in the yellow frame",
-          pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_LILAC, 190, 4, 42, 18) > 30 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 35, 28, 2) == 28 * 2
+    check("the mixer: the end of the chain, EOC in the voice's place and MIX at the right; its cell, the first of the chain, in the open fill",
+          pixels_of(VIEW_WHITE, 8, 4, 40, 18) > 300 && pixels_of(VIEW_LILAC, 190, 4, 42, 18) > 30 && ring_is(eoc_x(VIEW_EOC_MIX), 35, 28, 26, VIEW_OPEN)
           && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 0 && eoc_x(VIEW_EOC_OUT) + 28 <= 234);
-    check("below the chain six strips: the five voices' and the kick's (OP6) in a dim frame, OP4's and OP5's live (muted: pink marks); nothing yellow",
-          pixels_of(VIEW_DIM, 8, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 84, 76, 34, 1) == 34 && pixels_of(VIEW_DIM, 122, 76, 34, 1) == 34
-          && pixels_of(VIEW_DIM, 160, 76, 34, 1) == 34 && pixels_of(VIEW_PINK, 122, 76, 34, 86) > 60 && pixels_of(VIEW_PINK, 160, 76, 34, 86) > 60
-          && pixels_of(VIEW_DIM, 198, 76, 34, 1) == 34 && pixels_of(VIEW_WHITE, 122, 76, 72, 86) == 0 && pixels_of(VIEW_WHITE, 198, 76, 34, 86) > 60
+    /* changed on purpose (T-032 part 3): the strips had a dim frame and pink marks when muted; they are filled panels, a muted one dim (OP2, OP4 and OP5 here) */
+    check("below the chain six strips with no frame: OP1, OP3 and the kick (heard) in KNOB1, KNOB3 and KNOB4's colours; OP2 (muted, KNOB2's) a dim turquoise; OP4 and OP5 (muted, no knob) a dim calm fill; "
+          "nothing yellow, nothing in a dim frame",
+          strip_ring_is(0, knob_scaled(0, 255)) && strip_ring_is(2, knob_scaled(2, 255)) && strip_ring_is(MIXER_KICK, knob_scaled(3, 255))
+          && strip_ring_is(1, strip_fill(1)) && lum(strip_fill(1)) < lum(knob_scaled(1, 255)) && strip_ring_is(3, strip_fill(3)) && strip_ring_is(4, strip_fill(4))
+          && lum(strip_fill(3)) < lum(VIEW_FAINT) && strip_fill(3) == strip_fill(4) && pixels_of(VIEW_WHITE, 122, 76, 72, 86) == 0 && pixels_of(VIEW_DIM, 0, 74, 240, 90) == 0
           && pixels_of(VIEW_YELLOW, 0, 74, 240, 166) == 0);
     check("at the bottom, as the keys: the OP boxes 1, 3 and 6 white, OP2's, OP4's and OP5's pink (muted); no mute boxes under them",
           pixels_of(VIEW_WHITE, 8, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 84, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 122, 195, 72, 16) == 0
           && pixels_of(VIEW_PINK, 122, 195, 34, 16) > 300 && pixels_of(VIEW_PINK, 160, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 198, 195, 34, 16) > 300
           && pixels_of(VIEW_PINK, 46, 195, 34, 16) > 300 && pixels_of(VIEW_WHITE, 46, 195, 34, 16) == 0 && pixels_of(VIEW_PINK, 8, 195, 34, 16) == 0
           && pixels_of(VIEW_NIGHT, 0, 212, 240, 18) == 240 * 18);
-    check("a muted voice's strip has its marks in pink; the others' in white", pixels_of(VIEW_PINK, 46, 76, 34, 86) > 60
-          && pixels_of(VIEW_PINK, 8, 76, 34, 86) == 0 && pixels_of(VIEW_WHITE, 8, 76, 34, 86) > 60);
+    check("a muted voice's strip is dim, with no pink mark (pink is the key's); a strip that no knob holds keeps white controls (OP1's, a strip that KNOB1 holds, has night ones)",
+          pixels_of(VIEW_PINK, 0, 74, 240, 90) == 0 && pixels_of(VIEW_NIGHT, 8, 76, 34, 86) > 60 && pixels_of(VIEW_WHITE, 8, 76, 34, 86) == 0 && lum(strip_fill(1)) < lum(strip_fill(0)));
     check("no voices' boxes of the other pages under them", pixels_of(VIEW_NIGHT, 0, 230, 240, 8) == 240 * 8);
-    check("no channel selected: the levels of OP1 to OP4 in the row below the strips, OP4 over the last", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
-          && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30 && pixels_of(VIEW_LILAC, 182, 166, 56, 7) == (int)glyph_pixels("OP4"));
+    /* changed on purpose (T-032 part 4): with no channel the four names were OP1 to OP4, the last "OP4"; it is now the selection's, at a start OP1, OP2, OP3 and KICK */
+    check("no channel selected: the levels of the selection (at a start OP1, OP2, OP3, the kick) in the row below the strips, the kick's name KICK over the last",
+          pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30
+          && pixels_of(knob_scaled(0, 255), 8, 166, 56, 7) == (int)glyph_pixels("OP1") && pixels_of(knob_scaled(1, 255), 66, 166, 56, 7) == (int)glyph_pixels("OP2")
+          && pixels_of(knob_scaled(2, 255), 124, 166, 56, 7) == (int)glyph_pixels("OP3") && pixels_of(knob_scaled(3, 255), 182, 166, 56, 7) == (int)glyph_pixels("KICK"));
+    {   /* the selection changes alone: the row is drawn again (the early return of an unchanged mixer must compare it), a knob with no strip is empty */
+        view_model_t picked = m;
+        picked.mixer_pick = 1u << 1 | 1u << 4;  /* OP2 and OP5 only */
+        view_show(&picked);
+        check("a selection of OP2 and OP5: their names and levels on KNOB1 and KNOB2, the two other knobs hold nothing (no name, no value)",
+              pixels_of(knob_scaled(0, 255), 8, 166, 56, 7) == (int)glyph_pixels("OP2") && pixels_of(knob_scaled(1, 255), 66, 166, 56, 7) == (int)glyph_pixels("OP5")
+              && pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 66, 177, 56, 14) > 30
+              && pixels_of(VIEW_NIGHT, 124, 166, 114, 7) == 114 * 7 && pixels_of(VIEW_NIGHT, 124, 177, 114, 14) == 114 * 14 && as_if_drawn_again(&picked));
+        picked.mixer_pick = 1u << 5;
+        view_show(&picked);
+        check("the kick alone: KICK on KNOB1 (in its colour) with its level; the others empty", pixels_of(knob_scaled(0, 255), 8, 166, 56, 7) == (int)glyph_pixels("KICK")
+              && pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30 && pixels_of(VIEW_NIGHT, 66, 166, 172, 7) == 172 * 7 && pixels_of(VIEW_NIGHT, 66, 177, 172, 14) == 172 * 14 && as_if_drawn_again(&picked));
+        view_show(&m);
+    }
     {   /* the faders above 0 dB: one scale of 188 places for all six strips, a mark at 0 dB (place 127), a voice's handle goes up to +24 dB, the kick's stops at the mark */
         view_model_t up = m;
         int mark_ok = 1, c;
         up.mixer[0][MIXER_LEVEL] = 127;
         up.mixer[1][MIXER_LEVEL] = 0;
         up.mixer[MIXER_KICK][MIXER_LEVEL] = 127;
-        up.mixer[4][MIXER_LEVEL] = 188;         /* OP5, muted: pink */
-        up.channel = 5;                         /* OP5 selected: its values in the row */
+        up.mixer[4][MIXER_LEVEL] = 188;         /* OP5, heard here (changed on purpose, T-032 part 3: a muted strip is dim, not pink, and no knob holds OP5: its controls are white) */
+        up.voices_heard |= 1u << 4;
         view_show(&up);
         for (c = 0; c < (int)PANEL_CHANNELS; c++)
-            mark_ok &= pixels_of(VIEW_LILAC, (int)VIEW_STRIP_X((uint32_t)c) + 1, 111, 4, 1) == 4;
+            mark_ok &= pixels_of(screen[111][VIEW_STRIP_X((uint32_t)c) + 1], (int)VIEW_STRIP_X((uint32_t)c) + 1, 111, 4, 1) == 4 && screen[111][VIEW_STRIP_X((uint32_t)c) + 1] != strip_fill((uint32_t)c);
         check("a small mark at 0 dB on each of the six strips, at the same height", mark_ok);
         check("OP1 at 0 dB and the kick at its top (0 dB) have their handle on the mark; OP5 at +24 dB at the top of the line; OP2 at the bottom",
-              pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(0) + 5, 109, 13, 5) == 65 && pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(MIXER_KICK) + 5, 109, 13, 5) == 65
-              && pixels_of(VIEW_PINK, (int)VIEW_STRIP_X(4) + 5, 92, 13, 5) == 65 && pixels_of(VIEW_PINK, (int)VIEW_STRIP_X(4) + 5, 109, 13, 5) == 0
-              && pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(1) + 5, 144, 13, 5) == 0 && as_if_drawn_again(&up));
+              pixels_of(VIEW_NIGHT, (int)VIEW_STRIP_X(0) + 5, 109, 13, 5) == 65 && pixels_of(VIEW_NIGHT, (int)VIEW_STRIP_X(MIXER_KICK) + 5, 109, 13, 5) == 65
+              && pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(4) + 5, 92, 13, 5) == 65 && pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(4) + 5, 109, 13, 5) == 0
+              && handle_at(1, 144) && as_if_drawn_again(&up));
         view_mixer_text(text, &up, 4, MIXER_LEVEL);
         check("OP5's LEVEL in the row: +24", same(text, "+24") && pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30);
         view_mixer_text(text, &up, 0, MIXER_LEVEL);
         check("OP1's: 0", same(text, "0"));
         view_mixer_text(text, &up, MIXER_KICK, MIXER_LEVEL);
         check("the kick's: 0 at its top (127)", same(text, "0"));
-        up.mixer[MIXER_KICK][MIXER_LEVEL] = 96;
+        up.mixer[MIXER_KICK][MIXER_LEVEL] = 64;     /* changed on purpose (T-032 part 1): -12 was at 96 on the fader's curve */
         view_mixer_text(text, &up, MIXER_KICK, MIXER_LEVEL);
-        check("and -12 at 96, as ever", same(text, "-12"));
+        check("and -12 at 64, the SQUARE curve's start", same(text, "-12"));
+        up.mixer[MIXER_KICK][MIXER_SEND_DELAY] = 64, up.mixer[MIXER_KICK][MIXER_SEND_REVERB] = 32;
+        view_mixer_text(text, &up, MIXER_KICK, MIXER_SEND_DELAY);
+        check("a send on the SQUARE curve too: -12 at 64 (its start)", same(text, "-12"));
+        view_mixer_text(text, &up, MIXER_KICK, MIXER_SEND_REVERB);
+        check("-24 at 32 (40 log10(127 / 32)), where it was -12 on the straight gain", same(text, "-24"));
+        up.mixer[MIXER_KICK][MIXER_SEND_REVERB] = 127;
+        view_mixer_text(text, &up, MIXER_KICK, MIXER_SEND_REVERB);
+        check("0 at the top", same(text, "0"));
+        up.mixer[MIXER_KICK][MIXER_SEND_REVERB] = 0;
+        view_mixer_text(text, &up, MIXER_KICK, MIXER_SEND_REVERB);
+        check("OFF at 0", same(text, "OFF"));
         up.mixer[4][MIXER_LEVEL] = 255;         /* held to the fader's top, not wrapped by a mask */
         view_show(&up);
         view_mixer_text(text, &up, 4, MIXER_LEVEL);
-        check("a byte over 188 is drawn at the top of the line, +24", same(text, "+24") && pixels_of(VIEW_PINK, (int)VIEW_STRIP_X(4) + 5, 92, 13, 5) == 65 && as_if_drawn_again(&up));
+        check("a byte over 188 is drawn at the top of the line, +24", same(text, "+24") && pixels_of(VIEW_WHITE, (int)VIEW_STRIP_X(4) + 5, 92, 13, 5) == 65 && as_if_drawn_again(&up));
         up.mixer[4][MIXER_LEVEL] = 188;
         up.duck_amount[4] = 31;
         view_show(&up);
         check("a DUCK on OP5 at +24 dB hangs from its handle on the same scale: from y 97, 9 pixels (as at 96: the scale is the fader's, not the voice's)",
               pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(4), 76, 34, 21) == 0 && pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(4), 97, 34, 9) == 3 * 9 + 2 * 6
               && pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(4), 106, 34, 56) == 0 && as_if_drawn_again(&up));
+        up.mixer[4][MIXER_LEVEL] = 64;          /* T-032 part 1: under 0 dB the bar ends at the knob's place of the ducked level, on the SQUARE curve */
+        view_show(&up);
+        check("a DUCK of 31 (12 dB) on OP5 at 64: from under its handle down to the curve's place of 12 dB less (31.7), 9 pixels",
+              pixels_of(VIEW_TURQUOISE, (int)VIEW_STRIP_X(4), 76, 34, 56) == 0 && duck_rows(4) == duck_tall(64, 31) && duck_tall(64, 31) == 9 && as_if_drawn_again(&up));
+        up.duck_amount[4] = 127;
+        view_show(&up);
+        check("a DUCK of 127 (50 dB) at 64: down to the line's foot (the ducked level is silent), cut there as ever", duck_rows(4) == duck_tall(64, 127) && duck_tall(64, 127) == 16
+              && as_if_drawn_again(&up));
+        up.mixer[4][MIXER_LEVEL] = 188;
         up.duck_amount[4] = 0;
         view_show(&up);
         save(directory, "11_mixer_up");
@@ -3727,33 +4110,32 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     check("the mixer, nothing changed: nothing is drawn", draws == 0);
-    low_edge = last_column_of(VIEW_WHITE, 12, 80, 26, 7);
+    low_edge = last_column_of(VIEW_NIGHT, 12, 80, 26, 7);
     m.mixer[0][MIXER_PAN] = 128;
     watch();
     view_show(&m);
     check("a voice's pan to the right: its mark goes right; only its strip and the row of values are drawn again",
-          last_column_of(VIEW_WHITE, 12, 80, 26, 7) > low_edge + 8 && top_drawn >= 76 && bottom_drawn <= 191
-          && pixels_of(VIEW_DIM, 46, 76, 34, 1) == 34 && as_if_drawn_again(&m));
+          last_column_of(VIEW_NIGHT, 12, 80, 26, 7) > low_edge + 8 && top_drawn >= 76 && bottom_drawn <= 191
+          && strip_ring_is(1, strip_fill(1)) && as_if_drawn_again(&m));
     m.mixer[0][MIXER_LEVEL] = 0;
     view_show(&m);
-    i = (uint32_t)pixels_of(VIEW_WHITE, 13, 88, 13, 32);
+    i = (uint32_t)pixels_of(VIEW_NIGHT, 13, 88, 13, 32);
     m.mixer[0][MIXER_LEVEL] = 127;
     view_show(&m);
-    check("its level up: the fader's knob is in the top half of its line", (uint32_t)pixels_of(VIEW_WHITE, 13, 88, 13, 32) > i + 60);
+    check("its level up: the fader's knob is in the top half of its line", (uint32_t)pixels_of(VIEW_NIGHT, 13, 88, 13, 32) > i + 60);
     m.selected = 1;
     m.channel = 2;
     m.post[1] = 1;
     m.mixer[1][MIXER_SEND_DELAY] = 127;
     view_show(&m);
-    check("a channel selected: its strip and its OP box have the yellow frame, the others not; it is muted: its number is pink in the box",
-          pixels_of(VIEW_YELLOW, 46, 76, 34, 2) == 34 * 2 && pixels_of(VIEW_YELLOW, 8, 76, 34, 86) == 0 && pixels_of(VIEW_YELLOW, 84, 76, 34, 86) == 0
-          && pixels_of(VIEW_YELLOW, 46, 195, 34, 1) == 34 && pixels_of(VIEW_YELLOW, 46, 195, 2, 16) == 2 * 16 && pixels_of(VIEW_PINK, 50, 196, 26, 14) > 20
-          && pixels_of(VIEW_YELLOW, 8, 195, 34, 16) == 0 && as_if_drawn_again(&m));
+    check("a channel selected: its strip and its OP box have the open fill, no frame, the others not; it is muted: its strip dim (still lighter than OP4's, muted and not open), its number pink in the box",
+          strip_ring_is(1, strip_fill(1)) && lum(strip_fill(1)) > lum(strip_fill(3)) && pixels_of(VIEW_YELLOW, 0, 74, 240, 90) == 0 && ring_is(46, 195, 34, 16, VIEW_OPEN)
+          && pixels_of(VIEW_PINK, 50, 196, 26, 14) > 20 && ring_is(8, 195, 34, 16, VIEW_WHITE) && as_if_drawn_again(&m));
     check("its four values in the row below: LEVEL, PAN, SEND 1, SEND 2", pixels_of(VIEW_WHITE, 8, 177, 56, 14) > 30
           && pixels_of(VIEW_WHITE, 66, 177, 56, 14) > 20 && pixels_of(VIEW_WHITE, 124, 177, 56, 14) > 30 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30);
     check("the names above them, in the knobs' order: LEVEL, SEND 1, SEND 2, PAN",
-          pixels_of(VIEW_LILAC, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(VIEW_LILAC, 66, 166, 56, 7) == (int)glyph_pixels("SEND 1")
-          && pixels_of(VIEW_LILAC, 124, 166, 56, 7) == (int)glyph_pixels("SEND 2") && pixels_of(VIEW_LILAC, 182, 166, 56, 7) == (int)glyph_pixels("PAN"));
+          pixels_of(knob_scaled(0, 255), 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(knob_scaled(1, 255), 66, 166, 56, 7) == (int)glyph_pixels("SEND 1")
+          && pixels_of(knob_scaled(2, 255), 124, 166, 56, 7) == (int)glyph_pixels("SEND 2") && pixels_of(knob_scaled(3, 255), 182, 166, 56, 7) == (int)glyph_pixels("PAN"));
     check("and the values under them: SEND 1 (the delay's, at the top: 0) in the second place, the pan (in the centre: 0) in the last",
           pixels_of(VIEW_WHITE, 66, 177, 56, 14) > 0 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 0
           && last_column_of(VIEW_WHITE, 182, 177, 56, 14) - 182 + 1 == (int)font_text_width("0", 2));
@@ -3768,13 +4150,13 @@ int main(int argc, char **argv)
     view_show(&m);
     m.page = PANEL_DELAY;
     view_show(&m);
-    check("SELECT on to the delay: no strip and no mixer's keys left, the voices' boxes again, the yellow frame on its cell",
+    check("SELECT on to the delay: no strip and no mixer's keys left, the voices' boxes again, the open fill on its cell",
           pixels_of(VIEW_YELLOW, 46, 100, 34, 56) == 0 && pixels_of(VIEW_WHITE, BOX_X(0), 212, BOX_W, 18) > BOX_FILLED
-          && pixels_of(VIEW_NIGHT, 8, 4, 40, 18) > 60 && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_DELAY), 35, 28, 2) == 28 * 2
+          && pixels_of(VIEW_NIGHT, 8, 4, 40, 18) > 60 && ring_is(eoc_x(VIEW_EOC_DELAY), 35, 28, 26, VIEW_OPEN)
           && pixels_of(VIEW_YELLOW, eoc_x(VIEW_EOC_MIX), 35, 28, 2) == 0 && as_if_drawn_again(&m));
     m.page = PANEL_MIXER;
     view_show(&m);
-    check("and the mixer again", pixels_of(VIEW_YELLOW, 46, 76, 34, 2) == 34 * 2 && as_if_drawn_again(&m));
+    check("and the mixer again", strip_ring_is(1, strip_fill(1)) && lum(strip_fill(1)) > lum(strip_fill(3)) && as_if_drawn_again(&m));
     {                                           /* out of the mixer to each page a key opens from it: no OP box or mute box left */
         static const uint32_t to[] = { PANEL_PLAY, PANEL_BANK, PANEL_NOISE, PANEL_COMP };
         uint32_t t;
@@ -3805,6 +4187,7 @@ int main(int argc, char **argv)
     m = plain();
     m.page = PANEL_MIXER;
     m.selected = DRONE_VOICES;
+    m.mixer_pick = MIXER_PICK_START;
     for (i = 0; i < PANEL_CHANNELS; i++) {
         uint32_t p;
         for (p = 0; p < MIXER_NVALUE; p++)
@@ -3813,20 +4196,25 @@ int main(int argc, char **argv)
     m.voices_heard = 0x3Fu;
     view_reset();
     view_show(&m);
-    check("every amount 0 (OFF): no turquoise on any strip, the row of values as it was", pixels_of(VIEW_TURQUOISE, 0, 74, 240, 166) == 0);
+    /* changed on purpose (T-032 part 3): OP2's strip is KNOB2's turquoise, the palette's own: no bar of it anywhere else, and nothing white on OP2's strip (its controls are night) */
+    check("every amount 0 (OFF): no turquoise on the five other strips, nothing white on OP2's turquoise one, the row of values as it was",
+          pixels_of(VIEW_TURQUOISE, 8, 76, 34, 86) == 0 && pixels_of(VIEW_TURQUOISE, 84, 76, 148, 86) == 0 && strip_ring_is(1, VIEW_TURQUOISE) && pixels_of(VIEW_WHITE, 46, 76, 34, 86) == 0);
     m.duck_amount[1] = 31;
     m.duck_amount[2] = 127;
     watch();
     view_show(&m);
     i = (uint32_t)(top_drawn >= 76 && bottom_drawn <= 191);
     {
-        int a = pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 76, 34, 86), b = pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 86);
-        /* the line's pixels are of the fader's 188 places (a voice's 24 dB above 0 dB too): the handle at level 96 has its foot at 123; the line's end is at 148 (VIEW_STRIP_Y + 16 + 56) */
-        check("a bar on a strip from the fader's handle down, on the scale of 188 places: 31 reaches 9 pixels (a bar of 3 with a cap of 9 over two rows), 127 is cut at the fader's bottom (25 pixels);"
-              " none above the handle, none below the line",
-              a == 3 * 9 + 2 * 6 && b == 3 * 25 + 2 * 6 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 76, 34, 47) == 0
-              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 47) == 0 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 148, 34, 14) == 0
-              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(1), 123, 34, 13) > 20 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(0), 76, 34, 86) == 0
+        int a = pixels_of(VIEW_WHITE, VIEW_STRIP_X(1), 76, 34, 86), b = pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 86);       /* OP2's bar is white: its strip is turquoise */
+        /* the line's pixels are of the 188 places of the knob (a voice's 24 dB above 0 dB too): the handle at level 64 has its foot at 132; the line's end is at 148 (VIEW_STRIP_Y + 16 + 56).
+         * Changed on purpose (T-032 part 1): the start was 96 (foot at 123), and the bar was 31 places of the fader long (9 pixels) and 127 cut at the bottom (25); it now ends at the knob's place
+         * of the ducked level on the SQUARE curve (duck_tall): 31 (12 dB) from 64 is 9 pixels, 127 cut at the bottom (16) */
+        check("a bar on a strip from the fader's handle down, to the knob's place of the ducked level: 31 reaches 9 pixels (a bar of 3 with a cap of 9 over two rows), 127 is cut at the fader's bottom"
+              " (16 pixels); none above the handle, none below the line",
+              a == 3 * duck_tall(64, 31) + 2 * 6 && duck_tall(64, 31) == 9 && b == 3 * duck_tall(64, 127) + 2 * 6 && duck_tall(64, 127) == 16
+              && pixels_of(VIEW_WHITE, VIEW_STRIP_X(1), 76, 34, 56) == 0
+              && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 76, 34, 56) == 0 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(2), 148, 34, 14) == 0
+              && pixels_of(VIEW_WHITE, VIEW_STRIP_X(1), 132, 34, 9) > 20 && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(0), 76, 34, 86) == 0
               && pixels_of(VIEW_TURQUOISE, VIEW_STRIP_X(3), 76, 34, 86) == 0 && as_if_drawn_again(&m));
     }
     check("only the strips and the row of values are drawn again", i);
@@ -3848,35 +4236,37 @@ int main(int argc, char **argv)
     watch();
     view_show(&m);
     i = (uint32_t)(top_drawn >= 166 && bottom_drawn <= 191);
-    check("OCT- held, no channel: the four levels are the DUCKs of OP1 to OP4: their names in turquoise, OP2's -12 with DB, OP1's OFF with none",
+    /* changed on purpose (T-032 part 4): the four were the DUCKs of OP1 to OP4; now the selection's voices' DUCKs (OP1, OP2, OP3 at a start), and the kick's knob is its level; changed on purpose (T-032 part 3): the names are in their knobs' colours (a DUCK's turquoise), a small DB in lilac after each level in dB, the kick's too */
+    check("OCT- held, no channel: the selected voices' levels are their DUCKs: their names in turquoise, OP2's -12 with DB, OP1's OFF with none; the kick's knob is its level, KICK in its knob's colour (KNOB4's), with a DB after its level too",
           pixels_of(VIEW_TURQUOISE, 8, 166, 56, 7) == (int)glyph_pixels("OP1") && pixels_of(VIEW_TURQUOISE, 66, 166, 56, 7) == (int)glyph_pixels("OP2")
-          && pixels_of(VIEW_TURQUOISE, 124, 166, 56, 7) == (int)glyph_pixels("OP3") && pixels_of(VIEW_TURQUOISE, 182, 166, 56, 7) == (int)glyph_pixels("OP4")
-          && pixels_of(VIEW_WHITE, 66 + 38, 184, 12, 7) == (int)glyph_pixels("DB") && pixels_of(VIEW_WHITE, 66, 177, 34, 14) > 30
-          && pixels_of(VIEW_WHITE, 8 + 38, 184, 12, 7) == 0 && pixels_of(VIEW_WHITE, 8, 177, 34, 14) > 30 && as_if_drawn_again(&m));
+          && pixels_of(VIEW_TURQUOISE, 124, 166, 56, 7) == (int)glyph_pixels("OP3") && pixels_of(knob_scaled(3, 255), 182, 166, 56, 7) == (int)glyph_pixels("KICK")
+          && pixels_of(VIEW_TURQUOISE, 182, 166, 56, 7) == 0 && pixels_of(VIEW_WHITE, 182, 177, 56, 14) > 30
+          && pixels_of(VIEW_LILAC, 66 + 38, 184, 12, 7) == (int)glyph_pixels("DB") && pixels_of(VIEW_WHITE, 66, 177, 34, 14) > 30
+          && pixels_of(VIEW_LILAC, 8, 184, 56, 7) == 0 && pixels_of(VIEW_WHITE, 8, 177, 34, 14) > 30 && as_if_drawn_again(&m));
     check("only the row of values is drawn", i);
     save(directory, "11_mixer_duck_held");
     view_show(&m);
     m.duck_amount[1] = 127;
     view_show(&m);
-    check("its amount at the top: -50", pixels_of(VIEW_WHITE, 66, 177, 34, 14) > 30 && pixels_of(VIEW_WHITE, 66 + 38, 184, 12, 7) == (int)glyph_pixels("DB") && as_if_drawn_again(&m));
+    check("its amount at the top: -50", pixels_of(VIEW_WHITE, 66, 177, 34, 14) > 30 && pixels_of(VIEW_LILAC, 66 + 38, 184, 12, 7) == (int)glyph_pixels("DB") && as_if_drawn_again(&m));
     m.duck_amount[1] = 31;
     m.selected = 1;
     m.channel = 2;
     view_show(&m);
     check("OCT- held, OP2 selected: KNOB1 is DUCK in turquoise, -12 DB; KNOB2 to KNOB4 are SEND 1, SEND 2, PAN as ever",
-          pixels_of(VIEW_TURQUOISE, 8, 166, 56, 7) == (int)glyph_pixels("DUCK") && pixels_of(VIEW_WHITE, 8 + 38, 184, 12, 7) == (int)glyph_pixels("DB")
-          && pixels_of(VIEW_LILAC, 66, 166, 56, 7) == (int)glyph_pixels("SEND 1") && pixels_of(VIEW_LILAC, 124, 166, 56, 7) == (int)glyph_pixels("SEND 2")
-          && pixels_of(VIEW_LILAC, 182, 166, 56, 7) == (int)glyph_pixels("PAN") && pixels_of(VIEW_TURQUOISE, 66, 166, 172, 7) == 0 && as_if_drawn_again(&m));
+          pixels_of(VIEW_TURQUOISE, 8, 166, 56, 7) == (int)glyph_pixels("DUCK") && pixels_of(VIEW_LILAC, 8 + 38, 184, 12, 7) == (int)glyph_pixels("DB")
+          && pixels_of(knob_scaled(1, 255), 66, 166, 56, 7) == (int)glyph_pixels("SEND 1") && pixels_of(knob_scaled(2, 255), 124, 166, 56, 7) == (int)glyph_pixels("SEND 2")
+          && pixels_of(knob_scaled(3, 255), 182, 166, 56, 7) == (int)glyph_pixels("PAN") && pixels_of(VIEW_TURQUOISE, 124, 166, 114, 7) == 0 && as_if_drawn_again(&m));
     m.duck_held = 0;
     view_show(&m);
-    check("OCT- let go: LEVEL again in lilac, no DB, no turquoise in the row", pixels_of(VIEW_LILAC, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL") && pixels_of(VIEW_TURQUOISE, 0, 166, 240, 25) == 0
-          && as_if_drawn_again(&m));
+    check("OCT- let go: LEVEL again in KNOB1's colour; the only turquoise left in the row is SEND 1's name (KNOB2's)", pixels_of(knob_scaled(0, 255), 8, 166, 56, 7) == (int)glyph_pixels("LEVEL")
+          && pixels_of(VIEW_TURQUOISE, 0, 166, 240, 25) == (int)glyph_pixels("SEND 1") && as_if_drawn_again(&m));
     m.channel = MIXER_KICK + 1u;
     m.selected = 0;
     m.duck_held = 1;
     view_show(&m);
-    check("OCT- held, the kick's channel: it has no DUCK, KNOB1 is its LEVEL in lilac, no turquoise in the row", pixels_of(VIEW_LILAC, 8, 166, 56, 7) == (int)glyph_pixels("LEVEL")
-          && pixels_of(VIEW_TURQUOISE, 0, 166, 240, 25) == 0 && as_if_drawn_again(&m));
+    check("OCT- held, the kick's channel: it has no DUCK, KNOB1 is its LEVEL in KNOB1's colour, the only turquoise in the row is SEND 1's name", pixels_of(knob_scaled(0, 255), 8, 166, 56, 7) == (int)glyph_pixels("LEVEL")
+          && pixels_of(VIEW_TURQUOISE, 0, 166, 240, 25) == (int)glyph_pixels("SEND 1") && as_if_drawn_again(&m));
     outside = 0;
     r = 41;
     for (i = 0; i < 3000; i++) {                /* any values, any channel, OCT- held or not: nothing outside the screen */
@@ -3892,6 +4282,7 @@ int main(int argc, char **argv)
         view_show(&m);
     }
     check("the mixer with any DUCK amounts: nothing drawn outside the screen", !outside);
+    mixer_screen_tests(directory);
     m = plain();
     m.page = PANEL_PLAY;
     m.touched = PANEL_ENC_VALUES;
@@ -4419,8 +4810,8 @@ int main(int argc, char **argv)
         m.selected = 0;
         m.channel = 1;
         m.mixer[0][MIXER_SEND_DELAY] = 127;
-        m.mixer[0][MIXER_SEND_REVERB] = 32;
-        m.mixer[0][MIXER_LEVEL] = 96;
+        m.mixer[0][MIXER_SEND_REVERB] = 64;     /* changed on purpose (T-032 part 1): the starts were 32 and 96, -12 dB on the straight gain and the fader; on the SQUARE curve both are 64 */
+        m.mixer[0][MIXER_LEVEL] = 64;
         view_mixer_text(text, &m, 0, MIXER_SEND_DELAY);
         check("SEND 1 at the top: 0", same(text, "0"));
         view_mixer_text(text, &m, 0, MIXER_SEND_REVERB);
