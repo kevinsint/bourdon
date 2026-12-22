@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Kevin Sint */
 /* The panel's pages. The LFO key, pressed and let go, opens the bank's page (its twelve LFOs, V0.32; three sets of
- * each one's values, V0.33) from any page, and from there goes back to the page that was open before. Held on the
+ * each one's values, V0.33) from any page, and from there goes Home (no page piles on another: panel_page_key). Held on the
  * bank's page, it is the amounts of one bank LFO onto the shown one's values and onto the tempo; held on the play
  * page, the amounts of the bank's LFOs onto the selected voice. With OCT- held, a press of it holds the key for us (assign mode, panel_lfo_button) until LFO or HOME is pressed.
  * On the play page SELECT chooses the voice, OP1 to OP5, unless the LFO key is held or latched (then it chooses the bank's LFO).
  * The SEL key, pressed, opens the SEL page: the clock's tempo and the global key (ROOT, SCALE and MODE: the key the FREQ's note names are white in), with the version and the
- * load; pressed again, it goes back to the page that was open before. The LFO key held there: the amounts of a bank LFO onto the tempo.
+ * load; pressed again, it goes Home. The LFO key held there: the amounts of a bank LFO onto the tempo.
  * The GLO key opens the end of the chain (EOC), what is after the voices: the delay, the reverb, the DJ filter and
  * the compressor, each a page. SELECT goes from one to the next, the four right encoders are the open one's values, and the GLO key
  * again goes back to the patch.
@@ -14,8 +14,8 @@
  * play page again.
  * The kick (OP6, drone.h's KICK) has a page of its own (PANEL_KICK): OP6, or SELECT past OP5 on the play page, selects it and opens it. In the end of the chain an OP key, OP6 too, opens the mixer on its channel. While it is
  * selected, HOME, GLO and FX go back to its page, as they go back to the play page for a voice (panel_home_page).
- * The SEQ key opens the kick's sequencer (PANEL_SEQ: twelve knobs on three layers make its loop, kickseq.h); pressed again it goes back to the page before, as SEL does.
- * The ENV key, pressed and let go, opens the ENV page (PANEL_ENV: the twelve envelopes, drone.h) from any page, and from there goes back, as the LFO key does the bank's. Held on the play
+ * The SEQ key opens the kick's sequencer (PANEL_SEQ: twelve knobs on three layers make its loop, kickseq.h); pressed again it goes Home, as SEL does.
+ * The ENV key, pressed and let go, opens the ENV page (PANEL_ENV: the twelve envelopes, drone.h) from any page, and from there goes Home, as the LFO key does the bank's. Held on the play
  * page: SELECT chooses the envelope and the VCA's knob (white key 10, KNOB4) is its amount onto the selected voice's VCA.
  *
  * A voice is a patch (drone.h) and has its chain on its page: the SELECT encoder moves along the places of the
@@ -57,9 +57,6 @@ typedef struct {
     uint8_t choosing;               /* the choice of a block is going on */
     uint8_t choice;                 /* the block chosen so far */
     uint8_t eoc_page;               /* the end of the chain's page that was open last; 0: none yet, the delay */
-    uint8_t before_bank;            /* the page the bank's was opened from: the LFO key goes back to it */
-    uint8_t before_sel;             /* the page the SEL page was opened from: the SEL key goes back to it */
-    uint8_t before_seq;             /* the page the SEQ page was opened from: the SEQ key goes back to it */
     uint8_t lfo_used;               /* this press of the LFO key has turned a knob: its release opens no page */
     uint8_t lfo_latched;            /* assign mode: the LFO key is held for us (OCT- and a press of LFO) until LFO or HOME is pressed; not saved */
     uint8_t bank_set;               /* the bank's page: the layer in hand, a set of values for the four right encoders (PANEL_BANK_WAVE ..) */
@@ -75,7 +72,6 @@ typedef struct {
     uint8_t kick_layer;             /* the kick's page's layer: 0 CLICK, BODY, TEXTURE, DRIVE; 1 HP, LP, HPQ, LPQ; 2 TAIL (and three empty places) */
     uint8_t seq_layer;              /* the SEQ page's layer: 0 HITS, BREAK, ROLL, GATE; 1 VARY, PROB, JITTER, SWING; 2 STEPS, SHIFT, CURVE, SPREAD */
     uint8_t seq_which;              /* the SEQ page's sequencer, SELECT's stop: PANEL_SEQ_KICK (the kick's) or 1 .. 12, SEQ n */
-    uint8_t before_env;             /* the page the ENV page was opened from: the ENV key goes back to it */
     uint8_t env_used;               /* this press of the ENV key has turned a knob: its release opens no page */
     uint8_t env_set;                /* the ENV page's layer: PANEL_ENV_ADSR .. PANEL_ENV_TRIG */
 } panel_t;
@@ -92,8 +88,22 @@ static int panel_in_eoc(const panel_t *panel)
 {
     return panel_page_eoc(panel->page);
 }
+/* the LFO, ENV, SEL and SEQ keys: from any other page, the key's own page; on its own page, Home (the play page, or the kick's), as GLO and FX end. Never "the page before":
+ * Kevin, 2026-12-22: "When I select the Enveloppe button and then select Séquenceur, it stacks them as layers... I want clicking Séquenceur after Enveloppe to exit the
+ * Enveloppe view instead of stacking... it should bring me back to Home, so that screens are not layered on top of one another". Leaving a module of the end of the chain,
+ * it keeps the module for GLO, as HOME does */
+static void panel_page_key(panel_t *panel, uint32_t own)
+{
+    if (panel->page == own) {
+        panel->page = (uint8_t)panel_home_page(panel);
+        return;
+    }
+    if (panel_in_eoc(panel))
+        panel->eoc_page = panel->page;
+    panel->page = (uint8_t)own;
+}
 /* call every turn of the main loop with the LFO key's edges and `used`: a knob turned in this
- * turn while it is down. Let go with neither since it was pressed, it opens the bank's page, or goes back from it */
+ * turn while it is down. Let go with neither since it was pressed, it opens the bank's page, or goes Home from it */
 static void panel_lfo_key(panel_t *panel, int pressed, int released, int used)
 {
     if (pressed)
@@ -101,15 +111,10 @@ static void panel_lfo_key(panel_t *panel, int pressed, int released, int used)
     panel->lfo_used |= used != 0;
     if (!released || panel->lfo_used)
         return;
-    if (panel->page == PANEL_BANK) {
-        panel->page = panel->before_bank;
-    } else {
-        panel->before_bank = panel->page;
-        panel->page = PANEL_BANK;
-    }
+    panel_page_key(panel, PANEL_BANK);
 }
 /* the same for the ENV key (`used`: a knob turned while it is down, an envelope's cable on every page where the LFO key's are an LFO's): let go with neither, it opens the ENV page, or goes
- * back from it */
+ * Home from it */
 static void panel_env_key(panel_t *panel, int pressed, int released, int used)
 {
     if (pressed)
@@ -117,12 +122,7 @@ static void panel_env_key(panel_t *panel, int pressed, int released, int used)
     panel->env_used |= used != 0;
     if (!released || panel->env_used)
         return;
-    if (panel->page == PANEL_ENV) {
-        panel->page = panel->before_env;
-    } else {
-        panel->before_env = panel->page;
-        panel->page = PANEL_ENV;
-    }
+    panel_page_key(panel, PANEL_ENV);
 }
 /* assign mode: with OCT- held (`shift`) a press of the LFO key holds it for us, so that both hands are free for the knobs; a press of LFO ends it (HOME does too:
  * panel_home_key). The press that latches and the press that ends it open no page, at their release either. The same call has the plain key's work
@@ -162,23 +162,13 @@ static int panel_latch_light(int latched, uint32_t blink_ms)
 {
     return !latched || !panel_blink_dark(blink_ms);
 }
-static void panel_sel_key(panel_t *panel)       /* the SEL key: the SEL page, and from it back to the page before */
+static void panel_sel_key(panel_t *panel)       /* the SEL key: the SEL page, and from it Home */
 {
-    if (panel->page == PANEL_SEL) {
-        panel->page = panel->before_sel;
-    } else {
-        panel->before_sel = panel->page;
-        panel->page = PANEL_SEL;
-    }
+    panel_page_key(panel, PANEL_SEL);
 }
-static void panel_seq_key(panel_t *panel)       /* the SEQ key: the kick's sequencer, and from it back to the page before. The one selected stays as it is */
+static void panel_seq_key(panel_t *panel)       /* the SEQ key: the kick's sequencer, and from it Home. The one selected stays as it is */
 {
-    if (panel->page == PANEL_SEQ) {
-        panel->page = panel->before_seq;
-    } else {
-        panel->before_seq = panel->page;
-        panel->page = PANEL_SEQ;
-    }
+    panel_page_key(panel, PANEL_SEQ);
 }
 static void panel_glo_key(panel_t *panel)       /* the GLO key: the end of the chain, on the module open last (the mixer first), and back to play (or the kick's page) */
 {

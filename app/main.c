@@ -15,10 +15,10 @@
  *   - an OP key with OCT- held mutes its voice, or not, on every page; an OP key's light is on, and blinks while its voice is muted
  *   - ARP and REC mute all the voices and the kick (panel_mutes_all); the other buttons have a use; the MASTER knob is the level
  *   - the ENV key, pressed and let go, opens the ENV page, the twelve envelopes (drone.h: ATK DCY SUS REL, a curve for each stage, and the TRIGGER that trigs them, an LFO or a sequencer), and
- *     again goes back; held on the play page, SELECT chooses the envelope and the VCA's knob
+ *     again goes Home; held on the play page, SELECT chooses the envelope and the VCA's knob
  *     (white key 10, KNOB4) is its amount onto the selected voice's VCA
  *   - the KICK (drone.h, kick.h), a drum on OP6: the key, or SELECT past OP5 on the play page, selects it and opens its page (in the end of the chain the mixer on its channel); its white keys hit it, or its
- *     sequencer (kickseq.h): the SEQ key opens its page, twelve knobs on three layers that make its loop, and again goes back; there SELECT chooses the kick's sequencer or SEQ 1 to SEQ 12,
+ *     sequencer (kickseq.h): the SEQ key opens its page, twelve knobs on three layers that make its loop, and again goes Home; there SELECT chooses the kick's sequencer or SEQ 1 to SEQ 12,
  *     twelve copies of it that trig the envelopes and the LFOs; OCT- and OP6 mute it; its channel is the mixer's sixth strip
  *   - SAVE writes all the values the player sets into the flash, and a start reads them back (store.h); EDIT opens a menu
  *     of four actions on the selected voice: random voice, random LFO amounts, reset LFO amounts, set the knobs (panel.h, style.h)
@@ -47,7 +47,7 @@
  *   - an FX block is a small reverb of the voice's own in the chain: its mix, decay and tone on the first three right
  *     encoders. The first FX block of a patch has it; a second one lets the sound through. The reverb at the end
  *     of the chain is the shared one, whatever the patches have
- *   - the SEL key, pressed, opens the SEL page and again goes back: the clock's tempo, the global key's ROOT, SCALE and MODE (the key the FREQ's note names are white in), the
+ *   - the SEL key, pressed, opens the SEL page and again goes Home: the clock's tempo, the global key's ROOT, SCALE and MODE (the key the FREQ's note names are white in), the
  *     version and how much of its time the processor spends on the sound
  * The screen (view.h) shows the selected voice as its chain, each block a picture, and below it what the open page
  * is for. The load is also a thin line at the bottom, red above 80 %.
@@ -329,7 +329,7 @@ static uint32_t held_at;                        /* ms: the engine's out_held see
 static uint32_t band_turned_at;                 /* ms: a band knob's last click (panel_band_graph); 0: none since the start */
 _Static_assert(PANEL_ENC_VALUES + 4u <= FM1_NENC && 0u < PANEL_ENC_KIND && PANEL_ENC_KIND < PANEL_ENC_VALUES,
                "a patch's page fits the encoders");
-static panel_t panel = { .page = PANEL_PLAY, .before_bank = PANEL_PLAY, .before_sel = PANEL_PLAY };     /* the open page, and the choice of a block while OCT- is down */
+static panel_t panel = { .page = PANEL_PLAY };     /* the open page, and the choice of a block while OCT- is down */
 static uint8_t touched[PANEL_NPAGE] = { [PANEL_VOICE] = PANEL_ENC_VALUES + 1u, [PANEL_DUCK] = PANEL_ENC_VALUES, [PANEL_DELAY] = PANEL_ENC_VALUES + 3u, [PANEL_FILTER] = PANEL_ENC_VALUES, [PANEL_PLAY] = PANEL_ENC_VALUES,
                                         [PANEL_NOISE] = PANEL_ENC_VALUES + 3u, [PANEL_CHOP] = PANEL_ENC_VALUES + 3u, [PANEL_RING] = PANEL_ENC_VALUES + 3u,
                                         [PANEL_BANK] = DRONE_BANK_RATE, [PANEL_SEL] = PANEL_ENC_VALUES, [PANEL_KICK] = PANEL_ENC_VALUES,
@@ -1184,7 +1184,7 @@ static void controls_show(uint32_t now_ms)
     mutes_set(muted);
     keys_on |= panel_op_lights(mixer_muted, blink_ms);          /* always on; a muted voice's blinks, the kick's too */
     model.voices_heard = (uint8_t)(~mixer_muted & (MIXER_ALL_MUTED | MIXER_KICK_MUTED));
-    /* the LFO key let go with nothing turned while it was down: the bank's page, or back; with OCT- held, a press of it starts assign mode (and a press in it ends it) */
+    /* the LFO key let go with nothing turned while it was down: the bank's page, or Home; with OCT- held, a press of it starts assign mode (and a press in it ends it) */
     panel_lfo_button(&panel, (int)(pressed >> BTN_LFO & 1u), (int)(released >> BTN_LFO & 1u), lfo_down && turned, (int)snap);
     if (pressed >> BTN_GLO & 1u)               /* the end of the chain (the mixer its first module), and back to play */
         panel_glo_key(&panel);
@@ -1192,13 +1192,13 @@ static void controls_show(uint32_t now_ms)
         transport_press();
     if (pressed >> BTN_HOME & 1u)              /* back to the selected OP: the play page */
         panel_home_key(&panel);
-    if (pressed >> BTN_SEL & 1u)               /* the SEL page: the tempo and the global key, and back to the page before */
+    if (pressed >> BTN_SEL & 1u)               /* the SEL page: the tempo and the global key, and Home from it */
         panel_sel_key(&panel);
     if (pressed >> BTN_FX & 1u)                /* the disruptors: the noise, the pulse, the sine, and the play page again */
         panel_fx_key(&panel);
-    if (pressed >> BTN_SEQ & 1u)               /* the kick's sequencer, and back to the page before */
+    if (pressed >> BTN_SEQ & 1u)               /* the kick's sequencer, and Home from it */
         panel_seq_key(&panel);
-    /* the ENV key let go with nothing turned while it was down: the ENV page, or back */
+    /* the ENV key let go with nothing turned while it was down: the ENV page, or Home */
     panel_env_key(&panel, (int)(pressed >> PANEL_BTN_ENV & 1u), (int)(released >> PANEL_BTN_ENV & 1u), env_key && turned);
     lfo_down = (uint32_t)panel_lfo_on(&panel, (int)lfo_key);    /* after the latch and HOME have said if assign mode is on */
     env_held = env_key && !lfo_down;

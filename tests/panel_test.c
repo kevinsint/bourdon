@@ -18,6 +18,21 @@ static void check(const char *what, int ok)
     }
 }
 
+/* the four page keys (LFO, ENV, SEL, SEQ) as one press of each, so that a test can run the same checks on all four */
+enum { KEY_LFO, KEY_ENV, KEY_SEL, KEY_SEQ, KEY_N };
+static const uint8_t page_key_page[KEY_N] = { PANEL_BANK, PANEL_ENV, PANEL_SEL, PANEL_SEQ };
+static void press_page_key(panel_t *panel, uint32_t key)
+{
+    if (key == KEY_LFO)
+        panel_lfo_key(panel, 1, 1, 0);
+    else if (key == KEY_ENV)
+        panel_env_key(panel, 1, 1, 0);
+    else if (key == KEY_SEL)
+        panel_sel_key(panel);
+    else
+        panel_seq_key(panel);
+}
+
 /* ---- the SQUARE curve of the sends and LEVEL (T-032 part 1; Kevin, 2026-12-22: the sends "are too reactive, I don't have enough control", "make the db curve less EXP", his D6
  * "SQUARE", D7 "Sends and LEVEL") ---- a knob's place p is a gain of (p / 127)^2; the engine still takes a level in fader places (0.39 dB each) and a send as a straight gain, a finer
  * one (1/256 of a place) so that no click is dead */
@@ -1251,14 +1266,14 @@ int main(void)
         check("let go with nothing turned: the ENV page, which is no other page's", env.page == PANEL_ENV && !panel_in_eoc(&env) && panel_page_lfo(PANEL_ENV) < 0 && panel_page_dis(PANEL_ENV) < 0
               && !strcmp(panel_page_name[PANEL_ENV], "ENV"));
         panel_env_key(&env, 1, 1, 0);
-        check("a short press there: back to the page that was open before", env.page == PANEL_PLAY);
+        check("a short press there: Home, the play page (Kevin, 2026-12-22: no page piles on another)", env.page == PANEL_PLAY);
         env.page = PANEL_SEL;
         panel_env_key(&env, 1, 0, 0);
         panel_env_key(&env, 0, 1, 0);
         ok = env.page == PANEL_ENV;
         panel_env_key(&env, 1, 0, 0);
         panel_env_key(&env, 0, 1, 0);
-        check("from any page, and back to it", ok && env.page == PANEL_SEL);
+        check("from any page, and Home from its own, not back to the page before", ok && env.page == PANEL_PLAY);
         env.page = PANEL_PLAY;
         panel_env_key(&env, 1, 0, 0);
         panel_env_key(&env, 0, 0, 1);
@@ -1331,13 +1346,14 @@ int main(void)
         check("let go with nothing turned: the bank's page, which is no other page's", bank.page == PANEL_BANK && !panel_in_eoc(&bank)
               && panel_page_lfo(PANEL_BANK) < 0 && panel_page_dis(PANEL_BANK) < 0);
         panel_lfo_key(&bank, 1, 1, 0);
-        check("a short press there: back to the page that was open before", bank.page == PANEL_PLAY);
+        check("a short press there: Home, the play page", bank.page == PANEL_PLAY);
         bank.page = PANEL_REVERB;
         panel_lfo_key(&bank, 1, 0, 0);
         panel_lfo_key(&bank, 0, 1, 0);
         panel_lfo_key(&bank, 1, 0, 0);
         panel_lfo_key(&bank, 0, 1, 0);
-        check("from any page, and back to it", bank.page == PANEL_REVERB);
+        check("from any page, and Home from its own, not back to the page before", bank.page == PANEL_PLAY);
+        bank.page = PANEL_REVERB;
         panel_lfo_key(&bank, 1, 0, 0);
         panel_lfo_key(&bank, 0, 0, 1);
         panel_lfo_key(&bank, 0, 0, 0);
@@ -1354,14 +1370,64 @@ int main(void)
         panel_lfo_key(&bank, 0, 1, 0);
         check("on the bank's page too: a turn while it is down keeps the page", bank.page == PANEL_BANK);
         panel_glo_key(&bank);
-        check("GLO on the bank's page: the end of the chain, on the mixer, as from the play page", bank.page == PANEL_MIXER);
+        check("GLO on the bank's page: the end of the chain, on the module open before it (the reverb: the LFO key kept it)", bank.page == PANEL_REVERB);
         panel_lfo_key(&bank, 1, 1, 0);
         panel_fx_key(&bank);
         check("FX on the bank's page: the noise, as from the play page", bank.page == PANEL_NOISE);
         panel_lfo_key(&bank, 1, 1, 0);
         panel_lfo_key(&bank, 1, 1, 0);
-        check("the noise, the bank's page, and the noise again", bank.page == PANEL_NOISE);
+        check("the noise, the bank's page, and Home, not the noise again", bank.page == PANEL_PLAY);
     }
+    /* ---- the four page keys never stack pages (Kevin, 2026-12-22: "When I select the Enveloppe button and then select Séquenceur, it stacks them as layers... I want clicking
+     * Séquenceur after Enveloppe to exit the Enveloppe view instead of stacking... it should bring me back to Home") ---- */
+    {
+        uint32_t a, b, pair_ok = 1, twice_ok = 1, eoc_ok = 1, kick_ok = 1, glo_ok = 1;
+        for (a = 0; a < KEY_N; a++) {
+            panel_t twice = { .page = PANEL_PLAY }, from_mixer = { .page = PANEL_MIXER }, with_kick = { .page = PANEL_KICK, .kick = 1 };
+            press_page_key(&twice, a);
+            press_page_key(&twice, a);
+            twice_ok &= twice.page == PANEL_PLAY;
+            press_page_key(&from_mixer, a);
+            eoc_ok &= from_mixer.page == page_key_page[a];
+            press_page_key(&from_mixer, a);
+            eoc_ok &= from_mixer.page == PANEL_PLAY;
+            panel_glo_key(&from_mixer);
+            glo_ok &= from_mixer.page == PANEL_MIXER;                   /* GLO still finds the module that was open */
+            press_page_key(&with_kick, a);
+            kick_ok &= with_kick.page == page_key_page[a];
+            press_page_key(&with_kick, a);
+            kick_ok &= with_kick.page == PANEL_KICK && with_kick.kick;
+            for (b = 0; b < KEY_N; b++) {
+                panel_t pair = { .page = PANEL_PLAY };
+                press_page_key(&pair, a);
+                press_page_key(&pair, b);
+                pair_ok &= pair.page == (a == b ? PANEL_PLAY : page_key_page[b]);   /* another page key opens its own page: no stack; its second press never lands on the first key's page */
+                if (a != b) {
+                    press_page_key(&pair, b);
+                    pair_ok &= pair.page == PANEL_PLAY;
+                }
+            }
+        }
+        check("each page key twice, from the play page: Home", twice_ok);
+        check("each key after another (ENV then SEQ then SEQ, SEQ then ENV then ENV, LFO, ENV, SEL, SEQ in every pair): the second's page, then the play page, never the first's", pair_ok);
+        check("each key twice from the mixer: its page, then the play page", eoc_ok);
+        check("and GLO then opens the mixer, the module that was open", glo_ok);
+        check("with the kick selected, each key twice lands on the kick's page", kick_ok);
+        {
+            panel_t held = { .page = PANEL_PLAY, .eoc_page = PANEL_DELAY }, from_reverb = { .page = PANEL_REVERB };
+            panel_env_key(&held, 1, 0, 0);
+            panel_env_key(&held, 0, 0, 1);
+            panel_env_key(&held, 0, 1, 0);
+            panel_lfo_key(&held, 1, 0, 0);
+            panel_lfo_key(&held, 0, 0, 1);
+            panel_lfo_key(&held, 0, 1, 0);
+            check("ENV or LFO held with a knob turned still opens nothing", held.page == PANEL_PLAY && held.eoc_page == PANEL_DELAY);
+            press_page_key(&from_reverb, KEY_SEQ);
+            panel_glo_key(&from_reverb);
+            check("leaving a module of the end of the chain by a page key keeps it for GLO (the reverb here), as HOME does", from_reverb.page == PANEL_REVERB);
+        }
+    }
+
     {
         static const uint8_t white[11] = { 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26 };
         uint32_t keys = 0, l;
@@ -1649,30 +1715,30 @@ int main(void)
             panel_sel_key(&sel);
             check("SEL pressed on the play page: the SEL page", sel.page == PANEL_SEL);
             panel_sel_key(&sel);
-            check("pressed again: back to the page before", sel.page == PANEL_PLAY);
+            check("pressed again: Home, the play page", sel.page == PANEL_PLAY);
             sel.page = PANEL_MIXER;
             panel_sel_key(&sel);
             panel_sel_key(&sel);
-            check("from the mixer, and back to it", sel.page == PANEL_MIXER);
+            check("from the mixer, and Home from its own, not back to the mixer", sel.page == PANEL_PLAY);
             sel.page = PANEL_NOISE;
             panel_sel_key(&sel);
             panel_sel_key(&sel);
-            check("from a disruptor's page, and back to it", sel.page == PANEL_NOISE);
+            check("from a disruptor's page, and Home from its own", sel.page == PANEL_PLAY);
             sel.page = PANEL_BANK;
             panel_sel_key(&sel);
             panel_sel_key(&sel);
-            check("from the bank's page, and back to it", sel.page == PANEL_BANK);
+            check("from the bank's page, and Home from its own", sel.page == PANEL_PLAY);
             sel.page = PANEL_PLAY;
             panel_sel_key(&sel);
             panel_lfo_key(&sel, 1, 1, 0);
             check("the LFO key opens the bank's page from the SEL page", sel.page == PANEL_BANK);
             panel_lfo_key(&sel, 1, 1, 0);
-            check("and a short press there goes back to the SEL page", sel.page == PANEL_SEL);
+            check("and a short press there goes Home, not back to the SEL page", sel.page == PANEL_PLAY);
             panel_glo_key(&sel);
             panel_sel_key(&sel);
-            check("GLO leaves the SEL page for the end of the chain, and SEL from there is the SEL page again, then back to the mixer", sel.page == PANEL_SEL);
+            check("GLO leaves the play page for the end of the chain, and SEL from there is the SEL page", sel.page == PANEL_SEL);
             panel_sel_key(&sel);
-            check("which goes back to the page before it", sel.page == PANEL_MIXER);
+            check("which goes Home, not back to the mixer", sel.page == PANEL_PLAY);
             sel.page = PANEL_SEL;
             panel_fx_key(&sel);
             check("FX on the SEL page: the noise", sel.page == PANEL_NOISE);
@@ -2074,15 +2140,15 @@ int main(void)
         panel_seq_key(&q);
         check("SEQ on the play page: the sequencer's page; the voice stays selected", q.page == PANEL_SEQ && !q.kick && voice == 2);
         panel_seq_key(&q);
-        check("SEQ again: back to the page before", q.page == PANEL_PLAY);
+        check("SEQ again: Home, the play page", q.page == PANEL_PLAY);
         q.page = PANEL_KICK;
         q.kick = 1;
         panel_seq_key(&q);
         panel_seq_key(&q);
-        check("from the kick's page and back", q.page == PANEL_KICK && q.kick);
+        check("from the kick's page and Home, the kick's", q.page == PANEL_KICK && q.kick);
         q.page = PANEL_DELAY;
         panel_seq_key(&q);
-        check("from the end of the chain, and back to the same module", q.page == PANEL_SEQ && (panel_seq_key(&q), q.page == PANEL_DELAY));
+        check("from the end of the chain, and Home", q.page == PANEL_SEQ && (panel_seq_key(&q), q.page == PANEL_KICK));
         q.page = PANEL_SEQ;
         q.kick = 1;
         panel_home_key(&q);
@@ -2096,7 +2162,7 @@ int main(void)
         q.page = PANEL_SEQ;
         panel_sel_key(&q);
         panel_sel_key(&q);
-        check("SEL from it and back", q.page == PANEL_SEQ);
+        check("SEL from it, and Home from SEL (the kick is selected)", q.page == PANEL_KICK);
         q.page = PANEL_SEQ;
         panel_select_op(&q, &voice, &strip, 3);
         check("OP4 on it: voice 4 selected and the play page", !q.kick && q.page == PANEL_PLAY && voice == 3);
